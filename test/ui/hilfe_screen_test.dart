@@ -43,6 +43,11 @@ Veroeffentlichung _neu({bool mitInstaller = true}) => Veroeffentlichung.ausGithu
       githubAntwort(anhaenge: mitInstaller ? null : const []),
     )!;
 
+/// Die laufende App gilt als 1.0.0 – so bleibt 1.1.0 ein Update, gleich welche
+/// Version das Projekt inzwischen trägt.
+final Override _laufend =
+    installierteVersionProvider.overrideWithValue(const Versionsnummer(1, 0, 0));
+
 /// Merkt sich, was die App außerhalb ihres Fensters anstößt.
 class _System {
   final adressen = <String>[];
@@ -124,7 +129,7 @@ void main() {
       await starteApp(
         tester,
         aktualisierung: TestAktualisierung(angebot: _neu()),
-        ueberschreiben: system.anbieter,
+        ueberschreiben: [...system.anbieter, _laufend],
       );
       await _oeffneHilfe(tester);
       await _tippe(tester, find.text('Nach Updates suchen'));
@@ -144,6 +149,7 @@ void main() {
       await starteApp(
         tester,
         aktualisierung: TestAktualisierung(angebot: _neu(mitInstaller: false)),
+        ueberschreiben: [_laufend],
       );
       await _oeffneHilfe(tester);
       await _tippe(tester, find.text('Nach Updates suchen'));
@@ -184,7 +190,12 @@ void main() {
 
     testWidgets('beim Start gefunden: Hinweis mit Sprung in die Hilfe', (tester) async {
       final dienst = TestAktualisierung(angebot: _neu());
-      await starteApp(tester, aktualisierung: dienst, updateablage: Speicherablage());
+      await starteApp(
+        tester,
+        aktualisierung: dienst,
+        updateablage: Speicherablage(),
+        ueberschreiben: [_laufend],
+      );
       expect(dienst.suchen, 1);
       expect(_modul(tester), Modul.dashboard);
       expect(find.text('Version 1.1.0 der App ist verfügbar.'), findsOneWidget);
@@ -203,6 +214,7 @@ void main() {
         tester,
         aktualisierung: dienst,
         updateablage: Speicherablage(Updatemerker(geprueft: DateTime(2026, 12, 3, 7))),
+        ueberschreiben: [_laufend],
       );
       expect(dienst.suchen, 0);
       expect(find.byType(SnackBar), findsNothing);
@@ -221,7 +233,11 @@ void main() {
     }) async {
       final dienst = TestAktualisierung(angebot: _neu());
       final system = _System()..installiert = installiert;
-      await starteApp(tester, aktualisierung: dienst, ueberschreiben: system.anbieter);
+      await starteApp(
+        tester,
+        aktualisierung: dienst,
+        ueberschreiben: [...system.anbieter, _laufend],
+      );
       await _oeffneHilfe(tester);
       await _tippe(tester, find.text('Nach Updates suchen'));
       dienst.fehler = fehler;

@@ -31,17 +31,23 @@
   #define KlickKennung "6f1d2c4e-8a3b-4d57-9c21-5e7fa0b4d913"
 #endif
 ; Name der Verknüpfungen im Startmenü und auf dem Desktop. Wer das Programm nur
-; zur Probe einrichtet, gibt hier und bei den beiden Kennungen darüber eigene
-; Werte mit (ISCC /DVerknuepfung="Finanzplanung (Probe)" ...) – dann bleiben
-; eine vorhandene Verknüpfung und die Anmeldung der echten App unberührt.
+; zur Probe einrichtet, gibt hier, bei den beiden Kennungen darüber und bei der
+; Installationskennung darunter eigene Werte mit
+; (ISCC /DVerknuepfung="Finanzplanung (Probe)" ...) – dann bleiben eine
+; vorhandene Verknüpfung, die Anmeldung und die Installation der echten App
+; unberührt.
 #ifndef Verknuepfung
   #define Verknuepfung AppName
 #endif
+; An dieser Kennung erkennt ein Update die vorhandene Installation, und unter
+; ihr steht der Eintrag „Installierte Apps“. Für die echte App bleibt sie für
+; immer gleich; nur eine Probe bekommt eine eigene.
+#ifndef Installationskennung
+  #define Installationskennung "B3E8A6B4-2F0C-4E0B-9B55-6C1D0F7A9E21"
+#endif
 
 [Setup]
-; Die AppId bleibt für immer gleich: An ihr erkennt ein Update die vorhandene
-; Installation, und unter ihr steht der Eintrag „Installierte Apps“.
-AppId={{B3E8A6B4-2F0C-4E0B-9B55-6C1D0F7A9E21}
+AppId={{{#Installationskennung}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}

@@ -338,11 +338,13 @@ Deinstallationsprogramm im Ordner) öffnet das Installationsprogramm mit seinen
 Fragen. Wann zuletzt gesucht wurde und ob die Suche beim Start läuft, steht je
 Rechner in `aktualisierung.json` im Standardordner (siehe unten).
 
-Zum Ausprobieren, ohne eine vorhandene Verknüpfung oder die Anmeldung der
-echten App anzufassen, lassen sich die Namen beim Bauen überschreiben
-(`ISCC /DAppVersion=1.0.0 /DVerknuepfung="Finanzplanung (Probe)"
-/DAppKennung=… /DKlickKennung=… tool\installer\finanzplanung.iss`) und das
-Ziel beim Einrichten vorgeben (`/DIR=<Ordner>`).
+Zum Ausprobieren, ohne eine vorhandene Verknüpfung, die Anmeldung oder die
+Installation der echten App anzufassen, lassen sich die Namen und Kennungen
+beim Bauen überschreiben (`ISCC /DAppVersion=1.0.0
+/DVerknuepfung="Finanzplanung (Probe)" /DAppKennung=… /DKlickKennung=…
+/DInstallationskennung=… tool\installer\finanzplanung.iss`) und das Ziel beim
+Einrichten vorgeben (`/DIR=<Ordner>`). Mit eigener Installationskennung findet
+ein späteres Probe-Update nur die Probe wieder, nie die echte Installation.
 
 Das App-Symbol (Figma: „Bausteine / App-Symbol“) ist das Zeichen aus der
 Seitenleiste: eine Kachel in Primär-Container mit drei Balken.
