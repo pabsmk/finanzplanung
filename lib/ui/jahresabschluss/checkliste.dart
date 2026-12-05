@@ -98,8 +98,9 @@ const checkliste = [
   ),
   Checklistenaufgabe(
     'zaehler',
-    'Zähler: Abrechnungsbeginn und Stand bei Beginn anpassen',
-    'Nach Eingang der Jahresabrechnung, ggf. neuer Abschlag oder Arbeitspreis',
+    'Zähler: Jahresabrechnung festhalten',
+    'Im Bereich „Abrechnungen“ – das stellt Abrechnungsbeginn und Stand bei Beginn um; neue '
+        'Preise oder Abschläge als Preisstand eintragen',
     modul: Modul.zaehler,
     nachAbschluss: true,
   ),

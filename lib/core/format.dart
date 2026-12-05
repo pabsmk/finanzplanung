@@ -52,6 +52,26 @@ String zahlEineStelle(double wert) => _eineStelle.format(wert);
 /// Zahl mit bis zu sechs Nachkommastellen, z. B. für Steuerparameter: `14,6`.
 String zahlGenau(double wert) => _zahlGenau.format(wert);
 
+final _preis = NumberFormat('#,##0.00##', 'de_DE');
+
+/// Preis je Einheit mit zwei bis vier Nachkommastellen, in Cent oder Euro:
+/// `32,50 ct/kWh`, `0,3245 €/kWh`, `2,15 €/m³`. [euroJeEinheit] ist immer in
+/// Euro; ohne [einheit] entfällt der Schrägstrich.
+String preisJeEinheit(double euroJeEinheit, {required bool inCent, String einheit = ''}) {
+  final zahl = _preis.format(inCent ? euroJeEinheit * 100 : euroJeEinheit);
+  return '$zahl ${inCent ? 'ct' : '€'}${einheit.isEmpty ? '' : '/$einheit'}';
+}
+
+/// Veränderung als Anteil mit Vorzeichen, z. B. `+7,8 %` oder `−3,0 %`.
+String prozentMitVorzeichen(double anteil) {
+  final text = prozent(anteil.abs(), nachkommastellen: 1);
+  return anteil > 0
+      ? '+$text'
+      : anteil < 0
+          ? '−$text'
+          : text;
+}
+
 /// Anteil als Prozentwert, z. B. `prozent(0.049, nachkommastellen: 1)` → `4,9 %`.
 String prozent(double anteil, {int nachkommastellen = 0}) =>
     NumberFormat.decimalPercentPattern(locale: 'de_DE', decimalDigits: nachkommastellen)

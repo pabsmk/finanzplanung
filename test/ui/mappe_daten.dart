@@ -107,14 +107,39 @@ Future<void> ladeMappe(AppDatenbank db) async {
           name: z['Zähler'] as String,
           medium: z['Medium'] as String,
           zaehlernummer: Value(z['Zählernummer'] as String? ?? ''),
-          anbieter: Value(z['Anbieter'] as String? ?? ''),
           einheit: Value(z['Einheit'] as String? ?? ''),
-          arbeitspreis: Value((z['Arbeitspreis'] as num).toDouble()),
-          grundpreisMonat: Value((z['Grundpreis Monat'] as num).toDouble()),
-          abschlagMonat: Value((z['Abschlag Monat'] as num).toDouble()),
           abrechnungsbeginn: Value(datumAus(z['Abrechnungsbeginn'])),
           standBeiBeginn: Value((z['Stand bei Beginn'] as num).toDouble()),
         ),
+    ]);
+    // Der Tarif der Mappe ist der erste und einzige Preisstand jedes Zählers.
+    b.insertAll(db.preisstaende, [
+      for (final z in mappe.zeilen('tblZaehler'))
+        PreisstaendeCompanion.insert(
+          id: Value(zaehlerIds[z['Zähler']]!),
+          zaehlerId: zaehlerIds[z['Zähler']]!,
+          gueltigAb: datumAus(z['Abrechnungsbeginn'])!,
+          anbieter: Value(z['Anbieter'] as String? ?? ''),
+          abschlagMonat: Value((z['Abschlag Monat'] as num).toDouble()),
+        ),
+    ]);
+    b.insertAll(db.preisbestandteile, [
+      for (final z in mappe.zeilen('tblZaehler')) ...[
+        PreisbestandteileCompanion.insert(
+          preisstandId: zaehlerIds[z['Zähler']]!,
+          position: 0,
+          bezeichnung: 'Arbeitspreis',
+          art: 'einheit',
+          betrag: (z['Arbeitspreis'] as num).toDouble(),
+        ),
+        PreisbestandteileCompanion.insert(
+          preisstandId: zaehlerIds[z['Zähler']]!,
+          position: 1,
+          bezeichnung: 'Grundpreis',
+          art: 'monat',
+          betrag: (z['Grundpreis Monat'] as num).toDouble(),
+        ),
+      ],
     ]);
     b.insertAll(db.zaehlerstaende, [
       for (final z in mappe.zeilen('tblZaehlerstaende'))

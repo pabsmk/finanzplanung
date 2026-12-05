@@ -1,5 +1,7 @@
 // Abgleich der Zähler mit den Blättern „Zähler & Tarife“, „Zählerstände“
-// und „Verbrauchsanalyse“ der Original-Finanzmappe.
+// und „Verbrauchsanalyse“ der Original-Finanzmappe. Die Mappe kennt je Zähler
+// einen Tarif – in der App ist das ein einziger Preisstand.
+import 'package:finanzplanung/domain/zaehler/preise.dart';
 import 'package:finanzplanung/domain/zaehler/zaehler.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -10,6 +12,16 @@ void main() {
   double zahl(Object? wert) => (wert as num).toDouble();
   final intervall = (mappe.name('Ableseintervall') as num).toInt();
   final staende = mappe.zeilen('tblZaehlerstaende');
+
+  /// Der Tarif einer Zeile von tblZaehler als Preisverlauf mit einem Stand.
+  Preisverlauf tarif(Map<String, dynamic> z) => Preisverlauf([
+        Preisstand.einfach(
+          gueltigAb: datumAus(z['Abrechnungsbeginn'])!,
+          arbeitspreis: zahl(z['Arbeitspreis']),
+          grundpreisMonat: zahl(z['Grundpreis Monat']),
+          abschlagMonat: zahl(z['Abschlag Monat']),
+        ),
+      ]);
 
   List<Ablesung> ablesungen(String zaehler) => [
         for (final z in staende)
@@ -27,9 +39,7 @@ void main() {
     for (final z in mappe.zeilen('tblZaehler')) {
       test('${z['Zähler']}', () {
         final s = berechneZaehler(
-          arbeitspreis: zahl(z['Arbeitspreis']),
-          grundpreisMonat: zahl(z['Grundpreis Monat']),
-          abschlagMonat: zahl(z['Abschlag Monat']),
+          preise: tarif(z),
           abrechnungsbeginn: datumAus(z['Abrechnungsbeginn']),
           standBeiBeginn: zahl(z['Stand bei Beginn']),
           ablesungen: ablesungen(z['Zähler'] as String),
@@ -51,9 +61,7 @@ void main() {
     test('die nächste Ablesung steht wie in „Termine & Fristen“ am 05.01.2027', () {
       final z = mappe.zeilen('tblZaehler').first;
       final s = berechneZaehler(
-        arbeitspreis: zahl(z['Arbeitspreis']),
-        grundpreisMonat: zahl(z['Grundpreis Monat']),
-        abschlagMonat: zahl(z['Abschlag Monat']),
+        preise: tarif(z),
         abrechnungsbeginn: datumAus(z['Abrechnungsbeginn']),
         standBeiBeginn: zahl(z['Stand bei Beginn']),
         ablesungen: ablesungen(z['Zähler'] as String),
@@ -71,10 +79,7 @@ void main() {
       final name = zaehler['Zähler'] as String;
       test('$name: jede Ablesung mit Verbrauch, Tagen, Schnitt und Kosten', () {
         final berechnet = {
-          for (final a in berechneAblesungen(
-            ablesungen(name),
-            arbeitspreis: zahl(zaehler['Arbeitspreis']),
-          ))
+          for (final a in berechneAblesungen(ablesungen(name), preise: tarif(zaehler)))
             a.datum: a,
         };
         final soll = staende.where((z) => z['Zähler'] == name).toList();
@@ -107,10 +112,7 @@ void main() {
     final jeZaehler = {
       for (final z in mappe.zeilen('tblZaehler'))
         z['Zähler'] as String: berechneJahresverbrauch(
-          berechneAblesungen(
-            ablesungen(z['Zähler'] as String),
-            arbeitspreis: zahl(z['Arbeitspreis']),
-          ),
+          berechneAblesungen(ablesungen(z['Zähler'] as String), preise: tarif(z)),
           mappe.planjahr,
         ),
     };
@@ -150,9 +152,14 @@ void main() {
       double abschlag = 50,
     }) =>
         berechneZaehler(
-          arbeitspreis: 0.3,
-          grundpreisMonat: 10,
-          abschlagMonat: abschlag,
+          preise: Preisverlauf([
+            Preisstand.einfach(
+              gueltigAb: DateTime.utc(2026),
+              arbeitspreis: 0.3,
+              grundpreisMonat: 10,
+              abschlagMonat: abschlag,
+            ),
+          ]),
           abrechnungsbeginn: beginn,
           standBeiBeginn: anfangsstand,
           ablesungen: ablesungen,
@@ -205,7 +212,7 @@ void main() {
           (datum: DateTime.utc(2026, 3, 1), stand: 130),
           (datum: DateTime.utc(2026, 1, 15), stand: 100),
         ],
-        arbeitspreis: 2,
+        preise: Preisverlauf([Preisstand.einfach(gueltigAb: DateTime.utc(2026), arbeitspreis: 2)]),
       );
       expect(liste.first.verbrauch, isNull);
       expect(liste.first.verbrauchsmonat, DateTime.utc(2026, 1, 1));

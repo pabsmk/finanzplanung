@@ -5,58 +5,26 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
-import '../../data/seed/listen.dart' as listen;
 import '../../data/zaehler_repository.dart';
-import '../design/tokens.dart';
+import '../../domain/zaehler/medien.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import 'zaehler_anbieter.dart';
+import 'zaehler_hilfen.dart';
 
-const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
-
-/// Übliche Einheit je Medium, als Vorschlag für neue Zähler.
-const _einheiten = {'Strom': 'kWh', 'Wasser': 'm³', 'Gas': 'm³', 'Heizung / Wärme': 'kWh'};
-
-String? _zahlPruefen(String? text, {bool pflicht = true}) {
-  if (!pflicht && (text ?? '').trim().isEmpty) return null;
-  final zahl = zahlAusText(text ?? '');
-  if (zahl == null) return 'Bitte eine Zahl angeben';
-  return zahl < 0 ? 'Der Wert darf nicht negativ sein' : null;
-}
-
-Future<bool> _loeschenBestaetigen(BuildContext context, String titel, String was) async {
-  final bestaetigt = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(titel),
-      content: Text(was),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Abbrechen'),
-        ),
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Löschen'),
-        ),
-      ],
-    ),
-  );
-  return bestaetigt ?? false;
-}
-
-/// Dialog zum Anlegen und Bearbeiten eines Zählers mit Tarif
-/// (Figma: „Dialog · Zähler bearbeiten“).
+/// Dialog zum Anlegen und Bearbeiten eines Zählers oder Vorrats
+/// (Figma: „Dialog · Zähler bearbeiten“ und „Dialog · Vorrat bearbeiten“).
+/// Ein neu angelegter Zähler schließt den Dialog mit seiner id – der Aufrufer
+/// fragt danach gleich nach den Preisen.
 class ZaehlerDialog extends ConsumerStatefulWidget {
-  const ZaehlerDialog({super.key, this.bisher, this.ablesungen = 0});
+  const ZaehlerDialog({super.key, this.bisher, this.anhang = const []});
 
   /// Der zu bearbeitende Zähler; `null` legt einen neuen an.
   final ZaehlerZeile? bisher;
 
-  /// Zahl seiner Ablesungen – sie gehen beim Löschen mit.
-  final int ablesungen;
+  /// Was beim Löschen mitgeht, z. B. „13 Ablesungen“, „2 Preisstände“.
+  final List<String> anhang;
 
   @override
   ConsumerState<ZaehlerDialog> createState() => _ZaehlerDialogState();
@@ -64,39 +32,57 @@ class ZaehlerDialog extends ConsumerStatefulWidget {
 
 class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
   final _formular = GlobalKey<FormState>();
+  late String _medium = widget.bisher?.medium ?? medienvorgaben.keys.first;
+  late bool _istVorrat = widget.bisher?.istVorrat ?? vorgabeFuer(_medium).istVorrat;
+  late bool _preisInCent = widget.bisher?.preisInCent ?? vorgabeFuer(_medium).preisInCent;
   late final _name = TextEditingController(text: widget.bisher?.name);
-  late final _einheit = TextEditingController(
-    text: widget.bisher?.einheit ?? _einheiten[listen.medien.first],
-  );
   late final _nummer = TextEditingController(text: widget.bisher?.zaehlernummer);
-  late final _anbieter = TextEditingController(text: widget.bisher?.anbieter);
-  late final _arbeitspreis = _zahl(widget.bisher?.arbeitspreis);
-  late final _grundpreis = _zahl(widget.bisher?.grundpreisMonat);
-  late final _abschlag = _zahl(widget.bisher?.abschlagMonat);
+  late final _einheit = TextEditingController(
+    text: widget.bisher?.einheit ?? vorgabeFuer(_medium).einheit,
+  );
+  late final _abrechnungseinheit = TextEditingController(
+    text: widget.bisher?.abrechnungseinheit ?? vorgabeFuer(_medium).abrechnungseinheit,
+  );
   late final _beginn = TextEditingController(
     text: widget.bisher?.abrechnungsbeginn == null
         ? ''
         : datumText(widget.bisher!.abrechnungsbeginn!),
   );
   late final _anfangsstand = TextEditingController(
-    text: widget.bisher?.standBeiBeginn == null ? '' : zahlGenau(widget.bisher!.standBeiBeginn!),
+    text: zahlFuerFeld(widget.bisher?.standBeiBeginn),
   );
-  late String _medium = widget.bisher?.medium ?? listen.medien.first;
+  late final _meldebestand = TextEditingController(
+    text: zahlFuerFeld(widget.bisher?.meldebestand),
+  );
   String? _vergeben;
   bool _speichert = false;
-
-  static TextEditingController _zahl(double? wert) =>
-      TextEditingController(text: wert == null ? '' : zahlGenau(wert));
 
   @override
   void dispose() {
     for (final c in [
-      _name, _einheit, _nummer, _anbieter, _arbeitspreis, _grundpreis, _abschlag, _beginn,
-      _anfangsstand,
+      _name, _nummer, _einheit, _abrechnungseinheit, _beginn, _anfangsstand, _meldebestand,
     ]) {
       c.dispose();
     }
     super.dispose();
+  }
+
+  /// Einheiten, Art und Preiseingabe folgen dem Medium, solange sie noch die
+  /// vorgeschlagenen sind.
+  void _mediumGewaehlt(String medium) {
+    final alt = vorgabeFuer(_medium);
+    final neu = vorgabeFuer(medium);
+    setState(() {
+      if (_einheit.text.trim() == alt.einheit) _einheit.text = neu.einheit;
+      if (_abrechnungseinheit.text.trim() == alt.abrechnungseinheit) {
+        _abrechnungseinheit.text = neu.abrechnungseinheit;
+      }
+      if (widget.bisher == null) {
+        _istVorrat = neu.istVorrat;
+        _preisInCent = neu.preisInCent;
+      }
+      _medium = medium;
+    });
   }
 
   Future<void> _speichern() async {
@@ -104,23 +90,26 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
     final name = _name.text.trim();
+    final einheit = _einheit.text.trim();
+    final abgerechnetIn = _abrechnungseinheit.text.trim();
     try {
-      await ref.read(zaehlerRepositoryProvider).speichereZaehler(
+      final id = await ref.read(zaehlerRepositoryProvider).speichereZaehler(
             ZaehlerCompanion(
               name: Value(name),
               medium: Value(_medium),
-              zaehlernummer: Value(_nummer.text.trim()),
-              anbieter: Value(_anbieter.text.trim()),
-              einheit: Value(_einheit.text.trim()),
-              arbeitspreis: Value(zahlAusText(_arbeitspreis.text) ?? 0),
-              grundpreisMonat: Value(zahlAusText(_grundpreis.text) ?? 0),
-              abschlagMonat: Value(zahlAusText(_abschlag.text) ?? 0),
+              zaehlernummer: Value(_istVorrat ? '' : _nummer.text.trim()),
+              istVorrat: Value(_istVorrat),
+              einheit: Value(einheit),
+              abrechnungseinheit:
+                  Value(_istVorrat || abgerechnetIn == einheit ? '' : abgerechnetIn),
+              preisInCent: Value(!_istVorrat && _preisInCent),
               abrechnungsbeginn: Value(datumAusText(_beginn.text)),
               standBeiBeginn: Value(zahlAusText(_anfangsstand.text)),
+              meldebestand: Value(_istVorrat ? zahlAusText(_meldebestand.text) : null),
             ),
             id: widget.bisher?.id,
           );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) Navigator.of(context).pop(widget.bisher == null && !_istVorrat ? id : null);
     } on ZaehlernameVergeben {
       if (!mounted) return;
       setState(() {
@@ -133,12 +122,16 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
 
   Future<void> _loeschen() async {
     final z = widget.bisher!;
-    final n = widget.ablesungen;
-    final ja = await _loeschenBestaetigen(
+    final teile = widget.anhang;
+    final mit = switch (teile.length) {
+      0 => '.',
+      1 => ' – mit ${teile.single}.',
+      _ => ' – mit ${teile.take(teile.length - 1).join(', ')} und ${teile.last}.',
+    };
+    final ja = await loeschenBestaetigen(
       context,
-      'Zähler löschen?',
-      '„${z.name}“ wird gelöscht'
-          '${n == 0 ? '.' : n == 1 ? ' – mit seiner Ablesung.' : ' – mit seinen $n Ablesungen.'}',
+      z.istVorrat ? 'Vorrat löschen?' : 'Zähler löschen?',
+      '„${z.name}“ wird gelöscht$mit',
     );
     if (!ja) return;
     await ref.read(zaehlerRepositoryProvider).loescheZaehler(z.id);
@@ -147,90 +140,154 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    Widget zahl(TextEditingController controller, String bezeichnung, {String? einheit}) =>
-        TextFormField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(labelText: bezeichnung, suffixText: einheit),
-          validator: (t) => _zahlPruefen(t, pflicht: false),
-        );
+    final neu = widget.bisher == null;
+    final einheit = _einheit.text.trim();
+    final stichtag = ref.watch(stichtagProvider);
 
     return Dialograhmen(
-      titel: widget.bisher == null ? 'Neuer Zähler' : 'Zähler bearbeiten',
+      titel: neu
+          ? 'Neuer Zähler oder Vorrat'
+          : _istVorrat
+              ? 'Vorrat bearbeiten'
+              : 'Zähler bearbeiten',
       formular: _formular,
       onSpeichern: _speichert ? null : _speichern,
-      onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
+      onLoeschen: neu || _speichert ? null : _loeschen,
       kinder: [
         Formularzeile(felder: [
           TextFormField(
             controller: _name,
-            autofocus: widget.bisher == null,
-            decoration: const InputDecoration(labelText: 'Zähler'),
+            autofocus: neu,
+            decoration: const InputDecoration(labelText: 'Zähler oder Vorrat'),
             validator: (t) {
               final name = (t ?? '').trim();
               if (name.isEmpty) return 'Pflichtfeld';
-              return name == _vergeben ? 'Diesen Zähler gibt es schon' : null;
+              return name == _vergeben ? 'Diesen Namen gibt es schon' : null;
             },
           ),
         ]),
         Formularzeile(felder: [
           DropdownButtonFormField<String>(
             isExpanded: true,
-            icon: _pfeil,
+            icon: auswahlpfeil,
             initialValue: _medium,
             decoration: const InputDecoration(labelText: 'Medium'),
             items: [
-              for (final m in {...listen.medien, _medium})
+              for (final m in {...medienvorgaben.keys, _medium})
                 DropdownMenuItem(value: m, child: Text(m, overflow: TextOverflow.ellipsis)),
             ],
-            onChanged: (m) {
-              if (m == null) return;
-              // Die Einheit folgt dem Medium, solange sie noch die vorgeschlagene ist.
-              if (_einheit.text.trim() == (_einheiten[_medium] ?? '')) {
-                _einheit.text = _einheiten[m] ?? '';
-              }
-              _medium = m;
-            },
+            onChanged: (m) => m == null ? null : _mediumGewaehlt(m),
           ),
-          TextFormField(
-            controller: _einheit,
-            decoration: const InputDecoration(labelText: 'Einheit'),
-          ),
-        ]),
-        Formularzeile(felder: [
-          TextFormField(
-            controller: _nummer,
-            decoration: const InputDecoration(labelText: 'Zählernummer'),
-          ),
-          TextFormField(
-            controller: _anbieter,
-            decoration: const InputDecoration(labelText: 'Anbieter'),
+          DropdownButtonFormField<bool>(
+            // Die Art folgt dem Medium; der Schlüssel baut das Feld dann neu.
+            key: ValueKey(_istVorrat),
+            isExpanded: true,
+            icon: auswahlpfeil,
+            initialValue: _istVorrat,
+            decoration: InputDecoration(
+              labelText: 'Art',
+              helperText: neu ? null : 'steht nach dem Anlegen fest',
+            ),
+            items: const [
+              DropdownMenuItem(value: false, child: Text('Zähler')),
+              DropdownMenuItem(value: true, child: Text('Vorrat')),
+            ],
+            // Die Ablesungen eines Zählers sind keine Bestände – und umgekehrt.
+            onChanged: neu ? (v) => setState(() => _istVorrat = v ?? _istVorrat) : null,
           ),
         ]),
-        Formularzeile(felder: [
-          zahl(_arbeitspreis, 'Arbeitspreis', einheit: '€'),
-          zahl(_grundpreis, 'Grundpreis pro Monat', einheit: '€'),
-        ]),
-        Formularzeile(felder: [
-          zahl(_abschlag, 'Abschlag pro Monat', einheit: '€'),
-          DatumFeld(
-            controller: _beginn,
-            bezeichnung: 'Abrechnungsbeginn',
-            kalenderStart: ref.watch(stichtagProvider),
+        if (_istVorrat) ...[
+          Formularzeile(felder: [
+            TextFormField(
+              controller: _einheit,
+              decoration: const InputDecoration(labelText: 'Einheit'),
+              onChanged: (_) => setState(() {}),
+            ),
+            Zahlenfeld(
+              controller: _meldebestand,
+              bezeichnung: 'Nachbestellen unter',
+              einheit: einheit,
+            ),
+          ]),
+          Formularzeile(felder: [
+            DatumFeld(
+              controller: _beginn,
+              bezeichnung: 'Auswertung ab',
+              kalenderStart: stichtag,
+            ),
+            Zahlenfeld(
+              controller: _anfangsstand,
+              bezeichnung: 'Bestand zu Beginn',
+              einheit: einheit,
+            ),
+          ]),
+          const Dialogfusstext(
+            'Lieferungen stehen im Bereich „Lieferungen“, der Bestand wird wie ein Zählerstand '
+            'abgelesen. Ohne „Auswertung ab“ zählt ab der ersten Ablesung. Feste Kosten wie '
+            'Tankmiete oder Wartung gehören in den Bereich „Preise“.',
           ),
-        ]),
-        Formularzeile(felder: [zahl(_anfangsstand, 'Stand bei Beginn'), const SizedBox.shrink()]),
+        ] else ...[
+          Formularzeile(felder: [
+            TextFormField(
+              controller: _nummer,
+              decoration: const InputDecoration(labelText: 'Zählernummer'),
+            ),
+            DropdownButtonFormField<bool>(
+              key: ValueKey(_preisInCent),
+              isExpanded: true,
+              icon: auswahlpfeil,
+              initialValue: _preisInCent,
+              decoration: const InputDecoration(labelText: 'Arbeitspreis eingeben in'),
+              items: const [
+                DropdownMenuItem(value: true, child: Text('Cent je Einheit')),
+                DropdownMenuItem(value: false, child: Text('Euro je Einheit')),
+              ],
+              onChanged: (v) => setState(() => _preisInCent = v ?? _preisInCent),
+            ),
+          ]),
+          Formularzeile(felder: [
+            TextFormField(
+              controller: _einheit,
+              decoration: const InputDecoration(labelText: 'Einheit des Zählers'),
+              onChanged: (_) => setState(() {}),
+            ),
+            TextFormField(
+              controller: _abrechnungseinheit,
+              decoration: InputDecoration(
+                labelText: 'Abgerechnet in',
+                hintText: einheit.isEmpty ? null : einheit,
+                helperText: 'bei Gas: kWh, sonst leer',
+              ),
+            ),
+          ]),
+          Formularzeile(felder: [
+            DatumFeld(
+              controller: _beginn,
+              bezeichnung: 'Abrechnungsbeginn',
+              kalenderStart: stichtag,
+            ),
+            Zahlenfeld(
+              controller: _anfangsstand,
+              bezeichnung: 'Stand bei Beginn',
+              einheit: einheit,
+            ),
+          ]),
+          const Dialogfusstext(
+            'Preise, Grundpreis, Abschlag und Anbieter stehen mit ihrem Verlauf im Bereich '
+            '„Preise“.',
+          ),
+        ],
       ],
     );
   }
 }
 
 /// Dialog zum Erfassen und Bearbeiten einer Ablesung
-/// (Figma: „Dialog · Ablesung erfassen“).
+/// (Figma: „Dialog · Ablesung erfassen“, auch „· Zählerwechsel“).
 class AblesungDialog extends ConsumerStatefulWidget {
   const AblesungDialog({super.key, required this.zaehler, this.bisher, this.vorgabeZaehlerId});
 
-  /// Die Zähler zur Auswahl; mindestens einer.
+  /// Die Zähler und Vorräte zur Auswahl; mindestens einer.
   final List<ZaehlerZeile> zaehler;
 
   /// Die zu bearbeitende Ablesung; `null` erfasst eine neue.
@@ -250,30 +307,34 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
   late final _datum = TextEditingController(
     text: datumText(widget.bisher?.datum ?? ref.read(stichtagProvider)),
   );
-  late final _stand = TextEditingController(
-    text: widget.bisher == null ? '' : zahlGenau(widget.bisher!.stand),
-  );
+  late final _stand = TextEditingController(text: zahlFuerFeld(widget.bisher?.stand));
+  late final _neuerStand = TextEditingController(text: zahlFuerFeld(widget.bisher?.neuerStand));
   late final _notiz = TextEditingController(text: widget.bisher?.notiz);
+  late bool _wechsel = widget.bisher?.neuerStand != null;
   bool _vorhanden = false;
   bool _speichert = false;
 
   @override
   void dispose() {
-    for (final c in [_datum, _stand, _notiz]) {
+    for (final c in [_datum, _stand, _neuerStand, _notiz]) {
       c.dispose();
     }
     super.dispose();
   }
 
+  ZaehlerZeile? get _zaehler => widget.zaehler.where((z) => z.id == _zaehlerId).firstOrNull;
+
   Future<void> _speichern() async {
     _vorhanden = false;
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
+    final wechsel = _wechsel && !(_zaehler?.istVorrat ?? false);
     try {
       await ref.read(zaehlerRepositoryProvider).speichereStand(
             zaehlerId: _zaehlerId,
             datum: datumAusText(_datum.text)!,
             stand: zahlAusText(_stand.text)!,
+            neuerStand: wechsel ? zahlAusText(_neuerStand.text) : null,
             notiz: _notiz.text.trim(),
             id: widget.bisher?.id,
           );
@@ -295,7 +356,9 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final einheit = widget.zaehler.where((z) => z.id == _zaehlerId).firstOrNull?.einheit;
+    final zaehler = _zaehler;
+    final einheit = zaehler?.einheit;
+    final istVorrat = zaehler?.istVorrat ?? false;
     return Dialograhmen(
       titel: widget.bisher == null ? 'Ablesung erfassen' : 'Ablesung bearbeiten',
       formular: _formular,
@@ -303,16 +366,10 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
       onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
       kinder: [
         Formularzeile(felder: [
-          DropdownButtonFormField<int>(
-            isExpanded: true,
-            icon: _pfeil,
-            initialValue: _zaehlerId,
-            decoration: const InputDecoration(labelText: 'Zähler'),
-            items: [
-              for (final z in widget.zaehler)
-                DropdownMenuItem(value: z.id, child: Text(z.name, overflow: TextOverflow.ellipsis)),
-            ],
-            onChanged: (id) => setState(() => _zaehlerId = id ?? _zaehlerId),
+          Zaehlerauswahl(
+            zaehler: widget.zaehler,
+            gewaehlt: _zaehlerId,
+            onChanged: (id) => setState(() => _zaehlerId = id),
           ),
         ]),
         Formularzeile(felder: [
@@ -323,17 +380,39 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
             pflicht: true,
             pruefen: (_) => _vorhanden ? 'Für diesen Tag gibt es schon eine Ablesung' : null,
           ),
-          TextFormField(
+          Zahlenfeld(
             controller: _stand,
+            bezeichnung: istVorrat ? 'Bestand' : 'Zählerstand',
+            einheit: einheit,
+            pflicht: true,
             autofocus: widget.bisher == null,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'Zählerstand',
-              suffixText: (einheit ?? '').isEmpty ? null : einheit,
-            ),
-            validator: _zahlPruefen,
           ),
         ]),
+        if (!istVorrat)
+          CheckboxListTile(
+            value: _wechsel,
+            onChanged: (v) => setState(() => _wechsel = v ?? false),
+            title: const Text('Zähler wurde an diesem Tag getauscht'),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+          ),
+        if (!istVorrat && _wechsel) ...[
+          const SizedBox(height: 12),
+          Formularzeile(felder: [
+            Zahlenfeld(
+              controller: _neuerStand,
+              bezeichnung: 'Anfangsstand des neuen Zählers',
+              einheit: einheit,
+              pflicht: true,
+            ),
+          ]),
+          const Dialogfusstext(
+            'Der Zählerstand oben ist der Endstand des alten Zählers. Der Verbrauch läuft über '
+            'den Wechsel hinweg weiter; die Zählernummer änderst du beim Zähler.',
+          ),
+        ] else if (!istVorrat)
+          const SizedBox(height: 12),
         Formularzeile(felder: [
           TextFormField(
             controller: _notiz,

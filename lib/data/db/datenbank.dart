@@ -199,27 +199,38 @@ class Vermoegensstaende extends Table {
   Set<Column> get primaryKey => {monat};
 }
 
-/// tblZaehler – Zähler für Strom, Wasser, Gas … mit Tarif und Abrechnungsbeginn.
+/// tblZaehler – Zähler für Strom, Wasser, Gas, Wärme … und Vorräte wie Heizöl
+/// oder Pellets. Preise, Abschlag und Anbieter stehen mit ihrem Verlauf in
+/// [Preisstaende].
 @DataClassName('ZaehlerZeile')
 class Zaehler extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get name => text().unique()();
   TextColumn get medium => text()();
   TextColumn get zaehlernummer => text().withDefault(const Constant(''))();
-  TextColumn get anbieter => text().withDefault(const Constant(''))();
+
+  /// Ein Vorrat hat statt eines steigenden Zählerstands einen Bestand, der
+  /// sinkt und durch [Lieferungen] wieder steigt.
+  BoolColumn get istVorrat => boolean().withDefault(const Constant(false))();
 
   /// Einheit des Zählerstands, z. B. „kWh“ oder „m³“.
   TextColumn get einheit => text().withDefault(const Constant(''))();
 
-  /// Preis je Einheit.
-  RealColumn get arbeitspreis => real().withDefault(const Constant(0))();
-  RealColumn get grundpreisMonat => real().withDefault(const Constant(0))();
-  RealColumn get abschlagMonat => real().withDefault(const Constant(0))();
+  /// Einheit, in der abgerechnet wird, wenn sie von der des Zählers abweicht
+  /// – beim Gas „kWh“. Leer: wie [einheit].
+  TextColumn get abrechnungseinheit => text().withDefault(const Constant(''))();
+
+  /// Ob Preise je Einheit in Cent eingegeben und gezeigt werden.
+  BoolColumn get preisInCent => boolean().withDefault(const Constant(false))();
   TextColumn get abrechnungsbeginn => text().map(const DatumConverter()).nullable()();
   RealColumn get standBeiBeginn => real().nullable()();
+
+  /// Vorrat: Bestand, unter dem nachbestellt werden soll.
+  RealColumn get meldebestand => real().nullable()();
 }
 
-/// tblZaehlerstaende – die Ablesungen; je Zähler und Tag höchstens eine.
+/// tblZaehlerstaende – die Ablesungen; je Zähler und Tag höchstens eine. Bei
+/// einem Vorrat ist der Stand der Bestand.
 @DataClassName('ZaehlerstandZeile')
 class Zaehlerstaende extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -228,10 +239,98 @@ class Zaehlerstaende extends Table {
   RealColumn get stand => real()();
   TextColumn get notiz => text().withDefault(const Constant(''))();
 
+  /// Zählerwechsel an diesem Tag: [stand] ist der Endstand des alten, dies
+  /// der Anfangsstand des neuen Zählers.
+  RealColumn get neuerStand => real().nullable()();
+
   @override
   List<Set<Column>> get uniqueKeys => [
         {zaehlerId, datum},
       ];
+}
+
+/// Was ab einem Tag für einen Zähler gilt: Anbieter, Tarif, Abschlag und –
+/// in [Preisbestandteile] – die Preise. Frühere Stände bleiben stehen; so
+/// lässt sich nachlesen, wann welcher Preis galt.
+@DataClassName('PreisstandZeile')
+class Preisstaende extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get zaehlerId => integer().references(Zaehler, #id)();
+  TextColumn get gueltigAb => text().map(const DatumConverter())();
+  TextColumn get anbieter => text().withDefault(const Constant(''))();
+  TextColumn get tarif => text().withDefault(const Constant(''))();
+  TextColumn get preisgarantieBis => text().map(const DatumConverter()).nullable()();
+  RealColumn get abschlagMonat => real().withDefault(const Constant(0))();
+
+  /// Abrechnungseinheiten je Einheit des Zählers (Gas: kWh je m³).
+  RealColumn get faktor => real().withDefault(const Constant(1))();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {zaehlerId, gueltigAb},
+      ];
+}
+
+/// Die Preise eines Preisstands: Arbeitspreis, Grundpreis, Abwasser,
+/// Leistungspreis …
+@DataClassName('PreisbestandteilZeile')
+class Preisbestandteile extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get preisstandId => integer().references(Preisstaende, #id)();
+
+  /// Reihenfolge innerhalb des Preisstands.
+  IntColumn get position => integer()();
+  TextColumn get bezeichnung => text()();
+
+  /// „einheit“, „monat“ oder „jahr“ (siehe `Preisart`).
+  TextColumn get art => text()();
+
+  /// Euro je Abrechnungseinheit, je Monat oder je Jahr.
+  RealColumn get betrag => real()();
+}
+
+/// Boni und Gutschriften eines Zählers; sie mindern die Kosten des
+/// Abrechnungsjahres, in das sie fallen.
+@DataClassName('GutschriftZeile')
+class Zaehlergutschriften extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get zaehlerId => integer().references(Zaehler, #id)();
+  TextColumn get datum => text().map(const DatumConverter())();
+  TextColumn get bezeichnung => text()();
+  RealColumn get betrag => real()();
+}
+
+/// Lieferungen für einen Vorrat (Heizöl, Pellets …).
+@DataClassName('LieferungZeile')
+class Lieferungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get zaehlerId => integer().references(Zaehler, #id)();
+  TextColumn get datum => text().map(const DatumConverter())();
+  RealColumn get menge => real()();
+
+  /// Bezahlter Betrag der ganzen Lieferung.
+  RealColumn get betrag => real()();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
+/// Festgehaltene Jahresabrechnungen der Zähler.
+@DataClassName('ZaehlerabrechnungZeile')
+class Zaehlerabrechnungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get zaehlerId => integer().references(Zaehler, #id)();
+  TextColumn get von => text().map(const DatumConverter())();
+
+  /// Letzter Tag des Zeitraums.
+  TextColumn get bis => text().map(const DatumConverter())();
+  RealColumn get anfangsstand => real()();
+  RealColumn get endstand => real()();
+
+  /// Kosten und gezahlte Abschläge laut Abrechnung; `null`, solange sie
+  /// nicht eingetragen sind.
+  RealColumn get kosten => real().nullable()();
+  RealColumn get abschlaege => real().nullable()();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
 }
 
 /// Eckdaten der Nebenkostenabrechnung (Blatt Nebenkosten, Abschnitt 1) –
@@ -731,6 +830,11 @@ enum Einstellung {
   Vermoegensstaende,
   Zaehler,
   Zaehlerstaende,
+  Preisstaende,
+  Preisbestandteile,
+  Zaehlergutschriften,
+  Lieferungen,
+  Zaehlerabrechnungen,
   Nebenkosteneckdaten,
   Nebenkostenpositionen,
   Baufinanzierungen,
@@ -764,7 +868,7 @@ class AppDatenbank extends _$AppDatenbank {
         ));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 14;
+  static const schema = 15;
 
   @override
   int get schemaVersion => schema;
@@ -837,9 +941,84 @@ class AppDatenbank extends _$AppDatenbank {
           }
           // Version 14: Rentenanpassungen – Monatsrenten ab einem Monat.
           if (von < 14) await m.createTable(rentenanpassungen);
+          // Version 15: Preisverlauf, Vorräte mit Lieferungen, Gutschriften,
+          // Abrechnungen und Zählerwechsel.
+          if (von < 15) await _zaehlerAufPreisverlauf(m);
         },
         beforeOpen: (_) => _einstellungenErgaenzen(),
       );
+
+  Future<Set<String>> _spalten(String tabelle) async => {
+        for (final zeile in await customSelect('PRAGMA table_info($tabelle)').get())
+          zeile.read<String>('name'),
+      };
+
+  /// Version 15: Arbeitspreis, Grundpreis, Abschlag und Anbieter ziehen vom
+  /// Zähler in seinen ersten Preisstand um – er gilt ab dem Abrechnungsbeginn,
+  /// ersatzweise ab der ersten Ablesung.
+  Future<void> _zaehlerAufPreisverlauf(Migrator m) async {
+    await m.createTable(preisstaende);
+    await m.createTable(preisbestandteile);
+    await m.createTable(zaehlergutschriften);
+    await m.createTable(lieferungen);
+    await m.createTable(zaehlerabrechnungen);
+    if (!(await _spalten('zaehlerstaende')).contains('neuer_stand')) {
+      await m.addColumn(zaehlerstaende, zaehlerstaende.neuerStand);
+    }
+    // Eine eben erst angelegte Zählertabelle hat schon die neue Form.
+    if (!(await _spalten('zaehler')).contains('arbeitspreis')) return;
+
+    final alt = await customSelect(
+      'SELECT z.id, z.anbieter, z.arbeitspreis, z.grundpreis_monat, z.abschlag_monat, '
+      'COALESCE(z.abrechnungsbeginn, (SELECT MIN(s.datum) FROM zaehlerstaende s '
+      'WHERE s.zaehler_id = z.id)) AS ab FROM zaehler z',
+    ).get();
+    await m.alterTable(TableMigration(
+      zaehler,
+      newColumns: [
+        zaehler.istVorrat,
+        zaehler.abrechnungseinheit,
+        zaehler.preisInCent,
+        zaehler.meldebestand,
+      ],
+    ));
+    // Strompreise nennt man in Cent je kWh; alles andere bleibt in Euro.
+    await customStatement("UPDATE zaehler SET preis_in_cent = 1 WHERE medium = 'Strom'");
+    for (final z in alt) {
+      final arbeitspreis = z.read<double>('arbeitspreis');
+      final grundpreis = z.read<double>('grundpreis_monat');
+      final abschlag = z.read<double>('abschlag_monat');
+      final anbieter = z.read<String>('anbieter');
+      if (arbeitspreis == 0 && grundpreis == 0 && abschlag == 0 && anbieter.isEmpty) continue;
+      final ab = z.readNullable<String>('ab');
+      final stand = await into(preisstaende).insert(PreisstaendeCompanion.insert(
+        zaehlerId: z.read<int>('id'),
+        gueltigAb: ab == null
+            ? DateTime.utc(DateTime.now().year)
+            : const DatumConverter().fromSql(ab),
+        anbieter: Value(anbieter),
+        abschlagMonat: Value(abschlag),
+      ));
+      await batch((b) {
+        b.insertAll(preisbestandteile, [
+          PreisbestandteileCompanion.insert(
+            preisstandId: stand,
+            position: 0,
+            bezeichnung: 'Arbeitspreis',
+            art: 'einheit',
+            betrag: arbeitspreis,
+          ),
+          PreisbestandteileCompanion.insert(
+            preisstandId: stand,
+            position: 1,
+            bezeichnung: 'Grundpreis',
+            art: 'monat',
+            betrag: grundpreis,
+          ),
+        ]);
+      });
+    }
+  }
 
   /// Legt jede Einstellung, die es noch nicht gibt, mit ihrer Vorgabe an. So
   /// lernt auch eine ältere Datenbank neue Einstellungen kennen.

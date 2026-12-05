@@ -53,6 +53,19 @@ const hilfethemen = [
     [Modul.termine],
   ),
   Hilfethema(
+    'Zähler, Preise und Vorräte',
+    'Jeder Zähler hat einen Preisverlauf: Ändert der Anbieter Arbeitspreis, Grundpreis oder '
+        'Abschlag, legst du im Bereich „Preise“ einen neuen Preisstand mit „Gültig ab“ an – '
+        'die früheren bleiben stehen, so lässt sich nachlesen, wann welcher Preis galt. Der '
+        'Grundpreis geht pro Monat oder pro Jahr, weitere Bestandteile wie Abwasser, Leistungs- '
+        'oder Messpreis kommen dazu. Liegt ein Preiswechsel zwischen zwei Ablesungen, wird der '
+        'Verbrauch nach Tagen aufgeteilt; eine Ablesung am Wechseltag macht es genau. Heizöl, '
+        'Pellets und andere Brennstoffe führst du als Vorrat mit Lieferungen und Bestand. Unter '
+        '„Abrechnungen“ hältst du die Jahresabrechnung fest – das stellt den Zähler auf das '
+        'nächste Abrechnungsjahr um.',
+    [Modul.zaehler, Modul.termine],
+  ),
+  Hilfethema(
     'Vermögen, Wohnen, Steuer und Vorsorge',
     '„Vermögen & Sparziele“ führt Konten, Depot, Notgroschen und Sparziele, '
         '„Baufinanzierung“ rechnet Zinsbindung und Anschlussrate, „Zähler & Nebenkosten“ prüft '

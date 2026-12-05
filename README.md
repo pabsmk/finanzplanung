@@ -129,9 +129,17 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
 - **Vermögen & Sparziele** – Konten, Depots und Sachwerte mit Gesamt- und
   Nettovermögen, Notgroschen, Vermögen nach Art und festgehaltenen
   Monatsständen; Sparziele mit nötiger Rate, Fortschritt und Sparplan-Check
-- **Zähler & Nebenkosten** – Zähler mit Tarif, Ablesungen, hochgerechnetem
-  Jahresverbrauch, Kosten und erwartetem Ergebnis der Jahresabrechnung;
-  Verbrauch je Monat. Nebenkostenabrechnung prüfen: Kostenarten nach BetrKV mit
+- **Zähler & Nebenkosten** – Zähler für Strom, Wasser, Gas, Fern- und Nahwärme
+  mit Ablesungen, hochgerechnetem Jahresverbrauch, Kosten und erwartetem
+  Ergebnis der Jahresabrechnung; Verbrauch je Monat. Preisverlauf je Zähler:
+  Preisstände mit „Gültig ab“ für Anbieter, Tarif, Abschlag und beliebige
+  Preisbestandteile (je Einheit, pro Monat oder pro Jahr – Arbeitspreis in Cent
+  oder Euro, Gas mit Umrechnung von m³ in kWh); bei einem Preiswechsel zwischen
+  zwei Ablesungen wird nach Tagen aufgeteilt. Boni und Gutschriften,
+  Zählerwechsel, festgehaltene Jahresabrechnungen mit Vergleich zur Rechnung der
+  App, Termine zu Preiswechsel, Sonderkündigung und Preisgarantie. Heizöl,
+  Flüssiggas, Pellets, Holz und Kohle als Vorrat mit Lieferungen, Bestand,
+  Durchschnittspreis, Reichweite und Meldebestand. Nebenkostenabrechnung prüfen: Kostenarten nach BetrKV mit
   Umlageschlüssel, eigener Anteil, Vergleich zum Vorjahr und Prüfhinweis,
   Abrechnungs- und Einwendungsfrist, Ergebnis gegen die Vorauszahlungen,
   empfohlene Vorauszahlung und § 35a-Anteile

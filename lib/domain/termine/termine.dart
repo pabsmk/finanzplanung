@@ -77,7 +77,57 @@ class Termineintrag {
 
   /// Nächste Ablesung eines Zählers: letzte Ablesung plus Ableseintervall.
   const Termineintrag.zaehlerablesung({required String zaehler, required DateTime? naechste})
-      : this(quelle: Terminquelle.zaehler, datum: naechste, bezeichnung: 'Zählerablesung: $zaehler');
+      : this(
+          quelle: Terminquelle.zaehler,
+          datum: naechste,
+          bezeichnung: 'Zählerablesung: $zaehler',
+        );
+
+  /// Nächste Bestandsablesung eines Vorrats.
+  const Termineintrag.bestandsablesung({required String vorrat, required DateTime? naechste})
+      : this(
+          quelle: Terminquelle.zaehler,
+          datum: naechste,
+          bezeichnung: 'Bestand ablesen: $vorrat',
+        );
+
+  /// Am Tag eines Preiswechsels fehlt noch die Ablesung – mit ihr wird der
+  /// Verbrauch genau statt nach Tagen aufgeteilt.
+  const Termineintrag.ablesungZumPreiswechsel({required String zaehler, required DateTime datum})
+      : this(
+          quelle: Terminquelle.zaehler,
+          datum: datum,
+          bezeichnung: 'Zählerstand zum Preiswechsel ablesen: $zaehler',
+        );
+
+  /// Letzter Tag vor einer Preiserhöhung: Bis dahin lässt sich meist
+  /// außerordentlich kündigen.
+  const Termineintrag.sonderkuendigung({required String zaehler, required DateTime datum})
+      : this(
+          quelle: Terminquelle.zaehler,
+          datum: datum,
+          bezeichnung: 'Sonderkündigung wegen Preiserhöhung prüfen: $zaehler',
+        );
+
+  /// Ende der Preisgarantie des laufenden Tarifs.
+  const Termineintrag.preisgarantie({required String zaehler, required DateTime datum})
+      : this(
+          quelle: Terminquelle.zaehler,
+          datum: datum,
+          bezeichnung: 'Preisgarantie endet: $zaehler',
+        );
+
+  /// Der Bestand eines Vorrats fällt voraussichtlich unter den Meldebestand.
+  const Termineintrag.nachbestellen({required String vorrat, required DateTime? datum})
+      : this(quelle: Terminquelle.zaehler, datum: datum, bezeichnung: 'Nachbestellen: $vorrat');
+
+  /// Ein Vorrat ohne Meldebestand ist voraussichtlich aufgebraucht.
+  const Termineintrag.vorratAufgebraucht({required String vorrat, required DateTime? datum})
+      : this(
+          quelle: Terminquelle.zaehler,
+          datum: datum,
+          bezeichnung: 'Vorrat voraussichtlich aufgebraucht: $vorrat',
+        );
 
   /// Ende der Frist für Einwendungen gegen die Nebenkostenabrechnung.
   const Termineintrag.einwendungsfrist(DateTime? einwendungenBis)

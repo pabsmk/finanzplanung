@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
+import '../../data/db/datenbank.dart';
 import '../../domain/zaehler/zaehler.dart';
 import '../design/tokens.dart';
 import '../widgets/datentabelle.dart';
@@ -11,16 +12,23 @@ import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/zweizeilig.dart';
+import 'abrechnung_dialoge.dart';
 import 'nebenkosten_bereich.dart';
 import 'nebenkosten_dialoge.dart';
+import 'preis_dialoge.dart';
 import 'zaehler_anbieter.dart';
+import 'zaehler_bereiche.dart';
 import 'zaehler_dialoge.dart';
+import 'zaehler_hilfen.dart';
 
 const _monate = ['Jan', 'Feb', 'Mrz', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
 enum _Bereich {
   zaehler('Zähler', 'Neuer Zähler'),
+  preise('Preise', 'Neuer Preisstand'),
   ablesungen('Ablesungen', 'Neue Ablesung'),
+  lieferungen('Lieferungen', 'Neue Lieferung'),
+  abrechnungen('Abrechnungen', 'Abrechnung festhalten'),
   nebenkosten('Nebenkosten', 'Neue Kostenart');
 
   const _Bereich(this.bezeichnung, this.neu);
@@ -30,21 +38,28 @@ enum _Bereich {
   final String neu;
 }
 
-/// Farbe und Text des Status-Chips eines Zählers.
-(StatusTyp, String) _status(Zaehlerstatus status) => switch (status) {
+/// Farbe und Text des Status-Chips eines Zählers oder Vorrats.
+(StatusTyp, String) _status(ZaehlerStand stand) => switch (stand.status) {
       Zaehlerstatus.keineAblesung => (StatusTyp.neutral, 'Noch keine Ablesung'),
       Zaehlerstatus.ablesungFaellig => (StatusTyp.info, 'Ablesung fällig'),
       Zaehlerstatus.ohnePrognose => (StatusTyp.neutral, 'Noch keine Prognose'),
       Zaehlerstatus.nachzahlung => (StatusTyp.warnung, 'Nachzahlung erwartet'),
       Zaehlerstatus.guthaben => (StatusTyp.positiv, 'Guthaben erwartet'),
+      Zaehlerstatus.nachbestellen => (StatusTyp.warnung, 'Nachbestellen'),
+      Zaehlerstatus.vorratReicht => (
+          StatusTyp.positiv,
+          stand.vorrat?.reichtBis == null
+              ? 'Vorrat reicht'
+              : 'Reicht bis ${monatText(stand.vorrat!.reichtBis!)}',
+        ),
     };
 
-/// Menge mit Einheit, z. B. `46.585 kWh`; [ganz] rundet auf ganze Einheiten.
-String _menge(double wert, String einheit, {bool ganz = false}) =>
-    '${zahlKurz(ganz ? wert.roundToDouble() : wert)}${einheit.isEmpty ? '' : ' $einheit'}';
+/// „1 Ablesung“, „13 Ablesungen“.
+String _anzahl(int n, String eins, String viele) => '$n ${n == 1 ? eins : viele}';
 
 /// Modul Zähler & Nebenkosten nach den Figma-Screens „Zähler & Nebenkosten · …“:
-/// Zähler mit Prognose, Ablesungen, Verbrauch je Monat und die Nebenkostenabrechnung.
+/// Zähler und Vorräte mit Prognose, Preisverlauf, Ablesungen, Lieferungen,
+/// Jahresabrechnungen und die Nebenkostenabrechnung.
 class ZaehlerScreen extends ConsumerStatefulWidget {
   const ZaehlerScreen({super.key});
 
@@ -55,10 +70,56 @@ class ZaehlerScreen extends ConsumerStatefulWidget {
 class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
   _Bereich _bereich = _Bereich.zaehler;
 
-  /// Zähler, dessen Ablesungen gezeigt werden; `null`: alle.
+  /// Zähler, dessen Preise, Ablesungen oder Lieferungen gezeigt werden;
+  /// `null`: alle.
   int? _filter;
 
+  /// Eben angelegter Zähler, für den gleich nach den Preisen gefragt wird.
+  int? _preiseFuer;
+
   void _zeige(Widget dialog) => showDialog<void>(context: context, builder: (_) => dialog);
+
+  /// Ein neuer Zähler hat noch keinen Preis: Der Dialog dafür folgt gleich.
+  Future<void> _neuerZaehler() async {
+    final id = await showDialog<int>(context: context, builder: (_) => const ZaehlerDialog());
+    if (id != null && mounted) setState(() => _preiseFuer = id);
+  }
+
+  /// Was beim Löschen eines Zählers mitgeht.
+  List<String> _anhang(ZaehlerMitStand z) => [
+        if (z.ablesungen.isNotEmpty) _anzahl(z.ablesungen.length, 'Ablesung', 'Ablesungen'),
+        if (z.preisstaende.isNotEmpty)
+          _anzahl(z.preisstaende.length, 'Preisstand', 'Preisständen'),
+        if (z.lieferungen.isNotEmpty) _anzahl(z.lieferungen.length, 'Lieferung', 'Lieferungen'),
+        if (z.gutschriften.isNotEmpty)
+          _anzahl(z.gutschriften.length, 'Gutschrift', 'Gutschriften'),
+        if (z.abrechnungen.isNotEmpty)
+          _anzahl(z.abrechnungen.length, 'Abrechnung', 'Abrechnungen'),
+      ];
+
+  /// Filter „Alle …“ und je Zähler einer; entfällt bei nur einem.
+  List<Widget> _filterzeile(List<ZaehlerZeile> auswahl, int? filter, String alle) => [
+        if (auswahl.length > 1) ...[
+          Wrap(
+            spacing: Mass.abstand8,
+            runSpacing: Mass.abstand8,
+            children: [
+              AuswahlChip(
+                text: alle,
+                ausgewaehlt: filter == null,
+                onTap: () => setState(() => _filter = null),
+              ),
+              for (final z in auswahl)
+                AuswahlChip(
+                  text: z.name,
+                  ausgewaehlt: z.id == filter,
+                  onTap: () => setState(() => _filter = z.id),
+                ),
+            ],
+          ),
+          const SizedBox(height: Mass.abstand24),
+        ],
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -72,8 +133,47 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
 
   Widget _inhalt(List<ZaehlerMitStand> zaehler) {
     final zeilen = [for (final z in zaehler) z.zeile];
-    // Der Filter verweist auf einen Zähler, den es noch gibt.
-    final filter = zeilen.any((z) => z.id == _filter) ? _filter : null;
+    final vorraete = [for (final z in zaehler) if (z.zeile.istVorrat) z];
+    final nurZaehler = [for (final z in zaehler) if (!z.zeile.istVorrat) z];
+    // Der Filter verweist auf einen Zähler, den es noch gibt – bei den
+    // Lieferungen auf einen Vorrat.
+    final zurAuswahl = _bereich == _Bereich.lieferungen ? vorraete : zaehler;
+    final filter = zurAuswahl.any((z) => z.zeile.id == _filter) ? _filter : null;
+    final gefiltert = [
+      for (final z in zurAuswahl)
+        if (filter == null || z.zeile.id == filter) z,
+    ];
+    final stichtag = ref.watch(stichtagProvider);
+
+    final wartet = _preiseFuer;
+    if (wartet != null && zaehler.any((z) => z.zeile.id == wartet)) {
+      _preiseFuer = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _zeige(PreisstandDialog(zaehler: zaehler, vorgabeZaehlerId: wartet));
+      });
+    }
+
+    // Preise und Ablesungen brauchen einen Zähler, Lieferungen einen Vorrat,
+    // eine Abrechnung einen Zähler mit Abschlägen.
+    final VoidCallback? neu = switch (_bereich) {
+      _Bereich.zaehler => _neuerZaehler,
+      _Bereich.preise => zaehler.isEmpty
+          ? null
+          : () => _zeige(PreisstandDialog(zaehler: zaehler, vorgabeZaehlerId: filter)),
+      _Bereich.ablesungen => zaehler.isEmpty
+          ? null
+          : () => _zeige(AblesungDialog(zaehler: zeilen, vorgabeZaehlerId: filter)),
+      _Bereich.lieferungen => vorraete.isEmpty
+          ? null
+          : () => _zeige(LieferungDialog(
+                vorraete: [for (final z in vorraete) z.zeile],
+                vorgabeZaehlerId: filter,
+              )),
+      _Bereich.abrechnungen => nurZaehler.isEmpty
+          ? null
+          : () => _zeige(ZaehlerabrechnungDialog(zaehler: nurZaehler)),
+      _Bereich.nebenkosten => () => _zeige(const KostenpositionDialog()),
+    };
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
@@ -82,19 +182,11 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
         children: [
           Modulkopf(
             titel: 'Zähler & Nebenkosten',
-            untertitel: 'Zähler mit Tarifen und Ablesungen, Verbrauchsprognose und '
+            untertitel: 'Zähler und Vorräte mit Preisverlauf, Ablesungen, Abrechnungen und '
                 'Nebenkostenabrechnung',
             aktionen: [
               FilledButton.icon(
-                // Eine Ablesung braucht einen Zähler.
-                onPressed: _bereich == _Bereich.ablesungen && zaehler.isEmpty
-                    ? null
-                    : () => _zeige(switch (_bereich) {
-                          _Bereich.zaehler => const ZaehlerDialog(),
-                          _Bereich.ablesungen =>
-                            AblesungDialog(zaehler: zeilen, vorgabeZaehlerId: filter),
-                          _Bereich.nebenkosten => const KostenpositionDialog(),
-                        }),
+                onPressed: neu,
                 icon: const Icon(Icons.add, size: 20),
                 label: Text(_bereich.neu),
               ),
@@ -108,6 +200,7 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
           const SizedBox(height: Mass.abstand24),
           Wrap(
             spacing: Mass.abstand8,
+            runSpacing: Mass.abstand8,
             children: [
               for (final b in _Bereich.values)
                 AuswahlChip(
@@ -122,42 +215,59 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
             _Bereich.zaehler => [
                 _Zaehlertabelle(
                   zaehler: zaehler,
-                  onTap: (z) => _zeige(
-                    ZaehlerDialog(bisher: z.zeile, ablesungen: z.ablesungen.length),
-                  ),
+                  onTap: (z) => _zeige(ZaehlerDialog(bisher: z.zeile, anhang: _anhang(z))),
                 ),
                 if (zaehler.isNotEmpty) ...[
                   const SizedBox(height: Mass.abstand24),
                   _Verbrauchstabelle(zaehler: zaehler, jahr: ref.watch(planjahrProvider)),
                 ],
               ],
+            _Bereich.preise => [
+                ..._filterzeile(zeilen, filter, 'Alle Zähler'),
+                Preistabelle(
+                  zaehler: gefiltert,
+                  stichtag: stichtag,
+                  onTap: (p) => _zeige(PreisstandDialog(zaehler: zaehler, bisher: p)),
+                ),
+                const SizedBox(height: Mass.abstand24),
+                Gutschrifttabelle(
+                  zaehler: gefiltert,
+                  onNeu: zaehler.isEmpty
+                      ? null
+                      : () => _zeige(GutschriftDialog(zaehler: zeilen, vorgabeZaehlerId: filter)),
+                  onTap: (g) => _zeige(GutschriftDialog(zaehler: zeilen, bisher: g)),
+                ),
+              ],
             _Bereich.ablesungen => [
-                if (zaehler.length > 1) ...[
-                  Wrap(
-                    spacing: Mass.abstand8,
-                    runSpacing: Mass.abstand8,
-                    children: [
-                      AuswahlChip(
-                        text: 'Alle Zähler',
-                        ausgewaehlt: filter == null,
-                        onTap: () => setState(() => _filter = null),
-                      ),
-                      for (final z in zeilen)
-                        AuswahlChip(
-                          text: z.name,
-                          ausgewaehlt: z.id == filter,
-                          onTap: () => setState(() => _filter = z.id),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: Mass.abstand24),
-                ],
+                ..._filterzeile(zeilen, filter, 'Alle Zähler'),
                 _Ablesungstabelle(
-                  zaehler: [
-                    for (final z in zaehler)
-                      if (filter == null || z.zeile.id == filter) z,
-                  ],
+                  zaehler: gefiltert,
                   onTap: (a) => _zeige(AblesungDialog(zaehler: zeilen, bisher: a.zeile)),
+                ),
+                const SizedBox(height: Mass.abstand12),
+                Text(
+                  'Kosten: Verbrauch zum jeweils gültigen Preis – bei einem Preiswechsel zwischen '
+                  'zwei Ablesungen nach Tagen aufgeteilt – samt anteiligem Grundpreis.',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: AppFarben.textSekundaer),
+                ),
+              ],
+            _Bereich.lieferungen => [
+                ..._filterzeile([for (final z in vorraete) z.zeile], filter, 'Alle Vorräte'),
+                Lieferungstabelle(
+                  vorraete: gefiltert,
+                  onTap: (l) => _zeige(LieferungDialog(
+                    vorraete: [for (final z in vorraete) z.zeile],
+                    bisher: l,
+                  )),
+                ),
+              ],
+            _Bereich.abrechnungen => [
+                Abrechnungstabelle(
+                  zaehler: nurZaehler,
+                  onTap: (a) => _zeige(ZaehlerabrechnungDialog(zaehler: nurZaehler, bisher: a)),
                 ),
               ],
             _Bereich.nebenkosten => [const NebenkostenBereich()],
@@ -172,7 +282,11 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
     final stichtag = ref.watch(stichtagProvider);
     final mitPrognose = zaehler.where((z) => z.stand.prognoseJahreskosten != null).toList();
     final kosten = mitPrognose.fold<double>(0, (s, z) => s + z.stand.prognoseJahreskosten!);
-    final ergebnis = mitPrognose.fold<double>(0, (s, z) => s + z.stand.prognoseErgebnis!);
+    // Ein Vorrat hat keine Abschläge und damit kein Ergebnis.
+    final mitErgebnis = zaehler.where((z) => z.stand.prognoseErgebnis != null).toList();
+    final ergebnis = mitErgebnis.fold<double>(0, (s, z) => s + z.stand.prognoseErgebnis!);
+    final anzahlVorraete = zaehler.where((z) => z.zeile.istVorrat).length;
+    final anzahlZaehler = zaehler.length - anzahlVorraete;
     final mitTermin = zaehler.where((z) => z.stand.naechsteAblesung != null).toList()
       ..sort((a, b) => a.stand.naechsteAblesung!.compareTo(b.stand.naechsteAblesung!));
     final naechste = mitTermin.firstOrNull;
@@ -183,13 +297,16 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
           (
             'Abschläge im Jahr',
             euro(zaehler.fold(0, (s, z) => s + z.stand.abschlaegeJahr)),
-            zaehler.length == 1 ? '1 Zähler' : '${zaehler.length} Zähler',
+            [
+              if (anzahlZaehler > 0 || anzahlVorraete == 0) '$anzahlZaehler Zähler',
+              if (anzahlVorraete > 0) _anzahl(anzahlVorraete, 'Vorrat', 'Vorräte'),
+            ].join(' · '),
           ),
           ('Kosten laut Prognose', euro(kosten), 'Verbrauch hochgerechnet'),
           (
             'Erwartetes Ergebnis',
             euroMitVorzeichen(ergebnis),
-            mitPrognose.isEmpty
+            mitErgebnis.isEmpty
                 ? 'noch keine Prognose'
                 : ergebnis < 0
                     ? 'Nachzahlung'
@@ -229,7 +346,7 @@ class _Zaehlertabelle extends StatelessWidget {
       mindestbreite: 1000,
       leerText: 'Noch keine Zähler erfasst.',
       spalten: const [
-        Tabellenspalte('Zähler'),
+        Tabellenspalte('Zähler oder Vorrat'),
         Tabellenspalte('Letzte Ablesung', breite: 130, rechts: true),
         Tabellenspalte('Verbrauch', breite: 130, rechts: true),
         Tabellenspalte('Kosten', breite: 160, rechts: true),
@@ -242,28 +359,39 @@ class _Zaehlertabelle extends StatelessWidget {
       zellen: (context, i) {
         final z = zaehler[i].zeile;
         final s = zaehler[i].stand;
-        final (typ, statustext) = _status(s.status);
+        final (typ, statustext) = _status(s);
         final ergebnis = s.prognoseErgebnis;
+        // Der Stand, wie er am Zähler steht – nach einem Wechsel der des neuen.
+        final letzte = zaehler[i].ablesungen.lastOrNull?.zeile;
+        final preis = zaehler[i].einheitspreis;
         return [
           Zweizeilig(
             z.name,
-            [z.medium, if (z.zaehlernummer.isNotEmpty) z.zaehlernummer].join(' · '),
+            [
+              z.medium,
+              if (z.istVorrat) 'Vorrat',
+              if (z.zaehlernummer.isNotEmpty) z.zaehlernummer,
+            ].join(' · '),
           ),
           Zweizeilig(
-            s.letzterStand == null ? '–' : _menge(s.letzterStand!, z.einheit),
-            s.letzteAblesung == null ? 'noch keine' : 'am ${datumText(s.letzteAblesung!)}',
+            letzte == null ? '–' : mengeText(letzte.neuerStand ?? letzte.stand, z.einheit),
+            letzte == null ? 'noch keine' : 'am ${datumText(letzte.datum)}',
             rechts: true,
           ),
           Zweizeilig(
             s.prognoseJahresverbrauch == null
                 ? '–'
-                : _menge(s.prognoseJahresverbrauch!, z.einheit, ganz: true),
+                : mengeText(s.prognoseJahresverbrauch!, z.einheit, ganz: true),
             'pro Jahr',
             rechts: true,
           ),
           Zweizeilig(
             s.prognoseJahreskosten == null ? '–' : euro(s.prognoseJahreskosten!),
-            'Abschläge ${euro(s.abschlaegeJahr)}',
+            !z.istVorrat
+                ? 'Abschläge ${euro(s.abschlaegeJahr)}'
+                : preis == null
+                    ? 'noch keine Lieferung'
+                    : 'Ø ${preisJeEinheit(preis, inCent: false, einheit: z.einheit)}',
             rechts: true,
           ),
           Text(
@@ -310,7 +438,7 @@ class _Verbrauchstabelle extends StatelessWidget {
               ),
             ),
             Text(
-              'aus den Ablesungen · eine Ablesung am Ersten zählt zum Vormonat',
+              'aus den Ablesungen · Kosten samt anteiligem Grundpreis',
               style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
             ),
           ],
@@ -335,7 +463,7 @@ class _Verbrauchstabelle extends StatelessWidget {
           ),
           for (final v in z.jahr.verbrauch) Text(wert(v), style: normal),
           Text(wert(z.jahr.summeVerbrauch), style: betont),
-          Text(euroGanz(z.jahr.summeKosten), style: betont),
+          Text(euroGanz(z.jahr.summeGesamtkosten), style: betont),
         ];
       },
     );
@@ -375,7 +503,7 @@ class _Ablesungstabelle extends StatelessWidget {
         Tabellenspalte('Tage', breite: 60, rechts: true),
         Tabellenspalte('Ø pro Tag', breite: 100, rechts: true),
         Tabellenspalte('Kosten', breite: 100, rechts: true),
-        Tabellenspalte('Notiz', breite: 160),
+        Tabellenspalte('Notiz', breite: 200),
         Tabellenspalte('', breite: 20),
       ],
       zeilen: zeilen.length,
@@ -392,13 +520,19 @@ class _Ablesungstabelle extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer),
           ),
-          Text(_menge(v.stand, einheit), style: primaer),
-          Text(v.verbrauch == null ? '–' : _menge(v.verbrauch!, einheit), style: primaer),
+          // Der Stand, wie er abgelesen wurde; der Verbrauch läuft über einen
+          // Zählerwechsel und über Lieferungen hinweg.
+          Text(mengeText(ablesung.zeile.stand, einheit), style: primaer),
+          Text(v.verbrauch == null ? '–' : mengeText(v.verbrauch!, einheit), style: primaer),
           Text(v.tage == null ? '–' : '${v.tage}', style: sekundaer),
-          Text(v.proTag == null ? '–' : _menge(v.proTag!, einheit), style: sekundaer),
-          Text(v.kosten == null ? '–' : euro(v.kosten!), style: primaer),
+          Text(v.proTag == null ? '–' : mengeText(v.proTag!, einheit), style: sekundaer),
+          Text(v.gesamtkosten == null ? '–' : euro(v.gesamtkosten!), style: primaer),
           Text(
-            ablesung.zeile.notiz,
+            [
+              if (ablesung.zeile.neuerStand != null)
+                'Zählerwechsel · neu ab ${mengeText(ablesung.zeile.neuerStand!, einheit)}',
+              if (ablesung.zeile.notiz.isNotEmpty) ablesung.zeile.notiz,
+            ].join(' · '),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: sekundaer,

@@ -5449,17 +5449,20 @@ class $ZaehlerTable extends Zaehler
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _anbieterMeta = const VerificationMeta(
-    'anbieter',
+  static const VerificationMeta _istVorratMeta = const VerificationMeta(
+    'istVorrat',
   );
   @override
-  late final GeneratedColumn<String> anbieter = GeneratedColumn<String>(
-    'anbieter',
+  late final GeneratedColumn<bool> istVorrat = GeneratedColumn<bool>(
+    'ist_vorrat',
     aliasedName,
     false,
-    type: DriftSqlType.string,
+    type: DriftSqlType.bool,
     requiredDuringInsert: false,
-    defaultValue: const Constant(''),
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("ist_vorrat" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
   );
   static const VerificationMeta _einheitMeta = const VerificationMeta(
     'einheit',
@@ -5473,41 +5476,32 @@ class $ZaehlerTable extends Zaehler
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _arbeitspreisMeta = const VerificationMeta(
-    'arbeitspreis',
+  static const VerificationMeta _abrechnungseinheitMeta =
+      const VerificationMeta('abrechnungseinheit');
+  @override
+  late final GeneratedColumn<String> abrechnungseinheit =
+      GeneratedColumn<String>(
+        'abrechnungseinheit',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      );
+  static const VerificationMeta _preisInCentMeta = const VerificationMeta(
+    'preisInCent',
   );
   @override
-  late final GeneratedColumn<double> arbeitspreis = GeneratedColumn<double>(
-    'arbeitspreis',
+  late final GeneratedColumn<bool> preisInCent = GeneratedColumn<bool>(
+    'preis_in_cent',
     aliasedName,
     false,
-    type: DriftSqlType.double,
+    type: DriftSqlType.bool,
     requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
-  static const VerificationMeta _grundpreisMonatMeta = const VerificationMeta(
-    'grundpreisMonat',
-  );
-  @override
-  late final GeneratedColumn<double> grundpreisMonat = GeneratedColumn<double>(
-    'grundpreis_monat',
-    aliasedName,
-    false,
-    type: DriftSqlType.double,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
-  static const VerificationMeta _abschlagMonatMeta = const VerificationMeta(
-    'abschlagMonat',
-  );
-  @override
-  late final GeneratedColumn<double> abschlagMonat = GeneratedColumn<double>(
-    'abschlag_monat',
-    aliasedName,
-    false,
-    type: DriftSqlType.double,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("preis_in_cent" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
   );
   @override
   late final GeneratedColumnWithTypeConverter<DateTime?, String>
@@ -5529,19 +5523,30 @@ class $ZaehlerTable extends Zaehler
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _meldebestandMeta = const VerificationMeta(
+    'meldebestand',
+  );
+  @override
+  late final GeneratedColumn<double> meldebestand = GeneratedColumn<double>(
+    'meldebestand',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
     name,
     medium,
     zaehlernummer,
-    anbieter,
+    istVorrat,
     einheit,
-    arbeitspreis,
-    grundpreisMonat,
-    abschlagMonat,
+    abrechnungseinheit,
+    preisInCent,
     abrechnungsbeginn,
     standBeiBeginn,
+    meldebestand,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -5583,10 +5588,10 @@ class $ZaehlerTable extends Zaehler
         ),
       );
     }
-    if (data.containsKey('anbieter')) {
+    if (data.containsKey('ist_vorrat')) {
       context.handle(
-        _anbieterMeta,
-        anbieter.isAcceptableOrUnknown(data['anbieter']!, _anbieterMeta),
+        _istVorratMeta,
+        istVorrat.isAcceptableOrUnknown(data['ist_vorrat']!, _istVorratMeta),
       );
     }
     if (data.containsKey('einheit')) {
@@ -5595,30 +5600,21 @@ class $ZaehlerTable extends Zaehler
         einheit.isAcceptableOrUnknown(data['einheit']!, _einheitMeta),
       );
     }
-    if (data.containsKey('arbeitspreis')) {
+    if (data.containsKey('abrechnungseinheit')) {
       context.handle(
-        _arbeitspreisMeta,
-        arbeitspreis.isAcceptableOrUnknown(
-          data['arbeitspreis']!,
-          _arbeitspreisMeta,
+        _abrechnungseinheitMeta,
+        abrechnungseinheit.isAcceptableOrUnknown(
+          data['abrechnungseinheit']!,
+          _abrechnungseinheitMeta,
         ),
       );
     }
-    if (data.containsKey('grundpreis_monat')) {
+    if (data.containsKey('preis_in_cent')) {
       context.handle(
-        _grundpreisMonatMeta,
-        grundpreisMonat.isAcceptableOrUnknown(
-          data['grundpreis_monat']!,
-          _grundpreisMonatMeta,
-        ),
-      );
-    }
-    if (data.containsKey('abschlag_monat')) {
-      context.handle(
-        _abschlagMonatMeta,
-        abschlagMonat.isAcceptableOrUnknown(
-          data['abschlag_monat']!,
-          _abschlagMonatMeta,
+        _preisInCentMeta,
+        preisInCent.isAcceptableOrUnknown(
+          data['preis_in_cent']!,
+          _preisInCentMeta,
         ),
       );
     }
@@ -5628,6 +5624,15 @@ class $ZaehlerTable extends Zaehler
         standBeiBeginn.isAcceptableOrUnknown(
           data['stand_bei_beginn']!,
           _standBeiBeginnMeta,
+        ),
+      );
+    }
+    if (data.containsKey('meldebestand')) {
+      context.handle(
+        _meldebestandMeta,
+        meldebestand.isAcceptableOrUnknown(
+          data['meldebestand']!,
+          _meldebestandMeta,
         ),
       );
     }
@@ -5656,25 +5661,21 @@ class $ZaehlerTable extends Zaehler
         DriftSqlType.string,
         data['${effectivePrefix}zaehlernummer'],
       )!,
-      anbieter: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}anbieter'],
+      istVorrat: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}ist_vorrat'],
       )!,
       einheit: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}einheit'],
       )!,
-      arbeitspreis: attachedDatabase.typeMapping.read(
-        DriftSqlType.double,
-        data['${effectivePrefix}arbeitspreis'],
+      abrechnungseinheit: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}abrechnungseinheit'],
       )!,
-      grundpreisMonat: attachedDatabase.typeMapping.read(
-        DriftSqlType.double,
-        data['${effectivePrefix}grundpreis_monat'],
-      )!,
-      abschlagMonat: attachedDatabase.typeMapping.read(
-        DriftSqlType.double,
-        data['${effectivePrefix}abschlag_monat'],
+      preisInCent: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}preis_in_cent'],
       )!,
       abrechnungsbeginn: $ZaehlerTable.$converterabrechnungsbeginnn.fromSql(
         attachedDatabase.typeMapping.read(
@@ -5685,6 +5686,10 @@ class $ZaehlerTable extends Zaehler
       standBeiBeginn: attachedDatabase.typeMapping.read(
         DriftSqlType.double,
         data['${effectivePrefix}stand_bei_beginn'],
+      ),
+      meldebestand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}meldebestand'],
       ),
     );
   }
@@ -5705,29 +5710,37 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
   final String name;
   final String medium;
   final String zaehlernummer;
-  final String anbieter;
+
+  /// Ein Vorrat hat statt eines steigenden Zählerstands einen Bestand, der
+  /// sinkt und durch [Lieferungen] wieder steigt.
+  final bool istVorrat;
 
   /// Einheit des Zählerstands, z. B. „kWh“ oder „m³“.
   final String einheit;
 
-  /// Preis je Einheit.
-  final double arbeitspreis;
-  final double grundpreisMonat;
-  final double abschlagMonat;
+  /// Einheit, in der abgerechnet wird, wenn sie von der des Zählers abweicht
+  /// – beim Gas „kWh“. Leer: wie [einheit].
+  final String abrechnungseinheit;
+
+  /// Ob Preise je Einheit in Cent eingegeben und gezeigt werden.
+  final bool preisInCent;
   final DateTime? abrechnungsbeginn;
   final double? standBeiBeginn;
+
+  /// Vorrat: Bestand, unter dem nachbestellt werden soll.
+  final double? meldebestand;
   const ZaehlerZeile({
     required this.id,
     required this.name,
     required this.medium,
     required this.zaehlernummer,
-    required this.anbieter,
+    required this.istVorrat,
     required this.einheit,
-    required this.arbeitspreis,
-    required this.grundpreisMonat,
-    required this.abschlagMonat,
+    required this.abrechnungseinheit,
+    required this.preisInCent,
     this.abrechnungsbeginn,
     this.standBeiBeginn,
+    this.meldebestand,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5736,11 +5749,10 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     map['name'] = Variable<String>(name);
     map['medium'] = Variable<String>(medium);
     map['zaehlernummer'] = Variable<String>(zaehlernummer);
-    map['anbieter'] = Variable<String>(anbieter);
+    map['ist_vorrat'] = Variable<bool>(istVorrat);
     map['einheit'] = Variable<String>(einheit);
-    map['arbeitspreis'] = Variable<double>(arbeitspreis);
-    map['grundpreis_monat'] = Variable<double>(grundpreisMonat);
-    map['abschlag_monat'] = Variable<double>(abschlagMonat);
+    map['abrechnungseinheit'] = Variable<String>(abrechnungseinheit);
+    map['preis_in_cent'] = Variable<bool>(preisInCent);
     if (!nullToAbsent || abrechnungsbeginn != null) {
       map['abrechnungsbeginn'] = Variable<String>(
         $ZaehlerTable.$converterabrechnungsbeginnn.toSql(abrechnungsbeginn),
@@ -5748,6 +5760,9 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     }
     if (!nullToAbsent || standBeiBeginn != null) {
       map['stand_bei_beginn'] = Variable<double>(standBeiBeginn);
+    }
+    if (!nullToAbsent || meldebestand != null) {
+      map['meldebestand'] = Variable<double>(meldebestand);
     }
     return map;
   }
@@ -5758,17 +5773,19 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       name: Value(name),
       medium: Value(medium),
       zaehlernummer: Value(zaehlernummer),
-      anbieter: Value(anbieter),
+      istVorrat: Value(istVorrat),
       einheit: Value(einheit),
-      arbeitspreis: Value(arbeitspreis),
-      grundpreisMonat: Value(grundpreisMonat),
-      abschlagMonat: Value(abschlagMonat),
+      abrechnungseinheit: Value(abrechnungseinheit),
+      preisInCent: Value(preisInCent),
       abrechnungsbeginn: abrechnungsbeginn == null && nullToAbsent
           ? const Value.absent()
           : Value(abrechnungsbeginn),
       standBeiBeginn: standBeiBeginn == null && nullToAbsent
           ? const Value.absent()
           : Value(standBeiBeginn),
+      meldebestand: meldebestand == null && nullToAbsent
+          ? const Value.absent()
+          : Value(meldebestand),
     );
   }
 
@@ -5782,15 +5799,17 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       name: serializer.fromJson<String>(json['name']),
       medium: serializer.fromJson<String>(json['medium']),
       zaehlernummer: serializer.fromJson<String>(json['zaehlernummer']),
-      anbieter: serializer.fromJson<String>(json['anbieter']),
+      istVorrat: serializer.fromJson<bool>(json['istVorrat']),
       einheit: serializer.fromJson<String>(json['einheit']),
-      arbeitspreis: serializer.fromJson<double>(json['arbeitspreis']),
-      grundpreisMonat: serializer.fromJson<double>(json['grundpreisMonat']),
-      abschlagMonat: serializer.fromJson<double>(json['abschlagMonat']),
+      abrechnungseinheit: serializer.fromJson<String>(
+        json['abrechnungseinheit'],
+      ),
+      preisInCent: serializer.fromJson<bool>(json['preisInCent']),
       abrechnungsbeginn: serializer.fromJson<DateTime?>(
         json['abrechnungsbeginn'],
       ),
       standBeiBeginn: serializer.fromJson<double?>(json['standBeiBeginn']),
+      meldebestand: serializer.fromJson<double?>(json['meldebestand']),
     );
   }
   @override
@@ -5801,13 +5820,13 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       'name': serializer.toJson<String>(name),
       'medium': serializer.toJson<String>(medium),
       'zaehlernummer': serializer.toJson<String>(zaehlernummer),
-      'anbieter': serializer.toJson<String>(anbieter),
+      'istVorrat': serializer.toJson<bool>(istVorrat),
       'einheit': serializer.toJson<String>(einheit),
-      'arbeitspreis': serializer.toJson<double>(arbeitspreis),
-      'grundpreisMonat': serializer.toJson<double>(grundpreisMonat),
-      'abschlagMonat': serializer.toJson<double>(abschlagMonat),
+      'abrechnungseinheit': serializer.toJson<String>(abrechnungseinheit),
+      'preisInCent': serializer.toJson<bool>(preisInCent),
       'abrechnungsbeginn': serializer.toJson<DateTime?>(abrechnungsbeginn),
       'standBeiBeginn': serializer.toJson<double?>(standBeiBeginn),
+      'meldebestand': serializer.toJson<double?>(meldebestand),
     };
   }
 
@@ -5816,29 +5835,29 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     String? name,
     String? medium,
     String? zaehlernummer,
-    String? anbieter,
+    bool? istVorrat,
     String? einheit,
-    double? arbeitspreis,
-    double? grundpreisMonat,
-    double? abschlagMonat,
+    String? abrechnungseinheit,
+    bool? preisInCent,
     Value<DateTime?> abrechnungsbeginn = const Value.absent(),
     Value<double?> standBeiBeginn = const Value.absent(),
+    Value<double?> meldebestand = const Value.absent(),
   }) => ZaehlerZeile(
     id: id ?? this.id,
     name: name ?? this.name,
     medium: medium ?? this.medium,
     zaehlernummer: zaehlernummer ?? this.zaehlernummer,
-    anbieter: anbieter ?? this.anbieter,
+    istVorrat: istVorrat ?? this.istVorrat,
     einheit: einheit ?? this.einheit,
-    arbeitspreis: arbeitspreis ?? this.arbeitspreis,
-    grundpreisMonat: grundpreisMonat ?? this.grundpreisMonat,
-    abschlagMonat: abschlagMonat ?? this.abschlagMonat,
+    abrechnungseinheit: abrechnungseinheit ?? this.abrechnungseinheit,
+    preisInCent: preisInCent ?? this.preisInCent,
     abrechnungsbeginn: abrechnungsbeginn.present
         ? abrechnungsbeginn.value
         : this.abrechnungsbeginn,
     standBeiBeginn: standBeiBeginn.present
         ? standBeiBeginn.value
         : this.standBeiBeginn,
+    meldebestand: meldebestand.present ? meldebestand.value : this.meldebestand,
   );
   ZaehlerZeile copyWithCompanion(ZaehlerCompanion data) {
     return ZaehlerZeile(
@@ -5848,23 +5867,23 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       zaehlernummer: data.zaehlernummer.present
           ? data.zaehlernummer.value
           : this.zaehlernummer,
-      anbieter: data.anbieter.present ? data.anbieter.value : this.anbieter,
+      istVorrat: data.istVorrat.present ? data.istVorrat.value : this.istVorrat,
       einheit: data.einheit.present ? data.einheit.value : this.einheit,
-      arbeitspreis: data.arbeitspreis.present
-          ? data.arbeitspreis.value
-          : this.arbeitspreis,
-      grundpreisMonat: data.grundpreisMonat.present
-          ? data.grundpreisMonat.value
-          : this.grundpreisMonat,
-      abschlagMonat: data.abschlagMonat.present
-          ? data.abschlagMonat.value
-          : this.abschlagMonat,
+      abrechnungseinheit: data.abrechnungseinheit.present
+          ? data.abrechnungseinheit.value
+          : this.abrechnungseinheit,
+      preisInCent: data.preisInCent.present
+          ? data.preisInCent.value
+          : this.preisInCent,
       abrechnungsbeginn: data.abrechnungsbeginn.present
           ? data.abrechnungsbeginn.value
           : this.abrechnungsbeginn,
       standBeiBeginn: data.standBeiBeginn.present
           ? data.standBeiBeginn.value
           : this.standBeiBeginn,
+      meldebestand: data.meldebestand.present
+          ? data.meldebestand.value
+          : this.meldebestand,
     );
   }
 
@@ -5875,13 +5894,13 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
           ..write('name: $name, ')
           ..write('medium: $medium, ')
           ..write('zaehlernummer: $zaehlernummer, ')
-          ..write('anbieter: $anbieter, ')
+          ..write('istVorrat: $istVorrat, ')
           ..write('einheit: $einheit, ')
-          ..write('arbeitspreis: $arbeitspreis, ')
-          ..write('grundpreisMonat: $grundpreisMonat, ')
-          ..write('abschlagMonat: $abschlagMonat, ')
+          ..write('abrechnungseinheit: $abrechnungseinheit, ')
+          ..write('preisInCent: $preisInCent, ')
           ..write('abrechnungsbeginn: $abrechnungsbeginn, ')
-          ..write('standBeiBeginn: $standBeiBeginn')
+          ..write('standBeiBeginn: $standBeiBeginn, ')
+          ..write('meldebestand: $meldebestand')
           ..write(')'))
         .toString();
   }
@@ -5892,13 +5911,13 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     name,
     medium,
     zaehlernummer,
-    anbieter,
+    istVorrat,
     einheit,
-    arbeitspreis,
-    grundpreisMonat,
-    abschlagMonat,
+    abrechnungseinheit,
+    preisInCent,
     abrechnungsbeginn,
     standBeiBeginn,
+    meldebestand,
   );
   @override
   bool operator ==(Object other) =>
@@ -5908,13 +5927,13 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
           other.name == this.name &&
           other.medium == this.medium &&
           other.zaehlernummer == this.zaehlernummer &&
-          other.anbieter == this.anbieter &&
+          other.istVorrat == this.istVorrat &&
           other.einheit == this.einheit &&
-          other.arbeitspreis == this.arbeitspreis &&
-          other.grundpreisMonat == this.grundpreisMonat &&
-          other.abschlagMonat == this.abschlagMonat &&
+          other.abrechnungseinheit == this.abrechnungseinheit &&
+          other.preisInCent == this.preisInCent &&
           other.abrechnungsbeginn == this.abrechnungsbeginn &&
-          other.standBeiBeginn == this.standBeiBeginn);
+          other.standBeiBeginn == this.standBeiBeginn &&
+          other.meldebestand == this.meldebestand);
 }
 
 class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
@@ -5922,38 +5941,38 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
   final Value<String> name;
   final Value<String> medium;
   final Value<String> zaehlernummer;
-  final Value<String> anbieter;
+  final Value<bool> istVorrat;
   final Value<String> einheit;
-  final Value<double> arbeitspreis;
-  final Value<double> grundpreisMonat;
-  final Value<double> abschlagMonat;
+  final Value<String> abrechnungseinheit;
+  final Value<bool> preisInCent;
   final Value<DateTime?> abrechnungsbeginn;
   final Value<double?> standBeiBeginn;
+  final Value<double?> meldebestand;
   const ZaehlerCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.medium = const Value.absent(),
     this.zaehlernummer = const Value.absent(),
-    this.anbieter = const Value.absent(),
+    this.istVorrat = const Value.absent(),
     this.einheit = const Value.absent(),
-    this.arbeitspreis = const Value.absent(),
-    this.grundpreisMonat = const Value.absent(),
-    this.abschlagMonat = const Value.absent(),
+    this.abrechnungseinheit = const Value.absent(),
+    this.preisInCent = const Value.absent(),
     this.abrechnungsbeginn = const Value.absent(),
     this.standBeiBeginn = const Value.absent(),
+    this.meldebestand = const Value.absent(),
   });
   ZaehlerCompanion.insert({
     this.id = const Value.absent(),
     required String name,
     required String medium,
     this.zaehlernummer = const Value.absent(),
-    this.anbieter = const Value.absent(),
+    this.istVorrat = const Value.absent(),
     this.einheit = const Value.absent(),
-    this.arbeitspreis = const Value.absent(),
-    this.grundpreisMonat = const Value.absent(),
-    this.abschlagMonat = const Value.absent(),
+    this.abrechnungseinheit = const Value.absent(),
+    this.preisInCent = const Value.absent(),
     this.abrechnungsbeginn = const Value.absent(),
     this.standBeiBeginn = const Value.absent(),
+    this.meldebestand = const Value.absent(),
   }) : name = Value(name),
        medium = Value(medium);
   static Insertable<ZaehlerZeile> custom({
@@ -5961,26 +5980,26 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     Expression<String>? name,
     Expression<String>? medium,
     Expression<String>? zaehlernummer,
-    Expression<String>? anbieter,
+    Expression<bool>? istVorrat,
     Expression<String>? einheit,
-    Expression<double>? arbeitspreis,
-    Expression<double>? grundpreisMonat,
-    Expression<double>? abschlagMonat,
+    Expression<String>? abrechnungseinheit,
+    Expression<bool>? preisInCent,
     Expression<String>? abrechnungsbeginn,
     Expression<double>? standBeiBeginn,
+    Expression<double>? meldebestand,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (name != null) 'name': name,
       if (medium != null) 'medium': medium,
       if (zaehlernummer != null) 'zaehlernummer': zaehlernummer,
-      if (anbieter != null) 'anbieter': anbieter,
+      if (istVorrat != null) 'ist_vorrat': istVorrat,
       if (einheit != null) 'einheit': einheit,
-      if (arbeitspreis != null) 'arbeitspreis': arbeitspreis,
-      if (grundpreisMonat != null) 'grundpreis_monat': grundpreisMonat,
-      if (abschlagMonat != null) 'abschlag_monat': abschlagMonat,
+      if (abrechnungseinheit != null) 'abrechnungseinheit': abrechnungseinheit,
+      if (preisInCent != null) 'preis_in_cent': preisInCent,
       if (abrechnungsbeginn != null) 'abrechnungsbeginn': abrechnungsbeginn,
       if (standBeiBeginn != null) 'stand_bei_beginn': standBeiBeginn,
+      if (meldebestand != null) 'meldebestand': meldebestand,
     });
   }
 
@@ -5989,26 +6008,26 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     Value<String>? name,
     Value<String>? medium,
     Value<String>? zaehlernummer,
-    Value<String>? anbieter,
+    Value<bool>? istVorrat,
     Value<String>? einheit,
-    Value<double>? arbeitspreis,
-    Value<double>? grundpreisMonat,
-    Value<double>? abschlagMonat,
+    Value<String>? abrechnungseinheit,
+    Value<bool>? preisInCent,
     Value<DateTime?>? abrechnungsbeginn,
     Value<double?>? standBeiBeginn,
+    Value<double?>? meldebestand,
   }) {
     return ZaehlerCompanion(
       id: id ?? this.id,
       name: name ?? this.name,
       medium: medium ?? this.medium,
       zaehlernummer: zaehlernummer ?? this.zaehlernummer,
-      anbieter: anbieter ?? this.anbieter,
+      istVorrat: istVorrat ?? this.istVorrat,
       einheit: einheit ?? this.einheit,
-      arbeitspreis: arbeitspreis ?? this.arbeitspreis,
-      grundpreisMonat: grundpreisMonat ?? this.grundpreisMonat,
-      abschlagMonat: abschlagMonat ?? this.abschlagMonat,
+      abrechnungseinheit: abrechnungseinheit ?? this.abrechnungseinheit,
+      preisInCent: preisInCent ?? this.preisInCent,
       abrechnungsbeginn: abrechnungsbeginn ?? this.abrechnungsbeginn,
       standBeiBeginn: standBeiBeginn ?? this.standBeiBeginn,
+      meldebestand: meldebestand ?? this.meldebestand,
     );
   }
 
@@ -6027,20 +6046,17 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     if (zaehlernummer.present) {
       map['zaehlernummer'] = Variable<String>(zaehlernummer.value);
     }
-    if (anbieter.present) {
-      map['anbieter'] = Variable<String>(anbieter.value);
+    if (istVorrat.present) {
+      map['ist_vorrat'] = Variable<bool>(istVorrat.value);
     }
     if (einheit.present) {
       map['einheit'] = Variable<String>(einheit.value);
     }
-    if (arbeitspreis.present) {
-      map['arbeitspreis'] = Variable<double>(arbeitspreis.value);
+    if (abrechnungseinheit.present) {
+      map['abrechnungseinheit'] = Variable<String>(abrechnungseinheit.value);
     }
-    if (grundpreisMonat.present) {
-      map['grundpreis_monat'] = Variable<double>(grundpreisMonat.value);
-    }
-    if (abschlagMonat.present) {
-      map['abschlag_monat'] = Variable<double>(abschlagMonat.value);
+    if (preisInCent.present) {
+      map['preis_in_cent'] = Variable<bool>(preisInCent.value);
     }
     if (abrechnungsbeginn.present) {
       map['abrechnungsbeginn'] = Variable<String>(
@@ -6052,6 +6068,9 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     if (standBeiBeginn.present) {
       map['stand_bei_beginn'] = Variable<double>(standBeiBeginn.value);
     }
+    if (meldebestand.present) {
+      map['meldebestand'] = Variable<double>(meldebestand.value);
+    }
     return map;
   }
 
@@ -6062,13 +6081,13 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
           ..write('name: $name, ')
           ..write('medium: $medium, ')
           ..write('zaehlernummer: $zaehlernummer, ')
-          ..write('anbieter: $anbieter, ')
+          ..write('istVorrat: $istVorrat, ')
           ..write('einheit: $einheit, ')
-          ..write('arbeitspreis: $arbeitspreis, ')
-          ..write('grundpreisMonat: $grundpreisMonat, ')
-          ..write('abschlagMonat: $abschlagMonat, ')
+          ..write('abrechnungseinheit: $abrechnungseinheit, ')
+          ..write('preisInCent: $preisInCent, ')
           ..write('abrechnungsbeginn: $abrechnungsbeginn, ')
-          ..write('standBeiBeginn: $standBeiBeginn')
+          ..write('standBeiBeginn: $standBeiBeginn, ')
+          ..write('meldebestand: $meldebestand')
           ..write(')'))
         .toString();
   }
@@ -6135,8 +6154,26 @@ class $ZaehlerstaendeTable extends Zaehlerstaende
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _neuerStandMeta = const VerificationMeta(
+    'neuerStand',
+  );
   @override
-  List<GeneratedColumn> get $columns => [id, zaehlerId, datum, stand, notiz];
+  late final GeneratedColumn<double> neuerStand = GeneratedColumn<double>(
+    'neuer_stand',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    zaehlerId,
+    datum,
+    stand,
+    notiz,
+    neuerStand,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -6174,6 +6211,12 @@ class $ZaehlerstaendeTable extends Zaehlerstaende
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('neuer_stand')) {
+      context.handle(
+        _neuerStandMeta,
+        neuerStand.isAcceptableOrUnknown(data['neuer_stand']!, _neuerStandMeta),
+      );
+    }
     return context;
   }
 
@@ -6209,6 +6252,10 @@ class $ZaehlerstaendeTable extends Zaehlerstaende
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      neuerStand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}neuer_stand'],
+      ),
     );
   }
 
@@ -6228,12 +6275,17 @@ class ZaehlerstandZeile extends DataClass
   final DateTime datum;
   final double stand;
   final String notiz;
+
+  /// Zählerwechsel an diesem Tag: [stand] ist der Endstand des alten, dies
+  /// der Anfangsstand des neuen Zählers.
+  final double? neuerStand;
   const ZaehlerstandZeile({
     required this.id,
     required this.zaehlerId,
     required this.datum,
     required this.stand,
     required this.notiz,
+    this.neuerStand,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -6247,6 +6299,9 @@ class ZaehlerstandZeile extends DataClass
     }
     map['stand'] = Variable<double>(stand);
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || neuerStand != null) {
+      map['neuer_stand'] = Variable<double>(neuerStand);
+    }
     return map;
   }
 
@@ -6257,6 +6312,9 @@ class ZaehlerstandZeile extends DataClass
       datum: Value(datum),
       stand: Value(stand),
       notiz: Value(notiz),
+      neuerStand: neuerStand == null && nullToAbsent
+          ? const Value.absent()
+          : Value(neuerStand),
     );
   }
 
@@ -6271,6 +6329,7 @@ class ZaehlerstandZeile extends DataClass
       datum: serializer.fromJson<DateTime>(json['datum']),
       stand: serializer.fromJson<double>(json['stand']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      neuerStand: serializer.fromJson<double?>(json['neuerStand']),
     );
   }
   @override
@@ -6282,6 +6341,7 @@ class ZaehlerstandZeile extends DataClass
       'datum': serializer.toJson<DateTime>(datum),
       'stand': serializer.toJson<double>(stand),
       'notiz': serializer.toJson<String>(notiz),
+      'neuerStand': serializer.toJson<double?>(neuerStand),
     };
   }
 
@@ -6291,12 +6351,14 @@ class ZaehlerstandZeile extends DataClass
     DateTime? datum,
     double? stand,
     String? notiz,
+    Value<double?> neuerStand = const Value.absent(),
   }) => ZaehlerstandZeile(
     id: id ?? this.id,
     zaehlerId: zaehlerId ?? this.zaehlerId,
     datum: datum ?? this.datum,
     stand: stand ?? this.stand,
     notiz: notiz ?? this.notiz,
+    neuerStand: neuerStand.present ? neuerStand.value : this.neuerStand,
   );
   ZaehlerstandZeile copyWithCompanion(ZaehlerstaendeCompanion data) {
     return ZaehlerstandZeile(
@@ -6305,6 +6367,9 @@ class ZaehlerstandZeile extends DataClass
       datum: data.datum.present ? data.datum.value : this.datum,
       stand: data.stand.present ? data.stand.value : this.stand,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      neuerStand: data.neuerStand.present
+          ? data.neuerStand.value
+          : this.neuerStand,
     );
   }
 
@@ -6315,13 +6380,15 @@ class ZaehlerstandZeile extends DataClass
           ..write('zaehlerId: $zaehlerId, ')
           ..write('datum: $datum, ')
           ..write('stand: $stand, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('neuerStand: $neuerStand')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, zaehlerId, datum, stand, notiz);
+  int get hashCode =>
+      Object.hash(id, zaehlerId, datum, stand, notiz, neuerStand);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -6330,7 +6397,8 @@ class ZaehlerstandZeile extends DataClass
           other.zaehlerId == this.zaehlerId &&
           other.datum == this.datum &&
           other.stand == this.stand &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.neuerStand == this.neuerStand);
 }
 
 class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
@@ -6339,12 +6407,14 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
   final Value<DateTime> datum;
   final Value<double> stand;
   final Value<String> notiz;
+  final Value<double?> neuerStand;
   const ZaehlerstaendeCompanion({
     this.id = const Value.absent(),
     this.zaehlerId = const Value.absent(),
     this.datum = const Value.absent(),
     this.stand = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.neuerStand = const Value.absent(),
   });
   ZaehlerstaendeCompanion.insert({
     this.id = const Value.absent(),
@@ -6352,6 +6422,7 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     required DateTime datum,
     required double stand,
     this.notiz = const Value.absent(),
+    this.neuerStand = const Value.absent(),
   }) : zaehlerId = Value(zaehlerId),
        datum = Value(datum),
        stand = Value(stand);
@@ -6361,6 +6432,7 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     Expression<String>? datum,
     Expression<double>? stand,
     Expression<String>? notiz,
+    Expression<double>? neuerStand,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -6368,6 +6440,7 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
       if (datum != null) 'datum': datum,
       if (stand != null) 'stand': stand,
       if (notiz != null) 'notiz': notiz,
+      if (neuerStand != null) 'neuer_stand': neuerStand,
     });
   }
 
@@ -6377,6 +6450,7 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     Value<DateTime>? datum,
     Value<double>? stand,
     Value<String>? notiz,
+    Value<double?>? neuerStand,
   }) {
     return ZaehlerstaendeCompanion(
       id: id ?? this.id,
@@ -6384,6 +6458,7 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
       datum: datum ?? this.datum,
       stand: stand ?? this.stand,
       notiz: notiz ?? this.notiz,
+      neuerStand: neuerStand ?? this.neuerStand,
     );
   }
 
@@ -6407,6 +6482,9 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (neuerStand.present) {
+      map['neuer_stand'] = Variable<double>(neuerStand.value);
+    }
     return map;
   }
 
@@ -6417,6 +6495,2302 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
           ..write('zaehlerId: $zaehlerId, ')
           ..write('datum: $datum, ')
           ..write('stand: $stand, ')
+          ..write('notiz: $notiz, ')
+          ..write('neuerStand: $neuerStand')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PreisstaendeTable extends Preisstaende
+    with TableInfo<$PreisstaendeTable, PreisstandZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PreisstaendeTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _zaehlerIdMeta = const VerificationMeta(
+    'zaehlerId',
+  );
+  @override
+  late final GeneratedColumn<int> zaehlerId = GeneratedColumn<int>(
+    'zaehler_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES zaehler (id)',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> gueltigAb =
+      GeneratedColumn<String>(
+        'gueltig_ab',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($PreisstaendeTable.$convertergueltigAb);
+  static const VerificationMeta _anbieterMeta = const VerificationMeta(
+    'anbieter',
+  );
+  @override
+  late final GeneratedColumn<String> anbieter = GeneratedColumn<String>(
+    'anbieter',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _tarifMeta = const VerificationMeta('tarif');
+  @override
+  late final GeneratedColumn<String> tarif = GeneratedColumn<String>(
+    'tarif',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  preisgarantieBis = GeneratedColumn<String>(
+    'preisgarantie_bis',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<DateTime?>($PreisstaendeTable.$converterpreisgarantieBisn);
+  static const VerificationMeta _abschlagMonatMeta = const VerificationMeta(
+    'abschlagMonat',
+  );
+  @override
+  late final GeneratedColumn<double> abschlagMonat = GeneratedColumn<double>(
+    'abschlag_monat',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _faktorMeta = const VerificationMeta('faktor');
+  @override
+  late final GeneratedColumn<double> faktor = GeneratedColumn<double>(
+    'faktor',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    zaehlerId,
+    gueltigAb,
+    anbieter,
+    tarif,
+    preisgarantieBis,
+    abschlagMonat,
+    faktor,
+    notiz,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'preisstaende';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PreisstandZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('zaehler_id')) {
+      context.handle(
+        _zaehlerIdMeta,
+        zaehlerId.isAcceptableOrUnknown(data['zaehler_id']!, _zaehlerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_zaehlerIdMeta);
+    }
+    if (data.containsKey('anbieter')) {
+      context.handle(
+        _anbieterMeta,
+        anbieter.isAcceptableOrUnknown(data['anbieter']!, _anbieterMeta),
+      );
+    }
+    if (data.containsKey('tarif')) {
+      context.handle(
+        _tarifMeta,
+        tarif.isAcceptableOrUnknown(data['tarif']!, _tarifMeta),
+      );
+    }
+    if (data.containsKey('abschlag_monat')) {
+      context.handle(
+        _abschlagMonatMeta,
+        abschlagMonat.isAcceptableOrUnknown(
+          data['abschlag_monat']!,
+          _abschlagMonatMeta,
+        ),
+      );
+    }
+    if (data.containsKey('faktor')) {
+      context.handle(
+        _faktorMeta,
+        faktor.isAcceptableOrUnknown(data['faktor']!, _faktorMeta),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {zaehlerId, gueltigAb},
+  ];
+  @override
+  PreisstandZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PreisstandZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      zaehlerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zaehler_id'],
+      )!,
+      gueltigAb: $PreisstaendeTable.$convertergueltigAb.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}gueltig_ab'],
+        )!,
+      ),
+      anbieter: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}anbieter'],
+      )!,
+      tarif: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tarif'],
+      )!,
+      preisgarantieBis: $PreisstaendeTable.$converterpreisgarantieBisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}preisgarantie_bis'],
+        ),
+      ),
+      abschlagMonat: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}abschlag_monat'],
+      )!,
+      faktor: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}faktor'],
+      )!,
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $PreisstaendeTable createAlias(String alias) {
+    return $PreisstaendeTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertergueltigAb =
+      const DatumConverter();
+  static TypeConverter<DateTime, String> $converterpreisgarantieBis =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterpreisgarantieBisn =
+      NullAwareTypeConverter.wrap($converterpreisgarantieBis);
+}
+
+class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
+  final int id;
+  final int zaehlerId;
+  final DateTime gueltigAb;
+  final String anbieter;
+  final String tarif;
+  final DateTime? preisgarantieBis;
+  final double abschlagMonat;
+
+  /// Abrechnungseinheiten je Einheit des Zählers (Gas: kWh je m³).
+  final double faktor;
+  final String notiz;
+  const PreisstandZeile({
+    required this.id,
+    required this.zaehlerId,
+    required this.gueltigAb,
+    required this.anbieter,
+    required this.tarif,
+    this.preisgarantieBis,
+    required this.abschlagMonat,
+    required this.faktor,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['zaehler_id'] = Variable<int>(zaehlerId);
+    {
+      map['gueltig_ab'] = Variable<String>(
+        $PreisstaendeTable.$convertergueltigAb.toSql(gueltigAb),
+      );
+    }
+    map['anbieter'] = Variable<String>(anbieter);
+    map['tarif'] = Variable<String>(tarif);
+    if (!nullToAbsent || preisgarantieBis != null) {
+      map['preisgarantie_bis'] = Variable<String>(
+        $PreisstaendeTable.$converterpreisgarantieBisn.toSql(preisgarantieBis),
+      );
+    }
+    map['abschlag_monat'] = Variable<double>(abschlagMonat);
+    map['faktor'] = Variable<double>(faktor);
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  PreisstaendeCompanion toCompanion(bool nullToAbsent) {
+    return PreisstaendeCompanion(
+      id: Value(id),
+      zaehlerId: Value(zaehlerId),
+      gueltigAb: Value(gueltigAb),
+      anbieter: Value(anbieter),
+      tarif: Value(tarif),
+      preisgarantieBis: preisgarantieBis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(preisgarantieBis),
+      abschlagMonat: Value(abschlagMonat),
+      faktor: Value(faktor),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory PreisstandZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PreisstandZeile(
+      id: serializer.fromJson<int>(json['id']),
+      zaehlerId: serializer.fromJson<int>(json['zaehlerId']),
+      gueltigAb: serializer.fromJson<DateTime>(json['gueltigAb']),
+      anbieter: serializer.fromJson<String>(json['anbieter']),
+      tarif: serializer.fromJson<String>(json['tarif']),
+      preisgarantieBis: serializer.fromJson<DateTime?>(
+        json['preisgarantieBis'],
+      ),
+      abschlagMonat: serializer.fromJson<double>(json['abschlagMonat']),
+      faktor: serializer.fromJson<double>(json['faktor']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'zaehlerId': serializer.toJson<int>(zaehlerId),
+      'gueltigAb': serializer.toJson<DateTime>(gueltigAb),
+      'anbieter': serializer.toJson<String>(anbieter),
+      'tarif': serializer.toJson<String>(tarif),
+      'preisgarantieBis': serializer.toJson<DateTime?>(preisgarantieBis),
+      'abschlagMonat': serializer.toJson<double>(abschlagMonat),
+      'faktor': serializer.toJson<double>(faktor),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  PreisstandZeile copyWith({
+    int? id,
+    int? zaehlerId,
+    DateTime? gueltigAb,
+    String? anbieter,
+    String? tarif,
+    Value<DateTime?> preisgarantieBis = const Value.absent(),
+    double? abschlagMonat,
+    double? faktor,
+    String? notiz,
+  }) => PreisstandZeile(
+    id: id ?? this.id,
+    zaehlerId: zaehlerId ?? this.zaehlerId,
+    gueltigAb: gueltigAb ?? this.gueltigAb,
+    anbieter: anbieter ?? this.anbieter,
+    tarif: tarif ?? this.tarif,
+    preisgarantieBis: preisgarantieBis.present
+        ? preisgarantieBis.value
+        : this.preisgarantieBis,
+    abschlagMonat: abschlagMonat ?? this.abschlagMonat,
+    faktor: faktor ?? this.faktor,
+    notiz: notiz ?? this.notiz,
+  );
+  PreisstandZeile copyWithCompanion(PreisstaendeCompanion data) {
+    return PreisstandZeile(
+      id: data.id.present ? data.id.value : this.id,
+      zaehlerId: data.zaehlerId.present ? data.zaehlerId.value : this.zaehlerId,
+      gueltigAb: data.gueltigAb.present ? data.gueltigAb.value : this.gueltigAb,
+      anbieter: data.anbieter.present ? data.anbieter.value : this.anbieter,
+      tarif: data.tarif.present ? data.tarif.value : this.tarif,
+      preisgarantieBis: data.preisgarantieBis.present
+          ? data.preisgarantieBis.value
+          : this.preisgarantieBis,
+      abschlagMonat: data.abschlagMonat.present
+          ? data.abschlagMonat.value
+          : this.abschlagMonat,
+      faktor: data.faktor.present ? data.faktor.value : this.faktor,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PreisstandZeile(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('anbieter: $anbieter, ')
+          ..write('tarif: $tarif, ')
+          ..write('preisgarantieBis: $preisgarantieBis, ')
+          ..write('abschlagMonat: $abschlagMonat, ')
+          ..write('faktor: $faktor, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    zaehlerId,
+    gueltigAb,
+    anbieter,
+    tarif,
+    preisgarantieBis,
+    abschlagMonat,
+    faktor,
+    notiz,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PreisstandZeile &&
+          other.id == this.id &&
+          other.zaehlerId == this.zaehlerId &&
+          other.gueltigAb == this.gueltigAb &&
+          other.anbieter == this.anbieter &&
+          other.tarif == this.tarif &&
+          other.preisgarantieBis == this.preisgarantieBis &&
+          other.abschlagMonat == this.abschlagMonat &&
+          other.faktor == this.faktor &&
+          other.notiz == this.notiz);
+}
+
+class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
+  final Value<int> id;
+  final Value<int> zaehlerId;
+  final Value<DateTime> gueltigAb;
+  final Value<String> anbieter;
+  final Value<String> tarif;
+  final Value<DateTime?> preisgarantieBis;
+  final Value<double> abschlagMonat;
+  final Value<double> faktor;
+  final Value<String> notiz;
+  const PreisstaendeCompanion({
+    this.id = const Value.absent(),
+    this.zaehlerId = const Value.absent(),
+    this.gueltigAb = const Value.absent(),
+    this.anbieter = const Value.absent(),
+    this.tarif = const Value.absent(),
+    this.preisgarantieBis = const Value.absent(),
+    this.abschlagMonat = const Value.absent(),
+    this.faktor = const Value.absent(),
+    this.notiz = const Value.absent(),
+  });
+  PreisstaendeCompanion.insert({
+    this.id = const Value.absent(),
+    required int zaehlerId,
+    required DateTime gueltigAb,
+    this.anbieter = const Value.absent(),
+    this.tarif = const Value.absent(),
+    this.preisgarantieBis = const Value.absent(),
+    this.abschlagMonat = const Value.absent(),
+    this.faktor = const Value.absent(),
+    this.notiz = const Value.absent(),
+  }) : zaehlerId = Value(zaehlerId),
+       gueltigAb = Value(gueltigAb);
+  static Insertable<PreisstandZeile> custom({
+    Expression<int>? id,
+    Expression<int>? zaehlerId,
+    Expression<String>? gueltigAb,
+    Expression<String>? anbieter,
+    Expression<String>? tarif,
+    Expression<String>? preisgarantieBis,
+    Expression<double>? abschlagMonat,
+    Expression<double>? faktor,
+    Expression<String>? notiz,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (zaehlerId != null) 'zaehler_id': zaehlerId,
+      if (gueltigAb != null) 'gueltig_ab': gueltigAb,
+      if (anbieter != null) 'anbieter': anbieter,
+      if (tarif != null) 'tarif': tarif,
+      if (preisgarantieBis != null) 'preisgarantie_bis': preisgarantieBis,
+      if (abschlagMonat != null) 'abschlag_monat': abschlagMonat,
+      if (faktor != null) 'faktor': faktor,
+      if (notiz != null) 'notiz': notiz,
+    });
+  }
+
+  PreisstaendeCompanion copyWith({
+    Value<int>? id,
+    Value<int>? zaehlerId,
+    Value<DateTime>? gueltigAb,
+    Value<String>? anbieter,
+    Value<String>? tarif,
+    Value<DateTime?>? preisgarantieBis,
+    Value<double>? abschlagMonat,
+    Value<double>? faktor,
+    Value<String>? notiz,
+  }) {
+    return PreisstaendeCompanion(
+      id: id ?? this.id,
+      zaehlerId: zaehlerId ?? this.zaehlerId,
+      gueltigAb: gueltigAb ?? this.gueltigAb,
+      anbieter: anbieter ?? this.anbieter,
+      tarif: tarif ?? this.tarif,
+      preisgarantieBis: preisgarantieBis ?? this.preisgarantieBis,
+      abschlagMonat: abschlagMonat ?? this.abschlagMonat,
+      faktor: faktor ?? this.faktor,
+      notiz: notiz ?? this.notiz,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (zaehlerId.present) {
+      map['zaehler_id'] = Variable<int>(zaehlerId.value);
+    }
+    if (gueltigAb.present) {
+      map['gueltig_ab'] = Variable<String>(
+        $PreisstaendeTable.$convertergueltigAb.toSql(gueltigAb.value),
+      );
+    }
+    if (anbieter.present) {
+      map['anbieter'] = Variable<String>(anbieter.value);
+    }
+    if (tarif.present) {
+      map['tarif'] = Variable<String>(tarif.value);
+    }
+    if (preisgarantieBis.present) {
+      map['preisgarantie_bis'] = Variable<String>(
+        $PreisstaendeTable.$converterpreisgarantieBisn.toSql(
+          preisgarantieBis.value,
+        ),
+      );
+    }
+    if (abschlagMonat.present) {
+      map['abschlag_monat'] = Variable<double>(abschlagMonat.value);
+    }
+    if (faktor.present) {
+      map['faktor'] = Variable<double>(faktor.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PreisstaendeCompanion(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('anbieter: $anbieter, ')
+          ..write('tarif: $tarif, ')
+          ..write('preisgarantieBis: $preisgarantieBis, ')
+          ..write('abschlagMonat: $abschlagMonat, ')
+          ..write('faktor: $faktor, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PreisbestandteileTable extends Preisbestandteile
+    with TableInfo<$PreisbestandteileTable, PreisbestandteilZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PreisbestandteileTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _preisstandIdMeta = const VerificationMeta(
+    'preisstandId',
+  );
+  @override
+  late final GeneratedColumn<int> preisstandId = GeneratedColumn<int>(
+    'preisstand_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES preisstaende (id)',
+    ),
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bezeichnungMeta = const VerificationMeta(
+    'bezeichnung',
+  );
+  @override
+  late final GeneratedColumn<String> bezeichnung = GeneratedColumn<String>(
+    'bezeichnung',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _artMeta = const VerificationMeta('art');
+  @override
+  late final GeneratedColumn<String> art = GeneratedColumn<String>(
+    'art',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    preisstandId,
+    position,
+    bezeichnung,
+    art,
+    betrag,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'preisbestandteile';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PreisbestandteilZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('preisstand_id')) {
+      context.handle(
+        _preisstandIdMeta,
+        preisstandId.isAcceptableOrUnknown(
+          data['preisstand_id']!,
+          _preisstandIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_preisstandIdMeta);
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_positionMeta);
+    }
+    if (data.containsKey('bezeichnung')) {
+      context.handle(
+        _bezeichnungMeta,
+        bezeichnung.isAcceptableOrUnknown(
+          data['bezeichnung']!,
+          _bezeichnungMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_bezeichnungMeta);
+    }
+    if (data.containsKey('art')) {
+      context.handle(
+        _artMeta,
+        art.isAcceptableOrUnknown(data['art']!, _artMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_artMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PreisbestandteilZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PreisbestandteilZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      preisstandId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}preisstand_id'],
+      )!,
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      bezeichnung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bezeichnung'],
+      )!,
+      art: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}art'],
+      )!,
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+    );
+  }
+
+  @override
+  $PreisbestandteileTable createAlias(String alias) {
+    return $PreisbestandteileTable(attachedDatabase, alias);
+  }
+}
+
+class PreisbestandteilZeile extends DataClass
+    implements Insertable<PreisbestandteilZeile> {
+  final int id;
+  final int preisstandId;
+
+  /// Reihenfolge innerhalb des Preisstands.
+  final int position;
+  final String bezeichnung;
+
+  /// „einheit“, „monat“ oder „jahr“ (siehe `Preisart`).
+  final String art;
+
+  /// Euro je Abrechnungseinheit, je Monat oder je Jahr.
+  final double betrag;
+  const PreisbestandteilZeile({
+    required this.id,
+    required this.preisstandId,
+    required this.position,
+    required this.bezeichnung,
+    required this.art,
+    required this.betrag,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['preisstand_id'] = Variable<int>(preisstandId);
+    map['position'] = Variable<int>(position);
+    map['bezeichnung'] = Variable<String>(bezeichnung);
+    map['art'] = Variable<String>(art);
+    map['betrag'] = Variable<double>(betrag);
+    return map;
+  }
+
+  PreisbestandteileCompanion toCompanion(bool nullToAbsent) {
+    return PreisbestandteileCompanion(
+      id: Value(id),
+      preisstandId: Value(preisstandId),
+      position: Value(position),
+      bezeichnung: Value(bezeichnung),
+      art: Value(art),
+      betrag: Value(betrag),
+    );
+  }
+
+  factory PreisbestandteilZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PreisbestandteilZeile(
+      id: serializer.fromJson<int>(json['id']),
+      preisstandId: serializer.fromJson<int>(json['preisstandId']),
+      position: serializer.fromJson<int>(json['position']),
+      bezeichnung: serializer.fromJson<String>(json['bezeichnung']),
+      art: serializer.fromJson<String>(json['art']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'preisstandId': serializer.toJson<int>(preisstandId),
+      'position': serializer.toJson<int>(position),
+      'bezeichnung': serializer.toJson<String>(bezeichnung),
+      'art': serializer.toJson<String>(art),
+      'betrag': serializer.toJson<double>(betrag),
+    };
+  }
+
+  PreisbestandteilZeile copyWith({
+    int? id,
+    int? preisstandId,
+    int? position,
+    String? bezeichnung,
+    String? art,
+    double? betrag,
+  }) => PreisbestandteilZeile(
+    id: id ?? this.id,
+    preisstandId: preisstandId ?? this.preisstandId,
+    position: position ?? this.position,
+    bezeichnung: bezeichnung ?? this.bezeichnung,
+    art: art ?? this.art,
+    betrag: betrag ?? this.betrag,
+  );
+  PreisbestandteilZeile copyWithCompanion(PreisbestandteileCompanion data) {
+    return PreisbestandteilZeile(
+      id: data.id.present ? data.id.value : this.id,
+      preisstandId: data.preisstandId.present
+          ? data.preisstandId.value
+          : this.preisstandId,
+      position: data.position.present ? data.position.value : this.position,
+      bezeichnung: data.bezeichnung.present
+          ? data.bezeichnung.value
+          : this.bezeichnung,
+      art: data.art.present ? data.art.value : this.art,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PreisbestandteilZeile(')
+          ..write('id: $id, ')
+          ..write('preisstandId: $preisstandId, ')
+          ..write('position: $position, ')
+          ..write('bezeichnung: $bezeichnung, ')
+          ..write('art: $art, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, preisstandId, position, bezeichnung, art, betrag);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PreisbestandteilZeile &&
+          other.id == this.id &&
+          other.preisstandId == this.preisstandId &&
+          other.position == this.position &&
+          other.bezeichnung == this.bezeichnung &&
+          other.art == this.art &&
+          other.betrag == this.betrag);
+}
+
+class PreisbestandteileCompanion
+    extends UpdateCompanion<PreisbestandteilZeile> {
+  final Value<int> id;
+  final Value<int> preisstandId;
+  final Value<int> position;
+  final Value<String> bezeichnung;
+  final Value<String> art;
+  final Value<double> betrag;
+  const PreisbestandteileCompanion({
+    this.id = const Value.absent(),
+    this.preisstandId = const Value.absent(),
+    this.position = const Value.absent(),
+    this.bezeichnung = const Value.absent(),
+    this.art = const Value.absent(),
+    this.betrag = const Value.absent(),
+  });
+  PreisbestandteileCompanion.insert({
+    this.id = const Value.absent(),
+    required int preisstandId,
+    required int position,
+    required String bezeichnung,
+    required String art,
+    required double betrag,
+  }) : preisstandId = Value(preisstandId),
+       position = Value(position),
+       bezeichnung = Value(bezeichnung),
+       art = Value(art),
+       betrag = Value(betrag);
+  static Insertable<PreisbestandteilZeile> custom({
+    Expression<int>? id,
+    Expression<int>? preisstandId,
+    Expression<int>? position,
+    Expression<String>? bezeichnung,
+    Expression<String>? art,
+    Expression<double>? betrag,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (preisstandId != null) 'preisstand_id': preisstandId,
+      if (position != null) 'position': position,
+      if (bezeichnung != null) 'bezeichnung': bezeichnung,
+      if (art != null) 'art': art,
+      if (betrag != null) 'betrag': betrag,
+    });
+  }
+
+  PreisbestandteileCompanion copyWith({
+    Value<int>? id,
+    Value<int>? preisstandId,
+    Value<int>? position,
+    Value<String>? bezeichnung,
+    Value<String>? art,
+    Value<double>? betrag,
+  }) {
+    return PreisbestandteileCompanion(
+      id: id ?? this.id,
+      preisstandId: preisstandId ?? this.preisstandId,
+      position: position ?? this.position,
+      bezeichnung: bezeichnung ?? this.bezeichnung,
+      art: art ?? this.art,
+      betrag: betrag ?? this.betrag,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (preisstandId.present) {
+      map['preisstand_id'] = Variable<int>(preisstandId.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (bezeichnung.present) {
+      map['bezeichnung'] = Variable<String>(bezeichnung.value);
+    }
+    if (art.present) {
+      map['art'] = Variable<String>(art.value);
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PreisbestandteileCompanion(')
+          ..write('id: $id, ')
+          ..write('preisstandId: $preisstandId, ')
+          ..write('position: $position, ')
+          ..write('bezeichnung: $bezeichnung, ')
+          ..write('art: $art, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ZaehlergutschriftenTable extends Zaehlergutschriften
+    with TableInfo<$ZaehlergutschriftenTable, GutschriftZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ZaehlergutschriftenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _zaehlerIdMeta = const VerificationMeta(
+    'zaehlerId',
+  );
+  @override
+  late final GeneratedColumn<int> zaehlerId = GeneratedColumn<int>(
+    'zaehler_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES zaehler (id)',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> datum =
+      GeneratedColumn<String>(
+        'datum',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ZaehlergutschriftenTable.$converterdatum);
+  static const VerificationMeta _bezeichnungMeta = const VerificationMeta(
+    'bezeichnung',
+  );
+  @override
+  late final GeneratedColumn<String> bezeichnung = GeneratedColumn<String>(
+    'bezeichnung',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    zaehlerId,
+    datum,
+    bezeichnung,
+    betrag,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'zaehlergutschriften';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<GutschriftZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('zaehler_id')) {
+      context.handle(
+        _zaehlerIdMeta,
+        zaehlerId.isAcceptableOrUnknown(data['zaehler_id']!, _zaehlerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_zaehlerIdMeta);
+    }
+    if (data.containsKey('bezeichnung')) {
+      context.handle(
+        _bezeichnungMeta,
+        bezeichnung.isAcceptableOrUnknown(
+          data['bezeichnung']!,
+          _bezeichnungMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_bezeichnungMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  GutschriftZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return GutschriftZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      zaehlerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zaehler_id'],
+      )!,
+      datum: $ZaehlergutschriftenTable.$converterdatum.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}datum'],
+        )!,
+      ),
+      bezeichnung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bezeichnung'],
+      )!,
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+    );
+  }
+
+  @override
+  $ZaehlergutschriftenTable createAlias(String alias) {
+    return $ZaehlergutschriftenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converterdatum =
+      const DatumConverter();
+}
+
+class GutschriftZeile extends DataClass implements Insertable<GutschriftZeile> {
+  final int id;
+  final int zaehlerId;
+  final DateTime datum;
+  final String bezeichnung;
+  final double betrag;
+  const GutschriftZeile({
+    required this.id,
+    required this.zaehlerId,
+    required this.datum,
+    required this.bezeichnung,
+    required this.betrag,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['zaehler_id'] = Variable<int>(zaehlerId);
+    {
+      map['datum'] = Variable<String>(
+        $ZaehlergutschriftenTable.$converterdatum.toSql(datum),
+      );
+    }
+    map['bezeichnung'] = Variable<String>(bezeichnung);
+    map['betrag'] = Variable<double>(betrag);
+    return map;
+  }
+
+  ZaehlergutschriftenCompanion toCompanion(bool nullToAbsent) {
+    return ZaehlergutschriftenCompanion(
+      id: Value(id),
+      zaehlerId: Value(zaehlerId),
+      datum: Value(datum),
+      bezeichnung: Value(bezeichnung),
+      betrag: Value(betrag),
+    );
+  }
+
+  factory GutschriftZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return GutschriftZeile(
+      id: serializer.fromJson<int>(json['id']),
+      zaehlerId: serializer.fromJson<int>(json['zaehlerId']),
+      datum: serializer.fromJson<DateTime>(json['datum']),
+      bezeichnung: serializer.fromJson<String>(json['bezeichnung']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'zaehlerId': serializer.toJson<int>(zaehlerId),
+      'datum': serializer.toJson<DateTime>(datum),
+      'bezeichnung': serializer.toJson<String>(bezeichnung),
+      'betrag': serializer.toJson<double>(betrag),
+    };
+  }
+
+  GutschriftZeile copyWith({
+    int? id,
+    int? zaehlerId,
+    DateTime? datum,
+    String? bezeichnung,
+    double? betrag,
+  }) => GutschriftZeile(
+    id: id ?? this.id,
+    zaehlerId: zaehlerId ?? this.zaehlerId,
+    datum: datum ?? this.datum,
+    bezeichnung: bezeichnung ?? this.bezeichnung,
+    betrag: betrag ?? this.betrag,
+  );
+  GutschriftZeile copyWithCompanion(ZaehlergutschriftenCompanion data) {
+    return GutschriftZeile(
+      id: data.id.present ? data.id.value : this.id,
+      zaehlerId: data.zaehlerId.present ? data.zaehlerId.value : this.zaehlerId,
+      datum: data.datum.present ? data.datum.value : this.datum,
+      bezeichnung: data.bezeichnung.present
+          ? data.bezeichnung.value
+          : this.bezeichnung,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GutschriftZeile(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('datum: $datum, ')
+          ..write('bezeichnung: $bezeichnung, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, zaehlerId, datum, bezeichnung, betrag);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is GutschriftZeile &&
+          other.id == this.id &&
+          other.zaehlerId == this.zaehlerId &&
+          other.datum == this.datum &&
+          other.bezeichnung == this.bezeichnung &&
+          other.betrag == this.betrag);
+}
+
+class ZaehlergutschriftenCompanion extends UpdateCompanion<GutschriftZeile> {
+  final Value<int> id;
+  final Value<int> zaehlerId;
+  final Value<DateTime> datum;
+  final Value<String> bezeichnung;
+  final Value<double> betrag;
+  const ZaehlergutschriftenCompanion({
+    this.id = const Value.absent(),
+    this.zaehlerId = const Value.absent(),
+    this.datum = const Value.absent(),
+    this.bezeichnung = const Value.absent(),
+    this.betrag = const Value.absent(),
+  });
+  ZaehlergutschriftenCompanion.insert({
+    this.id = const Value.absent(),
+    required int zaehlerId,
+    required DateTime datum,
+    required String bezeichnung,
+    required double betrag,
+  }) : zaehlerId = Value(zaehlerId),
+       datum = Value(datum),
+       bezeichnung = Value(bezeichnung),
+       betrag = Value(betrag);
+  static Insertable<GutschriftZeile> custom({
+    Expression<int>? id,
+    Expression<int>? zaehlerId,
+    Expression<String>? datum,
+    Expression<String>? bezeichnung,
+    Expression<double>? betrag,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (zaehlerId != null) 'zaehler_id': zaehlerId,
+      if (datum != null) 'datum': datum,
+      if (bezeichnung != null) 'bezeichnung': bezeichnung,
+      if (betrag != null) 'betrag': betrag,
+    });
+  }
+
+  ZaehlergutschriftenCompanion copyWith({
+    Value<int>? id,
+    Value<int>? zaehlerId,
+    Value<DateTime>? datum,
+    Value<String>? bezeichnung,
+    Value<double>? betrag,
+  }) {
+    return ZaehlergutschriftenCompanion(
+      id: id ?? this.id,
+      zaehlerId: zaehlerId ?? this.zaehlerId,
+      datum: datum ?? this.datum,
+      bezeichnung: bezeichnung ?? this.bezeichnung,
+      betrag: betrag ?? this.betrag,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (zaehlerId.present) {
+      map['zaehler_id'] = Variable<int>(zaehlerId.value);
+    }
+    if (datum.present) {
+      map['datum'] = Variable<String>(
+        $ZaehlergutschriftenTable.$converterdatum.toSql(datum.value),
+      );
+    }
+    if (bezeichnung.present) {
+      map['bezeichnung'] = Variable<String>(bezeichnung.value);
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ZaehlergutschriftenCompanion(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('datum: $datum, ')
+          ..write('bezeichnung: $bezeichnung, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LieferungenTable extends Lieferungen
+    with TableInfo<$LieferungenTable, LieferungZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LieferungenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _zaehlerIdMeta = const VerificationMeta(
+    'zaehlerId',
+  );
+  @override
+  late final GeneratedColumn<int> zaehlerId = GeneratedColumn<int>(
+    'zaehler_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES zaehler (id)',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> datum =
+      GeneratedColumn<String>(
+        'datum',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($LieferungenTable.$converterdatum);
+  static const VerificationMeta _mengeMeta = const VerificationMeta('menge');
+  @override
+  late final GeneratedColumn<double> menge = GeneratedColumn<double>(
+    'menge',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    zaehlerId,
+    datum,
+    menge,
+    betrag,
+    notiz,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'lieferungen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LieferungZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('zaehler_id')) {
+      context.handle(
+        _zaehlerIdMeta,
+        zaehlerId.isAcceptableOrUnknown(data['zaehler_id']!, _zaehlerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_zaehlerIdMeta);
+    }
+    if (data.containsKey('menge')) {
+      context.handle(
+        _mengeMeta,
+        menge.isAcceptableOrUnknown(data['menge']!, _mengeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mengeMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  LieferungZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LieferungZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      zaehlerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zaehler_id'],
+      )!,
+      datum: $LieferungenTable.$converterdatum.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}datum'],
+        )!,
+      ),
+      menge: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}menge'],
+      )!,
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $LieferungenTable createAlias(String alias) {
+    return $LieferungenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converterdatum =
+      const DatumConverter();
+}
+
+class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
+  final int id;
+  final int zaehlerId;
+  final DateTime datum;
+  final double menge;
+
+  /// Bezahlter Betrag der ganzen Lieferung.
+  final double betrag;
+  final String notiz;
+  const LieferungZeile({
+    required this.id,
+    required this.zaehlerId,
+    required this.datum,
+    required this.menge,
+    required this.betrag,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['zaehler_id'] = Variable<int>(zaehlerId);
+    {
+      map['datum'] = Variable<String>(
+        $LieferungenTable.$converterdatum.toSql(datum),
+      );
+    }
+    map['menge'] = Variable<double>(menge);
+    map['betrag'] = Variable<double>(betrag);
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  LieferungenCompanion toCompanion(bool nullToAbsent) {
+    return LieferungenCompanion(
+      id: Value(id),
+      zaehlerId: Value(zaehlerId),
+      datum: Value(datum),
+      menge: Value(menge),
+      betrag: Value(betrag),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory LieferungZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LieferungZeile(
+      id: serializer.fromJson<int>(json['id']),
+      zaehlerId: serializer.fromJson<int>(json['zaehlerId']),
+      datum: serializer.fromJson<DateTime>(json['datum']),
+      menge: serializer.fromJson<double>(json['menge']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'zaehlerId': serializer.toJson<int>(zaehlerId),
+      'datum': serializer.toJson<DateTime>(datum),
+      'menge': serializer.toJson<double>(menge),
+      'betrag': serializer.toJson<double>(betrag),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  LieferungZeile copyWith({
+    int? id,
+    int? zaehlerId,
+    DateTime? datum,
+    double? menge,
+    double? betrag,
+    String? notiz,
+  }) => LieferungZeile(
+    id: id ?? this.id,
+    zaehlerId: zaehlerId ?? this.zaehlerId,
+    datum: datum ?? this.datum,
+    menge: menge ?? this.menge,
+    betrag: betrag ?? this.betrag,
+    notiz: notiz ?? this.notiz,
+  );
+  LieferungZeile copyWithCompanion(LieferungenCompanion data) {
+    return LieferungZeile(
+      id: data.id.present ? data.id.value : this.id,
+      zaehlerId: data.zaehlerId.present ? data.zaehlerId.value : this.zaehlerId,
+      datum: data.datum.present ? data.datum.value : this.datum,
+      menge: data.menge.present ? data.menge.value : this.menge,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LieferungZeile(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('datum: $datum, ')
+          ..write('menge: $menge, ')
+          ..write('betrag: $betrag, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, zaehlerId, datum, menge, betrag, notiz);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LieferungZeile &&
+          other.id == this.id &&
+          other.zaehlerId == this.zaehlerId &&
+          other.datum == this.datum &&
+          other.menge == this.menge &&
+          other.betrag == this.betrag &&
+          other.notiz == this.notiz);
+}
+
+class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
+  final Value<int> id;
+  final Value<int> zaehlerId;
+  final Value<DateTime> datum;
+  final Value<double> menge;
+  final Value<double> betrag;
+  final Value<String> notiz;
+  const LieferungenCompanion({
+    this.id = const Value.absent(),
+    this.zaehlerId = const Value.absent(),
+    this.datum = const Value.absent(),
+    this.menge = const Value.absent(),
+    this.betrag = const Value.absent(),
+    this.notiz = const Value.absent(),
+  });
+  LieferungenCompanion.insert({
+    this.id = const Value.absent(),
+    required int zaehlerId,
+    required DateTime datum,
+    required double menge,
+    required double betrag,
+    this.notiz = const Value.absent(),
+  }) : zaehlerId = Value(zaehlerId),
+       datum = Value(datum),
+       menge = Value(menge),
+       betrag = Value(betrag);
+  static Insertable<LieferungZeile> custom({
+    Expression<int>? id,
+    Expression<int>? zaehlerId,
+    Expression<String>? datum,
+    Expression<double>? menge,
+    Expression<double>? betrag,
+    Expression<String>? notiz,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (zaehlerId != null) 'zaehler_id': zaehlerId,
+      if (datum != null) 'datum': datum,
+      if (menge != null) 'menge': menge,
+      if (betrag != null) 'betrag': betrag,
+      if (notiz != null) 'notiz': notiz,
+    });
+  }
+
+  LieferungenCompanion copyWith({
+    Value<int>? id,
+    Value<int>? zaehlerId,
+    Value<DateTime>? datum,
+    Value<double>? menge,
+    Value<double>? betrag,
+    Value<String>? notiz,
+  }) {
+    return LieferungenCompanion(
+      id: id ?? this.id,
+      zaehlerId: zaehlerId ?? this.zaehlerId,
+      datum: datum ?? this.datum,
+      menge: menge ?? this.menge,
+      betrag: betrag ?? this.betrag,
+      notiz: notiz ?? this.notiz,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (zaehlerId.present) {
+      map['zaehler_id'] = Variable<int>(zaehlerId.value);
+    }
+    if (datum.present) {
+      map['datum'] = Variable<String>(
+        $LieferungenTable.$converterdatum.toSql(datum.value),
+      );
+    }
+    if (menge.present) {
+      map['menge'] = Variable<double>(menge.value);
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LieferungenCompanion(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('datum: $datum, ')
+          ..write('menge: $menge, ')
+          ..write('betrag: $betrag, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ZaehlerabrechnungenTable extends Zaehlerabrechnungen
+    with TableInfo<$ZaehlerabrechnungenTable, ZaehlerabrechnungZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ZaehlerabrechnungenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _zaehlerIdMeta = const VerificationMeta(
+    'zaehlerId',
+  );
+  @override
+  late final GeneratedColumn<int> zaehlerId = GeneratedColumn<int>(
+    'zaehler_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES zaehler (id)',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> von =
+      GeneratedColumn<String>(
+        'von',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ZaehlerabrechnungenTable.$convertervon);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> bis =
+      GeneratedColumn<String>(
+        'bis',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ZaehlerabrechnungenTable.$converterbis);
+  static const VerificationMeta _anfangsstandMeta = const VerificationMeta(
+    'anfangsstand',
+  );
+  @override
+  late final GeneratedColumn<double> anfangsstand = GeneratedColumn<double>(
+    'anfangsstand',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _endstandMeta = const VerificationMeta(
+    'endstand',
+  );
+  @override
+  late final GeneratedColumn<double> endstand = GeneratedColumn<double>(
+    'endstand',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kostenMeta = const VerificationMeta('kosten');
+  @override
+  late final GeneratedColumn<double> kosten = GeneratedColumn<double>(
+    'kosten',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _abschlaegeMeta = const VerificationMeta(
+    'abschlaege',
+  );
+  @override
+  late final GeneratedColumn<double> abschlaege = GeneratedColumn<double>(
+    'abschlaege',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    zaehlerId,
+    von,
+    bis,
+    anfangsstand,
+    endstand,
+    kosten,
+    abschlaege,
+    notiz,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'zaehlerabrechnungen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ZaehlerabrechnungZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('zaehler_id')) {
+      context.handle(
+        _zaehlerIdMeta,
+        zaehlerId.isAcceptableOrUnknown(data['zaehler_id']!, _zaehlerIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_zaehlerIdMeta);
+    }
+    if (data.containsKey('anfangsstand')) {
+      context.handle(
+        _anfangsstandMeta,
+        anfangsstand.isAcceptableOrUnknown(
+          data['anfangsstand']!,
+          _anfangsstandMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_anfangsstandMeta);
+    }
+    if (data.containsKey('endstand')) {
+      context.handle(
+        _endstandMeta,
+        endstand.isAcceptableOrUnknown(data['endstand']!, _endstandMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_endstandMeta);
+    }
+    if (data.containsKey('kosten')) {
+      context.handle(
+        _kostenMeta,
+        kosten.isAcceptableOrUnknown(data['kosten']!, _kostenMeta),
+      );
+    }
+    if (data.containsKey('abschlaege')) {
+      context.handle(
+        _abschlaegeMeta,
+        abschlaege.isAcceptableOrUnknown(data['abschlaege']!, _abschlaegeMeta),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ZaehlerabrechnungZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ZaehlerabrechnungZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      zaehlerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zaehler_id'],
+      )!,
+      von: $ZaehlerabrechnungenTable.$convertervon.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}von'],
+        )!,
+      ),
+      bis: $ZaehlerabrechnungenTable.$converterbis.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bis'],
+        )!,
+      ),
+      anfangsstand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}anfangsstand'],
+      )!,
+      endstand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}endstand'],
+      )!,
+      kosten: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kosten'],
+      ),
+      abschlaege: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}abschlaege'],
+      ),
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $ZaehlerabrechnungenTable createAlias(String alias) {
+    return $ZaehlerabrechnungenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertervon = const DatumConverter();
+  static TypeConverter<DateTime, String> $converterbis = const DatumConverter();
+}
+
+class ZaehlerabrechnungZeile extends DataClass
+    implements Insertable<ZaehlerabrechnungZeile> {
+  final int id;
+  final int zaehlerId;
+  final DateTime von;
+
+  /// Letzter Tag des Zeitraums.
+  final DateTime bis;
+  final double anfangsstand;
+  final double endstand;
+
+  /// Kosten und gezahlte Abschläge laut Abrechnung; `null`, solange sie
+  /// nicht eingetragen sind.
+  final double? kosten;
+  final double? abschlaege;
+  final String notiz;
+  const ZaehlerabrechnungZeile({
+    required this.id,
+    required this.zaehlerId,
+    required this.von,
+    required this.bis,
+    required this.anfangsstand,
+    required this.endstand,
+    this.kosten,
+    this.abschlaege,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['zaehler_id'] = Variable<int>(zaehlerId);
+    {
+      map['von'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$convertervon.toSql(von),
+      );
+    }
+    {
+      map['bis'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$converterbis.toSql(bis),
+      );
+    }
+    map['anfangsstand'] = Variable<double>(anfangsstand);
+    map['endstand'] = Variable<double>(endstand);
+    if (!nullToAbsent || kosten != null) {
+      map['kosten'] = Variable<double>(kosten);
+    }
+    if (!nullToAbsent || abschlaege != null) {
+      map['abschlaege'] = Variable<double>(abschlaege);
+    }
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  ZaehlerabrechnungenCompanion toCompanion(bool nullToAbsent) {
+    return ZaehlerabrechnungenCompanion(
+      id: Value(id),
+      zaehlerId: Value(zaehlerId),
+      von: Value(von),
+      bis: Value(bis),
+      anfangsstand: Value(anfangsstand),
+      endstand: Value(endstand),
+      kosten: kosten == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kosten),
+      abschlaege: abschlaege == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abschlaege),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory ZaehlerabrechnungZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ZaehlerabrechnungZeile(
+      id: serializer.fromJson<int>(json['id']),
+      zaehlerId: serializer.fromJson<int>(json['zaehlerId']),
+      von: serializer.fromJson<DateTime>(json['von']),
+      bis: serializer.fromJson<DateTime>(json['bis']),
+      anfangsstand: serializer.fromJson<double>(json['anfangsstand']),
+      endstand: serializer.fromJson<double>(json['endstand']),
+      kosten: serializer.fromJson<double?>(json['kosten']),
+      abschlaege: serializer.fromJson<double?>(json['abschlaege']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'zaehlerId': serializer.toJson<int>(zaehlerId),
+      'von': serializer.toJson<DateTime>(von),
+      'bis': serializer.toJson<DateTime>(bis),
+      'anfangsstand': serializer.toJson<double>(anfangsstand),
+      'endstand': serializer.toJson<double>(endstand),
+      'kosten': serializer.toJson<double?>(kosten),
+      'abschlaege': serializer.toJson<double?>(abschlaege),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  ZaehlerabrechnungZeile copyWith({
+    int? id,
+    int? zaehlerId,
+    DateTime? von,
+    DateTime? bis,
+    double? anfangsstand,
+    double? endstand,
+    Value<double?> kosten = const Value.absent(),
+    Value<double?> abschlaege = const Value.absent(),
+    String? notiz,
+  }) => ZaehlerabrechnungZeile(
+    id: id ?? this.id,
+    zaehlerId: zaehlerId ?? this.zaehlerId,
+    von: von ?? this.von,
+    bis: bis ?? this.bis,
+    anfangsstand: anfangsstand ?? this.anfangsstand,
+    endstand: endstand ?? this.endstand,
+    kosten: kosten.present ? kosten.value : this.kosten,
+    abschlaege: abschlaege.present ? abschlaege.value : this.abschlaege,
+    notiz: notiz ?? this.notiz,
+  );
+  ZaehlerabrechnungZeile copyWithCompanion(ZaehlerabrechnungenCompanion data) {
+    return ZaehlerabrechnungZeile(
+      id: data.id.present ? data.id.value : this.id,
+      zaehlerId: data.zaehlerId.present ? data.zaehlerId.value : this.zaehlerId,
+      von: data.von.present ? data.von.value : this.von,
+      bis: data.bis.present ? data.bis.value : this.bis,
+      anfangsstand: data.anfangsstand.present
+          ? data.anfangsstand.value
+          : this.anfangsstand,
+      endstand: data.endstand.present ? data.endstand.value : this.endstand,
+      kosten: data.kosten.present ? data.kosten.value : this.kosten,
+      abschlaege: data.abschlaege.present
+          ? data.abschlaege.value
+          : this.abschlaege,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ZaehlerabrechnungZeile(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('von: $von, ')
+          ..write('bis: $bis, ')
+          ..write('anfangsstand: $anfangsstand, ')
+          ..write('endstand: $endstand, ')
+          ..write('kosten: $kosten, ')
+          ..write('abschlaege: $abschlaege, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    zaehlerId,
+    von,
+    bis,
+    anfangsstand,
+    endstand,
+    kosten,
+    abschlaege,
+    notiz,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ZaehlerabrechnungZeile &&
+          other.id == this.id &&
+          other.zaehlerId == this.zaehlerId &&
+          other.von == this.von &&
+          other.bis == this.bis &&
+          other.anfangsstand == this.anfangsstand &&
+          other.endstand == this.endstand &&
+          other.kosten == this.kosten &&
+          other.abschlaege == this.abschlaege &&
+          other.notiz == this.notiz);
+}
+
+class ZaehlerabrechnungenCompanion
+    extends UpdateCompanion<ZaehlerabrechnungZeile> {
+  final Value<int> id;
+  final Value<int> zaehlerId;
+  final Value<DateTime> von;
+  final Value<DateTime> bis;
+  final Value<double> anfangsstand;
+  final Value<double> endstand;
+  final Value<double?> kosten;
+  final Value<double?> abschlaege;
+  final Value<String> notiz;
+  const ZaehlerabrechnungenCompanion({
+    this.id = const Value.absent(),
+    this.zaehlerId = const Value.absent(),
+    this.von = const Value.absent(),
+    this.bis = const Value.absent(),
+    this.anfangsstand = const Value.absent(),
+    this.endstand = const Value.absent(),
+    this.kosten = const Value.absent(),
+    this.abschlaege = const Value.absent(),
+    this.notiz = const Value.absent(),
+  });
+  ZaehlerabrechnungenCompanion.insert({
+    this.id = const Value.absent(),
+    required int zaehlerId,
+    required DateTime von,
+    required DateTime bis,
+    required double anfangsstand,
+    required double endstand,
+    this.kosten = const Value.absent(),
+    this.abschlaege = const Value.absent(),
+    this.notiz = const Value.absent(),
+  }) : zaehlerId = Value(zaehlerId),
+       von = Value(von),
+       bis = Value(bis),
+       anfangsstand = Value(anfangsstand),
+       endstand = Value(endstand);
+  static Insertable<ZaehlerabrechnungZeile> custom({
+    Expression<int>? id,
+    Expression<int>? zaehlerId,
+    Expression<String>? von,
+    Expression<String>? bis,
+    Expression<double>? anfangsstand,
+    Expression<double>? endstand,
+    Expression<double>? kosten,
+    Expression<double>? abschlaege,
+    Expression<String>? notiz,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (zaehlerId != null) 'zaehler_id': zaehlerId,
+      if (von != null) 'von': von,
+      if (bis != null) 'bis': bis,
+      if (anfangsstand != null) 'anfangsstand': anfangsstand,
+      if (endstand != null) 'endstand': endstand,
+      if (kosten != null) 'kosten': kosten,
+      if (abschlaege != null) 'abschlaege': abschlaege,
+      if (notiz != null) 'notiz': notiz,
+    });
+  }
+
+  ZaehlerabrechnungenCompanion copyWith({
+    Value<int>? id,
+    Value<int>? zaehlerId,
+    Value<DateTime>? von,
+    Value<DateTime>? bis,
+    Value<double>? anfangsstand,
+    Value<double>? endstand,
+    Value<double?>? kosten,
+    Value<double?>? abschlaege,
+    Value<String>? notiz,
+  }) {
+    return ZaehlerabrechnungenCompanion(
+      id: id ?? this.id,
+      zaehlerId: zaehlerId ?? this.zaehlerId,
+      von: von ?? this.von,
+      bis: bis ?? this.bis,
+      anfangsstand: anfangsstand ?? this.anfangsstand,
+      endstand: endstand ?? this.endstand,
+      kosten: kosten ?? this.kosten,
+      abschlaege: abschlaege ?? this.abschlaege,
+      notiz: notiz ?? this.notiz,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (zaehlerId.present) {
+      map['zaehler_id'] = Variable<int>(zaehlerId.value);
+    }
+    if (von.present) {
+      map['von'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$convertervon.toSql(von.value),
+      );
+    }
+    if (bis.present) {
+      map['bis'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$converterbis.toSql(bis.value),
+      );
+    }
+    if (anfangsstand.present) {
+      map['anfangsstand'] = Variable<double>(anfangsstand.value);
+    }
+    if (endstand.present) {
+      map['endstand'] = Variable<double>(endstand.value);
+    }
+    if (kosten.present) {
+      map['kosten'] = Variable<double>(kosten.value);
+    }
+    if (abschlaege.present) {
+      map['abschlaege'] = Variable<double>(abschlaege.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ZaehlerabrechnungenCompanion(')
+          ..write('id: $id, ')
+          ..write('zaehlerId: $zaehlerId, ')
+          ..write('von: $von, ')
+          ..write('bis: $bis, ')
+          ..write('anfangsstand: $anfangsstand, ')
+          ..write('endstand: $endstand, ')
+          ..write('kosten: $kosten, ')
+          ..write('abschlaege: $abschlaege, ')
           ..write('notiz: $notiz')
           ..write(')'))
         .toString();
@@ -16693,6 +19067,14 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
       $VermoegensstaendeTable(this);
   late final $ZaehlerTable zaehler = $ZaehlerTable(this);
   late final $ZaehlerstaendeTable zaehlerstaende = $ZaehlerstaendeTable(this);
+  late final $PreisstaendeTable preisstaende = $PreisstaendeTable(this);
+  late final $PreisbestandteileTable preisbestandteile =
+      $PreisbestandteileTable(this);
+  late final $ZaehlergutschriftenTable zaehlergutschriften =
+      $ZaehlergutschriftenTable(this);
+  late final $LieferungenTable lieferungen = $LieferungenTable(this);
+  late final $ZaehlerabrechnungenTable zaehlerabrechnungen =
+      $ZaehlerabrechnungenTable(this);
   late final $NebenkosteneckdatenTable nebenkosteneckdaten =
       $NebenkosteneckdatenTable(this);
   late final $NebenkostenpositionenTable nebenkostenpositionen =
@@ -16741,6 +19123,11 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
     vermoegensstaende,
     zaehler,
     zaehlerstaende,
+    preisstaende,
+    preisbestandteile,
+    zaehlergutschriften,
+    lieferungen,
+    zaehlerabrechnungen,
     nebenkosteneckdaten,
     nebenkostenpositionen,
     baufinanzierungen,
@@ -19693,26 +22080,26 @@ typedef $$ZaehlerTableCreateCompanionBuilder = ZaehlerCompanion Function({
   required String name,
   required String medium,
   Value<String> zaehlernummer,
-  Value<String> anbieter,
+  Value<bool> istVorrat,
   Value<String> einheit,
-  Value<double> arbeitspreis,
-  Value<double> grundpreisMonat,
-  Value<double> abschlagMonat,
+  Value<String> abrechnungseinheit,
+  Value<bool> preisInCent,
   Value<DateTime?> abrechnungsbeginn,
   Value<double?> standBeiBeginn,
+  Value<double?> meldebestand,
 });
 typedef $$ZaehlerTableUpdateCompanionBuilder = ZaehlerCompanion Function({
   Value<int> id,
   Value<String> name,
   Value<String> medium,
   Value<String> zaehlernummer,
-  Value<String> anbieter,
+  Value<bool> istVorrat,
   Value<String> einheit,
-  Value<double> arbeitspreis,
-  Value<double> grundpreisMonat,
-  Value<double> abschlagMonat,
+  Value<String> abrechnungseinheit,
+  Value<bool> preisInCent,
   Value<DateTime?> abrechnungsbeginn,
   Value<double?> standBeiBeginn,
+  Value<double?> meldebestand,
 });
 
 final class $$ZaehlerTableReferences
@@ -19732,6 +22119,87 @@ final class $$ZaehlerTableReferences
     ).filter((f) => f.zaehlerId.id.sqlEquals($_itemColumn<int>('id')!));
 
     final cache = $_typedResult.readTableOrNull(_zaehlerstaendeRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$PreisstaendeTable, List<PreisstandZeile>>
+  _preisstaendeRefsTable(_$AppDatenbank db) => MultiTypedResultKey.fromTable(
+    db.preisstaende,
+    aliasName: 'zaehler__id__preisstaende__zaehler_id',
+  );
+
+  $$PreisstaendeTableProcessedTableManager get preisstaendeRefs {
+    final manager = $$PreisstaendeTableTableManager(
+      $_db,
+      $_db.preisstaende,
+    ).filter((f) => f.zaehlerId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_preisstaendeRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$ZaehlergutschriftenTable, List<GutschriftZeile>>
+  _zaehlergutschriftenRefsTable(_$AppDatenbank db) =>
+      MultiTypedResultKey.fromTable(
+        db.zaehlergutschriften,
+        aliasName: 'zaehler__id__zaehlergutschriften__zaehler_id',
+      );
+
+  $$ZaehlergutschriftenTableProcessedTableManager get zaehlergutschriftenRefs {
+    final manager = $$ZaehlergutschriftenTableTableManager(
+      $_db,
+      $_db.zaehlergutschriften,
+    ).filter((f) => f.zaehlerId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _zaehlergutschriftenRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$LieferungenTable, List<LieferungZeile>>
+  _lieferungenRefsTable(_$AppDatenbank db) => MultiTypedResultKey.fromTable(
+    db.lieferungen,
+    aliasName: 'zaehler__id__lieferungen__zaehler_id',
+  );
+
+  $$LieferungenTableProcessedTableManager get lieferungenRefs {
+    final manager = $$LieferungenTableTableManager(
+      $_db,
+      $_db.lieferungen,
+    ).filter((f) => f.zaehlerId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_lieferungenRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $ZaehlerabrechnungenTable,
+    List<ZaehlerabrechnungZeile>
+  >
+  _zaehlerabrechnungenRefsTable(_$AppDatenbank db) =>
+      MultiTypedResultKey.fromTable(
+        db.zaehlerabrechnungen,
+        aliasName: 'zaehler__id__zaehlerabrechnungen__zaehler_id',
+      );
+
+  $$ZaehlerabrechnungenTableProcessedTableManager get zaehlerabrechnungenRefs {
+    final manager = $$ZaehlerabrechnungenTableTableManager(
+      $_db,
+      $_db.zaehlerabrechnungen,
+    ).filter((f) => f.zaehlerId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _zaehlerabrechnungenRefsTable($_db),
+    );
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -19767,8 +22235,8 @@ class $$ZaehlerTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get anbieter => $composableBuilder(
-    column: $table.anbieter,
+  ColumnFilters<bool> get istVorrat => $composableBuilder(
+    column: $table.istVorrat,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -19777,18 +22245,13 @@ class $$ZaehlerTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<double> get arbeitspreis => $composableBuilder(
-    column: $table.arbeitspreis,
+  ColumnFilters<String> get abrechnungseinheit => $composableBuilder(
+    column: $table.abrechnungseinheit,
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<double> get grundpreisMonat => $composableBuilder(
-    column: $table.grundpreisMonat,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<double> get abschlagMonat => $composableBuilder(
-    column: $table.abschlagMonat,
+  ColumnFilters<bool> get preisInCent => $composableBuilder(
+    column: $table.preisInCent,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -19800,6 +22263,11 @@ class $$ZaehlerTableFilterComposer
 
   ColumnFilters<double> get standBeiBeginn => $composableBuilder(
     column: $table.standBeiBeginn,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get meldebestand => $composableBuilder(
+    column: $table.meldebestand,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -19819,6 +22287,106 @@ class $$ZaehlerTableFilterComposer
           }) => $$ZaehlerstaendeTableFilterComposer(
             $db: $db,
             $table: $db.zaehlerstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> preisstaendeRefs(
+    Expression<bool> Function($$PreisstaendeTableFilterComposer f) f,
+  ) {
+    final $$PreisstaendeTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.preisstaende,
+      getReferencedColumn: (t) => t.zaehlerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PreisstaendeTableFilterComposer(
+            $db: $db,
+            $table: $db.preisstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> zaehlergutschriftenRefs(
+    Expression<bool> Function($$ZaehlergutschriftenTableFilterComposer f) f,
+  ) {
+    final $$ZaehlergutschriftenTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.zaehlergutschriften,
+      getReferencedColumn: (t) => t.zaehlerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlergutschriftenTableFilterComposer(
+            $db: $db,
+            $table: $db.zaehlergutschriften,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> lieferungenRefs(
+    Expression<bool> Function($$LieferungenTableFilterComposer f) f,
+  ) {
+    final $$LieferungenTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.lieferungen,
+      getReferencedColumn: (t) => t.zaehlerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LieferungenTableFilterComposer(
+            $db: $db,
+            $table: $db.lieferungen,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> zaehlerabrechnungenRefs(
+    Expression<bool> Function($$ZaehlerabrechnungenTableFilterComposer f) f,
+  ) {
+    final $$ZaehlerabrechnungenTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.zaehlerabrechnungen,
+      getReferencedColumn: (t) => t.zaehlerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerabrechnungenTableFilterComposer(
+            $db: $db,
+            $table: $db.zaehlerabrechnungen,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -19858,8 +22426,8 @@ class $$ZaehlerTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get anbieter => $composableBuilder(
-    column: $table.anbieter,
+  ColumnOrderings<bool> get istVorrat => $composableBuilder(
+    column: $table.istVorrat,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -19868,18 +22436,13 @@ class $$ZaehlerTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<double> get arbeitspreis => $composableBuilder(
-    column: $table.arbeitspreis,
+  ColumnOrderings<String> get abrechnungseinheit => $composableBuilder(
+    column: $table.abrechnungseinheit,
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<double> get grundpreisMonat => $composableBuilder(
-    column: $table.grundpreisMonat,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<double> get abschlagMonat => $composableBuilder(
-    column: $table.abschlagMonat,
+  ColumnOrderings<bool> get preisInCent => $composableBuilder(
+    column: $table.preisInCent,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -19890,6 +22453,11 @@ class $$ZaehlerTableOrderingComposer
 
   ColumnOrderings<double> get standBeiBeginn => $composableBuilder(
     column: $table.standBeiBeginn,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get meldebestand => $composableBuilder(
+    column: $table.meldebestand,
     builder: (column) => ColumnOrderings(column),
   );
 }
@@ -19917,24 +22485,19 @@ class $$ZaehlerTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<String> get anbieter =>
-      $composableBuilder(column: $table.anbieter, builder: (column) => column);
+  GeneratedColumn<bool> get istVorrat =>
+      $composableBuilder(column: $table.istVorrat, builder: (column) => column);
 
   GeneratedColumn<String> get einheit =>
       $composableBuilder(column: $table.einheit, builder: (column) => column);
 
-  GeneratedColumn<double> get arbeitspreis => $composableBuilder(
-    column: $table.arbeitspreis,
+  GeneratedColumn<String> get abrechnungseinheit => $composableBuilder(
+    column: $table.abrechnungseinheit,
     builder: (column) => column,
   );
 
-  GeneratedColumn<double> get grundpreisMonat => $composableBuilder(
-    column: $table.grundpreisMonat,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<double> get abschlagMonat => $composableBuilder(
-    column: $table.abschlagMonat,
+  GeneratedColumn<bool> get preisInCent => $composableBuilder(
+    column: $table.preisInCent,
     builder: (column) => column,
   );
 
@@ -19946,6 +22509,11 @@ class $$ZaehlerTableAnnotationComposer
 
   GeneratedColumn<double> get standBeiBeginn => $composableBuilder(
     column: $table.standBeiBeginn,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get meldebestand => $composableBuilder(
+    column: $table.meldebestand,
     builder: (column) => column,
   );
 
@@ -19973,6 +22541,108 @@ class $$ZaehlerTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> preisstaendeRefs<T extends Object>(
+    Expression<T> Function($$PreisstaendeTableAnnotationComposer a) f,
+  ) {
+    final $$PreisstaendeTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.preisstaende,
+      getReferencedColumn: (t) => t.zaehlerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PreisstaendeTableAnnotationComposer(
+            $db: $db,
+            $table: $db.preisstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> zaehlergutschriftenRefs<T extends Object>(
+    Expression<T> Function($$ZaehlergutschriftenTableAnnotationComposer a) f,
+  ) {
+    final $$ZaehlergutschriftenTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.zaehlergutschriften,
+          getReferencedColumn: (t) => t.zaehlerId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ZaehlergutschriftenTableAnnotationComposer(
+                $db: $db,
+                $table: $db.zaehlergutschriften,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+
+  Expression<T> lieferungenRefs<T extends Object>(
+    Expression<T> Function($$LieferungenTableAnnotationComposer a) f,
+  ) {
+    final $$LieferungenTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.lieferungen,
+      getReferencedColumn: (t) => t.zaehlerId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$LieferungenTableAnnotationComposer(
+            $db: $db,
+            $table: $db.lieferungen,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> zaehlerabrechnungenRefs<T extends Object>(
+    Expression<T> Function($$ZaehlerabrechnungenTableAnnotationComposer a) f,
+  ) {
+    final $$ZaehlerabrechnungenTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.zaehlerabrechnungen,
+          getReferencedColumn: (t) => t.zaehlerId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$ZaehlerabrechnungenTableAnnotationComposer(
+                $db: $db,
+                $table: $db.zaehlerabrechnungen,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$ZaehlerTableTableManager
@@ -19988,7 +22658,13 @@ class $$ZaehlerTableTableManager
           $$ZaehlerTableUpdateCompanionBuilder,
           (ZaehlerZeile, $$ZaehlerTableReferences),
           ZaehlerZeile,
-          PrefetchHooks Function({bool zaehlerstaendeRefs})
+          PrefetchHooks Function({
+            bool zaehlerstaendeRefs,
+            bool preisstaendeRefs,
+            bool zaehlergutschriftenRefs,
+            bool lieferungenRefs,
+            bool zaehlerabrechnungenRefs,
+          })
         > {
   $$ZaehlerTableTableManager(_$AppDatenbank db, $ZaehlerTable table)
     : super(
@@ -20007,25 +22683,25 @@ class $$ZaehlerTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<String> medium = const Value.absent(),
                 Value<String> zaehlernummer = const Value.absent(),
-                Value<String> anbieter = const Value.absent(),
+                Value<bool> istVorrat = const Value.absent(),
                 Value<String> einheit = const Value.absent(),
-                Value<double> arbeitspreis = const Value.absent(),
-                Value<double> grundpreisMonat = const Value.absent(),
-                Value<double> abschlagMonat = const Value.absent(),
+                Value<String> abrechnungseinheit = const Value.absent(),
+                Value<bool> preisInCent = const Value.absent(),
                 Value<DateTime?> abrechnungsbeginn = const Value.absent(),
                 Value<double?> standBeiBeginn = const Value.absent(),
+                Value<double?> meldebestand = const Value.absent(),
               }) => ZaehlerCompanion(
                 id: id,
                 name: name,
                 medium: medium,
                 zaehlernummer: zaehlernummer,
-                anbieter: anbieter,
+                istVorrat: istVorrat,
                 einheit: einheit,
-                arbeitspreis: arbeitspreis,
-                grundpreisMonat: grundpreisMonat,
-                abschlagMonat: abschlagMonat,
+                abrechnungseinheit: abrechnungseinheit,
+                preisInCent: preisInCent,
                 abrechnungsbeginn: abrechnungsbeginn,
                 standBeiBeginn: standBeiBeginn,
+                meldebestand: meldebestand,
               ),
           createCompanionCallback:
               ({
@@ -20033,25 +22709,25 @@ class $$ZaehlerTableTableManager
                 required String name,
                 required String medium,
                 Value<String> zaehlernummer = const Value.absent(),
-                Value<String> anbieter = const Value.absent(),
+                Value<bool> istVorrat = const Value.absent(),
                 Value<String> einheit = const Value.absent(),
-                Value<double> arbeitspreis = const Value.absent(),
-                Value<double> grundpreisMonat = const Value.absent(),
-                Value<double> abschlagMonat = const Value.absent(),
+                Value<String> abrechnungseinheit = const Value.absent(),
+                Value<bool> preisInCent = const Value.absent(),
                 Value<DateTime?> abrechnungsbeginn = const Value.absent(),
                 Value<double?> standBeiBeginn = const Value.absent(),
+                Value<double?> meldebestand = const Value.absent(),
               }) => ZaehlerCompanion.insert(
                 id: id,
                 name: name,
                 medium: medium,
                 zaehlernummer: zaehlernummer,
-                anbieter: anbieter,
+                istVorrat: istVorrat,
                 einheit: einheit,
-                arbeitspreis: arbeitspreis,
-                grundpreisMonat: grundpreisMonat,
-                abschlagMonat: abschlagMonat,
+                abrechnungseinheit: abrechnungseinheit,
+                preisInCent: preisInCent,
                 abrechnungsbeginn: abrechnungsbeginn,
                 standBeiBeginn: standBeiBeginn,
+                meldebestand: meldebestand,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -20061,38 +22737,130 @@ class $$ZaehlerTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({zaehlerstaendeRefs = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [
-                if (zaehlerstaendeRefs) db.zaehlerstaende,
-              ],
-              addJoins: null,
-              getPrefetchedDataCallback: (items) async {
-                return [
-                  if (zaehlerstaendeRefs)
-                    await $_getPrefetchedDataByColumns<
-                      ZaehlerZeile,
-                      $ZaehlerTable,
-                      ZaehlerstandZeile,
-                      $ZaehlerstaendeTable
-                    >(
-                      currentTable: table,
-                      referencedTable: $$ZaehlerTableReferences
-                          ._zaehlerstaendeRefsTable(db),
-                      managerFromTypedResult: (p0) => $$ZaehlerTableReferences(
-                        db,
-                        table,
-                        p0,
-                      ).zaehlerstaendeRefs,
-                      currentColumn: 'id',
-                      referencedColumn: 'zaehler_id',
-                      typedResults: items,
-                    ),
-                ];
+          prefetchHooksCallback:
+              ({
+                zaehlerstaendeRefs = false,
+                preisstaendeRefs = false,
+                zaehlergutschriftenRefs = false,
+                lieferungenRefs = false,
+                zaehlerabrechnungenRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (zaehlerstaendeRefs) db.zaehlerstaende,
+                    if (preisstaendeRefs) db.preisstaende,
+                    if (zaehlergutschriftenRefs) db.zaehlergutschriften,
+                    if (lieferungenRefs) db.lieferungen,
+                    if (zaehlerabrechnungenRefs) db.zaehlerabrechnungen,
+                  ],
+                  addJoins: null,
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (zaehlerstaendeRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ZaehlerZeile,
+                          $ZaehlerTable,
+                          ZaehlerstandZeile,
+                          $ZaehlerstaendeTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ZaehlerTableReferences
+                              ._zaehlerstaendeRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ZaehlerTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).zaehlerstaendeRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'zaehler_id',
+                          typedResults: items,
+                        ),
+                      if (preisstaendeRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ZaehlerZeile,
+                          $ZaehlerTable,
+                          PreisstandZeile,
+                          $PreisstaendeTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ZaehlerTableReferences
+                              ._preisstaendeRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ZaehlerTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).preisstaendeRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'zaehler_id',
+                          typedResults: items,
+                        ),
+                      if (zaehlergutschriftenRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ZaehlerZeile,
+                          $ZaehlerTable,
+                          GutschriftZeile,
+                          $ZaehlergutschriftenTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ZaehlerTableReferences
+                              ._zaehlergutschriftenRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ZaehlerTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).zaehlergutschriftenRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'zaehler_id',
+                          typedResults: items,
+                        ),
+                      if (lieferungenRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ZaehlerZeile,
+                          $ZaehlerTable,
+                          LieferungZeile,
+                          $LieferungenTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ZaehlerTableReferences
+                              ._lieferungenRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ZaehlerTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).lieferungenRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'zaehler_id',
+                          typedResults: items,
+                        ),
+                      if (zaehlerabrechnungenRefs)
+                        await $_getPrefetchedDataByColumns<
+                          ZaehlerZeile,
+                          $ZaehlerTable,
+                          ZaehlerabrechnungZeile,
+                          $ZaehlerabrechnungenTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$ZaehlerTableReferences
+                              ._zaehlerabrechnungenRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$ZaehlerTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).zaehlerabrechnungenRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'zaehler_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -20109,7 +22877,13 @@ typedef $$ZaehlerTableProcessedTableManager =
       $$ZaehlerTableUpdateCompanionBuilder,
       (ZaehlerZeile, $$ZaehlerTableReferences),
       ZaehlerZeile,
-      PrefetchHooks Function({bool zaehlerstaendeRefs})
+      PrefetchHooks Function({
+        bool zaehlerstaendeRefs,
+        bool preisstaendeRefs,
+        bool zaehlergutschriftenRefs,
+        bool lieferungenRefs,
+        bool zaehlerabrechnungenRefs,
+      })
     >;
 typedef $$ZaehlerstaendeTableCreateCompanionBuilder =
     ZaehlerstaendeCompanion Function({
@@ -20118,6 +22892,7 @@ typedef $$ZaehlerstaendeTableCreateCompanionBuilder =
       required DateTime datum,
       required double stand,
       Value<String> notiz,
+      Value<double?> neuerStand,
     });
 typedef $$ZaehlerstaendeTableUpdateCompanionBuilder =
     ZaehlerstaendeCompanion Function({
@@ -20126,6 +22901,7 @@ typedef $$ZaehlerstaendeTableUpdateCompanionBuilder =
       Value<DateTime> datum,
       Value<double> stand,
       Value<String> notiz,
+      Value<double?> neuerStand,
     });
 
 final class $$ZaehlerstaendeTableReferences
@@ -20189,6 +22965,11 @@ class $$ZaehlerstaendeTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<double> get neuerStand => $composableBuilder(
+    column: $table.neuerStand,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$ZaehlerTableFilterComposer get zaehlerId {
     final $$ZaehlerTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -20242,6 +23023,11 @@ class $$ZaehlerstaendeTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get neuerStand => $composableBuilder(
+    column: $table.neuerStand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ZaehlerTableOrderingComposer get zaehlerId {
     final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -20286,6 +23072,11 @@ class $$ZaehlerstaendeTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<double> get neuerStand => $composableBuilder(
+    column: $table.neuerStand,
+    builder: (column) => column,
+  );
 
   $$ZaehlerTableAnnotationComposer get zaehlerId {
     final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
@@ -20346,12 +23137,14 @@ class $$ZaehlerstaendeTableTableManager
                 Value<DateTime> datum = const Value.absent(),
                 Value<double> stand = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<double?> neuerStand = const Value.absent(),
               }) => ZaehlerstaendeCompanion(
                 id: id,
                 zaehlerId: zaehlerId,
                 datum: datum,
                 stand: stand,
                 notiz: notiz,
+                neuerStand: neuerStand,
               ),
           createCompanionCallback:
               ({
@@ -20360,12 +23153,14 @@ class $$ZaehlerstaendeTableTableManager
                 required DateTime datum,
                 required double stand,
                 Value<String> notiz = const Value.absent(),
+                Value<double?> neuerStand = const Value.absent(),
               }) => ZaehlerstaendeCompanion.insert(
                 id: id,
                 zaehlerId: zaehlerId,
                 datum: datum,
                 stand: stand,
                 notiz: notiz,
+                neuerStand: neuerStand,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -20430,6 +23225,1916 @@ typedef $$ZaehlerstaendeTableProcessedTableManager =
       $$ZaehlerstaendeTableUpdateCompanionBuilder,
       (ZaehlerstandZeile, $$ZaehlerstaendeTableReferences),
       ZaehlerstandZeile,
+      PrefetchHooks Function({bool zaehlerId})
+    >;
+typedef $$PreisstaendeTableCreateCompanionBuilder =
+    PreisstaendeCompanion Function({
+      Value<int> id,
+      required int zaehlerId,
+      required DateTime gueltigAb,
+      Value<String> anbieter,
+      Value<String> tarif,
+      Value<DateTime?> preisgarantieBis,
+      Value<double> abschlagMonat,
+      Value<double> faktor,
+      Value<String> notiz,
+    });
+typedef $$PreisstaendeTableUpdateCompanionBuilder =
+    PreisstaendeCompanion Function({
+      Value<int> id,
+      Value<int> zaehlerId,
+      Value<DateTime> gueltigAb,
+      Value<String> anbieter,
+      Value<String> tarif,
+      Value<DateTime?> preisgarantieBis,
+      Value<double> abschlagMonat,
+      Value<double> faktor,
+      Value<String> notiz,
+    });
+
+final class $$PreisstaendeTableReferences
+    extends
+        BaseReferences<_$AppDatenbank, $PreisstaendeTable, PreisstandZeile> {
+  $$PreisstaendeTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $ZaehlerTable _zaehlerIdTable(_$AppDatenbank db) =>
+      db.zaehler.createAlias('preisstaende__zaehler_id__zaehler__id');
+
+  $$ZaehlerTableProcessedTableManager get zaehlerId {
+    final $_column = $_itemColumn<int>('zaehler_id')!;
+
+    final manager = $$ZaehlerTableTableManager(
+      $_db,
+      $_db.zaehler,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_zaehlerIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<
+    $PreisbestandteileTable,
+    List<PreisbestandteilZeile>
+  >
+  _preisbestandteileRefsTable(_$AppDatenbank db) =>
+      MultiTypedResultKey.fromTable(
+        db.preisbestandteile,
+        aliasName: 'preisstaende__id__preisbestandteile__preisstand_id',
+      );
+
+  $$PreisbestandteileTableProcessedTableManager get preisbestandteileRefs {
+    final manager = $$PreisbestandteileTableTableManager(
+      $_db,
+      $_db.preisbestandteile,
+    ).filter((f) => f.preisstandId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _preisbestandteileRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$PreisstaendeTableFilterComposer
+    extends Composer<_$AppDatenbank, $PreisstaendeTable> {
+  $$PreisstaendeTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get gueltigAb =>
+      $composableBuilder(
+        column: $table.gueltigAb,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get anbieter => $composableBuilder(
+    column: $table.anbieter,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tarif => $composableBuilder(
+    column: $table.tarif,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get preisgarantieBis => $composableBuilder(
+    column: $table.preisgarantieBis,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<double> get abschlagMonat => $composableBuilder(
+    column: $table.abschlagMonat,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get faktor => $composableBuilder(
+    column: $table.faktor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ZaehlerTableFilterComposer get zaehlerId {
+    final $$ZaehlerTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableFilterComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> preisbestandteileRefs(
+    Expression<bool> Function($$PreisbestandteileTableFilterComposer f) f,
+  ) {
+    final $$PreisbestandteileTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.preisbestandteile,
+      getReferencedColumn: (t) => t.preisstandId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PreisbestandteileTableFilterComposer(
+            $db: $db,
+            $table: $db.preisbestandteile,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$PreisstaendeTableOrderingComposer
+    extends Composer<_$AppDatenbank, $PreisstaendeTable> {
+  $$PreisstaendeTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gueltigAb => $composableBuilder(
+    column: $table.gueltigAb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get anbieter => $composableBuilder(
+    column: $table.anbieter,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get tarif => $composableBuilder(
+    column: $table.tarif,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get preisgarantieBis => $composableBuilder(
+    column: $table.preisgarantieBis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get abschlagMonat => $composableBuilder(
+    column: $table.abschlagMonat,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get faktor => $composableBuilder(
+    column: $table.faktor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ZaehlerTableOrderingComposer get zaehlerId {
+    final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableOrderingComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PreisstaendeTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $PreisstaendeTable> {
+  $$PreisstaendeTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get gueltigAb =>
+      $composableBuilder(column: $table.gueltigAb, builder: (column) => column);
+
+  GeneratedColumn<String> get anbieter =>
+      $composableBuilder(column: $table.anbieter, builder: (column) => column);
+
+  GeneratedColumn<String> get tarif =>
+      $composableBuilder(column: $table.tarif, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get preisgarantieBis =>
+      $composableBuilder(
+        column: $table.preisgarantieBis,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<double> get abschlagMonat => $composableBuilder(
+    column: $table.abschlagMonat,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get faktor =>
+      $composableBuilder(column: $table.faktor, builder: (column) => column);
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  $$ZaehlerTableAnnotationComposer get zaehlerId {
+    final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableAnnotationComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> preisbestandteileRefs<T extends Object>(
+    Expression<T> Function($$PreisbestandteileTableAnnotationComposer a) f,
+  ) {
+    final $$PreisbestandteileTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.preisbestandteile,
+          getReferencedColumn: (t) => t.preisstandId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$PreisbestandteileTableAnnotationComposer(
+                $db: $db,
+                $table: $db.preisbestandteile,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$PreisstaendeTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $PreisstaendeTable,
+          PreisstandZeile,
+          $$PreisstaendeTableFilterComposer,
+          $$PreisstaendeTableOrderingComposer,
+          $$PreisstaendeTableAnnotationComposer,
+          $$PreisstaendeTableCreateCompanionBuilder,
+          $$PreisstaendeTableUpdateCompanionBuilder,
+          (PreisstandZeile, $$PreisstaendeTableReferences),
+          PreisstandZeile,
+          PrefetchHooks Function({bool zaehlerId, bool preisbestandteileRefs})
+        > {
+  $$PreisstaendeTableTableManager(_$AppDatenbank db, $PreisstaendeTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PreisstaendeTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PreisstaendeTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PreisstaendeTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> zaehlerId = const Value.absent(),
+                Value<DateTime> gueltigAb = const Value.absent(),
+                Value<String> anbieter = const Value.absent(),
+                Value<String> tarif = const Value.absent(),
+                Value<DateTime?> preisgarantieBis = const Value.absent(),
+                Value<double> abschlagMonat = const Value.absent(),
+                Value<double> faktor = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => PreisstaendeCompanion(
+                id: id,
+                zaehlerId: zaehlerId,
+                gueltigAb: gueltigAb,
+                anbieter: anbieter,
+                tarif: tarif,
+                preisgarantieBis: preisgarantieBis,
+                abschlagMonat: abschlagMonat,
+                faktor: faktor,
+                notiz: notiz,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int zaehlerId,
+                required DateTime gueltigAb,
+                Value<String> anbieter = const Value.absent(),
+                Value<String> tarif = const Value.absent(),
+                Value<DateTime?> preisgarantieBis = const Value.absent(),
+                Value<double> abschlagMonat = const Value.absent(),
+                Value<double> faktor = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => PreisstaendeCompanion.insert(
+                id: id,
+                zaehlerId: zaehlerId,
+                gueltigAb: gueltigAb,
+                anbieter: anbieter,
+                tarif: tarif,
+                preisgarantieBis: preisgarantieBis,
+                abschlagMonat: abschlagMonat,
+                faktor: faktor,
+                notiz: notiz,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PreisstaendeTable, PreisstandZeile>(table),
+                  $$PreisstaendeTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback:
+              ({zaehlerId = false, preisbestandteileRefs = false}) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (preisbestandteileRefs) db.preisbestandteile,
+                  ],
+                  addJoins:
+                      <
+                        T extends TableManagerState<
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic,
+                          dynamic
+                        >
+                      >(state) {
+                        if (zaehlerId) {
+                          state = state.withJoin(
+                            currentTable: table,
+                            currentColumn: table.zaehlerId,
+                            referencedTable: $$PreisstaendeTableReferences
+                                ._zaehlerIdTable(db),
+                            referencedColumn: $$PreisstaendeTableReferences
+                                ._zaehlerIdTable(db)
+                                .id,
+                          ) as T;
+                        }
+
+                        return state;
+                      },
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (preisbestandteileRefs)
+                        await $_getPrefetchedDataByColumns<
+                          PreisstandZeile,
+                          $PreisstaendeTable,
+                          PreisbestandteilZeile,
+                          $PreisbestandteileTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$PreisstaendeTableReferences
+                              ._preisbestandteileRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$PreisstaendeTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).preisbestandteileRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'preisstand_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
+              },
+        ),
+      );
+}
+
+typedef $$PreisstaendeTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $PreisstaendeTable,
+      PreisstandZeile,
+      $$PreisstaendeTableFilterComposer,
+      $$PreisstaendeTableOrderingComposer,
+      $$PreisstaendeTableAnnotationComposer,
+      $$PreisstaendeTableCreateCompanionBuilder,
+      $$PreisstaendeTableUpdateCompanionBuilder,
+      (PreisstandZeile, $$PreisstaendeTableReferences),
+      PreisstandZeile,
+      PrefetchHooks Function({bool zaehlerId, bool preisbestandteileRefs})
+    >;
+typedef $$PreisbestandteileTableCreateCompanionBuilder =
+    PreisbestandteileCompanion Function({
+      Value<int> id,
+      required int preisstandId,
+      required int position,
+      required String bezeichnung,
+      required String art,
+      required double betrag,
+    });
+typedef $$PreisbestandteileTableUpdateCompanionBuilder =
+    PreisbestandteileCompanion Function({
+      Value<int> id,
+      Value<int> preisstandId,
+      Value<int> position,
+      Value<String> bezeichnung,
+      Value<String> art,
+      Value<double> betrag,
+    });
+
+final class $$PreisbestandteileTableReferences
+    extends
+        BaseReferences<
+          _$AppDatenbank,
+          $PreisbestandteileTable,
+          PreisbestandteilZeile
+        > {
+  $$PreisbestandteileTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $PreisstaendeTable _preisstandIdTable(_$AppDatenbank db) => db
+      .preisstaende
+      .createAlias('preisbestandteile__preisstand_id__preisstaende__id');
+
+  $$PreisstaendeTableProcessedTableManager get preisstandId {
+    final $_column = $_itemColumn<int>('preisstand_id')!;
+
+    final manager = $$PreisstaendeTableTableManager(
+      $_db,
+      $_db.preisstaende,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_preisstandIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$PreisbestandteileTableFilterComposer
+    extends Composer<_$AppDatenbank, $PreisbestandteileTable> {
+  $$PreisbestandteileTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$PreisstaendeTableFilterComposer get preisstandId {
+    final $$PreisstaendeTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.preisstandId,
+      referencedTable: $db.preisstaende,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PreisstaendeTableFilterComposer(
+            $db: $db,
+            $table: $db.preisstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PreisbestandteileTableOrderingComposer
+    extends Composer<_$AppDatenbank, $PreisbestandteileTable> {
+  $$PreisbestandteileTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$PreisstaendeTableOrderingComposer get preisstandId {
+    final $$PreisstaendeTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.preisstandId,
+      referencedTable: $db.preisstaende,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PreisstaendeTableOrderingComposer(
+            $db: $db,
+            $table: $db.preisstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PreisbestandteileTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $PreisbestandteileTable> {
+  $$PreisbestandteileTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get art =>
+      $composableBuilder(column: $table.art, builder: (column) => column);
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  $$PreisstaendeTableAnnotationComposer get preisstandId {
+    final $$PreisstaendeTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.preisstandId,
+      referencedTable: $db.preisstaende,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$PreisstaendeTableAnnotationComposer(
+            $db: $db,
+            $table: $db.preisstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$PreisbestandteileTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $PreisbestandteileTable,
+          PreisbestandteilZeile,
+          $$PreisbestandteileTableFilterComposer,
+          $$PreisbestandteileTableOrderingComposer,
+          $$PreisbestandteileTableAnnotationComposer,
+          $$PreisbestandteileTableCreateCompanionBuilder,
+          $$PreisbestandteileTableUpdateCompanionBuilder,
+          (PreisbestandteilZeile, $$PreisbestandteileTableReferences),
+          PreisbestandteilZeile,
+          PrefetchHooks Function({bool preisstandId})
+        > {
+  $$PreisbestandteileTableTableManager(
+    _$AppDatenbank db,
+    $PreisbestandteileTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PreisbestandteileTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PreisbestandteileTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PreisbestandteileTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> preisstandId = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<String> bezeichnung = const Value.absent(),
+                Value<String> art = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+              }) => PreisbestandteileCompanion(
+                id: id,
+                preisstandId: preisstandId,
+                position: position,
+                bezeichnung: bezeichnung,
+                art: art,
+                betrag: betrag,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int preisstandId,
+                required int position,
+                required String bezeichnung,
+                required String art,
+                required double betrag,
+              }) => PreisbestandteileCompanion.insert(
+                id: id,
+                preisstandId: preisstandId,
+                position: position,
+                bezeichnung: bezeichnung,
+                art: art,
+                betrag: betrag,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PreisbestandteileTable, PreisbestandteilZeile>(
+                    table,
+                  ),
+                  $$PreisbestandteileTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({preisstandId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (preisstandId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.preisstandId,
+                        referencedTable: $$PreisbestandteileTableReferences
+                            ._preisstandIdTable(db),
+                        referencedColumn: $$PreisbestandteileTableReferences
+                            ._preisstandIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$PreisbestandteileTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $PreisbestandteileTable,
+      PreisbestandteilZeile,
+      $$PreisbestandteileTableFilterComposer,
+      $$PreisbestandteileTableOrderingComposer,
+      $$PreisbestandteileTableAnnotationComposer,
+      $$PreisbestandteileTableCreateCompanionBuilder,
+      $$PreisbestandteileTableUpdateCompanionBuilder,
+      (PreisbestandteilZeile, $$PreisbestandteileTableReferences),
+      PreisbestandteilZeile,
+      PrefetchHooks Function({bool preisstandId})
+    >;
+typedef $$ZaehlergutschriftenTableCreateCompanionBuilder =
+    ZaehlergutschriftenCompanion Function({
+      Value<int> id,
+      required int zaehlerId,
+      required DateTime datum,
+      required String bezeichnung,
+      required double betrag,
+    });
+typedef $$ZaehlergutschriftenTableUpdateCompanionBuilder =
+    ZaehlergutschriftenCompanion Function({
+      Value<int> id,
+      Value<int> zaehlerId,
+      Value<DateTime> datum,
+      Value<String> bezeichnung,
+      Value<double> betrag,
+    });
+
+final class $$ZaehlergutschriftenTableReferences
+    extends
+        BaseReferences<
+          _$AppDatenbank,
+          $ZaehlergutschriftenTable,
+          GutschriftZeile
+        > {
+  $$ZaehlergutschriftenTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ZaehlerTable _zaehlerIdTable(_$AppDatenbank db) =>
+      db.zaehler.createAlias('zaehlergutschriften__zaehler_id__zaehler__id');
+
+  $$ZaehlerTableProcessedTableManager get zaehlerId {
+    final $_column = $_itemColumn<int>('zaehler_id')!;
+
+    final manager = $$ZaehlerTableTableManager(
+      $_db,
+      $_db.zaehler,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_zaehlerIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$ZaehlergutschriftenTableFilterComposer
+    extends Composer<_$AppDatenbank, $ZaehlergutschriftenTable> {
+  $$ZaehlergutschriftenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get datum =>
+      $composableBuilder(
+        column: $table.datum,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ZaehlerTableFilterComposer get zaehlerId {
+    final $$ZaehlerTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableFilterComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ZaehlergutschriftenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $ZaehlergutschriftenTable> {
+  $$ZaehlergutschriftenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get datum => $composableBuilder(
+    column: $table.datum,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ZaehlerTableOrderingComposer get zaehlerId {
+    final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableOrderingComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ZaehlergutschriftenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $ZaehlergutschriftenTable> {
+  $$ZaehlergutschriftenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get datum =>
+      $composableBuilder(column: $table.datum, builder: (column) => column);
+
+  GeneratedColumn<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  $$ZaehlerTableAnnotationComposer get zaehlerId {
+    final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableAnnotationComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ZaehlergutschriftenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $ZaehlergutschriftenTable,
+          GutschriftZeile,
+          $$ZaehlergutschriftenTableFilterComposer,
+          $$ZaehlergutschriftenTableOrderingComposer,
+          $$ZaehlergutschriftenTableAnnotationComposer,
+          $$ZaehlergutschriftenTableCreateCompanionBuilder,
+          $$ZaehlergutschriftenTableUpdateCompanionBuilder,
+          (GutschriftZeile, $$ZaehlergutschriftenTableReferences),
+          GutschriftZeile,
+          PrefetchHooks Function({bool zaehlerId})
+        > {
+  $$ZaehlergutschriftenTableTableManager(
+    _$AppDatenbank db,
+    $ZaehlergutschriftenTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ZaehlergutschriftenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ZaehlergutschriftenTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ZaehlergutschriftenTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> zaehlerId = const Value.absent(),
+                Value<DateTime> datum = const Value.absent(),
+                Value<String> bezeichnung = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+              }) => ZaehlergutschriftenCompanion(
+                id: id,
+                zaehlerId: zaehlerId,
+                datum: datum,
+                bezeichnung: bezeichnung,
+                betrag: betrag,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int zaehlerId,
+                required DateTime datum,
+                required String bezeichnung,
+                required double betrag,
+              }) => ZaehlergutschriftenCompanion.insert(
+                id: id,
+                zaehlerId: zaehlerId,
+                datum: datum,
+                bezeichnung: bezeichnung,
+                betrag: betrag,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ZaehlergutschriftenTable, GutschriftZeile>(
+                    table,
+                  ),
+                  $$ZaehlergutschriftenTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({zaehlerId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (zaehlerId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.zaehlerId,
+                        referencedTable: $$ZaehlergutschriftenTableReferences
+                            ._zaehlerIdTable(db),
+                        referencedColumn: $$ZaehlergutschriftenTableReferences
+                            ._zaehlerIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$ZaehlergutschriftenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $ZaehlergutschriftenTable,
+      GutschriftZeile,
+      $$ZaehlergutschriftenTableFilterComposer,
+      $$ZaehlergutschriftenTableOrderingComposer,
+      $$ZaehlergutschriftenTableAnnotationComposer,
+      $$ZaehlergutschriftenTableCreateCompanionBuilder,
+      $$ZaehlergutschriftenTableUpdateCompanionBuilder,
+      (GutschriftZeile, $$ZaehlergutschriftenTableReferences),
+      GutschriftZeile,
+      PrefetchHooks Function({bool zaehlerId})
+    >;
+typedef $$LieferungenTableCreateCompanionBuilder =
+    LieferungenCompanion Function({
+      Value<int> id,
+      required int zaehlerId,
+      required DateTime datum,
+      required double menge,
+      required double betrag,
+      Value<String> notiz,
+    });
+typedef $$LieferungenTableUpdateCompanionBuilder =
+    LieferungenCompanion Function({
+      Value<int> id,
+      Value<int> zaehlerId,
+      Value<DateTime> datum,
+      Value<double> menge,
+      Value<double> betrag,
+      Value<String> notiz,
+    });
+
+final class $$LieferungenTableReferences
+    extends BaseReferences<_$AppDatenbank, $LieferungenTable, LieferungZeile> {
+  $$LieferungenTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $ZaehlerTable _zaehlerIdTable(_$AppDatenbank db) =>
+      db.zaehler.createAlias('lieferungen__zaehler_id__zaehler__id');
+
+  $$ZaehlerTableProcessedTableManager get zaehlerId {
+    final $_column = $_itemColumn<int>('zaehler_id')!;
+
+    final manager = $$ZaehlerTableTableManager(
+      $_db,
+      $_db.zaehler,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_zaehlerIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$LieferungenTableFilterComposer
+    extends Composer<_$AppDatenbank, $LieferungenTable> {
+  $$LieferungenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get datum =>
+      $composableBuilder(
+        column: $table.datum,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get menge => $composableBuilder(
+    column: $table.menge,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ZaehlerTableFilterComposer get zaehlerId {
+    final $$ZaehlerTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableFilterComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$LieferungenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $LieferungenTable> {
+  $$LieferungenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get datum => $composableBuilder(
+    column: $table.datum,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get menge => $composableBuilder(
+    column: $table.menge,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ZaehlerTableOrderingComposer get zaehlerId {
+    final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableOrderingComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$LieferungenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $LieferungenTable> {
+  $$LieferungenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get datum =>
+      $composableBuilder(column: $table.datum, builder: (column) => column);
+
+  GeneratedColumn<double> get menge =>
+      $composableBuilder(column: $table.menge, builder: (column) => column);
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  $$ZaehlerTableAnnotationComposer get zaehlerId {
+    final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableAnnotationComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$LieferungenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $LieferungenTable,
+          LieferungZeile,
+          $$LieferungenTableFilterComposer,
+          $$LieferungenTableOrderingComposer,
+          $$LieferungenTableAnnotationComposer,
+          $$LieferungenTableCreateCompanionBuilder,
+          $$LieferungenTableUpdateCompanionBuilder,
+          (LieferungZeile, $$LieferungenTableReferences),
+          LieferungZeile,
+          PrefetchHooks Function({bool zaehlerId})
+        > {
+  $$LieferungenTableTableManager(_$AppDatenbank db, $LieferungenTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LieferungenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LieferungenTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LieferungenTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> zaehlerId = const Value.absent(),
+                Value<DateTime> datum = const Value.absent(),
+                Value<double> menge = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => LieferungenCompanion(
+                id: id,
+                zaehlerId: zaehlerId,
+                datum: datum,
+                menge: menge,
+                betrag: betrag,
+                notiz: notiz,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int zaehlerId,
+                required DateTime datum,
+                required double menge,
+                required double betrag,
+                Value<String> notiz = const Value.absent(),
+              }) => LieferungenCompanion.insert(
+                id: id,
+                zaehlerId: zaehlerId,
+                datum: datum,
+                menge: menge,
+                betrag: betrag,
+                notiz: notiz,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$LieferungenTable, LieferungZeile>(table),
+                  $$LieferungenTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({zaehlerId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (zaehlerId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.zaehlerId,
+                        referencedTable: $$LieferungenTableReferences
+                            ._zaehlerIdTable(db),
+                        referencedColumn: $$LieferungenTableReferences
+                            ._zaehlerIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$LieferungenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $LieferungenTable,
+      LieferungZeile,
+      $$LieferungenTableFilterComposer,
+      $$LieferungenTableOrderingComposer,
+      $$LieferungenTableAnnotationComposer,
+      $$LieferungenTableCreateCompanionBuilder,
+      $$LieferungenTableUpdateCompanionBuilder,
+      (LieferungZeile, $$LieferungenTableReferences),
+      LieferungZeile,
+      PrefetchHooks Function({bool zaehlerId})
+    >;
+typedef $$ZaehlerabrechnungenTableCreateCompanionBuilder =
+    ZaehlerabrechnungenCompanion Function({
+      Value<int> id,
+      required int zaehlerId,
+      required DateTime von,
+      required DateTime bis,
+      required double anfangsstand,
+      required double endstand,
+      Value<double?> kosten,
+      Value<double?> abschlaege,
+      Value<String> notiz,
+    });
+typedef $$ZaehlerabrechnungenTableUpdateCompanionBuilder =
+    ZaehlerabrechnungenCompanion Function({
+      Value<int> id,
+      Value<int> zaehlerId,
+      Value<DateTime> von,
+      Value<DateTime> bis,
+      Value<double> anfangsstand,
+      Value<double> endstand,
+      Value<double?> kosten,
+      Value<double?> abschlaege,
+      Value<String> notiz,
+    });
+
+final class $$ZaehlerabrechnungenTableReferences
+    extends
+        BaseReferences<
+          _$AppDatenbank,
+          $ZaehlerabrechnungenTable,
+          ZaehlerabrechnungZeile
+        > {
+  $$ZaehlerabrechnungenTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $ZaehlerTable _zaehlerIdTable(_$AppDatenbank db) =>
+      db.zaehler.createAlias('zaehlerabrechnungen__zaehler_id__zaehler__id');
+
+  $$ZaehlerTableProcessedTableManager get zaehlerId {
+    final $_column = $_itemColumn<int>('zaehler_id')!;
+
+    final manager = $$ZaehlerTableTableManager(
+      $_db,
+      $_db.zaehler,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_zaehlerIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$ZaehlerabrechnungenTableFilterComposer
+    extends Composer<_$AppDatenbank, $ZaehlerabrechnungenTable> {
+  $$ZaehlerabrechnungenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get von =>
+      $composableBuilder(
+        column: $table.von,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get bis =>
+      $composableBuilder(
+        column: $table.bis,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get anfangsstand => $composableBuilder(
+    column: $table.anfangsstand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get endstand => $composableBuilder(
+    column: $table.endstand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get kosten => $composableBuilder(
+    column: $table.kosten,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get abschlaege => $composableBuilder(
+    column: $table.abschlaege,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ZaehlerTableFilterComposer get zaehlerId {
+    final $$ZaehlerTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableFilterComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ZaehlerabrechnungenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $ZaehlerabrechnungenTable> {
+  $$ZaehlerabrechnungenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get von => $composableBuilder(
+    column: $table.von,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bis => $composableBuilder(
+    column: $table.bis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get anfangsstand => $composableBuilder(
+    column: $table.anfangsstand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get endstand => $composableBuilder(
+    column: $table.endstand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kosten => $composableBuilder(
+    column: $table.kosten,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get abschlaege => $composableBuilder(
+    column: $table.abschlaege,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ZaehlerTableOrderingComposer get zaehlerId {
+    final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableOrderingComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ZaehlerabrechnungenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $ZaehlerabrechnungenTable> {
+  $$ZaehlerabrechnungenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get von =>
+      $composableBuilder(column: $table.von, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get bis =>
+      $composableBuilder(column: $table.bis, builder: (column) => column);
+
+  GeneratedColumn<double> get anfangsstand => $composableBuilder(
+    column: $table.anfangsstand,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get endstand =>
+      $composableBuilder(column: $table.endstand, builder: (column) => column);
+
+  GeneratedColumn<double> get kosten =>
+      $composableBuilder(column: $table.kosten, builder: (column) => column);
+
+  GeneratedColumn<double> get abschlaege => $composableBuilder(
+    column: $table.abschlaege,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  $$ZaehlerTableAnnotationComposer get zaehlerId {
+    final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.zaehlerId,
+      referencedTable: $db.zaehler,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ZaehlerTableAnnotationComposer(
+            $db: $db,
+            $table: $db.zaehler,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ZaehlerabrechnungenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $ZaehlerabrechnungenTable,
+          ZaehlerabrechnungZeile,
+          $$ZaehlerabrechnungenTableFilterComposer,
+          $$ZaehlerabrechnungenTableOrderingComposer,
+          $$ZaehlerabrechnungenTableAnnotationComposer,
+          $$ZaehlerabrechnungenTableCreateCompanionBuilder,
+          $$ZaehlerabrechnungenTableUpdateCompanionBuilder,
+          (ZaehlerabrechnungZeile, $$ZaehlerabrechnungenTableReferences),
+          ZaehlerabrechnungZeile,
+          PrefetchHooks Function({bool zaehlerId})
+        > {
+  $$ZaehlerabrechnungenTableTableManager(
+    _$AppDatenbank db,
+    $ZaehlerabrechnungenTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ZaehlerabrechnungenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ZaehlerabrechnungenTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ZaehlerabrechnungenTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> zaehlerId = const Value.absent(),
+                Value<DateTime> von = const Value.absent(),
+                Value<DateTime> bis = const Value.absent(),
+                Value<double> anfangsstand = const Value.absent(),
+                Value<double> endstand = const Value.absent(),
+                Value<double?> kosten = const Value.absent(),
+                Value<double?> abschlaege = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => ZaehlerabrechnungenCompanion(
+                id: id,
+                zaehlerId: zaehlerId,
+                von: von,
+                bis: bis,
+                anfangsstand: anfangsstand,
+                endstand: endstand,
+                kosten: kosten,
+                abschlaege: abschlaege,
+                notiz: notiz,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int zaehlerId,
+                required DateTime von,
+                required DateTime bis,
+                required double anfangsstand,
+                required double endstand,
+                Value<double?> kosten = const Value.absent(),
+                Value<double?> abschlaege = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => ZaehlerabrechnungenCompanion.insert(
+                id: id,
+                zaehlerId: zaehlerId,
+                von: von,
+                bis: bis,
+                anfangsstand: anfangsstand,
+                endstand: endstand,
+                kosten: kosten,
+                abschlaege: abschlaege,
+                notiz: notiz,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $ZaehlerabrechnungenTable,
+                    ZaehlerabrechnungZeile
+                  >(table),
+                  $$ZaehlerabrechnungenTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({zaehlerId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (zaehlerId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.zaehlerId,
+                        referencedTable: $$ZaehlerabrechnungenTableReferences
+                            ._zaehlerIdTable(db),
+                        referencedColumn: $$ZaehlerabrechnungenTableReferences
+                            ._zaehlerIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$ZaehlerabrechnungenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $ZaehlerabrechnungenTable,
+      ZaehlerabrechnungZeile,
+      $$ZaehlerabrechnungenTableFilterComposer,
+      $$ZaehlerabrechnungenTableOrderingComposer,
+      $$ZaehlerabrechnungenTableAnnotationComposer,
+      $$ZaehlerabrechnungenTableCreateCompanionBuilder,
+      $$ZaehlerabrechnungenTableUpdateCompanionBuilder,
+      (ZaehlerabrechnungZeile, $$ZaehlerabrechnungenTableReferences),
+      ZaehlerabrechnungZeile,
       PrefetchHooks Function({bool zaehlerId})
     >;
 typedef $$NebenkosteneckdatenTableCreateCompanionBuilder =
@@ -25926,6 +30631,16 @@ class $AppDatenbankManager {
       $$ZaehlerTableTableManager(_db, _db.zaehler);
   $$ZaehlerstaendeTableTableManager get zaehlerstaende =>
       $$ZaehlerstaendeTableTableManager(_db, _db.zaehlerstaende);
+  $$PreisstaendeTableTableManager get preisstaende =>
+      $$PreisstaendeTableTableManager(_db, _db.preisstaende);
+  $$PreisbestandteileTableTableManager get preisbestandteile =>
+      $$PreisbestandteileTableTableManager(_db, _db.preisbestandteile);
+  $$ZaehlergutschriftenTableTableManager get zaehlergutschriften =>
+      $$ZaehlergutschriftenTableTableManager(_db, _db.zaehlergutschriften);
+  $$LieferungenTableTableManager get lieferungen =>
+      $$LieferungenTableTableManager(_db, _db.lieferungen);
+  $$ZaehlerabrechnungenTableTableManager get zaehlerabrechnungen =>
+      $$ZaehlerabrechnungenTableTableManager(_db, _db.zaehlerabrechnungen);
   $$NebenkosteneckdatenTableTableManager get nebenkosteneckdaten =>
       $$NebenkosteneckdatenTableTableManager(_db, _db.nebenkosteneckdaten);
   $$NebenkostenpositionenTableTableManager get nebenkostenpositionen =>

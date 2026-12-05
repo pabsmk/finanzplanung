@@ -5,6 +5,7 @@ import '../../data/db/datenbank.dart';
 import '../../data/termine_repository.dart';
 import '../../domain/kredite/kreditrechner.dart';
 import '../../domain/termine/termine.dart';
+import '../../domain/zaehler/preise.dart';
 import '../baufinanzierung/baufinanzierung_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
@@ -31,9 +32,9 @@ final terminVorschauProvider = Provider<int?>((ref) {
   return int.tryParse(einstellungen[e.schluessel] ?? '') ?? int.parse(e.vorgabe!);
 });
 
-/// Alle Termine und Fristen der Vorschau: Kündigungsfristen, Zählerablesungen,
-/// letzte Kreditraten, Sparziele, Abrechnungen, Zinsbindung, Steuererklärung
-/// und eigene Termine.
+/// Alle Termine und Fristen der Vorschau: Kündigungsfristen, Zählerablesungen
+/// samt Preiswechseln, Preisgarantien und Vorräten, letzte Kreditraten,
+/// Sparziele, Abrechnungen, Zinsbindung, Steuererklärung und eigene Termine.
 final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final vertraege = ref.watch(vertragsuebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
@@ -66,11 +67,31 @@ final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
           aktiv: v.aktiv,
           kuendigenBis: v.fristen.kuendigenBis,
         ),
-      for (final z in zaehler.requireValue)
-        Termineintrag.zaehlerablesung(
-          zaehler: z.zeile.name,
-          naechste: z.stand.naechsteAblesung,
-        ),
+      for (final z in zaehler.requireValue) ...[
+        if (z.zeile.istVorrat)
+          Termineintrag.bestandsablesung(
+            vorrat: z.zeile.name,
+            naechste: z.stand.naechsteAblesung,
+          )
+        else
+          Termineintrag.zaehlerablesung(
+            zaehler: z.zeile.name,
+            naechste: z.stand.naechsteAblesung,
+          ),
+        for (final t in z.preistermine)
+          switch (t.art) {
+            Preisterminart.ablesungZumPreiswechsel =>
+              Termineintrag.ablesungZumPreiswechsel(zaehler: z.zeile.name, datum: t.datum),
+            Preisterminart.sonderkuendigung =>
+              Termineintrag.sonderkuendigung(zaehler: z.zeile.name, datum: t.datum),
+            Preisterminart.preisgarantie =>
+              Termineintrag.preisgarantie(zaehler: z.zeile.name, datum: t.datum),
+          },
+        if (z.stand.vorrat case final lage?)
+          z.zeile.meldebestand == null
+              ? Termineintrag.vorratAufgebraucht(vorrat: z.zeile.name, datum: lage.reichtBis)
+              : Termineintrag.nachbestellen(vorrat: z.zeile.name, datum: lage.nachbestellenAm),
+      ],
       for (final k in kredite.requireValue)
         Termineintrag.letzteRate(
           kredit: k.zeile.name,
