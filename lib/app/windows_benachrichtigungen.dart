@@ -60,6 +60,14 @@ class WindowsBenachrichtigungen implements Benachrichtigungsdienst {
     }
   }
 
+  /// Nimmt alles zurück, was bei Windows vorgemerkt oder im Info-Center
+  /// gezeigt ist – vor dem Deinstallieren, sonst erschienen die Erinnerungen
+  /// noch bis zu ein Jahr lang.
+  Future<void> abmelden() async {
+    await starten(onGeoeffnet: () {});
+    if (_bereit) await _plugin.cancelAll();
+  }
+
   /// Der zuletzt begonnene Abgleich; der nächste wartet auf ihn.
   Future<void> _abgleich = Future.value();
 

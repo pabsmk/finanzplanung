@@ -4,12 +4,20 @@ import '../design/tokens.dart';
 import 'modul.dart';
 
 /// Hauptnavigation nach dem Figma-Baustein „Seitenleiste“: Module nach Thema
-/// gruppiert, Einstellungen am unteren Rand.
+/// gruppiert, Einstellungen und Hilfe am unteren Rand.
 class Seitenleiste extends StatelessWidget {
-  const Seitenleiste({super.key, required this.aktiv, required this.onAuswahl});
+  const Seitenleiste({
+    super.key,
+    required this.aktiv,
+    required this.onAuswahl,
+    this.hinweise = const {},
+  });
 
   final Modul aktiv;
   final ValueChanged<Modul> onAuswahl;
+
+  /// Module, deren Eintrag einen Punkt trägt – dort gibt es etwas Neues.
+  final Set<Modul> hinweise;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +46,12 @@ class Seitenleiste extends StatelessWidget {
             ),
           ),
           for (final modul in Modul.values.where((m) => m.gruppe == Modulgruppe.system))
-            _NavEintrag(modul: modul, aktiv: modul == aktiv, onTap: () => onAuswahl(modul)),
+            _NavEintrag(
+              modul: modul,
+              aktiv: modul == aktiv,
+              hinweis: hinweise.contains(modul),
+              onTap: () => onAuswahl(modul),
+            ),
         ],
       ),
     );
@@ -101,12 +114,19 @@ class _Gruppentitel extends StatelessWidget {
   }
 }
 
-/// Figma-Baustein „Nav-Eintrag“ mit den Zuständen Standard und Aktiv.
+/// Figma-Baustein „Nav-Eintrag“ mit den Zuständen Standard und Aktiv und dem
+/// Hinweispunkt am rechten Rand.
 class _NavEintrag extends StatelessWidget {
-  const _NavEintrag({required this.modul, required this.aktiv, required this.onTap});
+  const _NavEintrag({
+    required this.modul,
+    required this.aktiv,
+    required this.onTap,
+    this.hinweis = false,
+  });
 
   final Modul modul;
   final bool aktiv;
+  final bool hinweis;
   final VoidCallback onTap;
 
   @override
@@ -145,6 +165,16 @@ class _NavEintrag extends StatelessWidget {
                       style: Theme.of(context).textTheme.labelLarge?.copyWith(color: textfarbe),
                     ),
                   ),
+                  if (hinweis)
+                    Container(
+                      key: const ValueKey('hinweispunkt'),
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: AppFarben.diagrammAusgaben,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
                 ],
               ),
             ),

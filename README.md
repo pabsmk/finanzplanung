@@ -10,6 +10,30 @@ Beispieldaten (`test/fixtures/finanzmappe.json`).
 Freie Software unter der [GNU General Public License, Version 3 oder
 später](LICENSE) – siehe [Lizenz](#lizenz).
 
+## Installieren
+
+Unter [Releases](https://github.com/pabsmk/finanzplanung/releases) liegt das
+Installationsprogramm `Finanzplanung-Setup-<Version>.exe` (Windows 10 oder 11,
+64 Bit). Es richtet die App für den angemeldeten Benutzer ein – ohne
+Administratorrechte, nach `%LOCALAPPDATA%\Programs\Finanzplanung` –, legt eine
+Verknüpfung im Startmenü und auf Wunsch auf dem Desktop an und trägt die App
+bei Windows unter „Installierte Apps“ ein. Das Installationsprogramm ist nicht
+signiert: Windows meldet beim ersten Start „Der Computer wurde durch Windows
+geschützt“ – über „Weitere Informationen › Trotzdem ausführen“ geht es weiter.
+
+**Updates:** Die App fragt beim Start höchstens einmal am Tag bei GitHub nach
+einer neuen Version (abschaltbar unter „Hilfe“) und überträgt dabei nichts
+außer der Anfrage selbst. „Hilfe › Jetzt aktualisieren“ lädt das neue
+Installationsprogramm, prüft Größe und Prüfsumme, richtet es über die
+vorhandene Installation ein und startet die App neu. Die eigenen Daten bleiben,
+wo sie sind.
+
+**Deinstallieren:** in Windows unter „Einstellungen › Apps › Installierte
+Apps“. Entfernt werden das Programm, die Verknüpfungen, die bei Windows
+vorgemerkten Erinnerungen und die Einträge in der Registrierung. Die eigenen
+Daten (Datenbank und Jahresarchive, siehe „Speicherort der Daten“) bleiben
+liegen; wer sie nicht mehr braucht, löscht den Ordner von Hand.
+
 ## Stand
 
 Alle Module der Spezifikation haben ihren Screen: die acht Module des MVP, die
@@ -93,6 +117,12 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Sozialparameter mit Stand je Jahr. **Speicherort der Daten**: Der Ordner der
   Datenbank ist wählbar; die App kopiert Datenbank und Jahresarchive dorthin
   und arbeitet sofort dort weiter (siehe „Speicherort der Daten“ unten)
+- **Hilfe** (auch über F1) – Version und Updates: nach Updates suchen, „Was ist
+  neu“, das Update laden und einrichten, die Suche beim Start ein- und
+  ausschalten; eine Kurzanleitung in acht Themen mit Sprung in das jeweilige
+  Modul; „Über die App“ mit Lizenz, Quelltext und „Fehler melden“; der
+  Speicherort der Daten mit „Ordner öffnen“. Gibt es eine neue Version, trägt
+  der Eintrag in der Seitenleiste einen Punkt
 - **Budget** – Monatsbudget je Kategorie gegen die Ist-Ausgaben aus
   Haushaltsbuch und Zahlungen (Rest, Anteil, Status), Monat wählbar; dazu die
   Ist-Ausgaben je Kategorie und Monat des Planjahres
@@ -214,13 +244,18 @@ Aufbau des Codes:
   Rentenplanung, Wohngeld und Zuschussprüfung, Szenarien, Versicherungscheck,
   Kontoimport (CSV lesen, Stichwörter, Dubletten), Erinnerungen an Termine,
   Betragsänderung ab einem Monat, Abgleich der Einnahmen mit dem Haushaltsbuch,
-  Rentenverlauf mit Anpassungen
+  Rentenverlauf mit Anpassungen, Versionsnummern und Veröffentlichungen für die
+  Suche nach Updates
 - `lib/data` – SQLite-Datenbank (drift) für die Tabellen der Module, Grunddaten,
   Datenzugriff je Modul
 - `lib/ui` – Thema, Seitenleiste und Modul-Screens nach dem Figma-Entwurf
 - `lib/app` – App-Rahmen, gemeinsame Anbieter, der Dienst für
-  Windows-Benachrichtigungen (Paket `flutter_local_notifications`) und der
-  Dienst für den Speicherort der Daten (`speicherort.dart`)
+  Windows-Benachrichtigungen (Paket `flutter_local_notifications`), der
+  Dienst für den Speicherort der Daten (`speicherort.dart`), die Suche nach
+  Updates (`aktualisierungsdienst.dart`, `updatepruefung.dart`) und Name,
+  Version und Adressen der App (`version.dart`)
+- `tool/installer` – Skript des Installationsprogramms (Inno Setup) und das
+  Skript, das es baut
 
 Design: Die Screens sind in einer Figma-Datei („Finanzplanung – App-Design“)
 entworfen. Farben und Maße stehen dort als Variablen und in
@@ -253,6 +288,53 @@ powershell -NoProfile -File tool\startmenue.ps1
 
 Das Skript in einem gewöhnlichen Terminal aufrufen, nicht aus einem verpackten
 Programm heraus (siehe unten) – sonst sieht das Startmenü die Verknüpfung nicht.
+Das Installationsprogramm legt eine Verknüpfung gleichen Namens an; sie ersetzt
+die des Skripts.
+
+### Installationsprogramm und Veröffentlichung
+
+`tool\installer\bauen.ps1` erstellt den Release-Build und verpackt ihn mit
+[Inno Setup](https://jrsoftware.org/isinfo.php) (6.3 oder neuer) zu
+`dist\Finanzplanung-Setup-<Version>.exe`; die Laufzeit von Visual C++ liegt
+bei. Mit `-OhneBuild` verpackt das Skript den vorhandenen Release-Build, mit
+`-Ziel <Ordner>` kopiert es das Ergebnis zusätzlich dorthin. Was das
+Installationsprogramm tut, steht in `tool\installer\finanzplanung.iss`.
+
+```powershell
+powershell -NoProfile -File tool\installer\bauen.ps1
+```
+
+Eine neue Version veröffentlichen:
+
+1. Die Version in `pubspec.yaml` (`version:`) und in `lib/app/version.dart`
+   (`appVersion`) erhöhen – ein Test prüft, dass beide übereinstimmen.
+2. `flutter test`, dann `tool\installer\bauen.ps1`.
+3. Committen und pushen, dann die Veröffentlichung anlegen. Das Tag heißt
+   `v<Version>`, der Anhang `Finanzplanung-Setup-<Version>.exe`; der Text
+   erscheint in der App unter „Was ist neu“:
+
+```powershell
+gh release create v1.0.1 dist\Finanzplanung-Setup-1.0.1.exe --title "Finanzplanung 1.0.1" --notes "- Was sich geändert hat"
+```
+
+Die App liest `releases/latest` des Projekts auf GitHub (Entwürfe und
+Vorabversionen zählen nicht) und vergleicht das Tag mit ihrer eigenen Version.
+Sie lädt nur einen Anhang dieses Projekts mit dem genannten Namen, und nur,
+wenn GitHub dazu eine Prüfsumme (SHA-256) ausweist; nach dem Laden müssen Größe
+und Prüfsumme stimmen. Sonst richtet sie nichts ein und verweist auf den
+Browser. Die geladene Datei liegt unter `%TEMP%\finanzplanung-update`. Ist die
+App installiert, startet sie das Installationsprogramm mit
+`/SILENT /NEUSTART` und beendet sich – es wartet auf ihr Ende, richtet die neue
+Version ein und öffnet die App wieder. Eine nur kopierte App (ohne
+Deinstallationsprogramm im Ordner) öffnet das Installationsprogramm mit seinen
+Fragen. Wann zuletzt gesucht wurde und ob die Suche beim Start läuft, steht je
+Rechner in `aktualisierung.json` im Standardordner (siehe unten).
+
+Zum Ausprobieren, ohne eine vorhandene Verknüpfung oder die Anmeldung der
+echten App anzufassen, lassen sich die Namen beim Bauen überschreiben
+(`ISCC /DAppVersion=1.0.0 /DVerknuepfung="Finanzplanung (Probe)"
+/DAppKennung=… /DKlickKennung=… tool\installer\finanzplanung.iss`) und das
+Ziel beim Einrichten vorgeben (`/DIR=<Ordner>`).
 
 Das App-Symbol (Figma: „Bausteine / App-Symbol“) ist das Zeichen aus der
 Seitenleiste: eine Kachel in Primär-Container mit drei Balken.
@@ -329,10 +411,14 @@ und den Pfad der Programmdatei unter
 geschlossen ist. Ob und wie Windows die Benachrichtigungen zeigt, lässt sich
 dort unter „System › Benachrichtigungen“ je App einstellen.
 
-Wer die App vom Rechner entfernt, schaltet die Benachrichtigungen vorher im
-Dialog aus: Was bei Windows vorgemerkt ist, bleibt sonst bis zu ein Jahr lang
-stehen und erscheint weiter. Die beiden Einträge in der Registrierung räumt die
-App nicht selbst ab.
+Die Deinstallation (siehe „Installieren“) nimmt beides zurück: Sie ruft
+`finanzplanung.exe --abmelden` – die App entfernt dabei ohne Fenster alles, was
+bei Windows vorgemerkt ist – und löscht die beiden Einträge in der
+Registrierung. Wer stattdessen nur einen kopierten Release-Ordner löscht, ruft
+vorher `finanzplanung.exe --abmelden` selbst auf oder schaltet die
+Benachrichtigungen im Dialog aus: Was bei Windows vorgemerkt ist, bleibt sonst
+bis zu ein Jahr lang stehen und erscheint weiter; die beiden Einträge in der
+Registrierung bleiben dann liegen.
 
 ## Lizenz
 

@@ -45,6 +45,7 @@ dependencies:
   flutter_local_notifications: ^23.0.4
   timezone: ^0.11.2
   ffi: ^2.2.0
+  crypto: ^3.0.8
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -73,6 +74,8 @@ flutter:
   # windows/runner/resources/app_icon.ico aus tool/app_symbol.py.
   assets:
     - assets/symbol.png
+    # Der Lizenztext liegt der App bei (Hilfe › Lizenztext).
+    - LICENSE
 
   # Roboto ist die Schrift des Figma-Entwurfs (Textstile des Material 3
   # Design Kit). Windows bringt sie nicht mit, deshalb liegt sie der App bei.

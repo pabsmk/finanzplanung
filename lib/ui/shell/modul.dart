@@ -179,6 +179,15 @@ enum Modul {
     eingaben: 'Personen, Auswahllisten, Steuer- und Sozialparameter',
     ergebnisse: 'Parameter versioniert je Jahr',
     excelBlaetter: 'Einstellungen',
+  ),
+  hilfe(
+    'Hilfe',
+    Icons.help_outline,
+    Modulgruppe.system,
+    zweck: 'Version und Updates, Kurzanleitung, Lizenz',
+    eingaben: 'Keine – fragt auf Wunsch bei GitHub nach der neuesten Version',
+    ergebnisse: 'Hinweis auf eine neue Version, Update per Installationsprogramm',
+    excelBlaetter: '',
   );
 
   const Modul(
@@ -199,6 +208,7 @@ enum Modul {
   final String eingaben;
   final String ergebnisse;
 
-  /// Blätter der Excel-Finanzmappe, die dieses Modul ablöst.
+  /// Blätter der Excel-Finanzmappe, die dieses Modul ablöst; leer, wenn es in
+  /// der Mappe nichts Entsprechendes gab.
   final String excelBlaetter;
 }

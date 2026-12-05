@@ -21,6 +21,23 @@ String speicherortquelleText(Speicherortquelle quelle) => switch (quelle) {
       Speicherortquelle.umgebung => 'Fest vorgegeben',
     };
 
+/// Öffnet den Dialog „Speicherort der Daten“ und meldet danach, wo die Daten
+/// jetzt liegen.
+Future<void> zeigeSpeicherortDialog(BuildContext context) async {
+  final melder = ScaffoldMessenger.of(context);
+  final umzug = await showDialog<Umzug>(
+    context: context,
+    builder: (_) => const SpeicherortDialog(),
+  );
+  if (umzug == null) return;
+  melder.showSnackBar(SnackBar(
+    content: Text(umzug.art == Umzugsart.verwenden
+        ? 'Die App arbeitet jetzt mit den Daten in ${umzug.ordner}.'
+        : 'Deine Daten liegen jetzt in ${umzug.ordner}. Die bisherigen Dateien sind am '
+            'alten Ort geblieben.'),
+  ));
+}
+
 /// Dialog nach den Figma-Dialogen „Speicherort der Daten“: zeigt den
 /// Datenordner und zieht die Datenbank in einen anderen Ordner um. Liegt dort
 /// schon eine Datenbank, entscheidet der Nutzer, welche gilt.

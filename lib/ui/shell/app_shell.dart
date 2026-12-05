@@ -1,11 +1,14 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/updatepruefung.dart';
 import '../baufinanzierung/baufinanzierung_screen.dart';
 import '../budget/budget_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../einstellungen/einstellungen_screen.dart';
 import '../haushaltsbuch/haushaltsbuch_screen.dart';
+import '../hilfe/hilfe_screen.dart';
 import '../jahresabschluss/jahresabschluss_screen.dart';
 import '../steuer/steuer_screen.dart';
 import '../jahresplan/jahresplan_screen.dart';
@@ -47,14 +50,41 @@ final ausgewaehltesModulProvider =
     NotifierProvider<AusgewaehltesModul, Modul>(AusgewaehltesModul.new);
 
 /// Rahmen der App: Seitenleiste links, rechts der Inhalt des gewählten Moduls.
-class AppShell extends ConsumerWidget {
+/// F1 öffnet die Hilfe.
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_taste);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_taste);
+    super.dispose();
+  }
+
+  bool _taste(KeyEvent ereignis) {
+    if (ereignis is! KeyDownEvent || ereignis.logicalKey != LogicalKeyboardKey.f1) return false;
+    // Über einem offenen Dialog wechselt das Modul nicht.
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    ref.read(ausgewaehltesModulProvider.notifier).waehle(Modul.hilfe);
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final modul = ref.watch(ausgewaehltesModulProvider);
     final auswahl = ref.read(ausgewaehltesModulProvider.notifier);
     final waehle = auswahl.waehle;
+    final update = ref.watch(updatepruefungProvider.select((stand) => stand.verfuegbar));
     return Scaffold(
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -62,6 +92,7 @@ class AppShell extends ConsumerWidget {
           Seitenleiste(
             aktiv: modul,
             onAuswahl: waehle,
+            hinweise: {if (update) Modul.hilfe},
           ),
           Expanded(
             child: switch (modul) {
@@ -87,6 +118,7 @@ class AppShell extends ConsumerWidget {
               Modul.szenarien => const SzenarienScreen(),
               Modul.versicherungscheck => const VersicherungscheckScreen(),
               Modul.einstellungen => const EinstellungenScreen(),
+              Modul.hilfe => HilfeScreen(onModulOeffnen: waehle),
             },
           ),
         ],

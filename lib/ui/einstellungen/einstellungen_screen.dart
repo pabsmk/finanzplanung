@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
-import '../../app/speicherort.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/termine/erinnerungen.dart';
@@ -218,21 +217,6 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
       );
 
   /// Öffnet den Dialog zum Speicherort und meldet danach, wo die Daten liegen.
-  Future<void> _speicherortAendern() async {
-    final melder = ScaffoldMessenger.of(context);
-    final umzug = await showDialog<Umzug>(
-      context: context,
-      builder: (_) => const SpeicherortDialog(),
-    );
-    if (umzug == null) return;
-    melder.showSnackBar(SnackBar(
-      content: Text(umzug.art == Umzugsart.verwenden
-          ? 'Die App arbeitet jetzt mit den Daten in ${umzug.ordner}.'
-          : 'Deine Daten liegen jetzt in ${umzug.ordner}. Die bisherigen Dateien sind am '
-              'alten Ort geblieben.'),
-    ));
-  }
-
   Widget _allgemein() {
     final einstellungen = ref.watch(einstellungenProvider).value;
     if (einstellungen == null) return const Center(child: CircularProgressIndicator());
@@ -310,7 +294,7 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
         beschreibung: speicherort?.ordner ?? '',
         wert: speicherort == null ? '' : speicherortquelleText(speicherort.quelle),
         letzte: true,
-        onTap: _speicherortAendern,
+        onTap: () => zeigeSpeicherortDialog(context),
       ),
     ]);
   }

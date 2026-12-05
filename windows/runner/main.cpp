@@ -2,8 +2,25 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <string>
+#include <vector>
+
 #include "flutter_window.h"
 #include "utils.h"
+
+namespace {
+
+// An diesem Kennzeichen erkennen Installations- und Deinstallationsprogramm
+// (tool/installer/finanzplanung.iss), dass die App gerade laeuft.
+constexpr wchar_t kLaeuftKennzeichen[] =
+    L"de.finanzplanung.Finanzplanung.laeuft";
+
+// Mit diesem Schalter ruft das Deinstallationsprogramm die App zum Aufraeumen
+// (lib/main.dart); dabei erscheint kein Fenster.
+constexpr char kAbmeldenSchalter[] = "--abmelden";
+
+}  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -21,10 +38,19 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+  const bool abmelden =
+      std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                kAbmeldenSchalter) != command_line_arguments.end();
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
+  // Das Kennzeichen bleibt bis zum Ende des Prozesses bestehen.
+  if (!abmelden) {
+    ::CreateMutexW(nullptr, FALSE, kLaeuftKennzeichen);
+  }
+
   FlutterWindow window(project);
+  window.SetStartHidden(abmelden);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1440, 960);
   if (!window.Create(L"Finanzplanung", origin, size)) {
