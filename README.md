@@ -316,8 +316,11 @@ Eine neue Version veröffentlichen:
 
 1. Die Version in `pubspec.yaml` (`version:`) und in `lib/app/version.dart`
    (`appVersion`) erhöhen – ein Test prüft, dass beide übereinstimmen.
-2. `flutter test`, dann `tool\installer\bauen.ps1`.
-3. Committen und pushen, dann die Veröffentlichung anlegen. Das Tag heißt
+2. Ändert die Version das Schema der Datenbank (`AppDatenbank.schema`), eine
+   Datenbank im neuen Stand zu den Altständen legen – siehe „Umstellung der
+   Datenbank“.
+3. `flutter test`, dann `tool\installer\bauen.ps1`.
+4. Committen und pushen, dann die Veröffentlichung anlegen. Das Tag heißt
    `v<Version>`, der Anhang `Finanzplanung-Setup-<Version>.exe`; der Text
    erscheint in der App unter „Was ist neu“:
 
@@ -429,6 +432,31 @@ vorher `finanzplanung.exe --abmelden` selbst auf oder schaltet die
 Benachrichtigungen im Dialog aus: Was bei Windows vorgemerkt ist, bleibt sonst
 bis zu ein Jahr lang stehen und erscheint weiter; die beiden Einträge in der
 Registrierung bleiben dann liegen.
+
+### Umstellung der Datenbank
+
+Bringt eine neue Version ein neues Schema mit, stellt die App die Datenbank
+beim ersten Start um. Vorher legt sie im Datenordner eine vollständige Kopie
+im alten Stand an, `finanzplanung-vor-update-schema<Stand>-<Datum>.sqlite`
+(an einem Tag höchstens drei je Stand). Gelingt die Kopie nicht – etwa weil
+der Ordner voll ist –, stellt die App trotzdem um. Die Umstellung selbst
+geschieht in einem Zug, den neuen Stand eingeschlossen: Bricht sie ab, bleibt
+die Datei, wie sie war, und der nächste Start versucht es erneut. Die Kopien
+räumt die App nicht weg; wer sie nicht mehr braucht, löscht sie von Hand. Beim
+Wechsel des Datenordners bleiben sie am alten Ort.
+
+Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
+1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die
+der Finanzmappe, ab Stand 15 ergänzt um Zeilen für jede weitere Tabelle.
+`test/data/umstellung_test.dart` stellt jede davon um und prüft, dass keine
+Zeile und kein Wert verloren geht, dass der Aufbau danach dem einer neu
+angelegten Datenbank gleicht und dass die Kopie den Stand von vorher enthält.
+Mit einem neuen Stand kommt eine Datei dazu; die vorhandenen bleiben, wie sie
+sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
+
+```powershell
+$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v16.sqlite"; flutter test tool\altstand_test.dart
+```
 
 ## Lizenz
 

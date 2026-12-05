@@ -86,9 +86,10 @@ const hilfethemen = [
     'Alle Daten liegen in einer Datei auf deinem Rechner (finanzplanung.sqlite); die App '
         'überträgt nichts davon ins Internet. Den Ordner wählst du unter „Einstellungen › '
         'Speicherort der Daten“ – zum Sichern genügt eine Kopie des Ordners, am besten bei '
-        'geschlossener App. Neue Versionen stehen oben auf dieser Seite; ein Update lässt '
-        'deine Daten unverändert, ebenso das Deinstallieren über die Einstellungen von '
-        'Windows.',
+        'geschlossener App. Neue Versionen stehen oben auf dieser Seite. Stellt ein Update die '
+        'Datenbank um, legt die App vorher nach Möglichkeit eine Kopie in denselben Ordner '
+        '(finanzplanung-vor-update-…). Das Deinstallieren über die Einstellungen von Windows '
+        'lässt deine Daten liegen.',
     [Modul.einstellungen],
   ),
 ];

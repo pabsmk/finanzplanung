@@ -1,0 +1,181 @@
+// Schreibt eine Datenbank mit Beispieldaten in eine Datei – im Schema der
+// Version, aus deren Quelltext der Aufruf läuft. So entstehen die Altstände
+// unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
+// Aufruf aus dem Projektordner:
+//
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v16.sqlite"
+//   flutter test tool\altstand_test.dart
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../test/ui/mappe_daten.dart';
+
+void main() {
+  final ziel = Platform.environment['ALTSTAND_ZIEL'];
+
+  test('Altstand schreiben', skip: ziel == null ? 'ALTSTAND_ZIEL ist nicht gesetzt' : null,
+      () async {
+    final datei = File(ziel!);
+    // Ein vorhandener Altstand bleibt, wie er ist.
+    expect(datei.existsSync(), isFalse, reason: '${datei.path} gibt es schon');
+    final db = AppDatenbank(NativeDatabase(datei));
+    await ladeMappe(db);
+    await _ergaenze(db);
+    final leer = [
+      for (final tabelle in db.allTables)
+        if (await db.select(tabelle).get().then((zeilen) => zeilen.isEmpty))
+          tabelle.actualTableName,
+    ];
+    expect(leer, isEmpty, reason: 'Jede Tabelle braucht Zeilen – in _ergaenze nachtragen');
+    await db.customStatement('VACUUM');
+    await db.close();
+    // ignore: avoid_print
+    print('geschrieben: ${datei.path}, ${datei.lengthSync()} Bytes');
+  });
+}
+
+/// Zeilen für alles, was die Beispieldaten der Finanzmappe leer lassen – eine
+/// Umstellung lässt sich nur an Tabellen und Spalten prüfen, in denen etwas
+/// steht. Kommt eine Tabelle dazu, gehört hier eine Zeile für sie her.
+Future<void> _ergaenze(AppDatenbank db) async {
+  DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+
+  // Strom: Preise in Cent, dazu ein Bonus.
+  final strom = await (db.select(db.zaehler)..where((z) => z.name.equals('Strom Haushalt')))
+      .getSingle();
+  await (db.update(db.zaehler)..where((z) => z.id.equals(strom.id)))
+      .write(const ZaehlerCompanion(preisInCent: Value(true)));
+  await db.into(db.zaehlergutschriften).insert(ZaehlergutschriftenCompanion.insert(
+        zaehlerId: strom.id,
+        datum: tag(2026, 7, 15),
+        bezeichnung: 'Neukundenbonus',
+        betrag: 75,
+      ));
+
+  // Wasser: festgehaltene Abrechnungen – eine mit, eine ohne Beträge.
+  final wasser = await (db.select(db.zaehler)..where((z) => z.name.equals('Kaltwasser')))
+      .getSingle();
+  await db.into(db.zaehlerabrechnungen).insert(ZaehlerabrechnungenCompanion.insert(
+        zaehlerId: wasser.id,
+        von: tag(2025, 1, 1),
+        bis: tag(2025, 12, 31),
+        anfangsstand: 768.9,
+        endstand: 812.4,
+        kosten: const Value(310.52),
+        abschlaege: const Value(300),
+        notiz: const Value('Abrechnung vom 14.02.2026'),
+      ));
+  await db.into(db.zaehlerabrechnungen).insert(ZaehlerabrechnungenCompanion.insert(
+        zaehlerId: wasser.id,
+        von: tag(2024, 1, 1),
+        bis: tag(2024, 12, 31),
+        anfangsstand: 724.1,
+        endstand: 768.9,
+      ));
+
+  // Gas mit Umrechnung in kWh, Tarif, Preisgarantie und drei Preisbestandteilen.
+  final gas = await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: 'Gas Einliegerwohnung',
+        medium: 'Gas',
+        zaehlernummer: const Value('G4-7730987'),
+        einheit: const Value('m³'),
+        abrechnungseinheit: const Value('kWh'),
+        abrechnungsbeginn: Value(tag(2026, 1, 1)),
+        standBeiBeginn: const Value(2210),
+      ));
+  await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+        zaehlerId: gas,
+        datum: tag(2026, 12, 1),
+        stand: 2698.5,
+        notiz: const Value('abgelesen vom Mieter'),
+      ));
+  final gaspreis = await db.into(db.preisstaende).insert(PreisstaendeCompanion.insert(
+        zaehlerId: gas,
+        gueltigAb: tag(2026, 10, 1),
+        anbieter: const Value('Stadtwerke Musterstadt'),
+        tarif: const Value('Erdgas Fix 12'),
+        preisgarantieBis: Value(tag(2027, 9, 30)),
+        abschlagMonat: const Value(48),
+        faktor: const Value(10.55),
+        notiz: const Value('Brennwert 11,2 · Zustandszahl 0,942'),
+      ));
+  const gasteile = [
+    ('Arbeitspreis', 'einheit', 0.1189),
+    ('Grundpreis', 'jahr', 168.0),
+    ('Messstellenbetrieb', 'jahr', 21.5),
+  ];
+  for (final (position, (bezeichnung, art, betrag)) in gasteile.indexed) {
+    await db.into(db.preisbestandteile).insert(PreisbestandteileCompanion.insert(
+          preisstandId: gaspreis,
+          position: position,
+          bezeichnung: bezeichnung,
+          art: art,
+          betrag: betrag,
+        ));
+  }
+
+  // Warmwasser mit Zählerwechsel im Juli.
+  final warm = await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: 'Warmwasser',
+        medium: 'Wasser',
+        einheit: const Value('m³'),
+        abrechnungsbeginn: Value(tag(2026, 1, 1)),
+        standBeiBeginn: const Value(310.2),
+      ));
+  await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+        zaehlerId: warm,
+        datum: tag(2026, 7, 1),
+        stand: 330.9,
+        notiz: const Value('Zählerwechsel'),
+        neuerStand: const Value(0.4),
+      ));
+  await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+        zaehlerId: warm,
+        datum: tag(2026, 12, 1),
+        stand: 17.8,
+      ));
+
+  // Heizöl als Vorrat mit Meldebestand und einer Lieferung.
+  final oel = await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: 'Heizöl Tank',
+        medium: 'Heizöl',
+        istVorrat: const Value(true),
+        einheit: const Value('l'),
+        abrechnungsbeginn: Value(tag(2026, 1, 1)),
+        standBeiBeginn: const Value(2400),
+        meldebestand: const Value(800),
+      ));
+  await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+        zaehlerId: oel,
+        datum: tag(2026, 10, 1),
+        stand: 650,
+      ));
+  await db.into(db.lieferungen).insert(LieferungenCompanion.insert(
+        zaehlerId: oel,
+        datum: tag(2026, 10, 12),
+        menge: 2000,
+        betrag: 1890,
+        notiz: const Value('Sammelbestellung'),
+      ));
+
+  // Steuerjahre – eines mit, eines ohne Kapitalerträge laut Bescheinigung.
+  await db.into(db.steuerjahre).insert(SteuerjahreCompanion.insert(
+        steuerjahr: const Value(2026),
+        kapitalertraege: const Value(1250.4),
+        kapitalertragsteuer: const Value(62.51),
+      ));
+  await db.into(db.steuerjahre).insert(SteuerjahreCompanion.insert(steuerjahr: const Value(2025)));
+
+  // Rentenanpassung zum 1. Juli – Person 2 bezieht in den Beispieldaten Rente.
+  await db.into(db.rentenanpassungen).insert(RentenanpassungenCompanion.insert(
+        person: 'Person 2',
+        gueltigAb: tag(2026, 7, 1),
+        gesetzlicheRente: const Value(1286.38),
+        betriebsrente: const Value(85.5),
+        privateRente: const Value(40),
+      ));
+}

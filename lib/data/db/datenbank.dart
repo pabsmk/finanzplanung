@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -884,69 +886,162 @@ class AppDatenbank extends _$AppDatenbank {
           });
         },
         onUpgrade: (m, von, nach) async {
-          // Version 2: Monatsbudgets (Modul Budget).
-          if (von < 2) await m.createTable(budgets);
-          // Version 3: Vermögen, Sparziele und Vermögensverlauf.
-          if (von < 3) {
-            await m.createTable(vermoegenspositionen);
-            await m.createTable(sparziele);
-            await m.createTable(vermoegensstaende);
-          }
-          // Version 4: Zähler und Ablesungen.
-          if (von < 4) {
-            await m.createTable(zaehler);
-            await m.createTable(zaehlerstaende);
-          }
-          // Version 5: Nebenkostenabrechnung.
-          if (von < 5) {
-            await m.createTable(nebenkosteneckdaten);
-            await m.createTable(nebenkostenpositionen);
-          }
-          // Version 6: Baufinanzierung.
-          if (von < 6) await m.createTable(baufinanzierungen);
-          // Version 7: Jahresabschluss – Mehrjahresübersicht und Checkliste.
-          if (von < 7) {
-            await m.createTable(jahre);
-            await m.createTable(erledigteAufgaben);
-          }
-          // Version 8: Steuer – Belege, Lohnangaben, Kapitalerträge und Renten.
-          if (von < 8) {
-            await m.createTable(steuerbelege);
-            await m.createTable(steuerangaben);
-            await m.createTable(steuerjahre);
-            await m.createTable(rentenangaben);
-          }
-          // Version 9: Rente – Wunscheinkommen und Annahmen zur Versorgungslücke.
-          // Wer von einer älteren Version kommt, hat die Tabelle eben vollständig angelegt.
-          if (von == 8) {
-            await m.addColumn(rentenangaben, rentenangaben.wunscheinkommen);
-            await m.addColumn(rentenangaben, rentenangaben.rentendauerJahre);
-            await m.addColumn(rentenangaben, rentenangaben.rendite);
-            await m.addColumn(rentenangaben, rentenangaben.angespart);
-          }
-          // Version 10: Zuschüsse – Haushalt, Wohnung und Szenario.
-          if (von < 10) await m.createTable(zuschussangaben);
-          // Version 11: Szenarien – Annahmen, Mehr-/Minderausgaben und eigenes Szenario.
-          if (von < 11) await m.createTable(szenarioangaben);
-          // Version 12: Versicherungscheck – Bedarfsliste mit den üblichen Versicherungen.
-          if (von < 12) {
-            await m.createTable(versicherungen);
-            await bedarfslisteAnlegen();
-          }
-          // Version 13: Kontoimport – Stichwörter und eingelesene Buchungen.
-          if (von < 13) {
-            await m.createTable(stichworte);
-            await m.createTable(importzeilen);
-            await stichwortlisteAnlegen();
-          }
-          // Version 14: Rentenanpassungen – Monatsrenten ab einem Monat.
-          if (von < 14) await m.createTable(rentenanpassungen);
-          // Version 15: Preisverlauf, Vorräte mit Lieferungen, Gutschriften,
-          // Abrechnungen und Zählerwechsel.
-          if (von < 15) await _zaehlerAufPreisverlauf(m);
+          // Erst die Kopie, dann alle Schritte in einem Zug: Bricht die
+          // Umstellung ab, bleibt die Datei so, wie sie vorher war.
+          await _kopiereVorUmstellung(von);
+          // Die Prüfung der Fremdschlüssel ist aus und muss es während der
+          // Umstellung bleiben: In einer Transaktion ließe sie sich für
+          // `alterTable` nicht abschalten.
+          await transaction(() async {
+            // Version 2: Monatsbudgets (Modul Budget).
+            if (von < 2) await m.createTable(budgets);
+            // Version 3: Vermögen, Sparziele und Vermögensverlauf.
+            if (von < 3) {
+              await m.createTable(vermoegenspositionen);
+              await m.createTable(sparziele);
+              await m.createTable(vermoegensstaende);
+            }
+            // Version 4: Zähler und Ablesungen.
+            if (von < 4) {
+              await m.createTable(zaehler);
+              await m.createTable(zaehlerstaende);
+            }
+            // Version 5: Nebenkostenabrechnung.
+            if (von < 5) {
+              await m.createTable(nebenkosteneckdaten);
+              await m.createTable(nebenkostenpositionen);
+            }
+            // Version 6: Baufinanzierung.
+            if (von < 6) await m.createTable(baufinanzierungen);
+            // Version 7: Jahresabschluss – Mehrjahresübersicht und Checkliste.
+            if (von < 7) {
+              await m.createTable(jahre);
+              await m.createTable(erledigteAufgaben);
+            }
+            // Version 8: Steuer – Belege, Lohnangaben, Kapitalerträge und Renten.
+            if (von < 8) {
+              await m.createTable(steuerbelege);
+              await m.createTable(steuerangaben);
+              await m.createTable(steuerjahre);
+              await m.createTable(rentenangaben);
+            }
+            // Version 9: Rente – Wunscheinkommen und Annahmen zur Versorgungslücke.
+            // Wer von einer älteren Version kommt, hat die Tabelle eben vollständig angelegt.
+            if (von == 8) {
+              await m.addColumn(rentenangaben, rentenangaben.wunscheinkommen);
+              await m.addColumn(rentenangaben, rentenangaben.rentendauerJahre);
+              await m.addColumn(rentenangaben, rentenangaben.rendite);
+              await m.addColumn(rentenangaben, rentenangaben.angespart);
+            }
+            // Version 10: Zuschüsse – Haushalt, Wohnung und Szenario.
+            if (von < 10) await m.createTable(zuschussangaben);
+            // Version 11: Szenarien – Annahmen, Mehr-/Minderausgaben und eigenes Szenario.
+            if (von < 11) await m.createTable(szenarioangaben);
+            // Version 12: Versicherungscheck – Bedarfsliste mit den üblichen Versicherungen.
+            if (von < 12) {
+              await m.createTable(versicherungen);
+              await bedarfslisteAnlegen();
+            }
+            // Version 13: Kontoimport – Stichwörter und eingelesene Buchungen.
+            if (von < 13) {
+              await m.createTable(stichworte);
+              await m.createTable(importzeilen);
+              await stichwortlisteAnlegen();
+            }
+            // Version 14: Rentenanpassungen – Monatsrenten ab einem Monat.
+            if (von < 14) await m.createTable(rentenanpassungen);
+            // Version 15: Preisverlauf, Vorräte mit Lieferungen, Gutschriften,
+            // Abrechnungen und Zählerwechsel.
+            if (von < 15) await _zaehlerAufPreisverlauf(m);
+            // Der Stand gehört zum selben Zug. drift schreibt ihn erst nach
+            // `beforeOpen` – endete die App dazwischen, liefe alles noch einmal.
+            await customStatement('PRAGMA user_version = $nach');
+          });
         },
         beforeOpen: (_) => _einstellungenErgaenzen(),
       );
+
+  /// So viele Kopien entstehen höchstens an einem Tag vor derselben
+  /// Umstellung – sonst wüchse ihre Zahl mit jedem Start, an dem sie scheitert.
+  static const kopienJeTag = 3;
+
+  /// Pfad der Kopie, die vor der Umstellung vom Stand [von] in [ordner]
+  /// entsteht: mit Stand und Tag im Namen. `null`, wenn es von diesem Tag
+  /// schon [kopienJeTag] gibt.
+  static String? umstellungskopie(String ordner, int von, DateTime tag) {
+    String zwei(int n) => n.toString().padLeft(2, '0');
+    final stamm = 'finanzplanung-vor-update-schema$von-'
+        '${tag.year}-${zwei(tag.month)}-${zwei(tag.day)}';
+    for (var nr = 1; nr <= kopienJeTag; nr++) {
+      final name = nr == 1 ? '$stamm.sqlite' : '$stamm-$nr.sqlite';
+      final pfad = '$ordner${Platform.pathSeparator}$name';
+      if (FileSystemEntity.typeSync(pfad) == FileSystemEntityType.notFound) return pfad;
+    }
+    return null;
+  }
+
+  /// Legt vor einer Umstellung eine Kopie der Datenbank im Stand [von] neben
+  /// die Datei. Eine Datenbank im Arbeitsspeicher hat keine Datei. Scheitert
+  /// die Kopie, läuft die Umstellung trotzdem: Sie geschieht in einem Zug und
+  /// lässt die Datei bei einem Abbruch unverändert.
+  ///
+  /// Die Kopie entsteht unter einem vorläufigen Namen und bekommt ihren erst,
+  /// wenn sie vollständig ist – eine angefangene sähe sonst wie eine fertige
+  /// aus. Der vorläufige Name gehört diesem Prozess allein: Startet die App
+  /// zweimal zugleich, kommt keiner der Kopie des anderen in die Quere.
+  Future<void> _kopiereVorUmstellung(int von) async {
+    String? teil;
+    try {
+      final datei = (await customSelect('PRAGMA database_list').get())
+          .where((z) => z.read<String>('name') == 'main')
+          .map((z) => z.readNullable<String>('file') ?? '')
+          .firstOrNull;
+      if (datei == null || datei.isEmpty) return;
+      final ordner = File(datei).parent.path;
+      final ziel = umstellungskopie(ordner, von, DateTime.now());
+      if (ziel == null) return;
+      teil = '$ziel.$pid.teil';
+      _loescheTeil(teil);
+      await customStatement("VACUUM INTO '${teil.replaceAll("'", "''")}'");
+      // Hat inzwischen ein anderer Start umgestellt, ist es keine Kopie von vorher.
+      if (standImKopf(teil) != von) {
+        throw FileSystemException('Die Kopie hat nicht den Stand $von', teil);
+      }
+      // Der Name von eben kann inzwischen vergeben sein, und Umbenennen
+      // ersetzte die Datei, die ihn trägt.
+      final frei = umstellungskopie(ordner, von, DateTime.now());
+      if (frei == null) throw FileSystemException('Kein Name für die Kopie frei', teil);
+      File(teil).renameSync(frei);
+    } on Exception {
+      // Ohne Kopie weiter – siehe oben.
+      if (teil != null) _loescheTeil(teil);
+    }
+  }
+
+  /// Stand des Schemas, wie er im Kopf der Datenbankdatei [pfad] steht.
+  static int standImKopf(String pfad) {
+    final datei = File(pfad).openSync();
+    try {
+      final kopf = datei.readSync(64);
+      if (kopf.length < 64) throw FileSystemException('Keine Datenbank', pfad);
+      return kopf[60] << 24 | kopf[61] << 16 | kopf[62] << 8 | kopf[63];
+    } finally {
+      datei.closeSync();
+    }
+  }
+
+  /// Entfernt eine angefangene Kopie samt ihrem Journal. Was sich nicht
+  /// löschen lässt, bleibt liegen.
+  static void _loescheTeil(String teil) {
+    for (final pfad in [teil, '$teil-journal']) {
+      try {
+        final datei = File(pfad);
+        if (datei.existsSync()) datei.deleteSync();
+      } on FileSystemException {
+        // Bleibt liegen.
+      }
+    }
+  }
 
   Future<Set<String>> _spalten(String tabelle) async => {
         for (final zeile in await customSelect('PRAGMA table_info($tabelle)').get())

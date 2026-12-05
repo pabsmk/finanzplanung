@@ -100,11 +100,11 @@ class _UpdateDialogState extends ConsumerState<UpdateDialog> {
     final erklaerung = installiert
         ? 'Die App lädt das Installationsprogramm (${megabyte(groesse)}) von GitHub und prüft '
             'es. Danach schließt sie sich, das Update wird eingespielt, und die App öffnet '
-            'sich wieder. Deine Daten bleiben unverändert.'
+            'sich wieder. Deine Daten bleiben erhalten.'
         : 'Diese Kopie der App wurde ohne Installationsprogramm eingerichtet. Die App lädt '
             'das Installationsprogramm (${megabyte(groesse)}) von GitHub, prüft es, startet es '
             'und schließt sich. Es richtet die neue Version unter deinem Benutzerkonto ein – '
-            'deine Daten bleiben unverändert.';
+            'deine Daten bleiben erhalten.';
     return Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 608),
