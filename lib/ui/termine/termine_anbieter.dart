@@ -1,0 +1,122 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/anbieter.dart';
+import '../../data/db/datenbank.dart';
+import '../../data/termine_repository.dart';
+import '../../domain/kredite/kreditrechner.dart';
+import '../../domain/termine/termine.dart';
+import '../baufinanzierung/baufinanzierung_anbieter.dart';
+import '../jahresplan/jahresplan_anbieter.dart';
+import '../kredite/kredite_anbieter.dart';
+import '../steuer/steuer_anbieter.dart';
+import '../vermoegen/vermoegen_anbieter.dart';
+import '../vertraege/vertraege_anbieter.dart';
+import '../zaehler/nebenkosten_anbieter.dart';
+import '../zaehler/zaehler_anbieter.dart';
+
+final termineRepositoryProvider =
+    Provider<TermineRepository>((ref) => TermineRepository(ref.watch(datenbankProvider)));
+
+/// Die selbst eingetragenen Termine nach Datum.
+final eigeneTermineProvider = StreamProvider<List<TerminZeile>>(
+  (ref) => ref.watch(termineRepositoryProvider).beobachteTermine(),
+);
+
+/// Wie viele Monate die Terminliste vorausschaut; `null`, solange die
+/// Einstellungen laden.
+final terminVorschauProvider = Provider<int?>((ref) {
+  final einstellungen = ref.watch(einstellungenProvider).value;
+  if (einstellungen == null) return null;
+  const e = Einstellung.terminVorschauMonate;
+  return int.tryParse(einstellungen[e.schluessel] ?? '') ?? int.parse(e.vorgabe!);
+});
+
+/// Alle Termine und Fristen der Vorschau: Kündigungsfristen, Zählerablesungen,
+/// letzte Kreditraten, Sparziele, Abrechnungen, Zinsbindung, Steuererklärung
+/// und eigene Termine.
+final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
+  final vertraege = ref.watch(vertragsuebersichtProvider);
+  final kredite = ref.watch(kredituebersichtProvider);
+  final abrechnungen = ref.watch(abrechnungenProvider);
+  final eigene = ref.watch(eigeneTermineProvider);
+  final sparziele = ref.watch(sparzieluebersichtProvider);
+  final zaehler = ref.watch(zaehleruebersichtProvider);
+  final nebenkosten = ref.watch(nebenkostenProvider);
+  final baufinanzierung = ref.watch(baufinanzierungProvider);
+  final vorschau = ref.watch(terminVorschauProvider);
+  // Die Steuerschätzung hält die Liste nicht auf; ohne Lohn und Renten gibt es keine Frist.
+  final steuer = ref.watch(steueruebersichtProvider).value;
+
+  for (final quelle in <AsyncValue<Object?>>[
+    vertraege, kredite, abrechnungen, eigene, sparziele, zaehler, nebenkosten, baufinanzierung,
+  ]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (!quelle.hasValue) return const AsyncLoading();
+  }
+  if (vorschau == null) return const AsyncLoading();
+  final bau = baufinanzierung.requireValue;
+
+  return AsyncData(berechneTermine(
+    stichtag: ref.watch(stichtagProvider),
+    horizontMonate: vorschau,
+    eintraege: [
+      for (final v in vertraege.requireValue)
+        Termineintrag.kuendigungsfrist(
+          vertrag: v.vertrag.name,
+          aktiv: v.aktiv,
+          kuendigenBis: v.fristen.kuendigenBis,
+        ),
+      for (final z in zaehler.requireValue)
+        Termineintrag.zaehlerablesung(
+          zaehler: z.zeile.name,
+          naechste: z.stand.naechsteAblesung,
+        ),
+      for (final k in kredite.requireValue)
+        Termineintrag.letzteRate(
+          kredit: k.zeile.name,
+          laeuft: k.stand.status == KreditStatus.laeuft,
+          voraussichtlichesEnde: k.stand.voraussichtlichesEnde,
+        ),
+      for (final z in sparziele.requireValue.ziele)
+        Termineintrag.sparziel(name: z.ziel.name, zieldatum: z.ziel.zieldatum),
+      for (final a in abrechnungen.requireValue)
+        Termineintrag.abrechnung(
+          name: a.name,
+          beruecksichtigen: a.beruecksichtigen,
+          faelligAm: a.faelligAm,
+        ),
+      Termineintrag.einwendungsfrist(nebenkosten.requireValue.ergebnis.einwendungenBis),
+      if (steuer != null && steuer.hatEinkuenfte)
+        Termineintrag.steuererklaerung(
+          steuerjahr: steuer.steuerjahr,
+          pflicht: steuer.schaetzung.pflichtveranlagung,
+          frist: steuer.schaetzung.abgabefrist,
+        ),
+      if (bau != null) ...[
+        Termineintrag.endeZinsbindung(aktiv: bau.darlehen.aktiv, ende: bau.endeZinsbindung),
+        Termineintrag.forwardDarlehen(
+          aktiv: bau.darlehen.aktiv,
+          vergleichAb: bau.forwardVergleichAb,
+        ),
+      ],
+      for (final t in eigene.requireValue)
+        Termineintrag.eigener(id: t.id, datum: t.datum, termin: t.termin, bereich: t.bereich),
+    ],
+  ));
+});
+
+/// Vorschläge für den Bereich eines eigenen Termins: die Bereiche der Module,
+/// einige übliche und alle, die schon verwendet werden.
+final terminbereicheProvider = Provider<List<String>>((ref) {
+  final eigene = ref.watch(eigeneTermineProvider).value ?? const <TerminZeile>[];
+  final bereiche = {
+    for (final quelle in Terminquelle.values) quelle.bereich,
+    'Finanzplanung',
+    'Gesundheit',
+    'Mobilität',
+    'Versicherungen',
+    'Wohnen',
+    for (final t in eigene) t.bereich,
+  };
+  return bereiche.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+});

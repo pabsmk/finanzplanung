@@ -1,0 +1,166 @@
+import 'dart:math' as math;
+
+import '../../data/seed/steuerlisten.dart';
+
+/// Bereich, in den das Blatt Steuer einen Beleg rechnet (tblSteuerKat[Bereich]),
+/// in der Reihenfolge der Summen neben der Belegtabelle.
+enum Steuerbereich {
+  werbungskosten('Werbungskosten'),
+  gewerkschaft('Gewerkschaft'),
+  werbungskostenRente('WK Rente'),
+  altersvorsorge('Altersvorsorge'),
+  basisKvPv('Basis KV/PV'),
+  sonstigeVorsorge('Sonstige Vorsorge'),
+  kirchensteuer('Kirchensteuer'),
+  spenden('Spenden'),
+  kinderbetreuung('Kinderbetreuung'),
+  schulgeld('Schulgeld'),
+  aussergewoehnlicheBelastung('Außergew. Belastung'),
+  haushaltsnah('§35a Haushalt'),
+  handwerker('§35a Handwerker'),
+
+  /// Nur zur Information; geht nicht in die Schätzung ein.
+  info('Info');
+
+  const Steuerbereich(this.bezeichnung);
+
+  final String bezeichnung;
+
+  static Steuerbereich? von(String bezeichnung) {
+    for (final b in values) {
+      if (b.bezeichnung == bezeichnung) return b;
+    }
+    return null;
+  }
+
+  /// Die Bereiche, die in die Schätzung eingehen.
+  static List<Steuerbereich> get wirksame => [
+        for (final b in values)
+          if (b != info) b,
+      ];
+}
+
+/// Wem ein Beleg gehört (tblPersonSteuer). Gemeinsame Belege zählen bei
+/// beiden Personen je zur Hälfte.
+enum Belegperson {
+  person1('Person 1'),
+  person2('Person 2'),
+  gemeinsam('Gemeinsam');
+
+  const Belegperson(this.bezeichnung);
+
+  final String bezeichnung;
+
+  static Belegperson von(String bezeichnung) =>
+      values.firstWhere((p) => p.bezeichnung == bezeichnung, orElse: () => gemeinsam);
+}
+
+/// Eine Steuerkategorie mit Bereich und Anlage (tblSteuerKat).
+class Steuerkategorie {
+  const Steuerkategorie(this.name, this.bereich, this.anlage);
+
+  final String name;
+  final Steuerbereich bereich;
+  final String anlage;
+}
+
+/// Alle Steuerkategorien in der Reihenfolge der Finanzmappe.
+final List<Steuerkategorie> steuerkategorienliste = [
+  for (final k in steuerkategorien)
+    Steuerkategorie(k.kategorie, Steuerbereich.von(k.bereich) ?? Steuerbereich.info, k.anlage),
+];
+
+/// Die Kategorie mit diesem Namen; `null`, wenn es sie nicht gibt.
+Steuerkategorie? steuerkategorie(String name) {
+  for (final k in steuerkategorienliste) {
+    if (k.name == name) return k;
+  }
+  return null;
+}
+
+/// Ein steuerlich relevanter Beleg (Zeile in tblSteuerbelege).
+class Steuerbeleg {
+  const Steuerbeleg({
+    required this.datum,
+    required this.beschreibung,
+    required this.kategorie,
+    required this.person,
+    required this.betrag,
+    this.erstattung = 0,
+    this.belegVorhanden = true,
+    this.notiz = '',
+    this.id,
+    this.automatisch = false,
+  });
+
+  final DateTime datum;
+  final String beschreibung;
+
+  /// Name der Steuerkategorie, siehe [steuerkategorienliste].
+  final String kategorie;
+  final Belegperson person;
+  final double betrag;
+
+  /// Was z. B. die Krankenkasse oder eine Zusatzversicherung erstattet hat.
+  final double erstattung;
+  final bool belegVorhanden;
+  final String notiz;
+
+  /// Schlüssel des gespeicherten Belegs; `null` bei automatischen Belegen.
+  final int? id;
+
+  /// Aus einem anderen Modul übernommen (Nebenkostenabrechnung) und dort zu
+  /// ändern.
+  final bool automatisch;
+
+  /// Betrag abzüglich Erstattung, nie negativ (Spalte „Absetzbar“).
+  double get absetzbar => math.max(0, betrag - erstattung);
+
+  /// `null` bei einer unbekannten Kategorie („⚠ Kategorie prüfen“).
+  Steuerbereich? get bereich => steuerkategorie(kategorie)?.bereich;
+
+  String get anlage => steuerkategorie(kategorie)?.anlage ?? '';
+
+  /// Das Jahr des Belegdatums.
+  int get steuerjahr => datum.year;
+}
+
+/// Summe eines Bereichs im Steuerjahr (Steuerbelege!O5:Q17).
+typedef Belegsumme = ({Steuerbereich bereich, int anzahl, double absetzbar});
+
+/// Die Belege eines Steuerjahres, nach Bereich und Person ausgewertet.
+class Belegauswertung {
+  Belegauswertung(Iterable<Steuerbeleg> belege, this.steuerjahr)
+      : belege = [
+          for (final b in belege)
+            if (b.steuerjahr == steuerjahr) b,
+        ];
+
+  final int steuerjahr;
+
+  /// Die Belege des Steuerjahres.
+  final List<Steuerbeleg> belege;
+
+  Iterable<Steuerbeleg> _von(Steuerbereich bereich, [Belegperson? person]) =>
+      belege.where((b) => b.bereich == bereich && (person == null || b.person == person));
+
+  static double _absetzbar(Iterable<Steuerbeleg> belege) =>
+      belege.fold(0, (summe, b) => summe + b.absetzbar);
+
+  /// Absetzbarer Betrag eines Bereichs über alle Personen.
+  double summe(Steuerbereich bereich) => _absetzbar(_von(bereich));
+
+  /// Was einer Person aus einem Bereich zusteht: ihre eigenen Belege und die
+  /// Hälfte der gemeinsamen.
+  double anteil(Steuerbereich bereich, Belegperson person) =>
+      _absetzbar(_von(bereich, person)) + _absetzbar(_von(bereich, Belegperson.gemeinsam)) / 2;
+
+  /// Anzahl und Summe je Bereich, ohne die reinen Info-Kategorien.
+  List<Belegsumme> get summen => [
+        for (final bereich in Steuerbereich.wirksame)
+          (bereich: bereich, anzahl: _von(bereich).length, absetzbar: summe(bereich)),
+      ];
+
+  /// Belege, zu denen der Nachweis noch fehlt.
+  int get fehlendeBelege => belege.where((b) => !b.belegVorhanden).length;
+}

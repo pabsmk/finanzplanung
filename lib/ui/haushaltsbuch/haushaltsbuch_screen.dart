@@ -1,0 +1,234 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/anbieter.dart';
+import '../../core/excel/datum.dart';
+import '../../core/format.dart';
+import '../../data/buchungen_repository.dart';
+import '../../data/db/datenbank.dart';
+import '../../domain/haushaltsbuch/istsummen.dart';
+import '../design/tokens.dart';
+import '../widgets/datentabelle.dart';
+import '../widgets/modulkopf.dart';
+import '../widgets/status_chip.dart';
+import '../widgets/suche_und_filter.dart';
+import '../widgets/zeitraumwahl.dart';
+import 'buchung_dialog.dart';
+import 'haushaltsbuch_anbieter.dart';
+import 'kontoimport_ansicht.dart';
+
+enum _Typfilter {
+  alle('Alle'),
+  einnahmen('Einnahmen'),
+  ausgaben('Ausgaben');
+
+  const _Typfilter(this.bezeichnung);
+  final String bezeichnung;
+
+  bool passt(BuchungZeile b) => switch (this) {
+        _Typfilter.alle => true,
+        _Typfilter.einnahmen => b.typ == buchungstypEinnahme,
+        _Typfilter.ausgaben => b.typ != buchungstypEinnahme,
+      };
+}
+
+/// Modul Haushaltsbuch nach dem gleichnamigen Figma-Screen: Ist-Buchungen
+/// eines Monats oder Jahres mit Summen, Filter, Suche, Anlegen und Bearbeiten.
+/// Der Button „Kontoimport“ wechselt in die Ansicht zum Einlesen einer CSV.
+class HaushaltsbuchScreen extends ConsumerStatefulWidget {
+  const HaushaltsbuchScreen({super.key, this.mitKontoimport = false});
+
+  /// Öffnet das Modul gleich in der Ansicht „Kontoimport“ – für den Hinweis
+  /// auf dem Dashboard.
+  final bool mitKontoimport;
+
+  @override
+  ConsumerState<HaushaltsbuchScreen> createState() => _HaushaltsbuchScreenState();
+}
+
+class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
+  final _suche = TextEditingController();
+
+  /// Erster Tag des angezeigten Monats; im Jahresmodus zählt nur das Jahr.
+  late DateTime _monat = monatsanfang(ref.read(stichtagProvider));
+  bool _ganzesJahr = false;
+  _Typfilter _typ = _Typfilter.alle;
+  late bool _kontoimport = widget.mitKontoimport;
+
+  @override
+  void dispose() {
+    _suche.dispose();
+    super.dispose();
+  }
+
+  bool _imZeitraum(DateTime datum) =>
+      _ganzesJahr ? datum.year == _monat.year : imMonat(datum, _monat);
+
+  /// Blättert einen Monat bzw. im Jahresmodus ein Jahr weiter oder zurück.
+  void _blaettern(int richtung) =>
+      setState(() => _monat = edate(_monat, richtung * (_ganzesJahr ? 12 : 1)));
+
+  void _oeffnen([BuchungZeile? buchung]) {
+    final stichtag = ref.read(stichtagProvider);
+    showDialog<void>(
+      context: context,
+      builder: (_) => BuchungDialog(
+        bisher: buchung,
+        // Im laufenden Monat der heutige Tag, sonst der Erste des gezeigten Monats.
+        vorgabeDatum: _imZeitraum(stichtag) ? stichtag : _monat,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_kontoimport) {
+      return KontoimportAnsicht(onZurueck: () => setState(() => _kontoimport = false));
+    }
+    return ref.watch(buchungenProvider).when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (fehler, _) =>
+              Center(child: Text('Buchungen konnten nicht geladen werden: $fehler')),
+          data: _inhalt,
+        );
+  }
+
+  Widget _inhalt(List<BuchungZeile> alle) {
+    final imZeitraum = [for (final b in alle) if (_imZeitraum(b.datum)) b];
+    final summe = istSumme([
+      for (final b in imZeitraum)
+        (datum: b.datum, einnahme: b.typ == buchungstypEinnahme, betrag: b.betrag),
+    ]);
+    final suchtext = _suche.text.trim().toLowerCase();
+    final sichtbar = [
+      for (final b in imZeitraum)
+        if (_typ.passt(b) &&
+            (suchtext.isEmpty ||
+                b.beschreibung.toLowerCase().contains(suchtext) ||
+                b.kategorie.toLowerCase().contains(suchtext)))
+          b,
+    ];
+    final zeitraum = _ganzesJahr ? '${_monat.year}' : monatLang(_monat);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Modulkopf(
+            titel: 'Haushaltsbuch',
+            untertitel: [
+              zeitraum,
+              'Einnahmen ${euro(summe.einnahmen)}',
+              'Ausgaben ${euro(summe.ausgaben)}',
+              'Saldo ${euro(summe.saldo)}',
+            ].join(' · '),
+            aktionen: [
+              OutlinedButton.icon(
+                onPressed: () => setState(() => _kontoimport = true),
+                icon: const Icon(Icons.file_upload_outlined, size: 20),
+                label: const Text('Kontoimport'),
+              ),
+              FilledButton.icon(
+                onPressed: _oeffnen,
+                icon: const Icon(Icons.add, size: 20),
+                label: const Text('Neue Buchung'),
+              ),
+            ],
+          ),
+          const SizedBox(height: Mass.abstand24),
+          if (alle.isEmpty)
+            Expanded(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Leerzustand(
+                  icon: Icons.list_alt_outlined,
+                  titel: 'Noch keine Buchungen',
+                  erklaerung: 'Trage ein, was tatsächlich auf dem Konto passiert ist – Gehalt, '
+                      'Einkäufe, Miete. Zahlungen auf Verträge und Kredite erfasst du in deren '
+                      'Modulen.',
+                  aktion: 'Neue Buchung',
+                  onAktion: _oeffnen,
+                ),
+              ),
+            )
+          else ...[
+            Wrap(
+              spacing: Mass.abstand8,
+              runSpacing: Mass.abstand8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Zeitraumwahl(
+                  text: zeitraum,
+                  onZurueck: () => _blaettern(-1),
+                  onWeiter: () => _blaettern(1),
+                ),
+                AuswahlChip(
+                  text: 'Ganzes Jahr',
+                  ausgewaehlt: _ganzesJahr,
+                  onTap: () => setState(() => _ganzesJahr = !_ganzesJahr),
+                ),
+                const SizedBox(width: Mass.abstand8),
+                for (final t in _Typfilter.values)
+                  AuswahlChip(
+                    text: t.bezeichnung,
+                    ausgewaehlt: t == _typ,
+                    onTap: () => setState(() => _typ = t),
+                  ),
+                const SizedBox(width: Mass.abstand8),
+                Suchfeld(
+                  controller: _suche,
+                  hinweis: 'Buchung oder Kategorie suchen',
+                  onChanged: (_) => setState(() {}),
+                ),
+              ],
+            ),
+            const SizedBox(height: Mass.abstand24),
+            Expanded(child: _Buchungstabelle(buchungen: sichtbar, onTap: _oeffnen)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Tabelle nach dem Figma-Baustein „Tabelle/Buchungszeile“.
+class _Buchungstabelle extends StatelessWidget {
+  const _Buchungstabelle({required this.buchungen, required this.onTap});
+
+  final List<BuchungZeile> buchungen;
+  final ValueChanged<BuchungZeile> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final sekundaer = text.bodyMedium?.copyWith(color: AppFarben.textSekundaer);
+    final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+
+    return Datentabelle(
+      zeilenhoehe: 48,
+      mindestbreite: 880,
+      leerText: 'Keine Buchungen in diesem Zeitraum.',
+      spalten: const [
+        Tabellenspalte('Datum', breite: 92),
+        Tabellenspalte('Beschreibung'),
+        Tabellenspalte('Kategorie', breite: 220),
+        Tabellenspalte('Typ', breite: 120),
+        Tabellenspalte('Betrag', breite: 120, rechts: true),
+      ],
+      zeilen: buchungen.length,
+      onTap: (i) => onTap(buchungen[i]),
+      zellen: (context, i) {
+        final b = buchungen[i];
+        final einnahme = b.typ == buchungstypEinnahme;
+        return [
+          Text(datumText(b.datum), style: sekundaer),
+          Text(b.beschreibung, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
+          Text(b.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
+          StatusChip(typ: einnahme ? StatusTyp.positiv : StatusTyp.neutral, text: b.typ),
+          Text(euro(b.betrag), style: betont),
+        ];
+      },
+    );
+  }
+}

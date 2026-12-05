@@ -1,0 +1,963 @@
+import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+
+import '../../domain/parameter/parametersatz.dart';
+import '../seed/listen.dart' as listen;
+import '../seed/steuerparameter_2026.dart';
+import '../seed/stichworte.dart';
+import '../seed/versicherungen.dart';
+
+part 'datenbank.g.dart';
+
+/// Speichert Kalendertage als Text `JJJJ-MM-TT` und liest sie als
+/// `DateTime.utc` – ohne Uhrzeit und unabhängig von der Zeitzone.
+class DatumConverter extends TypeConverter<DateTime, String> {
+  const DatumConverter();
+
+  @override
+  DateTime fromSql(String fromDb) {
+    final teile = fromDb.split('-');
+    return DateTime.utc(int.parse(teile[0]), int.parse(teile[1]), int.parse(teile[2]));
+  }
+
+  @override
+  String toSql(DateTime value) =>
+      '${value.year.toString().padLeft(4, '0')}-'
+      '${value.month.toString().padLeft(2, '0')}-'
+      '${value.day.toString().padLeft(2, '0')}';
+}
+
+// Die Tabellen entsprechen den Excel-Tabellen der Finanzmappe (Blatt
+// „Datenmodell“ der Spezifikation). Gespeichert werden nur Eingabespalten;
+// berechnete Spalten ermittelt die Fachlogik unter lib/domain.
+
+/// tblEinnahmen – wiederkehrende Einnahmen.
+@DataClassName('EinnahmeZeile')
+class Einnahmen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get bezeichnung => text()();
+  TextColumn get kategorie => text()();
+  RealColumn get betrag => real()();
+  TextColumn get intervall => text()();
+  TextColumn get beginn => text().map(const DatumConverter()).nullable()();
+  TextColumn get ende => text().map(const DatumConverter()).nullable()();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
+/// tblAusgaben – wiederkehrende Ausgaben.
+@DataClassName('AusgabeZeile')
+class Ausgaben extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get bezeichnung => text()();
+  TextColumn get kategorie => text()();
+
+  /// „Fix“ oder „Variabel“.
+  TextColumn get art => text()();
+  RealColumn get betrag => real()();
+  TextColumn get intervall => text()();
+  TextColumn get beginn => text().map(const DatumConverter()).nullable()();
+  TextColumn get ende => text().map(const DatumConverter()).nullable()();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
+/// tblVertraege – Verträge mit Laufzeit und Kündigungsfrist.
+@DataClassName('VertragZeile')
+class Vertraege extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+  TextColumn get anbieter => text().withDefault(const Constant(''))();
+  TextColumn get kategorie => text()();
+  TextColumn get vertragsnummer => text().withDefault(const Constant(''))();
+  RealColumn get betrag => real()();
+  TextColumn get intervall => text()();
+
+  /// „Aktiv“ oder „Gekündigt“.
+  TextColumn get status => text().withDefault(const Constant('Aktiv'))();
+  TextColumn get beginn => text().map(const DatumConverter()).nullable()();
+  IntColumn get mindestlaufzeitMonate => integer().withDefault(const Constant(0))();
+  IntColumn get verlaengerungMonate => integer().withDefault(const Constant(0))();
+  IntColumn get kuendigungsfristMonate => integer().withDefault(const Constant(0))();
+}
+
+/// tblKredite – Ratenkredite.
+@DataClassName('KreditZeile')
+class Kredite extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+  TextColumn get bank => text().withDefault(const Constant(''))();
+  RealColumn get kreditsumme => real()();
+
+  /// Sollzins pro Jahr als Anteil (0.049 = 4,9 %).
+  RealColumn get zinssatz => real()();
+  IntColumn get laufzeitMonate => integer()();
+  TextColumn get ersteRate => text().map(const DatumConverter())();
+  TextColumn get erfasstAb => text().map(const DatumConverter()).nullable()();
+
+  /// Anteil von Person 1 an der Rate (0..1); Person 2 trägt den Rest.
+  RealColumn get anteilPerson1 => real().withDefault(const Constant(1))();
+  TextColumn get verwendung => text().withDefault(const Constant('Konsum'))();
+}
+
+/// tblZahlungen – tatsächliche Zahlungen auf Verträge und Kredite.
+@DataClassName('ZahlungZeile')
+class Zahlungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get datum => text().map(const DatumConverter())();
+
+  /// „Kreditrate“, „Sondertilgung“ oder „Vertragszahlung“.
+  TextColumn get zahlungsart => text()();
+
+  /// Name des Vertrags bzw. Kredits.
+  TextColumn get zuordnung => text()();
+  RealColumn get betrag => real()();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+  TextColumn get gezahltVon => text().withDefault(const Constant('Gemeinsam'))();
+}
+
+/// tblBuchungen – Haushaltsbuch.
+@DataClassName('BuchungZeile')
+class Buchungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get datum => text().map(const DatumConverter())();
+  TextColumn get beschreibung => text()();
+  TextColumn get kategorie => text()();
+
+  /// „Einnahme“ oder „Ausgabe“.
+  TextColumn get typ => text()();
+  RealColumn get betrag => real()();
+}
+
+/// tblTermine – eigene Termine und Fristen.
+@DataClassName('TerminZeile')
+class Termine extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get datum => text().map(const DatumConverter())();
+  TextColumn get termin => text()();
+  TextColumn get bereich => text().withDefault(const Constant('Sonstiges'))();
+}
+
+/// tblAbrechnungen – einmalige Guthaben (+) und Nachzahlungen (–) im Jahresplan.
+@DataClassName('AbrechnungZeile')
+class Abrechnungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+  TextColumn get faelligAm => text().map(const DatumConverter()).nullable()();
+  RealColumn get betrag => real()();
+  TextColumn get quelle => text().withDefault(const Constant(''))();
+  BoolColumn get beruecksichtigen => boolean().withDefault(const Constant(true))();
+}
+
+/// Monatsbudget je Ausgabenkategorie (Blatt Budget, Spalte „Budget“).
+@DataClassName('BudgetZeile')
+class Budgets extends Table {
+  /// Kategorie der Ausgaben oder „Kreditraten“.
+  TextColumn get kategorie => text()();
+  RealColumn get betrag => real()();
+
+  @override
+  Set<Column> get primaryKey => {kategorie};
+}
+
+/// tblVermoegen – Konten, Depots und Sachwerte mit ihrem aktuellen Stand.
+@DataClassName('VermoegenZeile')
+class Vermoegenspositionen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get bezeichnung => text()();
+
+  /// Vermögensart, z. B. „Tagesgeld“ – sie zählt als Notgroschen.
+  TextColumn get art => text()();
+  TextColumn get institut => text().withDefault(const Constant(''))();
+  RealColumn get stand => real()();
+  TextColumn get standPer => text().map(const DatumConverter()).nullable()();
+
+  /// Kurzfristig verfügbar.
+  BoolColumn get liquide => boolean().withDefault(const Constant(false))();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
+/// tblSparziele – Ziele mit Zielbetrag, Zieldatum und geplanter Monatsrate.
+@DataClassName('SparzielZeile')
+class Sparziele extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+  TextColumn get prioritaet => text().withDefault(const Constant('Mittel'))();
+  RealColumn get zielbetrag => real()();
+  TextColumn get zieldatum => text().map(const DatumConverter()).nullable()();
+  RealColumn get bereitsGespart => real().withDefault(const Constant(0))();
+  RealColumn get geplanteRate => real().withDefault(const Constant(0))();
+}
+
+/// tblVermoegensverlauf – festgehaltener Stand am Ende eines Monats.
+@DataClassName('VermoegensstandZeile')
+class Vermoegensstaende extends Table {
+  /// Letzter Tag des Monats.
+  TextColumn get monat => text().map(const DatumConverter())();
+  RealColumn get vermoegen => real()();
+  RealColumn get schulden => real()();
+
+  @override
+  Set<Column> get primaryKey => {monat};
+}
+
+/// tblZaehler – Zähler für Strom, Wasser, Gas … mit Tarif und Abrechnungsbeginn.
+@DataClassName('ZaehlerZeile')
+class Zaehler extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text().unique()();
+  TextColumn get medium => text()();
+  TextColumn get zaehlernummer => text().withDefault(const Constant(''))();
+  TextColumn get anbieter => text().withDefault(const Constant(''))();
+
+  /// Einheit des Zählerstands, z. B. „kWh“ oder „m³“.
+  TextColumn get einheit => text().withDefault(const Constant(''))();
+
+  /// Preis je Einheit.
+  RealColumn get arbeitspreis => real().withDefault(const Constant(0))();
+  RealColumn get grundpreisMonat => real().withDefault(const Constant(0))();
+  RealColumn get abschlagMonat => real().withDefault(const Constant(0))();
+  TextColumn get abrechnungsbeginn => text().map(const DatumConverter()).nullable()();
+  RealColumn get standBeiBeginn => real().nullable()();
+}
+
+/// tblZaehlerstaende – die Ablesungen; je Zähler und Tag höchstens eine.
+@DataClassName('ZaehlerstandZeile')
+class Zaehlerstaende extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get zaehlerId => integer().references(Zaehler, #id)();
+  TextColumn get datum => text().map(const DatumConverter())();
+  RealColumn get stand => real()();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {zaehlerId, datum},
+      ];
+}
+
+/// Eckdaten der Nebenkostenabrechnung (Blatt Nebenkosten, Abschnitt 1) –
+/// genau eine Zeile mit der id 1.
+@DataClassName('NebenkosteneckdatenZeile')
+class Nebenkosteneckdaten extends Table {
+  IntColumn get id => integer()();
+
+  /// „Miete“ oder „Eigenheim“.
+  TextColumn get wohnform => text().withDefault(const Constant('Miete'))();
+  TextColumn get von => text().map(const DatumConverter()).nullable()();
+  TextColumn get bis => text().map(const DatumConverter()).nullable()();
+  TextColumn get erhaltenAm => text().map(const DatumConverter()).nullable()();
+  RealColumn get wohnflaeche => real().withDefault(const Constant(0))();
+  RealColumn get wohnflaecheHaus => real().withDefault(const Constant(0))();
+  IntColumn get personen => integer().withDefault(const Constant(1))();
+  IntColumn get personenHaus => integer().withDefault(const Constant(1))();
+  IntColumn get einheiten => integer().withDefault(const Constant(1))();
+  RealColumn get vorauszahlungMonat => real().withDefault(const Constant(0))();
+
+  /// Eigener Richtwert in Euro pro m² und Monat.
+  RealColumn get vergleichswert => real().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// tblNebenkosten – die Kostenpositionen der Abrechnung.
+@DataClassName('NebenkostenpositionZeile')
+class Nebenkostenpositionen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get kostenart => text()();
+
+  /// Fundstelle in der Betriebskostenverordnung, z. B. „§ 2 Nr. 1“.
+  TextColumn get betrkv => text().withDefault(const Constant(''))();
+  BoolColumn get umlagefaehig => boolean().withDefault(const Constant(true))();
+
+  /// Umlageschlüssel: „Wohnfläche“, „Personen“, „Einheiten“ oder „Direkt / Verbrauch“.
+  TextColumn get schluessel => text()();
+  RealColumn get kostenHaus => real().withDefault(const Constant(0))();
+  RealColumn get vorjahrAnteil => real().nullable()();
+
+  /// „–“, „Haushaltsnah“ oder „Handwerker“.
+  TextColumn get art35a => text().withDefault(const Constant('–'))();
+  RealColumn get anteil35a => real().withDefault(const Constant(0))();
+}
+
+/// Das Annuitätendarlehen der Baufinanzierung mit den Annahmen für den
+/// Anschluss (Blatt Baufinanzierung, Abschnitte 1 und 2) – genau eine Zeile
+/// mit der id 1.
+@DataClassName('BaufinanzierungZeile')
+class Baufinanzierungen extends Table {
+  IntColumn get id => integer()();
+
+  /// Ob das Darlehen in Termine und Dashboard einfließt (`BF_Aktiv`).
+  BoolColumn get aktiv => boolean().withDefault(const Constant(false))();
+  RealColumn get darlehen => real()();
+
+  /// Sollzins und anfängliche Tilgung pro Jahr als Anteil (0,034 = 3,4 %).
+  RealColumn get sollzins => real()();
+  RealColumn get tilgung => real()();
+  TextColumn get ersteRate => text().map(const DatumConverter())();
+  IntColumn get bindungJahre => integer()();
+  RealColumn get sondertilgung => real().withDefault(const Constant(0))();
+
+  /// Gewünschte Restlaufzeit nach der Zinsbindung in Jahren.
+  IntColumn get restlaufzeitJahre => integer().withDefault(const Constant(15))();
+  RealColumn get stressZins => real().withDefault(const Constant(0.05))();
+  RealColumn get anschlussZins => real().withDefault(const Constant(0.04))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// tblJahre – die archivierten Jahre der Mehrjahresübersicht. Das laufende
+/// Planjahr steht nicht hier, es wird live gerechnet.
+@DataClassName('JahrZeile')
+class Jahre extends Table {
+  IntColumn get jahr => integer()();
+  RealColumn get einnahmen => real()();
+  RealColumn get ausgaben => real()();
+  RealColumn get gesamtvermoegen => real()();
+  RealColumn get schulden => real()();
+
+  /// Erstattung (+) oder Nachzahlung (–); leer, wenn unbekannt.
+  RealColumn get steuerErgebnis => real().nullable()();
+
+  /// Guthaben (+) oder Nachzahlung (–); leer, wenn es keine Abrechnung gab.
+  RealColumn get nebenkostenErgebnis => real().nullable()();
+  RealColumn get zinskosten => real().withDefault(const Constant(0))();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {jahr};
+}
+
+/// Die abgehakten Aufgaben der Checkliste zum Jahreswechsel. Die Aufgaben
+/// selbst stehen im Code; gespeichert ist nur, welche erledigt sind.
+@DataClassName('ErledigteAufgabeZeile')
+class ErledigteAufgaben extends Table {
+  TextColumn get schluessel => text()();
+
+  @override
+  Set<Column> get primaryKey => {schluessel};
+}
+
+/// tblSteuerbelege – steuerlich relevante Ausgaben mit Beleg. Bereich, Anlage
+/// und Steuerjahr ergeben sich aus Steuerkategorie und Datum.
+@DataClassName('SteuerbelegZeile')
+class Steuerbelege extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get datum => text().map(const DatumConverter())();
+  TextColumn get beschreibung => text()();
+  TextColumn get steuerkategorie => text()();
+
+  /// „Person 1“, „Person 2“ oder „Gemeinsam“.
+  TextColumn get person => text().withDefault(const Constant('Gemeinsam'))();
+  RealColumn get betrag => real()();
+
+  /// Was z. B. die Krankenkasse erstattet hat.
+  RealColumn get erstattung => real().withDefault(const Constant(0))();
+  BoolColumn get belegVorhanden => boolean().withDefault(const Constant(true))();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
+/// Werte der Lohnsteuerbescheinigung und Wege zur Arbeit je Steuerjahr und
+/// Person (Blatt Steuer, Abschnitt 2).
+@DataClassName('SteuerangabenZeile')
+class Steuerangaben extends Table {
+  IntColumn get steuerjahr => integer()();
+
+  /// „Person 1“ oder „Person 2“.
+  TextColumn get person => text()();
+  RealColumn get bruttolohn => real().withDefault(const Constant(0))();
+  RealColumn get lohnsteuer => real().withDefault(const Constant(0))();
+  RealColumn get solidaritaetszuschlag => real().withDefault(const Constant(0))();
+  RealColumn get kirchensteuer => real().withDefault(const Constant(0))();
+  RealColumn get rvArbeitnehmer => real().withDefault(const Constant(0))();
+  RealColumn get rvArbeitgeber => real().withDefault(const Constant(0))();
+  RealColumn get krankenversicherung => real().withDefault(const Constant(0))();
+  RealColumn get pflegeversicherung => real().withDefault(const Constant(0))();
+  RealColumn get arbeitslosenversicherung => real().withDefault(const Constant(0))();
+
+  /// Einfache Entfernung zur ersten Tätigkeitsstätte.
+  RealColumn get entfernungKm => real().withDefault(const Constant(0))();
+  IntColumn get arbeitstage => integer().withDefault(const Constant(0))();
+  IntColumn get homeofficeTage => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {steuerjahr, person};
+}
+
+/// Angaben des Haushalts je Steuerjahr (Blatt Steuer, Abschnitt 4).
+@DataClassName('SteuerjahrZeile')
+class Steuerjahre extends Table {
+  IntColumn get steuerjahr => integer()();
+
+  /// Kapitalerträge laut Jahressteuerbescheinigung; leer: aus den Einnahmen
+  /// der Kategorie „Kapitalerträge“.
+  RealColumn get kapitalertraege => real().nullable()();
+
+  /// Schon einbehaltene Kapitalertragsteuer.
+  RealColumn get kapitalertragsteuer => real().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {steuerjahr};
+}
+
+/// Renten je Person und die Annahmen zur Versorgungslücke (Blatt Rente,
+/// Eingaben). Die Renten gelten ab dem Rentenbeginn – bis zur ersten Zeile in
+/// [Rentenanpassungen].
+@DataClassName('RentenangabenZeile')
+class Rentenangaben extends Table {
+  /// „Person 1“ oder „Person 2“.
+  TextColumn get person => text()();
+
+  /// Abweichender Rentenbeginn; leer: Beginn der Regelaltersrente.
+  TextColumn get rentenbeginn => text().map(const DatumConverter()).nullable()();
+
+  /// Monatsrenten, brutto.
+  RealColumn get gesetzlicheRente => real().withDefault(const Constant(0))();
+  RealColumn get betriebsrente => real().withDefault(const Constant(0))();
+  RealColumn get privateRente => real().withDefault(const Constant(0))();
+
+  /// Rentenfreibetrag laut Steuerbescheid; leer: aus dem Besteuerungsanteil.
+  RealColumn get rentenfreibetrag => real().nullable()();
+
+  /// Ertragsanteil der privaten Rente (0,18 = 18 %).
+  RealColumn get ertragsanteil => real().withDefault(const Constant(0))();
+
+  /// Gewünschtes Einkommen im Alter pro Monat.
+  RealColumn get wunscheinkommen => real().withDefault(const Constant(0))();
+
+  /// Planungshorizont der Rente in Jahren.
+  IntColumn get rentendauerJahre => integer().withDefault(const Constant(25))();
+
+  /// Rendite pro Jahr in der Anspar- und Entnahmephase (0,03 = 3 %).
+  RealColumn get rendite => real().withDefault(const Constant(0.03))();
+
+  /// Bereits für die Rente angespart, Wert heute.
+  RealColumn get angespart => real().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {person};
+}
+
+/// Rentenanpassungen: die Monatsrenten einer Person ab einem Monat, etwa nach
+/// der jährlichen Anpassung zum 1. Juli. Bis zur ersten Zeile gelten die Werte
+/// aus [Rentenangaben].
+@DataClassName('RentenanpassungZeile')
+class Rentenanpassungen extends Table {
+  /// „Person 1“ oder „Person 2“.
+  TextColumn get person => text()();
+
+  /// Monatserster, ab dem die Beträge gelten.
+  TextColumn get gueltigAb => text().map(const DatumConverter())();
+
+  /// Monatsrenten ab dann, brutto.
+  RealColumn get gesetzlicheRente => real().withDefault(const Constant(0))();
+  RealColumn get betriebsrente => real().withDefault(const Constant(0))();
+  RealColumn get privateRente => real().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {person, gueltigAb};
+}
+
+/// Eingaben des Blatts Zuschüsse: Haushalt, Wohnung und das Szenario – genau
+/// eine Zeile mit der id 1.
+@DataClassName('ZuschussangabenZeile')
+class Zuschussangaben extends Table {
+  IntColumn get id => integer()();
+
+  /// Mietenstufe des Wohnorts, „I“ bis „VII“.
+  TextColumn get mietenstufe => text().withDefault(const Constant('I'))();
+  IntColumn get erwachsene => integer().withDefault(const Constant(2))();
+
+  /// Bruttokaltmiete sowie Heiz- und Warmwasserkosten pro Monat.
+  RealColumn get bruttokaltmiete => real().withDefault(const Constant(0))();
+  RealColumn get heizkosten => real().withDefault(const Constant(0))();
+  BoolColumn get alleinerziehend => boolean().withDefault(const Constant(false))();
+  IntColumn get schwerbehinderte => integer().withDefault(const Constant(0))();
+
+  /// Gezahlter Unterhalt und Freibetrag für Grundrentenzeiten pro Jahr.
+  RealColumn get unterhalt => real().withDefault(const Constant(0))();
+  RealColumn get freibetragGrundrente => real().withDefault(const Constant(0))();
+
+  /// „Miete“ oder „Eigenheim“.
+  TextColumn get wohnform => text().withDefault(const Constant('Miete'))();
+
+  /// Eigenheim: Wohnfläche in m², Zinsen und Tilgung pro Monat von Hand,
+  /// Grundsteuer pro Jahr, Verwaltungs- und kalte Nebenkosten pro Monat.
+  RealColumn get wohnflaeche => real().withDefault(const Constant(0))();
+  RealColumn get zinsen => real().withDefault(const Constant(0))();
+  RealColumn get tilgung => real().withDefault(const Constant(0))();
+  RealColumn get grundsteuer => real().withDefault(const Constant(0))();
+  RealColumn get verwaltungskosten => real().withDefault(const Constant(0))();
+  RealColumn get kalteNebenkosten => real().withDefault(const Constant(0))();
+
+  /// Sonstige Einkünfte je Person pro Jahr.
+  RealColumn get sonstigeEinkuenfte1 => real().withDefault(const Constant(0))();
+  RealColumn get sonstigeEinkuenfte2 => real().withDefault(const Constant(0))();
+
+  /// Szenario: Haushaltsgröße, Wohnsituation und – wenn gesetzt – das
+  /// monatliche Gesamteinkommen; leer: aus den Renten gerechnet.
+  IntColumn get szenarioMitglieder => integer().withDefault(const Constant(2))();
+  TextColumn get szenarioWohnform => text().withDefault(const Constant('Miete'))();
+  RealColumn get szenarioEinkommen => real().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Eingaben des Blatts Szenarien: die Annahmen, die Mehr- oder Minderausgaben
+/// der vorgegebenen Szenarien und das eigene Szenario – genau eine Zeile mit
+/// der id 1.
+@DataClassName('SzenarioangabenZeile')
+class Szenarioangaben extends Table {
+  IntColumn get id => integer()();
+
+  /// Arbeitslosengeld I als Anteil am Netto, ohne und mit Kind.
+  RealColumn get algOhneKind => real().withDefault(const Constant(0.6))();
+  RealColumn get algMitKind => real().withDefault(const Constant(0.67))();
+
+  /// Rentenabschlag je Monat vor der Regelaltersgrenze als Anteil und der
+  /// früheste Rentenbeginn als Alter in Jahren.
+  RealColumn get abschlagJeMonat => real().withDefault(const Constant(0.003))();
+  IntColumn get fruehesterRentenbeginn => integer().withDefault(const Constant(63))();
+
+  /// Mehr- (positiv) oder Minderausgaben (negativ) pro Monat je Szenario.
+  RealColumn get mehrausgabenJobverlust1 => real().withDefault(const Constant(0))();
+  RealColumn get mehrausgabenJobverlust2 => real().withDefault(const Constant(0))();
+  RealColumn get mehrausgabenRente63 => real().withDefault(const Constant(0))();
+
+  /// Das eigene Szenario: Beträge pro Monat.
+  RealColumn get eigenesWegfall => real().withDefault(const Constant(0))();
+  RealColumn get eigenesErsatz => real().withDefault(const Constant(0))();
+  RealColumn get eigenesMehrausgaben => real().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// tblVersicherungen – die Bedarfsliste des Versicherungschecks.
+@DataClassName('VersicherungZeile')
+class Versicherungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get bezeichnung => text()();
+
+  /// Eine der Prioritäten aus tblVersPrio, z. B. „Muss“.
+  TextColumn get prioritaet => text().withDefault(const Constant('Sinnvoll'))();
+
+  /// Text, der im Namen eines Vertrags vorkommen muss.
+  TextColumn get suchbegriff => text().withDefault(const Constant(''))();
+
+  /// Name der Regel für „Relevant“: `ja`, `nein` oder eine abgeleitete Regel.
+  TextColumn get relevanz => text().withDefault(const Constant('ja'))();
+
+  /// Vorhanden, ohne dass es einen Vertrag in der App gibt.
+  BoolColumn get manuellVorhanden => boolean().withDefault(const Constant(false))();
+  TextColumn get empfehlung => text().withDefault(const Constant(''))();
+}
+
+/// tblStichworte – die Stichwörter des Kontoimports.
+@DataClassName('StichwortZeile')
+class Stichworte extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Reihenfolge der Prüfung ab 1: Das erste passende Stichwort zählt.
+  IntColumn get position => integer()();
+
+  /// Text, der im Verwendungszweck einer Buchung vorkommen muss.
+  TextColumn get stichwort => text()();
+  TextColumn get kategorie => text()();
+
+  /// „Haushaltsbuch“ oder „Zahlungen“.
+  TextColumn get ziel => text().withDefault(const Constant('Haushaltsbuch'))();
+}
+
+/// tblImport – eingelesene Buchungen des Kontos, die noch nicht ins
+/// Haushaltsbuch oder zu den Zahlungen übernommen sind.
+@DataClassName('ImportZeile')
+class Importzeilen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get buchungstag => text().map(const DatumConverter())();
+
+  /// Verwendungszweck / Empfänger.
+  TextColumn get verwendungszweck => text()();
+
+  /// Betrag mit Vorzeichen: positiv ist eine Einnahme, negativ eine Ausgabe.
+  RealColumn get betrag => real()();
+
+  /// Von Hand gewählte Kategorie; leer heißt „über die Stichwörter“.
+  TextColumn get kategorieManuell => text().withDefault(const Constant(''))();
+
+  /// Von Hand gewähltes Ziel („Haushaltsbuch“ oder „Zahlungen“); leer heißt
+  /// „wie in der Mappe aus Stichwort und Kategorie“.
+  TextColumn get zielManuell => text().withDefault(const Constant(''))();
+
+  /// Für das Ziel „Zahlungen“ von Hand gewählt: die Zahlungsart und der Name
+  /// des Vertrags oder Kredits. Leer heißt „nach Vorschlag“.
+  TextColumn get zahlungsart => text().withDefault(const Constant(''))();
+  TextColumn get zuordnung => text().withDefault(const Constant(''))();
+}
+
+/// tblPersonen – die bis zu zwei Personen des Haushalts.
+@DataClassName('PersonZeile')
+class Personen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Feste Rolle „Person 1“ oder „Person 2“.
+  TextColumn get person => text().unique()();
+  TextColumn get name => text()();
+  TextColumn get geburtsdatum => text().map(const DatumConverter()).nullable()();
+  TextColumn get status => text().withDefault(const Constant('Arbeitnehmer'))();
+  BoolColumn get kirchensteuer => boolean().withDefault(const Constant(false))();
+}
+
+/// tblIntervalle – Zahlungsintervall und Zahlungen pro Jahr.
+@DataClassName('IntervallZeile')
+class Intervalle extends Table {
+  TextColumn get intervall => text()();
+  IntColumn get zahlungenProJahr => integer()();
+
+  @override
+  Set<Column> get primaryKey => {intervall};
+}
+
+/// Auswahllisten (Kategorien, Status …) aus dem Blatt Einstellungen.
+@DataClassName('ListenwertZeile')
+class Listenwerte extends Table {
+  /// Name der Liste, siehe [Listen].
+  TextColumn get liste => text()();
+  TextColumn get wert => text()();
+  IntColumn get position => integer()();
+
+  @override
+  Set<Column> get primaryKey => {liste, wert};
+}
+
+/// Allgemeine Einstellungen als Schlüssel/Wert, siehe [Einstellung].
+@DataClassName('EinstellungZeile')
+class Einstellungen extends Table {
+  TextColumn get schluessel => text()();
+  TextColumn get wert => text()();
+
+  @override
+  Set<Column> get primaryKey => {schluessel};
+}
+
+/// Steuer- und Sozialparameter, versioniert nach dem Jahr, ab dem sie gelten.
+@DataClassName('ParameterwertZeile')
+class Parameterwerte extends Table {
+  TextColumn get schluessel => text()();
+  IntColumn get gueltigAbJahr => integer()();
+  RealColumn get wert => real()();
+  TextColumn get bezeichnung => text()();
+  TextColumn get hinweis => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {schluessel, gueltigAbJahr};
+}
+
+/// Namen der Auswahllisten in [Listenwerte].
+abstract final class Listen {
+  static const kategorienEinnahmen = 'kategorien_einnahmen';
+  static const kategorienAusgaben = 'kategorien_ausgaben';
+  static const vertragsstatus = 'vertragsstatus';
+  static const kostenarten = 'kostenarten';
+  static const buchungstypen = 'buchungstypen';
+  static const zahlungsarten = 'zahlungsarten';
+  static const personenstatus = 'personenstatus';
+  static const kreditverwendungen = 'kreditverwendungen';
+}
+
+/// Schlüssel in [Einstellungen] mit ihren Vorgabewerten (Blatt Einstellungen).
+enum Einstellung {
+  planjahr('planjahr', null),
+  anfangssaldo('anfangssaldo', '0'),
+  warnfristTage('warnfrist_tage', '60'),
+  sparzielMonat('sparziel_monat', '0'),
+  ableseintervallTage('ableseintervall_tage', '35'),
+  notgroschenMonate('notgroschen_monate', '3'),
+  toleranzZahlungTage('toleranz_zahlung_tage', '7'),
+
+  /// Wie viele Monate die Terminliste vorausschaut (Blatt Termine & Fristen).
+  terminVorschauMonate('termin_vorschau_monate', '24'),
+
+  /// Angenommene Inflation pro Jahr in Prozent (Blatt Mehrjahresübersicht).
+  inflationProzent('inflation_prozent', '2.2'),
+
+  /// Jahr, zu dessen Wechsel die Checkliste gehört; leer: das Planjahr.
+  /// Gesetzt wird es beim Jahresabschluss, damit die Liste nach dem Wechsel
+  /// des Planjahres beim abgeschlossenen Jahr bleibt.
+  checklisteJahr('checkliste_jahr', ''),
+
+  /// Jahr der Steuerschätzung; leer: das Planjahr. So bleibt das alte Jahr
+  /// nach dem Jahreswechsel wählbar, bis seine Erklärung abgegeben ist.
+  steuerjahr('steuerjahr', ''),
+
+  /// Ob Windows an Termine und Fristen erinnert: „ja“ oder „nein“.
+  benachrichtigungen('benachrichtigungen', 'ja'),
+
+  /// So viele Tage vor einem Termin kommt die erste Erinnerung; 0: nur am
+  /// Tag selbst.
+  benachrichtigungVorlaufTage('benachrichtigung_vorlauf_tage', '7'),
+
+  /// Volle Stunde (0–23), zu der Windows erinnert.
+  benachrichtigungStunde('benachrichtigung_stunde', '9'),
+
+  /// Kinder mit Kindergeld (`AnzahlKinder`).
+  anzahlKinder('anzahl_kinder', '0'),
+
+  /// Zusammenveranlagung von Ehe- oder Lebenspartnern (`Zusammen`): „ja“
+  /// oder „nein“.
+  zusammenveranlagung('zusammenveranlagung', 'ja');
+
+  const Einstellung(this.schluessel, this.vorgabe);
+
+  final String schluessel;
+
+  /// `null` beim Planjahr: Vorgabe ist das Jahr, in dem die Datenbank entsteht.
+  final String? vorgabe;
+}
+
+@DriftDatabase(tables: [
+  Einnahmen,
+  Ausgaben,
+  Vertraege,
+  Kredite,
+  Zahlungen,
+  Buchungen,
+  Termine,
+  Abrechnungen,
+  Budgets,
+  Vermoegenspositionen,
+  Sparziele,
+  Vermoegensstaende,
+  Zaehler,
+  Zaehlerstaende,
+  Nebenkosteneckdaten,
+  Nebenkostenpositionen,
+  Baufinanzierungen,
+  Jahre,
+  ErledigteAufgaben,
+  Steuerbelege,
+  Steuerangaben,
+  Steuerjahre,
+  Rentenangaben,
+  Rentenanpassungen,
+  Zuschussangaben,
+  Szenarioangaben,
+  Versicherungen,
+  Stichworte,
+  Importzeilen,
+  Personen,
+  Intervalle,
+  Listenwerte,
+  Einstellungen,
+  Parameterwerte,
+])
+class AppDatenbank extends _$AppDatenbank {
+  AppDatenbank(super.e);
+
+  /// Die Datei `finanzplanung.sqlite` im Datenordner, den [ordner] beim
+  /// Öffnen nennt (siehe `Speicherortdienst`).
+  AppDatenbank.standard({required Future<String> Function() ordner})
+      : super(driftDatabase(
+          name: 'finanzplanung',
+          native: DriftNativeOptions(databaseDirectory: ordner),
+        ));
+
+  /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
+  static const schema = 14;
+
+  @override
+  int get schemaVersion => schema;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async {
+          // In einem Zug: Einzeln bestätigt braucht jede Tabelle ihren eigenen
+          // Schreibvorgang auf der Platte – der erste Start dauerte so Minuten.
+          await transaction(() async {
+            await m.createAll();
+            await _grunddatenAnlegen();
+          });
+        },
+        onUpgrade: (m, von, nach) async {
+          // Version 2: Monatsbudgets (Modul Budget).
+          if (von < 2) await m.createTable(budgets);
+          // Version 3: Vermögen, Sparziele und Vermögensverlauf.
+          if (von < 3) {
+            await m.createTable(vermoegenspositionen);
+            await m.createTable(sparziele);
+            await m.createTable(vermoegensstaende);
+          }
+          // Version 4: Zähler und Ablesungen.
+          if (von < 4) {
+            await m.createTable(zaehler);
+            await m.createTable(zaehlerstaende);
+          }
+          // Version 5: Nebenkostenabrechnung.
+          if (von < 5) {
+            await m.createTable(nebenkosteneckdaten);
+            await m.createTable(nebenkostenpositionen);
+          }
+          // Version 6: Baufinanzierung.
+          if (von < 6) await m.createTable(baufinanzierungen);
+          // Version 7: Jahresabschluss – Mehrjahresübersicht und Checkliste.
+          if (von < 7) {
+            await m.createTable(jahre);
+            await m.createTable(erledigteAufgaben);
+          }
+          // Version 8: Steuer – Belege, Lohnangaben, Kapitalerträge und Renten.
+          if (von < 8) {
+            await m.createTable(steuerbelege);
+            await m.createTable(steuerangaben);
+            await m.createTable(steuerjahre);
+            await m.createTable(rentenangaben);
+          }
+          // Version 9: Rente – Wunscheinkommen und Annahmen zur Versorgungslücke.
+          // Wer von einer älteren Version kommt, hat die Tabelle eben vollständig angelegt.
+          if (von == 8) {
+            await m.addColumn(rentenangaben, rentenangaben.wunscheinkommen);
+            await m.addColumn(rentenangaben, rentenangaben.rentendauerJahre);
+            await m.addColumn(rentenangaben, rentenangaben.rendite);
+            await m.addColumn(rentenangaben, rentenangaben.angespart);
+          }
+          // Version 10: Zuschüsse – Haushalt, Wohnung und Szenario.
+          if (von < 10) await m.createTable(zuschussangaben);
+          // Version 11: Szenarien – Annahmen, Mehr-/Minderausgaben und eigenes Szenario.
+          if (von < 11) await m.createTable(szenarioangaben);
+          // Version 12: Versicherungscheck – Bedarfsliste mit den üblichen Versicherungen.
+          if (von < 12) {
+            await m.createTable(versicherungen);
+            await bedarfslisteAnlegen();
+          }
+          // Version 13: Kontoimport – Stichwörter und eingelesene Buchungen.
+          if (von < 13) {
+            await m.createTable(stichworte);
+            await m.createTable(importzeilen);
+            await stichwortlisteAnlegen();
+          }
+          // Version 14: Rentenanpassungen – Monatsrenten ab einem Monat.
+          if (von < 14) await m.createTable(rentenanpassungen);
+        },
+        beforeOpen: (_) => _einstellungenErgaenzen(),
+      );
+
+  /// Legt jede Einstellung, die es noch nicht gibt, mit ihrer Vorgabe an. So
+  /// lernt auch eine ältere Datenbank neue Einstellungen kennen.
+  Future<void> _einstellungenErgaenzen() => batch((b) {
+        b.insertAll(
+          einstellungen,
+          [
+            for (final e in Einstellung.values)
+              EinstellungenCompanion.insert(
+                schluessel: e.schluessel,
+                wert: e.vorgabe ?? DateTime.now().year.toString(),
+              ),
+          ],
+          mode: InsertMode.insertOrIgnore,
+        );
+      });
+
+  /// Legt die üblichen Versicherungen der Finanzmappe als Bedarfsliste an.
+  Future<void> bedarfslisteAnlegen() => batch((b) {
+        b.insertAll(versicherungen, [
+          for (final v in bedarfsliste)
+            VersicherungenCompanion.insert(
+              bezeichnung: v.bezeichnung,
+              prioritaet: Value(v.prioritaet),
+              suchbegriff: Value(v.suchbegriff),
+              relevanz: Value(v.relevanz),
+              manuellVorhanden: Value(v.manuellVorhanden),
+              empfehlung: Value(v.empfehlung),
+            ),
+        ]);
+      });
+
+  /// Legt die Stichwörter der Finanzmappe für den Kontoimport an – hinter
+  /// denen, die schon in der Liste stehen.
+  Future<void> stichwortlisteAnlegen() async {
+    final bisher = await (selectOnly(stichworte)..addColumns([stichworte.position.max()]))
+        .map((z) => z.read(stichworte.position.max()))
+        .getSingle();
+    await batch((b) {
+      b.insertAll(stichworte, [
+        for (final (i, s) in stichwortliste.indexed)
+          StichworteCompanion.insert(
+            position: (bisher ?? 0) + i + 1,
+            stichwort: s.stichwort,
+            kategorie: s.kategorie,
+            ziel: Value(s.ziel),
+          ),
+      ]);
+    });
+  }
+
+  /// Listen, Vorgaben und Parameter, mit denen eine neue Datenbank startet.
+  Future<void> _grunddatenAnlegen() async {
+    await bedarfslisteAnlegen();
+    await stichwortlisteAnlegen();
+    const listenInhalte = {
+      Listen.kategorienEinnahmen: listen.kategorienEinnahmen,
+      Listen.kategorienAusgaben: listen.kategorienAusgaben,
+      Listen.vertragsstatus: listen.vertragsstatus,
+      Listen.kostenarten: listen.kostenarten,
+      Listen.buchungstypen: listen.buchungstypen,
+      Listen.zahlungsarten: listen.zahlungsarten,
+      Listen.personenstatus: listen.personenstatus,
+      Listen.kreditverwendungen: listen.kreditverwendungen,
+    };
+    await batch((b) {
+      b.insertAll(intervalle, [
+        for (final e in listen.intervalle.entries)
+          IntervalleCompanion.insert(intervall: e.key, zahlungenProJahr: e.value),
+      ]);
+      b.insertAll(listenwerte, [
+        for (final liste in listenInhalte.entries)
+          for (final (position, wert) in liste.value.indexed)
+            ListenwerteCompanion.insert(liste: liste.key, wert: wert, position: position),
+      ]);
+      b.insertAll(personen, [
+        PersonenCompanion.insert(person: 'Person 1', name: 'Person 1'),
+        PersonenCompanion.insert(person: 'Person 2', name: 'Person 2'),
+      ]);
+      b.insertAll(parameterwerte, [
+        for (final p in steuerparameter2026)
+          ParameterwerteCompanion.insert(
+            schluessel: p.schluessel,
+            gueltigAbJahr: 2026,
+            wert: p.wert,
+            bezeichnung: p.bezeichnung,
+            hinweis: Value(p.hinweis),
+          ),
+      ]);
+    });
+  }
+
+  /// Die für [jahr] gültigen Steuer- und Sozialparameter.
+  Future<Parametersatz> parametersatz(int jahr) async {
+    final zeilen = await select(parameterwerte).get();
+    return Parametersatz.fuerJahr(jahr, [
+      for (final z in zeilen)
+        (schluessel: z.schluessel, gueltigAbJahr: z.gueltigAbJahr, wert: z.wert),
+    ]);
+  }
+
+  /// Werte einer Auswahlliste in der hinterlegten Reihenfolge.
+  Future<List<String>> listenwerteVon(String liste) async {
+    final abfrage = select(listenwerte)
+      ..where((l) => l.liste.equals(liste))
+      ..orderBy([(l) => OrderingTerm(expression: l.position)]);
+    return [for (final z in await abfrage.get()) z.wert];
+  }
+
+  /// Ändert den Wert einer Einstellung.
+  Future<void> setzeEinstellung(Einstellung e, String wert) =>
+      (update(einstellungen)..where((x) => x.schluessel.equals(e.schluessel)))
+          .write(EinstellungenCompanion(wert: Value(wert)));
+
+  /// Wert einer Einstellung als Text.
+  Future<String> einstellung(Einstellung e) async {
+    final zeile = await (select(einstellungen)..where((x) => x.schluessel.equals(e.schluessel)))
+        .getSingle();
+    return zeile.wert;
+  }
+}

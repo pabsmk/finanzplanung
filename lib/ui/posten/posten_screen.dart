@@ -1,0 +1,244 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/format.dart';
+import '../../data/posten_repository.dart';
+import '../../domain/posten/einnahmencheck.dart';
+import '../../domain/posten/monatswert.dart';
+import '../design/tokens.dart';
+import '../widgets/datentabelle.dart';
+import '../widgets/modulkopf.dart';
+import '../widgets/status_chip.dart';
+import '../widgets/suche_und_filter.dart';
+import 'posten_anbieter.dart';
+import 'posten_dialog.dart';
+
+/// Chip der Spalte „Status“.
+(StatusTyp, String) _statusChip(PostenMitStand p) => switch (p.status) {
+      Postenstatus.aktiv => (StatusTyp.positiv, 'aktiv'),
+      Postenstatus.beendet => (StatusTyp.neutral, 'beendet'),
+      Postenstatus.zukuenftig => (StatusTyp.info, 'ab ${monatText(p.posten.beginn!)}'),
+    };
+
+/// Text der Spalte „Zeitraum“.
+String _zeitraum(Posten p) => switch ((p.beginn, p.ende)) {
+      (null, null) => 'unbefristet',
+      (final b?, null) => 'ab ${datumText(b)}',
+      (null, final e?) => 'bis ${datumText(e)}',
+      (final b?, final e?) => '${datumText(b)} – ${datumText(e)}',
+    };
+
+/// Modul Einnahmen & Ausgaben nach dem gleichnamigen Figma-Screen:
+/// wiederkehrende Posten mit Intervall, Monatswert und Laufzeit, getrennt in
+/// die Reiter Einnahmen und Ausgaben.
+class PostenScreen extends ConsumerStatefulWidget {
+  const PostenScreen({super.key});
+
+  @override
+  ConsumerState<PostenScreen> createState() => _PostenScreenState();
+}
+
+class _PostenScreenState extends ConsumerState<PostenScreen> {
+  final _suche = TextEditingController();
+  Postenart _art = Postenart.einnahme;
+  bool _nurAktive = false;
+
+  @override
+  void dispose() {
+    _suche.dispose();
+    super.dispose();
+  }
+
+  void _oeffnen([Posten? posten]) {
+    // Nur Einnahmen werden mit dem Haushaltsbuch abgeglichen.
+    final eingaenge = ref.read(einnahmenabgleichProvider).value ?? const <int, Eingang>{};
+    final eingang = posten?.art == Postenart.einnahme ? eingaenge[posten?.id] : null;
+    showDialog<void>(
+      context: context,
+      builder: (_) => PostenDialog(art: posten?.art ?? _art, bisher: posten, eingang: eingang),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
+    final ausgaben = ref.watch(postenuebersichtProvider(Postenart.ausgabe));
+    for (final quelle in [einnahmen, ausgaben]) {
+      if (quelle.hasError) {
+        return Center(child: Text('Posten konnten nicht geladen werden: ${quelle.error}'));
+      }
+      if (!quelle.hasValue) return const Center(child: CircularProgressIndicator());
+    }
+    final istAusgabe = _art == Postenart.ausgabe;
+    final alle = (istAusgabe ? ausgaben : einnahmen).requireValue;
+    // Der Abgleich mit dem Haushaltsbuch hält die Liste nicht auf.
+    final eingaenge = ref.watch(einnahmenabgleichProvider).value ?? const <int, Eingang>{};
+    final suchtext = _suche.text.trim().toLowerCase();
+    final sichtbar = [
+      for (final p in alle)
+        if ((!_nurAktive || p.status == Postenstatus.aktiv) &&
+            (suchtext.isEmpty ||
+                p.posten.bezeichnung.toLowerCase().contains(suchtext) ||
+                p.posten.kategorie.toLowerCase().contains(suchtext)))
+          p,
+    ];
+    final neu = istAusgabe ? 'Neue Ausgabe' : 'Neue Einnahme';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Modulkopf(
+            titel: 'Einnahmen & Ausgaben',
+            untertitel: 'Einnahmen ${euro(summeAktiv(einnahmen.requireValue))} · '
+                'laufende Ausgaben ${euro(summeAktiv(ausgaben.requireValue))} pro Monat · '
+                'aktive Posten zum Stichtag',
+            aktionen: [
+              FilledButton.icon(
+                onPressed: _oeffnen,
+                icon: const Icon(Icons.add, size: 20),
+                label: Text(neu),
+              ),
+            ],
+          ),
+          const SizedBox(height: Mass.abstand24),
+          Row(
+            children: [
+              for (final (art, name, anzahl) in [
+                (Postenart.einnahme, 'Einnahmen', einnahmen.requireValue.length),
+                (Postenart.ausgabe, 'Ausgaben', ausgaben.requireValue.length),
+              ]) ...[
+                AuswahlChip(
+                  text: '$name · $anzahl',
+                  ausgewaehlt: art == _art,
+                  onTap: () => setState(() => _art = art),
+                ),
+                const SizedBox(width: Mass.abstand8),
+              ],
+              const SizedBox(width: Mass.abstand8),
+              Suchfeld(
+                controller: _suche,
+                hinweis: 'Posten oder Kategorie suchen',
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(width: Mass.abstand8),
+              AuswahlChip(
+                text: 'Nur aktive',
+                ausgewaehlt: _nurAktive,
+                onTap: () => setState(() => _nurAktive = !_nurAktive),
+              ),
+            ],
+          ),
+          const SizedBox(height: Mass.abstand24),
+          Expanded(
+            child: alle.isEmpty
+                ? Align(
+                    alignment: Alignment.topCenter,
+                    child: Leerzustand(
+                      icon: Icons.swap_vert,
+                      titel: istAusgabe ? 'Noch keine Ausgaben' : 'Noch keine Einnahmen',
+                      erklaerung: istAusgabe
+                          ? 'Trage laufende Ausgaben ein, die nicht über einen Vertrag oder '
+                              'Kredit laufen – etwa Miete, Lebensmittel oder Rücklagen.'
+                          : 'Trage regelmäßige Einnahmen ein – etwa Gehalt, Kindergeld oder '
+                              'Zinsen. Jährliche Beträge werden auf den Monat umgerechnet.',
+                      aktion: neu,
+                      onAktion: _oeffnen,
+                    ),
+                  )
+                : _Postentabelle(
+                    // Die Spalten unterscheiden sich je Reiter.
+                    key: ValueKey(_art),
+                    posten: sichtbar,
+                    mitKostenart: istAusgabe,
+                    eingaenge: istAusgabe ? const {} : eingaenge,
+                    onTap: (p) => _oeffnen(p.posten),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Tabelle nach dem Figma-Baustein „Tabelle/Postenzeile“; die Spalte „Art“
+/// gibt es nur bei Ausgaben.
+class _Postentabelle extends StatelessWidget {
+  const _Postentabelle({
+    super.key,
+    required this.posten,
+    required this.mitKostenart,
+    required this.eingaenge,
+    required this.onTap,
+  });
+
+  final List<PostenMitStand> posten;
+  final bool mitKostenart;
+
+  /// Der jüngste Eingang im Haushaltsbuch je Einnahme; er steht statt der
+  /// Notiz unter der Bezeichnung (Figma: „Einnahmen (Abgleich)“).
+  final Map<int, Eingang> eingaenge;
+  final ValueChanged<PostenMitStand> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final sekundaer = text.bodyMedium?.copyWith(color: AppFarben.textSekundaer);
+    final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+
+    return Datentabelle(
+      leerText: 'Kein Posten passt zu Suche und Filter.',
+      spalten: [
+        const Tabellenspalte('Bezeichnung'),
+        const Tabellenspalte('Kategorie', breite: 170),
+        if (mitKostenart) const Tabellenspalte('Art', breite: 72),
+        const Tabellenspalte('Betrag', breite: 96, rechts: true),
+        const Tabellenspalte('Intervall', breite: 96),
+        const Tabellenspalte('Monatlich', breite: 96, rechts: true),
+        const Tabellenspalte('Zeitraum', breite: 170),
+        const Tabellenspalte('Status', breite: 96),
+      ],
+      zeilen: posten.length,
+      onTap: (i) => onTap(posten[i]),
+      zellen: (context, i) {
+        final p = posten[i].posten;
+        final (typ, chiptext) = _statusChip(posten[i]);
+        final eingang = eingaenge[p.id];
+        final zweiteZeile = eingang != null ? eingangText(eingang) : p.notiz;
+        return [
+          Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(p.bezeichnung, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
+              if (zweiteZeile.isNotEmpty)
+                Text(
+                  zweiteZeile,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodySmall?.copyWith(
+                    color: eingang != null && eingang.abweichend
+                        ? AppFarben.statusWarnung
+                        : AppFarben.textSekundaer,
+                  ),
+                ),
+            ],
+          ),
+          Text(p.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
+          if (mitKostenart) Text(p.kostenart ?? '', style: sekundaer),
+          Text(euro(p.betrag), style: betont),
+          Text(p.intervall, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
+          Text(euro(posten[i].monatlich), style: betont),
+          Text(
+            _zeitraum(p),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+          ),
+          StatusChip(typ: typ, text: chiptext),
+        ];
+      },
+    );
+  }
+}

@@ -1,0 +1,7 @@
+# Alle Textdateien mit LF – auch unter Windows.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.ttf binary
+*.sqlite binary
