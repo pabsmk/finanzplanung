@@ -8,6 +8,7 @@ import '../../core/format.dart';
 import '../../domain/dashboard/dashboard.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/sicherung/sicherungshinweis.dart';
+import '../../domain/vermoegen/jahresendstand.dart';
 import '../../domain/szenarien/szenarien.dart' show saldoKnapp;
 import '../baufinanzierung/baufinanzierung_texte.dart';
 import '../design/tokens.dart';
@@ -16,6 +17,7 @@ import '../haushaltsbuch/buchung_dialog.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
+import '../vermoegen/vermoegen_anbieter.dart';
 import '../widgets/anteilskarte.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
@@ -182,6 +184,7 @@ class DashboardScreen extends ConsumerWidget {
                       stichtag,
                       zweitordner: ref.watch(zweitordnerstandProvider),
                       beschaedigt: ref.watch(sicherungslaufProvider.select((s) => s.beschaedigt)),
+                      jahresendstand: ref.watch(jahresendstandProvider),
                     ),
                     onTap: (h) {
                       if (h.sicherungen) {
@@ -205,13 +208,16 @@ class DashboardScreen extends ConsumerWidget {
   /// Die Hinweiszähler der Mappe, jeder mit dem Modul, das ihn auflöst.
   ///
   /// Dazu die Sicherung im zweiten Ordner – nur, wenn einer gewählt ist – und
-  /// Schäden, die die Prüfung vor dem Sichern gefunden hat.
+  /// Schäden, die die Prüfung vor dem Sichern gefunden hat. Ganz oben steht,
+  /// solange er fehlt oder ungeprüft ist, der Stand zum 31.12. – er hat eine
+  /// Frist, die anderen nicht.
   List<_Hinweis> _hinweise(
     DashboardDaten daten,
     (String, String) personen,
     DateTime stichtag, {
     required Zweitordnerstand? zweitordner,
     required bool beschaedigt,
+    required Jahresendstand jahresendstand,
   }) {
     final h = daten.hinweise;
     final ausgleich = daten.kreditAusgleich;
@@ -231,7 +237,22 @@ class DashboardScreen extends ConsumerWidget {
     final checkliste = daten.checkliste;
     final mehrjahre = daten.mehrjahre;
     final (person1, person2) = personen;
+    final planjahr = jahresendstand.planjahr;
     return [
+      if (jahresendstand.lage == Jahresendlage.festhalten && planjahr != null)
+        _Hinweis(
+          text: 'Jahresende: Stand zum ${datumText(jahresende(planjahr))} festhalten',
+          typ: StatusTyp.warnung,
+          status: 'offen',
+          modul: Modul.vermoegen,
+        ),
+      if (jahresendstand.lage == Jahresendlage.pruefen)
+        const _Hinweis(
+          text: 'Jahresende: automatisch festgehaltenen Stand prüfen',
+          typ: StatusTyp.warnung,
+          status: 'prüfen',
+          modul: Modul.vermoegen,
+        ),
       _Hinweis(
         text: 'Kündigungsfristen in den nächsten ${daten.warnfristTage} Tagen',
         typ: h.kuendigungsfristen == 0 ? StatusTyp.positiv : StatusTyp.warnung,

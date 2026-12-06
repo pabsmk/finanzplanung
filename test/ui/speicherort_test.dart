@@ -271,11 +271,13 @@ void main() {
     }
     File(pfad(standard, 'finanzplanung-vor-wiederherstellung-2026-12-02-190000.sqlite'))
         .writeAsStringSync('Stand von eben');
+    File(pfad(standard, 'finanzplanung-jahresende-2025.sqlite')).writeAsStringSync('Jahresende');
     await _tippe(tester, find.text('Ordner wählen …'));
     expect(
       find.text('Dort liegt noch keine Datenbank. Deine Daten werden hineinkopiert: die '
-          'Datenbank, 2 Jahresarchive, 2 Sicherungen, 2 Kopien vor Updates und 1 Stand vor '
-          'einer Wiederherstellung. Die bisherigen Dateien bleiben am alten Ort liegen.'),
+          'Datenbank, 2 Jahresarchive, 1 Stand zum Jahresende, 2 Sicherungen, 2 Kopien vor '
+          'Updates und 1 Stand vor einer Wiederherstellung. Die bisherigen Dateien bleiben am '
+          'alten Ort liegen.'),
       findsOneWidget,
     );
 
@@ -284,6 +286,10 @@ void main() {
     expect(File(pfad(ziel, kopie)).readAsStringSync(), 'Stand 14');
     expect(File(pfad(ziel, 'finanzplanung-archiv-2025.sqlite')).existsSync(), isTrue);
     expect(File(pfad(ziel, gesichert)).readAsStringSync(), 'Sicherung');
+    expect(
+      File(pfad(ziel, 'finanzplanung-jahresende-2025.sqlite')).readAsStringSync(),
+      'Jahresende',
+    );
     // Am alten Ort bleibt alles liegen.
     expect(File(pfad(standard, kopie)).existsSync(), isTrue);
     await beendeApp(tester);

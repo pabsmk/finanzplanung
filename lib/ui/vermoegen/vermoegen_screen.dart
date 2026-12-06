@@ -2,10 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
-import '../../core/excel/datum.dart';
 import '../../core/excel/runden.dart' as excel;
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../domain/vermoegen/jahresendstand.dart';
 import '../../domain/vermoegen/sparziele.dart';
 import '../../domain/vermoegen/vermoegen.dart';
 import '../design/tokens.dart';
@@ -14,6 +14,7 @@ import '../widgets/anteilskarte.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/detailzeile.dart';
 import '../widgets/fortschrittsbalken.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
@@ -88,6 +89,7 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
             ),
           ),
           const SizedBox(height: Mass.abstand24),
+          ..._jahresende(),
           ...switch (_bereich) {
             _Bereich.vermoegen => _vermoegen(),
             _Bereich.sparziele => _sparziele(),
@@ -95,6 +97,41 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
         ],
       ),
     );
+  }
+
+  /// Erinnerung an den Stand zum 31.12. des Planjahrs, über den Kennzahlen
+  /// beider Bereiche.
+  List<Widget> _jahresende() {
+    final j = ref.watch(jahresendstandProvider);
+    final planjahr = j.planjahr;
+    final dezember = j.dezemberstand;
+    final (String text, String aktion, Widget dialog)? band = switch (j.lage) {
+      Jahresendlage.festhalten when planjahr != null => (
+          'Jahresende $planjahr: Für den 31.12. ist noch kein Stand festgehalten. Trag die '
+              'Stände deiner Konten und Depots vom Jahresende ein und halte ihn fest.',
+          'Stand zum 31.12. festhalten',
+          StandDialog(monat: jahresende(planjahr)),
+        ),
+      Jahresendlage.pruefen when dezember != null => (
+          'Die App hat den Stand zum ${datumText(dezember.monat)} am '
+              '${datumText(dezember.automatischAm!)} selbst festgehalten. Prüfe die Werte gegen '
+              'deine Auszüge, bevor du das Jahr abschließt.',
+          'Stand prüfen',
+          StandDialog.bearbeiten(dezember),
+        ),
+      _ => null,
+    };
+    if (band == null) return const [];
+    final (text, aktion, dialog) = band;
+    return [
+      Hinweisband(
+        typ: StatusTyp.warnung,
+        text: text,
+        aktion: aktion,
+        onAktion: () => _zeige(dialog),
+      ),
+      const SizedBox(height: Mass.abstand24),
+    ];
   }
 
   /// Umschalter zwischen den beiden Bereichen, unter den Kennzahlen.
@@ -186,12 +223,9 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
                   ),
                 ),
                 OutlinedButton.icon(
-                  // Vorbelegt mit dem letzten abgeschlossenen Monat.
-                  onPressed: () => _zeige(StandDialog(
-                    monat: eomonth(ref.read(stichtagProvider), -1),
-                    vermoegen: u.gesamt,
-                    schulden: u.verbindlichkeiten,
-                  )),
+                  onPressed: () => _zeige(
+                    StandDialog(monat: vorgeschlagenesMonatsende(ref.read(stichtagProvider))),
+                  ),
                   icon: const Icon(Icons.add, size: 20),
                   label: const Text('Stand festhalten'),
                 ),
@@ -211,12 +245,10 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
               beschreibung: werte(s.vermoegen, s.schulden),
               wert: euro(s.vermoegen - s.schulden),
               letzte: i == staende.length - 1,
-              onTap: () => _zeige(StandDialog(
-                bisher: s,
-                monat: s.monat,
-                vermoegen: s.vermoegen,
-                schulden: s.schulden,
-              )),
+              status: s.automatischAm == null
+                  ? null
+                  : const StatusChip(typ: StatusTyp.warnung, text: 'automatisch'),
+              onTap: () => _zeige(StandDialog.bearbeiten(s)),
             ),
         ],
       ),

@@ -93,8 +93,8 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
         vorgabeDatum: !_geblaettert || _imZeitraum(stichtag) ? stichtag : _monat,
       ),
     );
-    // Ein Datum ohne Jahr bekommt das laufende Jahr – wer in den Dezember des
-    // Vorjahrs geblättert hat, sähe die Buchung sonst still verschwinden.
+    // Steht die Buchung außerhalb des gezeigten Zeitraums – etwa mit einem
+    // getippten Jahr –, sähe man sie sonst still verschwinden.
     if (datum == null || _imZeitraum(datum) || !mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('Die Buchung steht im ${monatLang(datum)}.')));

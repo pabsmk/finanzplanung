@@ -21,6 +21,11 @@ enum Dateiart {
   /// beiseitegelegt wurde, z. B.
   /// `finanzplanung-vor-wiederherstellung-2026-12-03-081200.sqlite`.
   vorWiederherstellung,
+
+  /// Stand zum Ende eines Jahres: die erste Sicherung des Jahres danach,
+  /// beim ersten Start im neuen Jahr beiseitegelegt, z. B.
+  /// `finanzplanung-jahresende-2026.sqlite`.
+  jahresende,
 }
 
 /// Eine Datei der App im Datenordner, an ihrem Namen erkannt.
@@ -38,9 +43,9 @@ class Datendatei {
 
   /// Wann sie entstanden ist, so genau ihr Name es sagt: der Tag, bei
   /// Sicherungen und beim Stand vor einer Wiederherstellung auch die Uhrzeit,
-  /// beim Jahresarchiv der letzte Tag des abgeschlossenen Jahres. Die
-  /// Änderungszeit der Datei taugt dafür nicht – ein Umzug und ein
-  /// Cloud-Abgleich setzen sie neu.
+  /// beim Jahresarchiv und beim Stand zum Jahresende der letzte Tag des
+  /// Jahres. Die Änderungszeit der Datei taugt dafür nicht – ein Umzug und
+  /// ein Cloud-Abgleich setzen sie neu.
   final DateTime zeitpunkt;
 
   /// Stand des Schemas, den der Name nennt – nur bei [Dateiart.vorUpdate].
@@ -81,6 +86,9 @@ class Datendateien {
     Dateiart.vorWiederherstellung: 'finanzplanung-vor-wiederherstellung',
   };
 
+  /// Anfang des Namens einer Datei mit dem Stand zum Jahresende.
+  static const _jahresendanfang = 'finanzplanung-jahresende';
+
   static const _uhrzeitmuster = r'-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})';
   static const _nummernmuster = r'(?:-(\d{1,6}))?\.sqlite$';
 
@@ -98,6 +106,7 @@ class Datendateien {
     Dateiart.ersetzt: RegExp(
       r'^finanzplanung-ersetzt-(\d{4})-(\d{2})-(\d{2})(?:-(\d{1,6}))?\.sqlite$',
     ),
+    Dateiart.jahresende: RegExp('^$_jahresendanfang-' r'(\d{4})' '$_nummernmuster'),
     for (final MapEntry(key: art, value: anfang) in _mitUhrzeit.entries)
       art: RegExp('^$anfang$_uhrzeitmuster$_nummernmuster'),
   };
@@ -136,6 +145,13 @@ class Datendateien {
     return nummer <= 1 ? '$name.sqlite' : '$name-$nummer.sqlite';
   }
 
+  /// Name der Datei mit dem Stand zum Ende des Jahres [jahr]. [nummer]
+  /// unterscheidet mehrere zum selben Jahr.
+  static String jahresendname(int jahr, {int nummer = 1}) {
+    final name = '$_jahresendanfang-${jahr.toString().padLeft(4, '0')}';
+    return nummer <= 1 ? '$name.sqlite' : '$name-$nummer.sqlite';
+  }
+
   /// Liest aus dem Namen von [datei], was für eine Datei der App sie ist;
   /// `null` bei jeder anderen.
   static Datendatei? erkenne(File datei) {
@@ -147,7 +163,7 @@ class Datendateien {
       final DateTime? zeitpunkt;
       int? stand;
       switch (art) {
-        case Dateiart.jahresarchiv:
+        case Dateiart.jahresarchiv || Dateiart.jahresende:
           zeitpunkt = DateTime(int.parse(teile[0]!), 12, 31);
         case Dateiart.vorUpdate:
           stand = int.parse(teile[0]!);

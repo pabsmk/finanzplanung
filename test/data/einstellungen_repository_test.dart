@@ -749,6 +749,32 @@ void main() {
       expect((await db.parametersatz(2027)).wert('P_GFB'), 12348);
     });
 
+    test('der früheste Stand lässt sich nicht löschen – spätere schon', () async {
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: 2027, wert: 12600);
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: 2028, wert: 12900);
+      Future<List<int>> jahre() async => [
+            for (final p in await repo.beobachteParameter().first)
+              if (p.schluessel == 'P_GFB') p.gueltigAbJahr,
+          ];
+
+      await expectLater(
+        repo.loescheParameter('P_GFB', 2026),
+        throwsA(isA<ParameterstandFest>()
+            .having((f) => (f.schluessel, f.gueltigAbJahr), 'Stand', ('P_GFB', 2026))),
+      );
+      expect(await jahre(), [2026, 2027, 2028]);
+
+      await repo.loescheParameter('P_GFB', 2027);
+      expect(await jahre(), [2026, 2028]);
+      await repo.loescheParameter('P_GFB', 2028);
+      expect(await jahre(), [2026]);
+
+      // Auch der einzige ist der früheste.
+      await expectLater(repo.loescheParameter('P_GFB', 2026), throwsA(isA<ParameterstandFest>()));
+      expect(await jahre(), [2026]);
+      expect((await db.parametersatz(2026)).wert('P_GFB'), 12348);
+    });
+
     test('unbekannte Parameter lassen sich nicht anlegen', () {
       expect(
         () => repo.speichereParameter(schluessel: 'P_GIBT_ES_NICHT', gueltigAbJahr: 2027, wert: 1),

@@ -122,6 +122,50 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('der Stand zum Jahresende steht wie ein Jahresarchiv in der Liste und lässt sich '
+      'zurückholen', (tester) async {
+    final jahresende = _sicherung(
+      'finanzplanung-jahresende-2025.sqlite',
+      Dateiart.jahresende,
+      DateTime(2025, 12, 31),
+      groesse: 234496,
+    );
+    final sicherung = TestSicherung(datei: _datei, vorhanden: [..._drei(), jahresende]);
+    await starteApp(tester, sicherung: sicherung);
+    await _oeffneUeberEinstellungen(tester);
+
+    expect(
+      find.text('Die App sichert deine Daten täglich beim ersten Start und hebt die letzten 14 '
+          'Sicherungen auf. Beim ersten Start im neuen Jahr legt sie zusätzlich den Stand zum '
+          'Jahresende ab. Hier sicherst du von Hand, legst einen zweiten Ordner fest und holst '
+          'einen früheren Stand zurück.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Ältere löscht die App. Jahresarchive und Stände zum Jahresende bleiben liegen, '
+          'von den Kopien vor Updates die letzten drei.'),
+      findsOneWidget,
+    );
+    expect(find.text('31.12.2025'), findsOneWidget);
+    expect(find.text('Jahresende 2025 · 229 KB'), findsOneWidget);
+    expect(_wiederherstellen(), findsNWidgets(4));
+    expect(find.text('4 Kopien, zusammen 829 KB – die neuesten zuerst'), findsOneWidget);
+
+    await _tippe(tester, _wiederherstellen().at(3));
+    expect(find.text('Sicherung wiederherstellen?'), findsOneWidget);
+    expect(find.text('Jahresende 2025 · 229 KB'), findsNWidgets(2));
+    expect(
+      find.text('Alles, was du seit dem Jahresende 2025 eingetragen hast, steht danach nicht mehr '
+          'in der App.'),
+      findsOneWidget,
+    );
+    expect(_bereit<FilledButton>(tester, 'Wiederherstellen'), isTrue);
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Wiederherstellen'));
+    expect(sicherung.aufrufe, contains('stelle ${jahresende.name} wieder her'));
+    await _tippe(tester, find.text('Abbrechen'));
+    await beendeApp(tester);
+  });
+
   testWidgets('ohne Sicherung sagt die Liste es, und „Jetzt sichern“ legt eine an',
       (tester) async {
     final sicherung = TestSicherung(datei: _datei);

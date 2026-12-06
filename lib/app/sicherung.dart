@@ -72,6 +72,7 @@ class Sicherung {
         Dateiart.jahresarchiv => 'Jahresarchiv ${zeitpunkt.year}',
         Dateiart.vorWiederherstellung => 'Vor Wiederherstellung',
         Dateiart.ersetzt => 'Beim Umzug ersetzt',
+        Dateiart.jahresende => 'Jahresende ${zeitpunkt.year}',
       };
 
   Eignung get eignung {
@@ -317,7 +318,8 @@ class Sicherungsdienst {
       );
 
   /// Was sich aus [ordner] zurückholen lässt – Sicherungen, Jahresarchive,
-  /// Kopien vor Updates und beiseitegelegte Datenbanken –, das Neueste zuerst.
+  /// Stände zum Jahresende, Kopien vor Updates und beiseitegelegte
+  /// Datenbanken –, das Neueste zuerst.
   /// Ein Ordner, den es nicht gibt, hat nichts.
   Future<List<Sicherung>> liste(String ordner) async =>
       [for (final datei in _dateien.liste(ordner)) _aus(datei)];
@@ -376,14 +378,22 @@ class Sicherungsdienst {
   ///
   /// Alle Zugriffe laufen nebenher und mit Frist, damit ein träges Laufwerk
   /// das Fenster nicht anhält.
-  Future<Zweitkopie> kopiere(Sicherung s, String zweitordner, String datenordner) async {
+  ///
+  /// Ohne [ersetzen] gilt eine Datei gleichen Namens dort als schon da, gleich
+  /// welcher Größe: Unter dem Namen liegt nie eine halbe Kopie, und eine
+  /// abweichende Datei im Datenordner soll die gute im zweiten nicht ersetzen.
+  Future<Zweitkopie> kopiere(
+    Sicherung s,
+    String zweitordner,
+    String datenordner, {
+    bool ersetzen = true,
+  }) async {
     final ordner = zweitordner.trim();
     if (ordner.isEmpty) return Zweitkopie.keinOrdner;
     if (Speicherortdienst.normal(ordner) == Speicherortdienst.normal(datenordner)) {
       return Zweitkopie.gleicherOrdner;
     }
     final ziel = File(Speicherortdienst.pfad(ordner, s.name));
-    final teil = File('${ziel.path}.$pid.teil');
     try {
       if (!await Directory(ordner).exists().timeout(erreichbarFrist)) {
         return Zweitkopie.nichtErreichbar;
@@ -392,35 +402,85 @@ class Sicherungsdienst {
       return Zweitkopie.nichtErreichbar;
     }
     try {
+      if (!ersetzen && await ziel.exists().timeout(erreichbarFrist)) return Zweitkopie.schonDa;
       final quelle = File(s.pfad);
       final groesse = await quelle.length();
       if (await ziel.exists() && await ziel.length() == groesse) return Zweitkopie.schonDa;
+      await _kopiere(quelle, ziel, groesse);
+      return Zweitkopie.kopiert;
+    } on Exception {
+      return Zweitkopie.gescheitert;
+    }
+  }
+
+  /// Kopiert [quelle] ([groesse] Bytes) nach [ziel] – erst unter vorläufigem
+  /// Namen, dann umbenannt: Eine angefangene Kopie sähe sonst wie eine fertige
+  /// aus. Eine unvollständige Datei gleichen Namens weicht. Scheitert es,
+  /// bleibt nichts liegen, und der Fehler geht an den Aufrufer.
+  static Future<void> _kopiere(File quelle, File ziel, int groesse) async {
+    final teil = File('${ziel.path}.$pid.teil');
+    try {
       if (await teil.exists()) await teil.delete();
       await quelle.copy(teil.path).timeout(kopierFrist);
       if (await teil.length() != groesse) {
         throw FileSystemException('Die Kopie ist unvollständig', teil.path);
       }
-      // Erst jetzt bekommt sie ihren Namen: Eine angefangene Kopie sähe sonst
-      // wie eine fertige aus. Eine unvollständige gleichen Namens weicht.
       await teil.rename(ziel.path);
-      return Zweitkopie.kopiert;
     } on Exception {
       try {
         if (await teil.exists()) await teil.delete();
       } on Exception {
         // Bleibt liegen, bis das Aufräumen den Rest findet.
       }
-      return Zweitkopie.gescheitert;
+      rethrow;
+    }
+  }
+
+  /// Legt in [ordner] den Stand zum Ende des Vorjahrs ab, wenn er dort noch
+  /// fehlt: eine Kopie der ältesten Sicherung des laufenden Jahres. Die erste
+  /// Sicherung eines Jahres entsteht beim ersten Start, vor jeder Eingabe – sie
+  /// zeigt den Stand zum Jahresende. Ob sie noch daliegt, belegt erst eine
+  /// Sicherung aus einem früheren Jahr: Die App räumt die ältesten zuerst weg.
+  /// Sicherungen aus der Zukunft zählen nicht. Eine vorhandene Datei bleibt,
+  /// wie sie ist.
+  ///
+  /// Gibt den Stand zum Ende des Vorjahrs zurück – mit [neu], wenn er eben
+  /// entstanden ist; `null`, wenn es keinen gibt. Scheitert das Kopieren,
+  /// bleibt nichts liegen, und der Fehler geht an den Aufrufer.
+  Future<({Sicherung stand, bool neu})?> legeJahresendeAn(String ordner) async {
+    final jetzt = _uhr();
+    final jahr = jetzt.year - 1;
+    final dateien = await liste(ordner);
+    final vorhanden = dateien
+        .where((s) => s.art == Dateiart.jahresende && s.zeitpunkt.year == jahr)
+        .firstOrNull;
+    if (vorhanden != null) return (stand: vorhanden, neu: false);
+    final sicherungen = [
+      for (final s in dateien)
+        if (s.art == Dateiart.sicherung && !s.zeitpunkt.isAfter(jetzt)) s,
+    ];
+    // Die Liste beginnt mit der neuesten.
+    final erste = sicherungen.where((s) => s.zeitpunkt.year == jetzt.year).lastOrNull;
+    if (erste == null || !sicherungen.any((s) => s.zeitpunkt.year < jetzt.year)) return null;
+    for (var nummer = 1;; nummer++) {
+      final ziel = Speicherortdienst.pfad(ordner, Datendateien.jahresendname(jahr, nummer: nummer));
+      if (FileSystemEntity.typeSync(ziel) != FileSystemEntityType.notFound) continue;
+      final quelle = File(erste.pfad);
+      await _kopiere(quelle, File(ziel), await quelle.length());
+      final neu = beschreibe(ziel);
+      if (neu == null) throw FileSystemException('Die Kopie fehlt', ziel);
+      return (stand: neu, neu: true);
     }
   }
 
   /// Räumt in [ordner] auf: Von den Sicherungen bleiben die neuesten [anzahl],
   /// im Datenordner außerdem die letzten Stände vor einer Wiederherstellung;
   /// liegen gebliebene Reste angefangener Kopien verschwinden. [behalte] nennt
-  /// Dateien, die in jedem Fall bleiben. Jahresarchive, beim Umzug ersetzte
-  /// Datenbanken und alles Fremde fasst das Aufräumen nie an; um die Kopien
-  /// vor Updates kümmert sich der Start. [nurSicherungen] gilt für den
-  /// zweiten Ordner – dort liegt nichts anderes von der App.
+  /// Dateien, die in jedem Fall bleiben. Jahresarchive, Stände zum
+  /// Jahresende, beim Umzug ersetzte Datenbanken und alles Fremde fasst das
+  /// Aufräumen nie an; um die Kopien vor Updates kümmert sich der Start.
+  /// [nurSicherungen] gilt für den zweiten Ordner – dort legt die App außer
+  /// Sicherungen nur Stände zum Jahresende ab, und die bleiben.
   Future<void> raeumeAuf(
     String ordner, {
     required int anzahl,

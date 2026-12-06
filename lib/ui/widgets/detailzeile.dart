@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import 'status_chip.dart';
 
-/// Figma-Baustein „Einstellungen/Zeile“: Titel, Erklärung, Wert und Pfeil.
+/// Figma-Baustein „Einstellungen/Zeile“: Titel, Erklärung, Wert und Pfeil,
+/// vor dem Wert wahlweise ein Status-Chip.
 class Detailzeile extends StatelessWidget {
   const Detailzeile({
     super.key,
@@ -11,6 +13,7 @@ class Detailzeile extends StatelessWidget {
     this.onTap,
     this.wert = '',
     this.letzte = false,
+    this.status,
   });
 
   final String titel;
@@ -21,6 +24,9 @@ class Detailzeile extends StatelessWidget {
 
   /// Die letzte Zeile der Karte braucht keine Trennlinie.
   final bool letzte;
+
+  /// Steht vor dem Wert; die Erklärung weicht ihm und wird gekürzt.
+  final StatusChip? status;
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +60,10 @@ class Detailzeile extends StatelessWidget {
                 ],
               ),
             ),
+            if (status case final status?) ...[
+              const SizedBox(width: Mass.abstand16),
+              status,
+            ],
             const SizedBox(width: Mass.abstand16),
             Text(wert, style: betont),
             const SizedBox(width: Mass.abstand16),

@@ -19,6 +19,7 @@ import 'ordnerwahl.dart';
 /// und in der Mehrzahl.
 const _umzugsnamen = {
   Dateiart.jahresarchiv: ('Jahresarchiv', 'Jahresarchive'),
+  Dateiart.jahresende: ('Stand zum Jahresende', 'Stände zum Jahresende'),
   Dateiart.sicherung: ('Sicherung', 'Sicherungen'),
   Dateiart.vorUpdate: ('Kopie vor Updates', 'Kopien vor Updates'),
   Dateiart.vorWiederherstellung: (

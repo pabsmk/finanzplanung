@@ -76,7 +76,11 @@ const hilfethemen = [
         'Verbrauch und Abrechnung. Steuer, Rente, Zuschüsse, Versicherungscheck und Szenarien '
         'sind Schätzungen, keine Beratung. Zuschüsse zählen nur Einnahmen, die am Stichtag '
         'laufen, Szenarien nur solche Gehälter; die Steuer zählt Kapitalerträge mit den '
-        'Zahlungen, die im Steuerjahr anfallen.',
+        'Zahlungen, die im Steuerjahr anfallen.\n\n'
+        '„Stand festhalten“ im Vermögensverlauf hält Vermögen und Schulden zum Ende eines '
+        'Monats fest, dazu – wenn du magst – die liquiden Mittel, den Kontostand der '
+        'Girokonten und das in Sparzielen Angesparte. Die Schulden rechnet die App zum '
+        'gewählten Monatsende, aus den Zahlungen bis zu diesem Tag.',
     [Modul.vermoegen, Modul.baufinanzierung, Modul.zaehler, Modul.steuer, Modul.rente],
   ),
   Hilfethema(
@@ -84,14 +88,24 @@ const hilfethemen = [
     'Der Jahresabschluss führt mit einer Checkliste durch den Jahreswechsel: Er hält die '
         'Werte des Jahres fest, legt eine vollständige Kopie der Datenbank als Archiv an und '
         'stellt das neue Planjahr ein. Archivierte Jahre erscheinen in der '
-        'Mehrjahresübersicht.',
-    [Modul.jahresabschluss],
+        'Mehrjahresübersicht. Erledigte Abrechnungen lässt du stehen – sie gehören zum alten '
+        'Jahr; für das neue trägst du nur die erwarteten ein.\n\n'
+        'Ab dem 31.12. erinnern ein Band in „Vermögen & Sparziele“ und eine Zeile ganz oben in '
+        'den Hinweisen des Dashboards daran, den Stand zum 31.12. festzuhalten. Beim ersten '
+        'Start im neuen Jahr hält die App ihn sonst selbst fest – mit den Werten von diesem '
+        'Tag, die Schulden zum 31.12. gerechnet – und kennzeichnet ihn als „automatisch“. '
+        'Prüfe ihn gegen deine Auszüge; mit „Speichern“ gilt er als geprüft. Einen Stand, den '
+        'du schon festgehalten hast, überschreibt sie nie, und einen gelöschten legt sie '
+        'nicht noch einmal an.',
+    [Modul.jahresabschluss, Modul.vermoegen],
   ),
   Hilfethema(
     'Daten, Sicherung und Updates',
     'Alle Daten liegen in einer Datei auf deinem Rechner; die App überträgt nichts davon ins '
         'Internet. Beim ersten Start des Tages sichert sie die Datei und hebt die letzten 14 '
-        'Sicherungen auf. Unter „Einstellungen › Sicherungen“ änderst du die Zahl, wählst einen '
+        'Sicherungen auf. Beim ersten Start im neuen Jahr legt sie zusätzlich den Stand zum '
+        'Jahresende ab; diese Datei räumt sie nie weg. Unter „Einstellungen › Sicherungen“ '
+        'änderst du die Zahl, wählst einen '
         'zweiten Ordner, etwa einen USB-Stick, und holst einen früheren Stand zurück – der '
         'jetzige bleibt als „Vor Wiederherstellung“ liegen.\n\n'
         'Stellt ein Update die Datenbank um, legt die App vorher nach Möglichkeit eine Kopie an '
@@ -107,9 +121,14 @@ const hilfethemen = [
         'in Steuer und Einstellungen wechselt es dafür zu „Belege“ bzw. „Steuerparameter“.\n\n'
         'In einem Dialog speichert die Eingabetaste, sobald du in einem Textfeld stehst – außer '
         'beim Jahresabschluss, beim Speicherort und beim Einlesen eines Kontoauszugs; in '
-        'Rückfragen bestätigt sie nichts. Esc bricht einen Dialog ab, ohne zu speichern. Ein '
-        'Datum kannst du kurz schreiben: „5.12.“ meint den 5. Dezember des laufenden Jahres, '
-        '„5.12.26“ den 05.12.2026; beim Verlassen des Felds steht es ausgeschrieben da.',
+        'Rückfragen bestätigt sie nichts. Esc bricht einen Dialog ab, ohne zu speichern.\n\n'
+        'Ein Datum kannst du kurz schreiben: „5.12.26“ meint den 05.12.2026. Ohne Jahr denkt '
+        'die App mit: Was geschehen ist – eine Buchung, eine Zahlung, eine Ablesung –, liegt '
+        'nicht weit in der Zukunft; am 02.01. ist „31.12.“ also der 31. Dezember des '
+        'Vorjahrs. Was ansteht – ein Termin, das Zieldatum eines Sparziels –, liegt nicht '
+        'weit zurück; am 20.12. ist „15.1.“ der 15. Januar des neuen Jahres. Alle anderen '
+        'Felder nehmen das laufende Jahr. Beim Verlassen des Felds steht das Datum '
+        'ausgeschrieben da – so siehst du, welches Jahr gilt.',
     [Modul.haushaltsbuch, Modul.posten, Modul.termine],
   ),
 ];

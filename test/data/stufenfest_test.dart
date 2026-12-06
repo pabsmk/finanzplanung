@@ -267,8 +267,10 @@ void main() {
       expect(await db.listenwerteVon(Listen.kategorienEinnahmen), isNot(contains('Sonstiges')));
     });
 
-    test('eine vollständige Datenbank im Stand 15 bleibt beim Öffnen unverändert', () async {
-      File('test/fixtures/schema/finanzplanung-v15.sqlite').copySync(datei.path);
+    test('eine vollständige Datenbank im heutigen Stand bleibt beim Öffnen unverändert',
+        () async {
+      File('test/fixtures/schema/finanzplanung-v${AppDatenbank.schema}.sqlite')
+          .copySync(datei.path);
       // Einmal geöffnet, hat sie auch alle Einstellungen dieser Version.
       await aendere(const []);
       final bytes = datei.readAsBytesSync();
@@ -328,7 +330,7 @@ void main() {
     });
 
     test('am Altstand 15, wie Version 1.1.0 ihn hinterlässt, ergänzt das erste Öffnen nur '
-        'Einstellungen', () async {
+        'Einstellungen und leere neue Spalten', () async {
       File('test/fixtures/schema/finanzplanung-v15.sqlite').copySync(datei.path);
       late Map<String, _Zeilen> vorher;
 
@@ -337,7 +339,17 @@ void main() {
       final nachher = await _inhalt(db);
       expect(nachher.keys, unorderedEquals(vorher.keys));
       for (final tabelle in vorher.keys.where((t) => t != 'einstellungen')) {
-        expect(nachher[tabelle], vorher[tabelle], reason: tabelle);
+        // Spalten, die eine spätere Umstellung angehängt hat, stehen leer.
+        final alt = vorher[tabelle]!;
+        expect(nachher[tabelle], hasLength(alt.length), reason: tabelle);
+        for (final (i, zeile) in nachher[tabelle]!.indexed) {
+          expect({for (final s in alt[i].keys) s: zeile[s]}, alt[i], reason: tabelle);
+          expect(
+            [for (final s in zeile.keys) if (!alt[i].containsKey(s)) zeile[s]],
+            everyElement(isNull),
+            reason: tabelle,
+          );
+        }
       }
       // Die vorhandenen Einstellungen stehen unverändert vorn.
       final einstellungen = nachher['einstellungen']!;

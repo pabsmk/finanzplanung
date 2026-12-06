@@ -290,6 +290,20 @@ void main() {
     expect(find.text('Vor dem Abschluss'), findsOneWidget);
     expect(find.text('Nach dem Abschluss'), findsOneWidget);
     expect(find.byType(Checkbox), findsNWidgets(16));
+    // Erledigte Abrechnungen gehören zum alten Jahr – die Checkliste rät
+    // nicht, sie zu löschen.
+    expect(find.text('Abrechnungen: erwartete fürs neue Jahr eintragen'), findsOneWidget);
+    expect(
+      find.text('z. B. Nebenkosten, Strom, Steuererstattung – erledigte stehen lassen, sie '
+          'gehören zum alten Jahr'),
+      findsOneWidget,
+    );
+    expect(find.text('Vermögensstände zum 31.12. eintragen'), findsOneWidget);
+    expect(
+      find.text('Kontoauszüge und Depotauszug zum Jahresende – danach unter „Vermögen & '
+          'Sparziele“ den Stand zum 31.12. festhalten'),
+      findsOneWidget,
+    );
     final zuruecksetzen = find.widgetWithText(TextButton, 'Zurücksetzen');
     expect(tester.widget<TextButton>(zuruecksetzen).onPressed, isNull);
 

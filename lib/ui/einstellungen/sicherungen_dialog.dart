@@ -237,8 +237,9 @@ class _SicherungenDialogState extends ConsumerState<SicherungenDialog> {
                     ? 'Diese Stände liegen im Datenordner. Hol einen davon zurück – die jetzige '
                         'Datei legt die App vorher beiseite.'
                     : 'Die App sichert deine Daten täglich beim ersten Start und hebt die '
-                        'letzten $anzahl Sicherungen auf. Hier sicherst du von Hand, legst einen '
-                        'zweiten Ordner fest und holst einen früheren Stand zurück.',
+                        'letzten $anzahl Sicherungen auf. Beim ersten Start im neuen Jahr legt sie '
+                        'zusätzlich den Stand zum Jahresende ab. Hier sicherst du von Hand, legst '
+                        'einen zweiten Ordner fest und holst einen früheren Stand zurück.',
                 style: sekundaer,
               ),
               abstand,
@@ -290,8 +291,8 @@ class _SicherungenDialogState extends ConsumerState<SicherungenDialog> {
                     const SizedBox(width: Mass.abstand16),
                     Expanded(
                       child: Text(
-                        'Ältere löscht die App. Jahresarchive bleiben liegen, von den Kopien vor '
-                        'Updates die letzten drei.',
+                        'Ältere löscht die App. Jahresarchive und Stände zum Jahresende bleiben '
+                        'liegen, von den Kopien vor Updates die letzten drei.',
                         style: klein,
                       ),
                     ),
@@ -577,9 +578,12 @@ class _WiederherstellenDialogState extends ConsumerState<WiederherstellenDialog>
     final s = widget.sicherung;
     final eignung = s.eignung;
     final moeglich = eignung == Eignung.passend || eignung == Eignung.aelter;
-    final seit = s.art == Dateiart.jahresarchiv
-        ? 'seit dem Abschluss des Jahres ${s.jahr}'
-        : 'seit dem ${datumText(s.zeitpunkt)}';
+    final seit = switch (s.art) {
+      Dateiart.jahresarchiv => 'seit dem Abschluss des Jahres ${s.jahr}',
+      // Der Stand ist der vom ersten Start im neuen Jahr.
+      Dateiart.jahresende => 'seit dem Jahresende ${s.zeitpunkt.year}',
+      _ => 'seit dem ${datumText(s.zeitpunkt)}',
+    };
     final baender = <Widget>[
       if (eignung == Eignung.zuNeu)
         const Hinweisband(

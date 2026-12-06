@@ -84,7 +84,7 @@ void main() {
   });
 
   group('Kurzform', () {
-    testWidgets('im Januar ist „31.12.“ der Dezember des neuen Jahres – der Stichtag zählt, '
+    testWidgets('im Januar ist „31.12.“ einer Buchung der Dezember davor – der Stichtag zählt, '
         'nicht das Planjahr', (tester) async {
       // Planjahr 2026 (starteApp), Uhr und Stichtag schon im Januar 2027.
       await starteApp(tester, uhr: () => DateTime(2027, 1, 5, 9));
@@ -93,12 +93,25 @@ void main() {
 
       await tester.enterText(_feld('Datum'), '31.12.');
       await _tippe(tester, _feld('Beschreibung'));
-      expect(tester.widget<TextFormField>(_feld('Datum')).controller!.text, '31.12.2027');
+      expect(tester.widget<TextFormField>(_feld('Datum')).controller!.text, '31.12.2026');
 
       await _tippe(tester, _kalender('Datum'));
-      expect(_kalenderdialog(tester).initialDate, DateTime(2027, 12, 31));
+      expect(_kalenderdialog(tester).initialDate, DateTime(2026, 12, 31));
       expect(_kalenderdialog(tester).currentDate, DateTime(2027, 1, 5));
       await _tippe(tester, find.text('Abbrechen').last);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im Januar ist „31.12.“ eines freien Felds der Dezember des neuen Jahres',
+        (tester) async {
+      await starteApp(tester, uhr: () => DateTime(2027, 1, 5, 9));
+      await _tippe(tester, find.text('Einnahmen & Ausgaben'));
+      await _tippe(tester, find.text('Neue Einnahme').first);
+
+      await tester.enterText(_feld('Beginn (optional)'), '31.12.');
+      await _tippe(tester, _feld('Ende (optional)'));
+      expect(tester.widget<TextFormField>(_feld('Beginn (optional)')).controller!.text,
+          '31.12.2027');
       await beendeApp(tester);
     });
 

@@ -214,8 +214,11 @@ void main() {
       expect(eine(Dateiart.jahresarchiv).bezeichnung, 'Jahresarchiv 2025');
       expect(eine(Dateiart.vorWiederherstellung).bezeichnung, 'Vor Wiederherstellung');
       expect(eine(Dateiart.ersetzt).bezeichnung, 'Beim Umzug ersetzt');
+      expect(eine(Dateiart.jahresende).bezeichnung, 'Jahresende 2025');
       expect(eine(Dateiart.jahresarchiv).jahr, 2025);
       expect(eine(Dateiart.sicherung).jahr, isNull);
+      // Abgeschlossen ist das Jahr damit nicht.
+      expect(eine(Dateiart.jahresende).jahr, isNull);
       expect(eine(Dateiart.sicherung).name, 'datei.sqlite');
     });
 
@@ -223,7 +226,12 @@ void main() {
       expect(eine(Dateiart.sicherung).mitUhrzeit, isTrue);
       expect(eine(Dateiart.vorWiederherstellung).mitUhrzeit, isTrue);
       expect(eine(Dateiart.sicherung, fremd: true).mitUhrzeit, isTrue);
-      for (final art in [Dateiart.vorUpdate, Dateiart.jahresarchiv, Dateiart.ersetzt]) {
+      for (final art in [
+        Dateiart.vorUpdate,
+        Dateiart.jahresarchiv,
+        Dateiart.ersetzt,
+        Dateiart.jahresende,
+      ]) {
         expect(eine(art).mitUhrzeit, isFalse, reason: '$art');
       }
     });
@@ -416,6 +424,24 @@ void main() {
       expect(liste[5].zeitpunkt, DateTime(2025, 12, 31));
       expect(liste[5].stand, isNull);
       expect(liste.every((s) => !s.fremd), isTrue);
+    });
+
+    test('der Stand zum Jahresende steht beim letzten Tag seines Jahres', () async {
+      lege(daten, sicherung('2027-01-02-080500'));
+      lege(daten, Datendateien.jahresendname(2026));
+      lege(daten, sicherung('2026-12-31-235959'));
+      lege(daten, 'finanzplanung-archiv-2025.sqlite');
+
+      final liste = await dienst().liste(daten);
+      expect([for (final s in liste) s.name], [
+        sicherung('2027-01-02-080500'),
+        sicherung('2026-12-31-235959'),
+        Datendateien.jahresendname(2026),
+        'finanzplanung-archiv-2025.sqlite',
+      ]);
+      expect(liste[2].art, Dateiart.jahresende);
+      expect(liste[2].zeitpunkt, DateTime(2026, 12, 31));
+      expect(liste[2].bezeichnung, 'Jahresende 2026');
     });
 
     test('ein Ordner, den es nicht gibt, hat nichts', () async {
@@ -614,6 +640,50 @@ void main() {
       expect(File(pfad(zweit, gesichert.name)).lengthSync(), gesichert.groesse);
     });
 
+    test('ohne Ersetzen bleibt eine Datei gleichen Namens, gleich welcher Größe', () async {
+      final db = await oeffne();
+      final gesichert = (await dienst().sichere(db))!;
+      final ziel = File(pfad(zweit, gesichert.name));
+
+      for (final vorhanden in ['die gute Kopie', '']) {
+        ziel.writeAsStringSync(vorhanden);
+        expect(
+          await dienst().kopiere(gesichert, zweit, daten, ersetzen: false),
+          Zweitkopie.schonDa,
+        );
+        expect(ziel.readAsStringSync(), vorhanden);
+        expect(inhalt(zweit), [gesichert.name]);
+      }
+
+      // Fehlt sie, wird kopiert.
+      ziel.deleteSync();
+      expect(
+        await dienst().kopiere(gesichert, zweit, daten, ersetzen: false),
+        Zweitkopie.kopiert,
+      );
+      expect(ziel.lengthSync(), gesichert.groesse);
+
+      // Mit Ersetzen weicht eine Datei anderer Größe wie bisher.
+      ziel.writeAsStringSync('abgebrochen');
+      expect(
+        await dienst().kopiere(gesichert, zweit, daten, ersetzen: true),
+        Zweitkopie.kopiert,
+      );
+      expect(ziel.lengthSync(), gesichert.groesse);
+    });
+
+    test('auch ohne Ersetzen wird ein fehlender Ordner nicht angelegt', () async {
+      final db = await oeffne();
+      final gesichert = (await dienst().sichere(db))!;
+      final fehlt = pfad(wurzel.path, 'Stick');
+
+      expect(
+        await dienst().kopiere(gesichert, fehlt, daten, ersetzen: false),
+        Zweitkopie.nichtErreichbar,
+      );
+      expect(Directory(fehlt).existsSync(), isFalse);
+    });
+
     test('ohne Ordner und im Datenordner selbst geschieht nichts', () async {
       final db = await oeffne();
       final gesichert = (await dienst().sichere(db))!;
@@ -672,6 +742,43 @@ void main() {
         dienst().pruefeZweitordner(pfad(datei.path, 'unterordner'), daten),
         'In diesen Ordner kann die App nicht schreiben. Wähle einen anderen.',
       );
+    });
+  });
+
+  group('Stand zum Jahresende', () {
+    final ende2026 = Datendateien.jahresendname(2026);
+
+    test('Sicherungen aus der Zukunft zählen nicht als Sicherungen des Jahres', () async {
+      lege(daten, sicherung('2026-12-30-081200'));
+      lege(daten, sicherung('2027-01-20-080000'));
+      jetzt = DateTime(2027, 1, 5, 8);
+
+      expect(await dienst().legeJahresendeAn(daten), isNull);
+      expect(inhalt(daten), [sicherung('2026-12-30-081200'), sicherung('2027-01-20-080000')]);
+
+      lege(daten, sicherung('2027-01-05-080000'));
+      final neu = (await dienst().legeJahresendeAn(daten))!;
+      expect(neu.neu, isTrue);
+      expect(neu.stand.name, ende2026);
+      expect(neu.stand.art, Dateiart.jahresende);
+      expect(File(neu.stand.pfad).readAsStringSync(), sicherung('2027-01-05-080000'));
+
+      // Danach nennt er die vorhandene.
+      final da = (await dienst().legeJahresendeAn(daten))!;
+      expect((da.neu, da.stand.name), (false, ende2026));
+      expect(inhalt(daten), hasLength(4));
+    });
+
+    test('was den Namen schon belegt, bleibt – die Datei bekommt die nächste Nummer', () async {
+      lege(daten, sicherung('2026-12-30-081200'));
+      lege(daten, sicherung('2027-01-02-080500'));
+      final belegt = Directory(pfad(daten, ende2026))..createSync();
+      jetzt = DateTime(2027, 1, 2, 9);
+
+      final neu = (await dienst().legeJahresendeAn(daten))!;
+
+      expect(neu.stand.name, Datendateien.jahresendname(2026, nummer: 2));
+      expect(belegt.existsSync(), isTrue);
     });
   });
 

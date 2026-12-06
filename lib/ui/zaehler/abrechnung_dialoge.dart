@@ -32,7 +32,8 @@ class _LieferungDialogState extends ConsumerState<LieferungDialog> {
   final _formular = GlobalKey<FormState>();
   late int _zaehlerId =
       widget.bisher?.zaehlerId ?? widget.vorgabeZaehlerId ?? widget.vorraete.first.id;
-  late final _datum = TextEditingController(
+  late final _datum = DatumController(
+    art: Datumsart.vergangen,
     text: datumText(widget.bisher?.datum ?? ref.read(stichtagProvider)),
   );
   late final _menge = TextEditingController(text: zahlFuerFeld(widget.bisher?.menge));
@@ -54,7 +55,7 @@ class _LieferungDialogState extends ConsumerState<LieferungDialog> {
     setState(() => _speichert = true);
     await ref.read(zaehlerRepositoryProvider).speichereLieferung(
           zaehlerId: _zaehlerId,
-          datum: datumAusFeld(ref, _datum.text)!,
+          datum: _datum.datum(ref)!,
           menge: zahlAusText(_menge.text)!,
           betrag: zahlAusText(_betrag.text)!,
           notiz: _notiz.text.trim(),

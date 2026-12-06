@@ -26,6 +26,19 @@ class ListenwertFest implements Exception {
   String toString() => 'Die Kategorie „$wert“ ist fest und lässt sich nicht ändern.';
 }
 
+/// Der früheste Stand eines Steuer- oder Sozialparameters soll gelöscht
+/// werden. Ohne ihn hätten die Jahre davor keinen eigenen Wert mehr.
+class ParameterstandFest implements Exception {
+  const ParameterstandFest(this.schluessel, this.gueltigAbJahr);
+
+  final String schluessel;
+  final int gueltigAbJahr;
+
+  @override
+  String toString() =>
+      'Der Stand $gueltigAbJahr ist der früheste von $schluessel und lässt sich nicht löschen.';
+}
+
 /// Ändern der Vorgaben, Personen, Auswahllisten und Steuerparameter.
 class EinstellungenRepository {
   EinstellungenRepository(this._db);
@@ -330,8 +343,21 @@ class EinstellungenRepository {
   }
 
   /// Entfernt den Stand ab [gueltigAbJahr]; davor gilt wieder der ältere.
-  Future<void> loescheParameter(String schluessel, int gueltigAbJahr) =>
-      (_db.delete(_db.parameterwerte)
-            ..where((p) => p.schluessel.equals(schluessel) & p.gueltigAbJahr.equals(gueltigAbJahr)))
-          .go();
+  /// Wirft [ParameterstandFest] beim frühesten Stand – auch beim einzigen.
+  Future<void> loescheParameter(String schluessel, int gueltigAbJahr) => _db.transaction(() async {
+        final jahre = [
+          for (final s in await (_db.select(_db.parameterwerte)
+                ..where((p) => p.schluessel.equals(schluessel)))
+              .get())
+            s.gueltigAbJahr,
+        ];
+        if (jahre.isNotEmpty && jahre.reduce((a, b) => a < b ? a : b) == gueltigAbJahr) {
+          throw ParameterstandFest(schluessel, gueltigAbJahr);
+        }
+        await (_db.delete(_db.parameterwerte)
+              ..where(
+                (p) => p.schluessel.equals(schluessel) & p.gueltigAbJahr.equals(gueltigAbJahr),
+              ))
+            .go();
+      });
 }

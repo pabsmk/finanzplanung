@@ -333,8 +333,8 @@ void main() {
     });
     tearDown(() => db.close());
 
-    test('kopiert Datenbank, Jahresarchive, Sicherungen und Kopien vor Updates und lässt die '
-        'alten Dateien liegen', () async {
+    test('kopiert Datenbank, Jahresarchive, Stände zum Jahresende, Sicherungen und Kopien vor '
+        'Updates und lässt die alten Dateien liegen', () async {
       const kopie = 'finanzplanung-vor-update-schema14-2026-12-01.sqlite';
       const zweite = 'finanzplanung-vor-update-schema14-2026-12-02.sqlite';
       const gesichert = 'finanzplanung-sicherung-2026-12-02-081200.sqlite';
@@ -343,6 +343,7 @@ void main() {
       File(pfad(standard, beiseite)).writeAsStringSync('Stand von eben');
       File(pfad(standard, 'finanzplanung-archiv-2025.sqlite')).writeAsStringSync('Archiv 2025');
       File(pfad(standard, 'finanzplanung-archiv-2026.sqlite')).writeAsStringSync('Archiv 2026');
+      File(pfad(standard, Datendateien.jahresendname(2026))).writeAsStringSync('Jahresende');
       File(pfad(standard, kopie)).writeAsStringSync('Stand 14');
       File(pfad(standard, zweite)).writeAsStringSync('Stand 14, zweiter Tag');
       File(pfad(standard, '$kopie.4711.teil')).writeAsStringSync('angefangen');
@@ -356,6 +357,7 @@ void main() {
       expect(await dienst().anzahl(Dateiart.sicherung), 1);
       expect(await dienst().anzahl(Dateiart.vorWiederherstellung), 1);
       expect(await dienst().anzahl(Dateiart.ersetzt), 1);
+      expect(await dienst().anzahl(Dateiart.jahresende), 1);
 
       await dienst().umziehen(db, ziel, Umzugsart.kopieren);
 
@@ -365,6 +367,10 @@ void main() {
       expect(File(pfad(ziel, kopie)).readAsStringSync(), 'Stand 14');
       expect(File(pfad(ziel, gesichert)).readAsStringSync(), 'Sicherung');
       expect(File(pfad(ziel, beiseite)).readAsStringSync(), 'Stand von eben');
+      expect(
+        File(pfad(ziel, Datendateien.jahresendname(2026))).readAsStringSync(),
+        'Jahresende',
+      );
       // Was im Ziel schon so heißt, wird nicht überschrieben.
       expect(File(pfad(ziel, 'finanzplanung-archiv-2026.sqlite')).readAsStringSync(), 'schon da');
       expect(File(pfad(ziel, zweite)).readAsStringSync(), 'auch schon da');
@@ -374,6 +380,7 @@ void main() {
         [
           'finanzplanung-archiv-2025.sqlite',
           'finanzplanung-archiv-2026.sqlite',
+          Datendateien.jahresendname(2026),
           gesichert,
           kopie,
           zweite,

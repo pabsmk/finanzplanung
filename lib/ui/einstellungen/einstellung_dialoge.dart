@@ -510,17 +510,20 @@ class _ParameterDialogState extends ConsumerState<ParameterDialog> {
   @override
   Widget build(BuildContext context) {
     final p = widget.parameter;
+    // Der früheste Stand – auch der einzige – bleibt erhalten: Ohne ihn hätten
+    // die Jahre davor keinen eigenen Wert mehr.
+    final fruehester = _gueltig.gueltigAbJahr <= p.staende.first.gueltigAbJahr;
     return Dialograhmen(
       titel: _gueltig.bezeichnung,
       formular: _formular,
       onSpeichern: _speichert ? null : _speichern,
-      // Der einzige Stand eines Parameters bleibt erhalten.
-      onLoeschen: p.staende.length > 1 && !_speichert ? _loeschen : null,
+      onLoeschen: fruehester || _speichert ? null : _loeschen,
       loeschenText: 'Stand ${_gueltig.gueltigAbJahr} löschen',
       kinder: [
         Dialoghinweis([
           if (_gueltig.hinweis.isNotEmpty) _gueltig.hinweis,
           'bisher ${p.wertText} seit ${_gueltig.gueltigAbJahr}',
+          if (fruehester && p.staende.length > 1) 'frühester Stand – bleibt erhalten',
         ].join(' · ')),
         Formularzeile(felder: [
           TextFormField(

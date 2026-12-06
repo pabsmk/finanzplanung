@@ -526,6 +526,64 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('Steuerparameter: der früheste von mehreren Ständen bleibt erhalten',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      for (final (jahr, wert) in [(2027, 12600.0), (2028, 12900.0)]) {
+        await db.into(db.parameterwerte).insert(ParameterwerteCompanion.insert(
+              schluessel: 'P_GFB',
+              gueltigAbJahr: jahr,
+              wert: wert,
+              bezeichnung: 'Grundfreibetrag',
+            ));
+      }
+    });
+    await _oeffne(tester, 'Steuerparameter');
+    Future<void> planjahr(int jahr) async {
+      await tester.runAsync(() => db.setzeEinstellung(Einstellung.planjahr, '$jahr'));
+      await tester.pumpAndSettle();
+    }
+
+    // Im Planjahr 2026 gilt der früheste Stand: Löschen gibt es nicht, der
+    // Hinweis sagt, warum.
+    await _tippe(tester, find.text('Grundfreibetrag'));
+    expect(
+      find.textContaining(
+        'bisher ${euroGanz(12348)} seit 2026 · frühester Stand – bleibt erhalten',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('löschen'), findsNothing);
+    await _tippe(tester, find.text('Abbrechen'));
+
+    // Der mittlere und der letzte lassen sich löschen.
+    await planjahr(2028);
+    await _tippe(tester, find.text('Grundfreibetrag'));
+    expect(find.textContaining('bisher ${euroGanz(12900)} seit 2028'), findsOneWidget);
+    expect(find.textContaining('frühester Stand'), findsNothing);
+    await _tippe(tester, find.text('Stand 2028 löschen'));
+
+    await _tippe(tester, find.text('Grundfreibetrag'));
+    expect(find.textContaining('bisher ${euroGanz(12600)} seit 2027'), findsOneWidget);
+    expect(find.textContaining('frühester Stand'), findsNothing);
+    await _tippe(tester, find.text('Stand 2027 löschen'));
+
+    // Übrig ist der einzige Stand – wie bisher ohne Löschen und ohne Zusatz.
+    await _tippe(tester, find.text('Grundfreibetrag'));
+    expect(find.textContaining('bisher ${euroGanz(12348)} seit 2026'), findsOneWidget);
+    expect(find.textContaining('frühester Stand'), findsNothing);
+    expect(find.textContaining('löschen'), findsNothing);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(
+      [
+        for (final p in await tester.runAsync(() => db.select(db.parameterwerte).get()) ?? [])
+          if (p.schluessel == 'P_GFB') p.gueltigAbJahr,
+      ],
+      [2026],
+    );
+    await beendeApp(tester);
+  });
+
   testWidgets('Prozentwerte werden als Prozent gezeigt und eingegeben', (tester) async {
     final db = await starteApp(tester);
     await _oeffne(tester, 'Steuerparameter');

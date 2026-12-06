@@ -28,7 +28,8 @@ class TerminDialog extends ConsumerStatefulWidget {
 class _TerminDialogState extends ConsumerState<TerminDialog> {
   final _formular = GlobalKey<FormState>();
   late final _termin = TextEditingController(text: widget.bisher?.termin);
-  late final _datum = TextEditingController(
+  late final _datum = DatumController(
+    art: Datumsart.kuenftig,
     text: widget.bisher == null ? '' : datumText(widget.bisher!.datum),
   );
   late final _bereich = TextEditingController(
@@ -49,7 +50,7 @@ class _TerminDialogState extends ConsumerState<TerminDialog> {
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
-    final datum = datumAusFeld(ref, _datum.text)!;
+    final datum = _datum.datum(ref)!;
     final bereich = _bereich.text.trim();
     await ref.read(termineRepositoryProvider).speichern(
           TermineCompanion(

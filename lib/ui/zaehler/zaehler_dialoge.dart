@@ -308,7 +308,8 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
   final _formular = GlobalKey<FormState>();
   late int _zaehlerId =
       widget.bisher?.zaehlerId ?? widget.vorgabeZaehlerId ?? widget.zaehler.first.zeile.id;
-  late final _datum = TextEditingController(
+  late final _datum = DatumController(
+    art: Datumsart.vergangen,
     text: datumText(widget.bisher?.datum ?? ref.read(stichtagProvider)),
   );
   late final _stand = TextEditingController(text: zahlFuerFeld(widget.bisher?.stand));
@@ -335,7 +336,7 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
   /// Die Eingabe als Ablesung; `null`, solange Datum oder Stand nicht lesbar
   /// sind.
   Rohablesung? get _eingabe {
-    final datum = datumAusFeld(ref, _datum.text);
+    final datum = _datum.datum(ref);
     final stand = zahlAusText(_stand.text);
     if (datum == null || stand == null) return null;
     final wechsel = _wechsel && !(_zaehler?.zeile.istVorrat ?? false);
@@ -428,7 +429,7 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
         ListenableBuilder(
           listenable: _datum,
           builder: (context, _) {
-            final datum = datumAusFeld(ref, _datum.text);
+            final datum = _datum.datum(ref);
             return Formularzeile(felder: [
               DatumFeld(
                 controller: _datum,

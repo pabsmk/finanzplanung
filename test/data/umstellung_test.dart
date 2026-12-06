@@ -10,8 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Datenbanken mit Beispieldaten, wie die App sie im jeweiligen Stand des
 /// Schemas anlegt: `finanzplanung-v14.sqlite` stammt aus Version 1.0.0,
-/// `finanzplanung-v15.sqlite` aus Version 1.1.0. Mit jedem neuen Stand kommt
-/// eine Datei dazu (siehe README, „Umstellung der Datenbank“).
+/// `finanzplanung-v15.sqlite` aus Version 1.1.0, `finanzplanung-v16.sqlite`
+/// mit liquiden Mitteln, Kontostand und Sparzielen am Monatsstand. Mit jedem
+/// neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
     .listSync()
     .whereType<File>()
@@ -315,6 +316,47 @@ void main() {
       2: [('Arbeitspreis', 'einheit', 4.2), ('Grundpreis', 'monat', 8.0)],
       3: [('Arbeitspreis', 'einheit', 1.15), ('Grundpreis', 'monat', 14.0)],
     });
+  });
+
+  for (final stand in [14, 15]) {
+    test('Stand $stand: Die Monatsstände bleiben, die neuen Spalten stehen leer', () async {
+      final db = AppDatenbank(NativeDatabase(lege(stand)));
+      addTearDown(db.close);
+
+      final staende = await db.select(db.vermoegensstaende).get();
+      expect(staende, hasLength(11));
+      expect(staende.last.monat, DateTime.utc(2026, 11, 30));
+      expect((staende.last.vermoegen, staende.last.schulden), (71250.0, 11740.39));
+      for (final s in staende) {
+        expect([s.liquide, s.kontostand, s.sparziele, s.automatischAm], everyElement(isNull));
+      }
+      expect(await db.einstellung(Einstellung.jahresendstandJahr), '');
+      expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+    });
+  }
+
+  test('Stand 16: Die festgehaltenen Beträge und die Kennzeichnung kommen zurück', () async {
+    final db = AppDatenbank(NativeDatabase(lege(16)));
+    addTearDown(db.close);
+
+    final staende = {for (final s in await db.select(db.vermoegensstaende).get()) s.monat: s};
+    final november = staende[DateTime.utc(2026, 11, 30)]!;
+    expect(
+      (november.liquide, november.kontostand, november.sparziele, november.automatischAm),
+      (18450.25, null, 6300.0, DateTime.utc(2026, 12, 1)),
+    );
+    final oktober = staende[DateTime.utc(2026, 10, 31)]!;
+    expect(
+      (oktober.liquide, oktober.kontostand, oktober.sparziele, oktober.automatischAm),
+      (17980.4, 2315.87, 6050.0, null),
+    );
+    expect(
+      [
+        for (final s in staende.values)
+          if (s.monat.isBefore(DateTime.utc(2026, 10, 1))) s.liquide ?? s.automatischAm,
+      ],
+      everyElement(isNull),
+    );
   });
 
   test('bricht die Umstellung ab, bleibt die Datenbank im alten Stand', () async {

@@ -123,6 +123,9 @@ class TestSicherung extends Sicherungsdienst {
   Sicherungsfehler wiederherstellfehler =
       const Sicherungsfehler('Im Test wird nichts wiederhergestellt.');
 
+  /// Was [legeJahresendeAn] liefert; ohne gibt es keinen Stand zum Jahresende.
+  ({Sicherung stand, bool neu})? jahresende;
+
   /// Was verlangt war, in der Reihenfolge der Aufrufe.
   final aufrufe = <String>[];
 
@@ -166,8 +169,17 @@ class TestSicherung extends Sicherungsdienst {
     }
   }
 
+  /// Der echte Dienst läse hier Dateien; im Test liegt keine.
   @override
-  Future<Zweitkopie> kopiere(Sicherung s, String zweitordner, String datenordner) async {
+  Future<({Sicherung stand, bool neu})?> legeJahresendeAn(String ordner) async => jahresende;
+
+  @override
+  Future<Zweitkopie> kopiere(
+    Sicherung s,
+    String zweitordner,
+    String datenordner, {
+    bool ersetzen = true,
+  }) async {
     final ordner = zweitordner.trim();
     if (ordner.isEmpty) return Zweitkopie.keinOrdner;
     aufrufe.add('kopiere ${s.name} nach $ordner');

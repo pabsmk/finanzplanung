@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
+import '../../core/excel/datum.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
 import '../../domain/kredite/aufteilung.dart';
@@ -39,6 +40,11 @@ final _kreditzahlungenProvider = StreamProvider<List<ZahlungZeile>>(
   (ref) => ref.watch(krediteRepositoryProvider).beobachteZahlungen(),
 );
 
+/// Ob die Kredite oder ihre Zahlungen gerade laden oder neu laden – nach dem
+/// Neuöffnen der Datenbank zeigen sie bis dahin noch die Werte der vorigen.
+final kreditdatenLadenProvider = Provider<bool>((ref) =>
+    ref.watch(_kreditzeilenProvider).isLoading | ref.watch(_kreditzahlungenProvider).isLoading);
+
 /// Alle Kredite mit Stand und Aufteilung zum Stichtag.
 final kredituebersichtProvider = Provider<AsyncValue<List<KreditMitStand>>>((ref) {
   final kredite = ref.watch(_kreditzeilenProvider);
@@ -55,28 +61,7 @@ final kredituebersichtProvider = Provider<AsyncValue<List<KreditMitStand>>>((ref
   return AsyncData([
     for (final z in kredite.requireValue)
       () {
-        final kredit = Kredit(
-          name: z.name,
-          kreditsumme: z.kreditsumme,
-          zinssatz: z.zinssatz,
-          laufzeitMonate: z.laufzeitMonate,
-          ersteRate: z.ersteRate,
-          erfasstAb: z.erfasstAb,
-        );
-        final eigene = [
-          for (final p in zahlungen.requireValue)
-            if (p.zuordnung == z.name)
-              Kreditzahlung(
-                datum: p.datum,
-                betrag: p.betrag,
-                sondertilgung: p.zahlungsart == zahlungsartSondertilgung,
-                gezahltVon: switch (p.gezahltVon) {
-                  gezahltVonPerson1 => Zahler.person1,
-                  gezahltVonPerson2 => Zahler.person2,
-                  _ => Zahler.gemeinsam,
-                },
-              ),
-        ];
+        final (kredit, eigene) = _kreditMitZahlungen(z, zahlungen.requireValue);
         final stand =
             berechneKredit(kredit, stichtag: stichtag, planjahr: planjahr, zahlungen: eigene);
         return KreditMitStand(
@@ -95,6 +80,60 @@ final kredituebersichtProvider = Provider<AsyncValue<List<KreditMitStand>>>((ref
       }(),
   ]);
 });
+
+/// Restschuld aller Kredite zum Tag [tag] – so, wie sie an jenem Tag stand:
+/// gerechnet nur mit den Zahlungen bis dahin. Für den Stichtag dieselbe Summe
+/// wie aus [kredituebersichtProvider].
+final restschuldZumTagProvider = Provider.family<AsyncValue<double>, DateTime>((ref, tag) {
+  final kredite = ref.watch(_kreditzeilenProvider);
+  final zahlungen = ref.watch(_kreditzahlungenProvider);
+
+  for (final quelle in <AsyncValue<Object?>>[kredite, zahlungen]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (!quelle.hasValue) return const AsyncLoading();
+  }
+
+  final bis = nurDatum(tag);
+  // Ausdrücklich gefiltert – die Restschuld darf nicht davon abhängen, wie
+  // `berechneKredit` spätere Zahlungen behandelt.
+  final bisDahin = [for (final p in zahlungen.requireValue) if (!p.datum.isAfter(bis)) p];
+  var summe = 0.0;
+  for (final z in kredite.requireValue) {
+    final (kredit, eigene) = _kreditMitZahlungen(z, bisDahin);
+    // Das Planjahr bestimmt nur Zinsen und Tilgung im Jahr, nicht die Restschuld.
+    summe += berechneKredit(kredit, stichtag: bis, planjahr: bis.year, zahlungen: eigene)
+        .restschuldIst;
+  }
+  return AsyncData(summe);
+});
+
+/// Eine Zeile von tblKredite und die ihr zugeordneten unter [zahlungen] in
+/// der Form, die die Rechenlogik erwartet.
+(Kredit, List<Kreditzahlung>) _kreditMitZahlungen(KreditZeile z, List<ZahlungZeile> zahlungen) =>
+    (
+      Kredit(
+        name: z.name,
+        kreditsumme: z.kreditsumme,
+        zinssatz: z.zinssatz,
+        laufzeitMonate: z.laufzeitMonate,
+        ersteRate: z.ersteRate,
+        erfasstAb: z.erfasstAb,
+      ),
+      [
+        for (final p in zahlungen)
+          if (p.zuordnung == z.name)
+            Kreditzahlung(
+              datum: p.datum,
+              betrag: p.betrag,
+              sondertilgung: p.zahlungsart == zahlungsartSondertilgung,
+              gezahltVon: switch (p.gezahltVon) {
+                gezahltVonPerson1 => Zahler.person1,
+                gezahltVonPerson2 => Zahler.person2,
+                _ => Zahler.gemeinsam,
+              },
+            ),
+      ],
+    );
 
 /// Tilgungsplan des Kredits mit dieser id; `null`, solange die Kredite laden
 /// oder wenn es den Kredit nicht mehr gibt.

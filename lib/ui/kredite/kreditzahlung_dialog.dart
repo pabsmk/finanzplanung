@@ -32,7 +32,10 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
   late KreditMitStand _kredit = widget.vorauswahl ?? widget.kredite.first;
   bool _sondertilgung = false;
   String _gezahltVon = gezahltVonGemeinsam;
-  late final _datum = TextEditingController(text: datumText(ref.read(stichtagProvider)));
+  late final _datum = DatumController(
+    art: Datumsart.vergangen,
+    text: datumText(ref.read(stichtagProvider)),
+  );
   late final _betrag = TextEditingController(text: _ratenvorschlag);
   final _notiz = TextEditingController();
   bool _speichert = false;
@@ -58,7 +61,7 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
     try {
       await ref.read(krediteRepositoryProvider).zahlungErfassen(
             kredit: _kredit.zeile.name,
-            datum: datumAusFeld(ref, _datum.text)!,
+            datum: _datum.datum(ref)!,
             betrag: zahlAusText(_betrag.text)!,
             sondertilgung: _sondertilgung,
             gezahltVon: _gezahltVon,

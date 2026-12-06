@@ -198,6 +198,22 @@ class Vermoegensstaende extends Table {
   RealColumn get vermoegen => real()();
   RealColumn get schulden => real()();
 
+  // Die drei Beträge kamen später dazu: `NULL` heißt „nicht festgehalten“ –
+  // so bleiben die älteren Stände von einem Betrag 0 zu unterscheiden.
+
+  /// Davon kurzfristig verfügbar.
+  RealColumn get liquide => real().nullable()();
+
+  /// Summe der Positionen der Art „Girokonto“.
+  RealColumn get kontostand => real().nullable()();
+
+  /// Summe „bereits gespart“ aller Sparziele.
+  RealColumn get sparziele => real().nullable()();
+
+  /// Tag, an dem die App den Stand selbst festgehalten hat – bis jemand ihn
+  /// prüft und speichert. `NULL`: von Hand festgehalten oder geprüft.
+  TextColumn get automatischAm => text().map(const DatumConverter()).nullable()();
+
   @override
   Set<Column> get primaryKey => {monat};
 }
@@ -826,7 +842,12 @@ enum Einstellung {
 
   /// Schemastand, für den „Daten prüfen“ zuletzt von selbst gelaufen ist;
   /// kleiner als der heutige heißt: seit dem Update noch nicht geprüft.
-  datenGeprueftStand('daten_geprueft_stand', '0');
+  datenGeprueftStand('daten_geprueft_stand', '0'),
+
+  /// Jahr, dessen Stand zum 31.12. die App schon von selbst festgehalten oder
+  /// vorgefunden hat; leer: noch keines. So kommt ein Stand, den jemand danach
+  /// gelöscht hat, nicht beim nächsten Start wieder.
+  jahresendstandJahr('jahresendstand_jahr', '');
 
   const Einstellung(this.schluessel, this.vorgabe);
 
@@ -911,7 +932,7 @@ class AppDatenbank extends _$AppDatenbank {
         }));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 15;
+  static const schema = 16;
 
   @override
   int get schemaVersion => schema;
@@ -932,7 +953,7 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
-        // Regeln für jeden neuen Schritt (die Schritte bis Stand 15 sind
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 16 sind
         // veröffentlicht und bleiben, wie sie sind):
         // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
         //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
@@ -1027,6 +1048,15 @@ class AppDatenbank extends _$AppDatenbank {
             // Version 15: Preisverlauf, Vorräte mit Lieferungen, Gutschriften,
             // Abrechnungen und Zählerwechsel.
             if (von < 15) await _zaehlerAufPreisverlauf(m);
+            // Version 16: Liquide Mittel, Kontostand, Sparziele und die Kennzeichnung
+            // „automatisch“ am festgehaltenen Monatsstand.
+            if (von < 16) {
+              final t = vermoegensstaende;
+              await spalteAnlegen(m, t, t.liquide);
+              await spalteAnlegen(m, t, t.kontostand);
+              await spalteAnlegen(m, t, t.sparziele);
+              await spalteAnlegen(m, t, t.automatischAm);
+            }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);
             // Der Stand gehört zum selben Zug. drift schreibt ihn erst nach

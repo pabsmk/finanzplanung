@@ -5164,8 +5164,60 @@ class $VermoegensstaendeTable extends Vermoegensstaende
     type: DriftSqlType.double,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _liquideMeta = const VerificationMeta(
+    'liquide',
+  );
   @override
-  List<GeneratedColumn> get $columns => [monat, vermoegen, schulden];
+  late final GeneratedColumn<double> liquide = GeneratedColumn<double>(
+    'liquide',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kontostandMeta = const VerificationMeta(
+    'kontostand',
+  );
+  @override
+  late final GeneratedColumn<double> kontostand = GeneratedColumn<double>(
+    'kontostand',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sparzieleMeta = const VerificationMeta(
+    'sparziele',
+  );
+  @override
+  late final GeneratedColumn<double> sparziele = GeneratedColumn<double>(
+    'sparziele',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> automatischAm =
+      GeneratedColumn<String>(
+        'automatisch_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $VermoegensstaendeTable.$converterautomatischAmn,
+      );
+  @override
+  List<GeneratedColumn> get $columns => [
+    monat,
+    vermoegen,
+    schulden,
+    liquide,
+    kontostand,
+    sparziele,
+    automatischAm,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -5194,6 +5246,24 @@ class $VermoegensstaendeTable extends Vermoegensstaende
     } else if (isInserting) {
       context.missing(_schuldenMeta);
     }
+    if (data.containsKey('liquide')) {
+      context.handle(
+        _liquideMeta,
+        liquide.isAcceptableOrUnknown(data['liquide']!, _liquideMeta),
+      );
+    }
+    if (data.containsKey('kontostand')) {
+      context.handle(
+        _kontostandMeta,
+        kontostand.isAcceptableOrUnknown(data['kontostand']!, _kontostandMeta),
+      );
+    }
+    if (data.containsKey('sparziele')) {
+      context.handle(
+        _sparzieleMeta,
+        sparziele.isAcceptableOrUnknown(data['sparziele']!, _sparzieleMeta),
+      );
+    }
     return context;
   }
 
@@ -5217,6 +5287,24 @@ class $VermoegensstaendeTable extends Vermoegensstaende
         DriftSqlType.double,
         data['${effectivePrefix}schulden'],
       )!,
+      liquide: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}liquide'],
+      ),
+      kontostand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kontostand'],
+      ),
+      sparziele: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}sparziele'],
+      ),
+      automatischAm: $VermoegensstaendeTable.$converterautomatischAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}automatisch_am'],
+        ),
+      ),
     );
   }
 
@@ -5227,6 +5315,10 @@ class $VermoegensstaendeTable extends Vermoegensstaende
 
   static TypeConverter<DateTime, String> $convertermonat =
       const DatumConverter();
+  static TypeConverter<DateTime, String> $converterautomatischAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterautomatischAmn =
+      NullAwareTypeConverter.wrap($converterautomatischAm);
 }
 
 class VermoegensstandZeile extends DataClass
@@ -5235,10 +5327,27 @@ class VermoegensstandZeile extends DataClass
   final DateTime monat;
   final double vermoegen;
   final double schulden;
+
+  /// Davon kurzfristig verfügbar.
+  final double? liquide;
+
+  /// Summe der Positionen der Art „Girokonto“.
+  final double? kontostand;
+
+  /// Summe „bereits gespart“ aller Sparziele.
+  final double? sparziele;
+
+  /// Tag, an dem die App den Stand selbst festgehalten hat – bis jemand ihn
+  /// prüft und speichert. `NULL`: von Hand festgehalten oder geprüft.
+  final DateTime? automatischAm;
   const VermoegensstandZeile({
     required this.monat,
     required this.vermoegen,
     required this.schulden,
+    this.liquide,
+    this.kontostand,
+    this.sparziele,
+    this.automatischAm,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5250,6 +5359,20 @@ class VermoegensstandZeile extends DataClass
     }
     map['vermoegen'] = Variable<double>(vermoegen);
     map['schulden'] = Variable<double>(schulden);
+    if (!nullToAbsent || liquide != null) {
+      map['liquide'] = Variable<double>(liquide);
+    }
+    if (!nullToAbsent || kontostand != null) {
+      map['kontostand'] = Variable<double>(kontostand);
+    }
+    if (!nullToAbsent || sparziele != null) {
+      map['sparziele'] = Variable<double>(sparziele);
+    }
+    if (!nullToAbsent || automatischAm != null) {
+      map['automatisch_am'] = Variable<String>(
+        $VermoegensstaendeTable.$converterautomatischAmn.toSql(automatischAm),
+      );
+    }
     return map;
   }
 
@@ -5258,6 +5381,18 @@ class VermoegensstandZeile extends DataClass
       monat: Value(monat),
       vermoegen: Value(vermoegen),
       schulden: Value(schulden),
+      liquide: liquide == null && nullToAbsent
+          ? const Value.absent()
+          : Value(liquide),
+      kontostand: kontostand == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontostand),
+      sparziele: sparziele == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sparziele),
+      automatischAm: automatischAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(automatischAm),
     );
   }
 
@@ -5270,6 +5405,10 @@ class VermoegensstandZeile extends DataClass
       monat: serializer.fromJson<DateTime>(json['monat']),
       vermoegen: serializer.fromJson<double>(json['vermoegen']),
       schulden: serializer.fromJson<double>(json['schulden']),
+      liquide: serializer.fromJson<double?>(json['liquide']),
+      kontostand: serializer.fromJson<double?>(json['kontostand']),
+      sparziele: serializer.fromJson<double?>(json['sparziele']),
+      automatischAm: serializer.fromJson<DateTime?>(json['automatischAm']),
     );
   }
   @override
@@ -5279,6 +5418,10 @@ class VermoegensstandZeile extends DataClass
       'monat': serializer.toJson<DateTime>(monat),
       'vermoegen': serializer.toJson<double>(vermoegen),
       'schulden': serializer.toJson<double>(schulden),
+      'liquide': serializer.toJson<double?>(liquide),
+      'kontostand': serializer.toJson<double?>(kontostand),
+      'sparziele': serializer.toJson<double?>(sparziele),
+      'automatischAm': serializer.toJson<DateTime?>(automatischAm),
     };
   }
 
@@ -5286,16 +5429,34 @@ class VermoegensstandZeile extends DataClass
     DateTime? monat,
     double? vermoegen,
     double? schulden,
+    Value<double?> liquide = const Value.absent(),
+    Value<double?> kontostand = const Value.absent(),
+    Value<double?> sparziele = const Value.absent(),
+    Value<DateTime?> automatischAm = const Value.absent(),
   }) => VermoegensstandZeile(
     monat: monat ?? this.monat,
     vermoegen: vermoegen ?? this.vermoegen,
     schulden: schulden ?? this.schulden,
+    liquide: liquide.present ? liquide.value : this.liquide,
+    kontostand: kontostand.present ? kontostand.value : this.kontostand,
+    sparziele: sparziele.present ? sparziele.value : this.sparziele,
+    automatischAm: automatischAm.present
+        ? automatischAm.value
+        : this.automatischAm,
   );
   VermoegensstandZeile copyWithCompanion(VermoegensstaendeCompanion data) {
     return VermoegensstandZeile(
       monat: data.monat.present ? data.monat.value : this.monat,
       vermoegen: data.vermoegen.present ? data.vermoegen.value : this.vermoegen,
       schulden: data.schulden.present ? data.schulden.value : this.schulden,
+      liquide: data.liquide.present ? data.liquide.value : this.liquide,
+      kontostand: data.kontostand.present
+          ? data.kontostand.value
+          : this.kontostand,
+      sparziele: data.sparziele.present ? data.sparziele.value : this.sparziele,
+      automatischAm: data.automatischAm.present
+          ? data.automatischAm.value
+          : this.automatischAm,
     );
   }
 
@@ -5304,37 +5465,65 @@ class VermoegensstandZeile extends DataClass
     return (StringBuffer('VermoegensstandZeile(')
           ..write('monat: $monat, ')
           ..write('vermoegen: $vermoegen, ')
-          ..write('schulden: $schulden')
+          ..write('schulden: $schulden, ')
+          ..write('liquide: $liquide, ')
+          ..write('kontostand: $kontostand, ')
+          ..write('sparziele: $sparziele, ')
+          ..write('automatischAm: $automatischAm')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(monat, vermoegen, schulden);
+  int get hashCode => Object.hash(
+    monat,
+    vermoegen,
+    schulden,
+    liquide,
+    kontostand,
+    sparziele,
+    automatischAm,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is VermoegensstandZeile &&
           other.monat == this.monat &&
           other.vermoegen == this.vermoegen &&
-          other.schulden == this.schulden);
+          other.schulden == this.schulden &&
+          other.liquide == this.liquide &&
+          other.kontostand == this.kontostand &&
+          other.sparziele == this.sparziele &&
+          other.automatischAm == this.automatischAm);
 }
 
 class VermoegensstaendeCompanion extends UpdateCompanion<VermoegensstandZeile> {
   final Value<DateTime> monat;
   final Value<double> vermoegen;
   final Value<double> schulden;
+  final Value<double?> liquide;
+  final Value<double?> kontostand;
+  final Value<double?> sparziele;
+  final Value<DateTime?> automatischAm;
   final Value<int> rowid;
   const VermoegensstaendeCompanion({
     this.monat = const Value.absent(),
     this.vermoegen = const Value.absent(),
     this.schulden = const Value.absent(),
+    this.liquide = const Value.absent(),
+    this.kontostand = const Value.absent(),
+    this.sparziele = const Value.absent(),
+    this.automatischAm = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   VermoegensstaendeCompanion.insert({
     required DateTime monat,
     required double vermoegen,
     required double schulden,
+    this.liquide = const Value.absent(),
+    this.kontostand = const Value.absent(),
+    this.sparziele = const Value.absent(),
+    this.automatischAm = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : monat = Value(monat),
        vermoegen = Value(vermoegen),
@@ -5343,12 +5532,20 @@ class VermoegensstaendeCompanion extends UpdateCompanion<VermoegensstandZeile> {
     Expression<String>? monat,
     Expression<double>? vermoegen,
     Expression<double>? schulden,
+    Expression<double>? liquide,
+    Expression<double>? kontostand,
+    Expression<double>? sparziele,
+    Expression<String>? automatischAm,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (monat != null) 'monat': monat,
       if (vermoegen != null) 'vermoegen': vermoegen,
       if (schulden != null) 'schulden': schulden,
+      if (liquide != null) 'liquide': liquide,
+      if (kontostand != null) 'kontostand': kontostand,
+      if (sparziele != null) 'sparziele': sparziele,
+      if (automatischAm != null) 'automatisch_am': automatischAm,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -5357,12 +5554,20 @@ class VermoegensstaendeCompanion extends UpdateCompanion<VermoegensstandZeile> {
     Value<DateTime>? monat,
     Value<double>? vermoegen,
     Value<double>? schulden,
+    Value<double?>? liquide,
+    Value<double?>? kontostand,
+    Value<double?>? sparziele,
+    Value<DateTime?>? automatischAm,
     Value<int>? rowid,
   }) {
     return VermoegensstaendeCompanion(
       monat: monat ?? this.monat,
       vermoegen: vermoegen ?? this.vermoegen,
       schulden: schulden ?? this.schulden,
+      liquide: liquide ?? this.liquide,
+      kontostand: kontostand ?? this.kontostand,
+      sparziele: sparziele ?? this.sparziele,
+      automatischAm: automatischAm ?? this.automatischAm,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -5381,6 +5586,22 @@ class VermoegensstaendeCompanion extends UpdateCompanion<VermoegensstandZeile> {
     if (schulden.present) {
       map['schulden'] = Variable<double>(schulden.value);
     }
+    if (liquide.present) {
+      map['liquide'] = Variable<double>(liquide.value);
+    }
+    if (kontostand.present) {
+      map['kontostand'] = Variable<double>(kontostand.value);
+    }
+    if (sparziele.present) {
+      map['sparziele'] = Variable<double>(sparziele.value);
+    }
+    if (automatischAm.present) {
+      map['automatisch_am'] = Variable<String>(
+        $VermoegensstaendeTable.$converterautomatischAmn.toSql(
+          automatischAm.value,
+        ),
+      );
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -5393,6 +5614,10 @@ class VermoegensstaendeCompanion extends UpdateCompanion<VermoegensstandZeile> {
           ..write('monat: $monat, ')
           ..write('vermoegen: $vermoegen, ')
           ..write('schulden: $schulden, ')
+          ..write('liquide: $liquide, ')
+          ..write('kontostand: $kontostand, ')
+          ..write('sparziele: $sparziele, ')
+          ..write('automatischAm: $automatischAm, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -21893,6 +22118,10 @@ typedef $$VermoegensstaendeTableCreateCompanionBuilder =
       required DateTime monat,
       required double vermoegen,
       required double schulden,
+      Value<double?> liquide,
+      Value<double?> kontostand,
+      Value<double?> sparziele,
+      Value<DateTime?> automatischAm,
       Value<int> rowid,
     });
 typedef $$VermoegensstaendeTableUpdateCompanionBuilder =
@@ -21900,6 +22129,10 @@ typedef $$VermoegensstaendeTableUpdateCompanionBuilder =
       Value<DateTime> monat,
       Value<double> vermoegen,
       Value<double> schulden,
+      Value<double?> liquide,
+      Value<double?> kontostand,
+      Value<double?> sparziele,
+      Value<DateTime?> automatischAm,
       Value<int> rowid,
     });
 
@@ -21927,6 +22160,27 @@ class $$VermoegensstaendeTableFilterComposer
     column: $table.schulden,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnFilters<double> get liquide => $composableBuilder(
+    column: $table.liquide,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get kontostand => $composableBuilder(
+    column: $table.kontostand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get sparziele => $composableBuilder(
+    column: $table.sparziele,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get automatischAm => $composableBuilder(
+    column: $table.automatischAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
 }
 
 class $$VermoegensstaendeTableOrderingComposer
@@ -21952,6 +22206,26 @@ class $$VermoegensstaendeTableOrderingComposer
     column: $table.schulden,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<double> get liquide => $composableBuilder(
+    column: $table.liquide,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kontostand => $composableBuilder(
+    column: $table.kontostand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get sparziele => $composableBuilder(
+    column: $table.sparziele,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get automatischAm => $composableBuilder(
+    column: $table.automatischAm,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$VermoegensstaendeTableAnnotationComposer
@@ -21971,6 +22245,23 @@ class $$VermoegensstaendeTableAnnotationComposer
 
   GeneratedColumn<double> get schulden =>
       $composableBuilder(column: $table.schulden, builder: (column) => column);
+
+  GeneratedColumn<double> get liquide =>
+      $composableBuilder(column: $table.liquide, builder: (column) => column);
+
+  GeneratedColumn<double> get kontostand => $composableBuilder(
+    column: $table.kontostand,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get sparziele =>
+      $composableBuilder(column: $table.sparziele, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get automatischAm =>
+      $composableBuilder(
+        column: $table.automatischAm,
+        builder: (column) => column,
+      );
 }
 
 class $$VermoegensstaendeTableTableManager
@@ -22016,11 +22307,19 @@ class $$VermoegensstaendeTableTableManager
                 Value<DateTime> monat = const Value.absent(),
                 Value<double> vermoegen = const Value.absent(),
                 Value<double> schulden = const Value.absent(),
+                Value<double?> liquide = const Value.absent(),
+                Value<double?> kontostand = const Value.absent(),
+                Value<double?> sparziele = const Value.absent(),
+                Value<DateTime?> automatischAm = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VermoegensstaendeCompanion(
                 monat: monat,
                 vermoegen: vermoegen,
                 schulden: schulden,
+                liquide: liquide,
+                kontostand: kontostand,
+                sparziele: sparziele,
+                automatischAm: automatischAm,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -22028,11 +22327,19 @@ class $$VermoegensstaendeTableTableManager
                 required DateTime monat,
                 required double vermoegen,
                 required double schulden,
+                Value<double?> liquide = const Value.absent(),
+                Value<double?> kontostand = const Value.absent(),
+                Value<double?> sparziele = const Value.absent(),
+                Value<DateTime?> automatischAm = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VermoegensstaendeCompanion.insert(
                 monat: monat,
                 vermoegen: vermoegen,
                 schulden: schulden,
+                liquide: liquide,
+                kontostand: kontostand,
+                sparziele: sparziele,
+                automatischAm: automatischAm,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

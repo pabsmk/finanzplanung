@@ -131,6 +131,7 @@ class Speicherortdienst {
   /// die früheren Stände unsichtbar am alten Ort.
   static const ziehtMit = [
     Dateiart.jahresarchiv,
+    Dateiart.jahresende,
     Dateiart.sicherung,
     Dateiart.vorUpdate,
     Dateiart.vorWiederherstellung,
@@ -301,8 +302,8 @@ class Speicherortdienst {
 
   /// Macht [ziel] zum Datenordner. Außer bei [Umzugsart.verwenden] entsteht
   /// dort eine vollständige Kopie von [db] samt den Dateien aus [ziehtMit] –
-  /// Jahresarchiven, Sicherungen, Kopien vor Updates und Ständen vor einer
-  /// Wiederherstellung; angefangene Kopien ziehen nicht mit. Am alten Ort
+  /// Jahresarchiven, Ständen zum Jahresende, Sicherungen, Kopien vor Updates
+  /// und Ständen vor einer Wiederherstellung; angefangene Kopien ziehen nicht mit. Am alten Ort
   /// wird nichts gelöscht; danach muss die App die Datenbank neu öffnen.
   Future<void> umziehen(AppDatenbank db, String ziel, Umzugsart art) async {
     if (art != Umzugsart.verwenden) {

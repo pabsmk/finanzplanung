@@ -426,7 +426,8 @@ class _GutschriftDialogState extends ConsumerState<GutschriftDialog> {
   final _formular = GlobalKey<FormState>();
   late int _zaehlerId =
       widget.bisher?.zaehlerId ?? widget.vorgabeZaehlerId ?? widget.zaehler.first.id;
-  late final _datum = TextEditingController(
+  late final _datum = DatumController(
+    art: Datumsart.vergangen,
     text: datumText(widget.bisher?.datum ?? ref.read(stichtagProvider)),
   );
   late final _betrag = TextEditingController(text: zahlFuerFeld(widget.bisher?.betrag));
@@ -446,7 +447,7 @@ class _GutschriftDialogState extends ConsumerState<GutschriftDialog> {
     setState(() => _speichert = true);
     await ref.read(zaehlerRepositoryProvider).speichereGutschrift(
           zaehlerId: _zaehlerId,
-          datum: datumAusFeld(ref, _datum.text)!,
+          datum: _datum.datum(ref)!,
           bezeichnung: _bezeichnung.text.trim(),
           betrag: zahlAusText(_betrag.text)!,
           id: widget.bisher?.id,

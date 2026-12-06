@@ -68,54 +68,156 @@ void main() {
   });
 
   group('Datum lesen', () {
+    final mitte26 = DateTime.utc(2026, 6, 15);
+
     test('TT.MM.JJJJ, auch ohne führende Nullen', () {
-      expect(datumAusText('03.12.2026', jahr: 2026), DateTime.utc(2026, 12, 3));
-      expect(datumAusText(' 1.6.2025 ', jahr: 2026), DateTime.utc(2025, 6, 1));
+      expect(datumAusText('03.12.2026', stichtag: mitte26), DateTime.utc(2026, 12, 3));
+      expect(datumAusText(' 1.6.2025 ', stichtag: mitte26), DateTime.utc(2025, 6, 1));
     });
 
     test('Tage, die es nicht gibt, und andere Schreibweisen ergeben null', () {
-      expect(datumAusText('31.02.2026', jahr: 2026), isNull);
-      expect(datumAusText('29.02.2027', jahr: 2026), isNull);
-      expect(datumAusText('2026-12-03', jahr: 2026), isNull);
-      expect(datumAusText('', jahr: 2026), isNull);
+      expect(datumAusText('31.02.2026', stichtag: mitte26), isNull);
+      expect(datumAusText('29.02.2027', stichtag: mitte26), isNull);
+      expect(datumAusText('2026-12-03', stichtag: mitte26), isNull);
+      expect(datumAusText('', stichtag: mitte26), isNull);
     });
 
     test('der 29. Februar gilt im Schaltjahr', () {
-      expect(datumAusText('29.02.2028', jahr: 2026), DateTime.utc(2028, 2, 29));
+      expect(datumAusText('29.02.2028', stichtag: mitte26), DateTime.utc(2028, 2, 29));
     });
 
-    test('ohne Jahr gilt das übergebene Jahr', () {
+    test('ohne Jahr und ohne Art gilt das Jahr des Stichtags', () {
       for (final text in ['5.12.', '5.12', '05.12.', '05.12', ' 5.12. ']) {
-        expect(datumAusText(text, jahr: 2026), DateTime.utc(2026, 12, 5), reason: text);
+        expect(datumAusText(text, stichtag: mitte26), DateTime.utc(2026, 12, 5), reason: text);
       }
       // Auch im Januar: „31.12.“ ist der Dezember des laufenden Jahres.
-      expect(datumAusText('31.12.', jahr: 2027), DateTime.utc(2027, 12, 31));
+      expect(
+        datumAusText('31.12.', stichtag: DateTime.utc(2027, 1, 2)),
+        DateTime.utc(2027, 12, 31),
+      );
     });
 
     test('zwei Ziffern meinen 20JJ', () {
-      expect(datumAusText('5.12.26', jahr: 2026), DateTime.utc(2026, 12, 5));
-      expect(datumAusText('03.12.26', jahr: 2030), DateTime.utc(2026, 12, 3));
-      expect(datumAusText('1.1.00', jahr: 2026), DateTime.utc(2000, 1, 1));
-      expect(datumAusText('20.08.72', jahr: 2026), DateTime.utc(2072, 8, 20));
+      expect(datumAusText('5.12.26', stichtag: mitte26), DateTime.utc(2026, 12, 5));
+      expect(
+        datumAusText('03.12.26', stichtag: DateTime.utc(2030, 6, 15)),
+        DateTime.utc(2026, 12, 3),
+      );
+      expect(datumAusText('1.1.00', stichtag: mitte26), DateTime.utc(2000, 1, 1));
+      expect(datumAusText('20.08.72', stichtag: mitte26), DateTime.utc(2072, 8, 20));
     });
 
-    test('die volle Form schlägt das übergebene Jahr', () {
-      expect(datumAusText('05.12.2024', jahr: 2026), DateTime.utc(2024, 12, 5));
+    test('die volle Form schlägt das Jahr des Stichtags', () {
+      expect(datumAusText('05.12.2024', stichtag: mitte26), DateTime.utc(2024, 12, 5));
     });
 
     test('der 29.02. ohne Jahr hängt am Jahr', () {
-      expect(datumAusText('29.2.', jahr: 2026), isNull);
-      expect(datumAusText('29.2.', jahr: 2028), DateTime.utc(2028, 2, 29));
-      expect(datumAusText('29.2.27', jahr: 2028), isNull);
+      expect(datumAusText('29.2.', stichtag: mitte26), isNull);
+      expect(datumAusText('29.2.', stichtag: DateTime.utc(2028, 6, 15)), DateTime.utc(2028, 2, 29));
+      expect(datumAusText('29.2.27', stichtag: DateTime.utc(2028, 6, 15)), isNull);
     });
 
-    test('Unfug bleibt ungültig', () {
-      for (final text in [
-        '5', '5.', '5.12.2', '5.12.202', '5.12.20266', '5..12', '.12.', '32.1.', '5.13.',
-        '0.12.', '5.0.', '5.12..', '5,12.', '5/12', '0512', '123.4.', 'a.b.',
-      ]) {
-        expect(datumAusText(text, jahr: 2026), isNull, reason: text);
+    test('Unfug bleibt ungültig, gleich welcher Art', () {
+      for (final art in Datumsart.values) {
+        for (final text in [
+          '5', '5.', '5.12.2', '5.12.202', '5.12.20266', '5..12', '.12.', '32.1.', '5.13.',
+          '0.12.', '5.0.', '5.12..', '5,12.', '5/12', '0512', '123.4.', 'a.b.', '31.4.',
+          '00.00.',
+        ]) {
+          expect(
+            datumAusText(text, stichtag: DateTime.utc(2027, 1, 2), art: art),
+            isNull,
+            reason: '$text ($art)',
+          );
+        }
       }
+    });
+  });
+
+  group('Datum ohne Jahr je Art', () {
+    const vergangen = Datumsart.vergangen;
+    const kuenftig = Datumsart.kuenftig;
+    const frei = Datumsart.frei;
+
+    // Stichtag, Eingabe, Art → erwartetes Datum (null: ungültig).
+    final faelle = <(DateTime, String, Datumsart, DateTime?)>[
+      // Mitten im Jahr.
+      (DateTime.utc(2026, 6, 15), '10.7.', vergangen, DateTime.utc(2026, 7, 10)),
+      (DateTime.utc(2026, 6, 15), '5.12.', vergangen, DateTime.utc(2025, 12, 5)),
+      (DateTime.utc(2026, 6, 15), '1.3.', vergangen, DateTime.utc(2026, 3, 1)),
+      (DateTime.utc(2026, 6, 15), '20.5.', kuenftig, DateTime.utc(2026, 5, 20)),
+      (DateTime.utc(2026, 6, 15), '1.3.', kuenftig, DateTime.utc(2027, 3, 1)),
+      (DateTime.utc(2026, 6, 15), '5.12.', kuenftig, DateTime.utc(2026, 12, 5)),
+      (DateTime.utc(2026, 6, 15), '5.12.', frei, DateTime.utc(2026, 12, 5)),
+      (DateTime.utc(2026, 6, 15), '1.3.', frei, DateTime.utc(2026, 3, 1)),
+      // Am 02.01.
+      (DateTime.utc(2027, 1, 2), '31.12.', vergangen, DateTime.utc(2026, 12, 31)),
+      (DateTime.utc(2027, 1, 2), '15.11.', vergangen, DateTime.utc(2026, 11, 15)),
+      (DateTime.utc(2027, 1, 2), '20.1.', vergangen, DateTime.utc(2027, 1, 20)),
+      (DateTime.utc(2027, 1, 2), '31.12.', kuenftig, DateTime.utc(2027, 12, 31)),
+      (DateTime.utc(2027, 1, 2), '15.11.', kuenftig, DateTime.utc(2027, 11, 15)),
+      (DateTime.utc(2027, 1, 2), '20.1.', kuenftig, DateTime.utc(2027, 1, 20)),
+      (DateTime.utc(2027, 1, 2), '31.12.', frei, DateTime.utc(2027, 12, 31)),
+      (DateTime.utc(2027, 1, 2), '15.11.', frei, DateTime.utc(2027, 11, 15)),
+      (DateTime.utc(2027, 1, 2), '20.1.', frei, DateTime.utc(2027, 1, 20)),
+      // Am 20.12.
+      (DateTime.utc(2026, 12, 20), '15.1.', vergangen, DateTime.utc(2026, 1, 15)),
+      (DateTime.utc(2026, 12, 20), '5.12.', vergangen, DateTime.utc(2026, 12, 5)),
+      (DateTime.utc(2026, 12, 20), '31.12.', vergangen, DateTime.utc(2026, 12, 31)),
+      (DateTime.utc(2026, 12, 20), '15.1.', kuenftig, DateTime.utc(2027, 1, 15)),
+      (DateTime.utc(2026, 12, 20), '5.12.', kuenftig, DateTime.utc(2026, 12, 5)),
+      (DateTime.utc(2026, 12, 20), '31.12.', kuenftig, DateTime.utc(2026, 12, 31)),
+      (DateTime.utc(2026, 12, 20), '15.1.', frei, DateTime.utc(2026, 1, 15)),
+      (DateTime.utc(2026, 12, 20), '5.12.', frei, DateTime.utc(2026, 12, 5)),
+      (DateTime.utc(2026, 12, 20), '31.12.', frei, DateTime.utc(2026, 12, 31)),
+      // Grenzen: der 31. Tag zählt noch zum Jahr des Stichtags, der 32. nicht.
+      (DateTime.utc(2027, 1, 2), '2.2.', vergangen, DateTime.utc(2027, 2, 2)),
+      (DateTime.utc(2027, 1, 2), '3.2.', vergangen, DateTime.utc(2026, 2, 3)),
+      (DateTime.utc(2026, 11, 30), '31.12.', vergangen, DateTime.utc(2026, 12, 31)),
+      (DateTime.utc(2026, 11, 29), '31.12.', vergangen, DateTime.utc(2025, 12, 31)),
+      (DateTime.utc(2026, 12, 20), '19.11.', kuenftig, DateTime.utc(2026, 11, 19)),
+      (DateTime.utc(2026, 12, 20), '18.11.', kuenftig, DateTime.utc(2027, 11, 18)),
+      (DateTime.utc(2027, 2, 1), '1.1.', kuenftig, DateTime.utc(2027, 1, 1)),
+      (DateTime.utc(2027, 2, 2), '1.1.', kuenftig, DateTime.utc(2028, 1, 1)),
+      // Die Uhrzeit des Stichtags zählt nicht.
+      (DateTime.utc(2027, 1, 2, 23, 59), '2.2.', vergangen, DateTime.utc(2027, 2, 2)),
+      (DateTime(2027, 1, 2, 23, 59), '3.2.', vergangen, DateTime.utc(2026, 2, 3)),
+      // Ein getipptes Jahr gilt wörtlich, auch zweistellig.
+      (DateTime.utc(2027, 1, 2), '31.12.2027', vergangen, DateTime.utc(2027, 12, 31)),
+      (DateTime.utc(2027, 1, 2), '31.12.27', vergangen, DateTime.utc(2027, 12, 31)),
+      (DateTime.utc(2026, 12, 20), '15.1.2026', kuenftig, DateTime.utc(2026, 1, 15)),
+      (DateTime.utc(2026, 12, 20), '15.1.26', kuenftig, DateTime.utc(2026, 1, 15)),
+      (DateTime.utc(2027, 1, 2), '31.12.26', frei, DateTime.utc(2026, 12, 31)),
+      // Der 29.2. gilt nur im so bestimmten Jahr – auch über den Jahreswechsel.
+      (DateTime.utc(2029, 1, 10), '29.2.', vergangen, DateTime.utc(2028, 2, 29)),
+      (DateTime.utc(2028, 3, 15), '29.2.', vergangen, DateTime.utc(2028, 2, 29)),
+      (DateTime.utc(2027, 3, 15), '29.2.', vergangen, null),
+      (DateTime.utc(2028, 1, 29), '29.2.', vergangen, DateTime.utc(2028, 2, 29)),
+      (DateTime.utc(2028, 1, 28), '29.2.', vergangen, null),
+      (DateTime.utc(2027, 1, 29), '29.2.', vergangen, null),
+      (DateTime.utc(2027, 12, 20), '29.2.', kuenftig, DateTime.utc(2028, 2, 29)),
+      (DateTime.utc(2028, 12, 20), '29.2.', kuenftig, null),
+      (DateTime.utc(2028, 3, 31), '29.2.', kuenftig, DateTime.utc(2028, 2, 29)),
+      (DateTime.utc(2028, 4, 1), '29.2.', kuenftig, null),
+      (DateTime.utc(2028, 6, 15), '29.2.', frei, DateTime.utc(2028, 2, 29)),
+      (DateTime.utc(2027, 6, 15), '29.2.', frei, null),
+      // Unlesbares bleibt null.
+      (DateTime.utc(2027, 1, 2), '32.12.', vergangen, null),
+      (DateTime.utc(2026, 12, 20), '15.13.', kuenftig, null),
+    ];
+
+    for (final (i, (stichtag, text, art, erwartet)) in faelle.indexed) {
+      test('${i + 1}: am ${zeitpunktText(stichtag)} ist „$text“ (${art.name}) '
+          '${erwartet == null ? 'ungültig' : datumText(erwartet)}', () {
+        expect(datumAusText(text, stichtag: stichtag, art: art), erwartet);
+      });
+    }
+
+    test('ohne Angabe gilt die Art frei', () {
+      expect(
+        datumAusText('31.12.', stichtag: DateTime.utc(2027, 1, 2)),
+        datumAusText('31.12.', stichtag: DateTime.utc(2027, 1, 2), art: frei),
+      );
     });
   });
 

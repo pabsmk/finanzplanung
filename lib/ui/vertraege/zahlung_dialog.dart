@@ -29,7 +29,10 @@ class ZahlungDialog extends ConsumerStatefulWidget {
 class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
   final _formular = GlobalKey<FormState>();
   late VertragZeile _vertrag = widget.vorauswahl ?? widget.vertraege.first;
-  late final _datum = TextEditingController(text: datumText(ref.read(stichtagProvider)));
+  late final _datum = DatumController(
+    art: Datumsart.vergangen,
+    text: datumText(ref.read(stichtagProvider)),
+  );
   late final _betrag = TextEditingController(text: zahlText(_vertrag.betrag));
   final _notiz = TextEditingController();
   bool _speichert = false;
@@ -48,7 +51,7 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
     try {
       await ref.read(vertraegeRepositoryProvider).zahlungErfassen(
             vertrag: _vertrag.name,
-            datum: datumAusFeld(ref, _datum.text)!,
+            datum: _datum.datum(ref)!,
             betrag: zahlAusText(_betrag.text)!,
             notiz: _notiz.text.trim(),
           );

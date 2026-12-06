@@ -1,4 +1,6 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
@@ -110,6 +112,49 @@ void main() {
     await _tippe(tester, find.text('Löschen').last);
     expect(find.text('Sparbuch'), findsNothing);
     expect(_kennzahlen(tester).first.$2, euro(zahl(soll['gesamt'])));
+    await beendeApp(tester);
+  });
+
+  testWidgets('beim Bearbeiten gehen die Beträge, die der Dialog nicht zeigt, mit', (tester) async {
+    final november = DateTime.utc(2026, 11, 30);
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await (db.update(db.vermoegensstaende)..where((s) => s.monat.equalsValue(november)))
+          .write(VermoegensstaendeCompanion(
+        liquide: const Value(18450.25),
+        kontostand: const Value(2315.87),
+        sparziele: const Value(6300),
+        automatischAm: Value(DateTime.utc(2026, 12, 1)),
+      ));
+    });
+    await _oeffne(tester);
+    /// Die Stände ab November.
+    Future<List<VermoegensstandZeile>> staende() async => [
+          for (final s in (await tester.runAsync(() => db.select(db.vermoegensstaende).get()))!)
+            if (!s.monat.isBefore(november)) s,
+        ];
+
+    await _tippe(tester, find.text('November 2026'));
+    expect(find.text('Stand bearbeiten'), findsOneWidget);
+    await tester.enterText(_feld('Vermögen'), '71.300');
+    await _tippe(tester, find.text('Speichern'));
+    var s = (await staende()).single;
+    expect(
+      (s.monat, s.vermoegen, s.liquide, s.kontostand, s.sparziele, s.automatischAm),
+      (november, 71300.0, 18450.25, 2315.87, 6300.0, null),
+    );
+
+    // Ein anderer Monat: Der Stand zieht samt Beträgen um.
+    await _tippe(tester, find.text('November 2026'));
+    await tester.enterText(_feld('Monatsende'), '15.12.2026');
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.text('November 2026'), findsNothing);
+    expect(find.text('Dezember 2026'), findsOneWidget);
+    s = (await staende()).single;
+    expect(
+      (s.monat, s.vermoegen, s.liquide, s.kontostand, s.sparziele),
+      (DateTime.utc(2026, 12, 31), 71300.0, 18450.25, 2315.87, 6300.0),
+    );
     await beendeApp(tester);
   });
 

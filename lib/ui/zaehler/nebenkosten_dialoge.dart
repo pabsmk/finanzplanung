@@ -44,7 +44,10 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
   late Wohnform _wohnform = Wohnform.von(widget.bisher?.wohnform ?? Wohnform.miete.bezeichnung);
   late final _von = _datum(widget.bisher?.von);
   late final _bis = _datum(widget.bisher?.bis);
-  late final _erhalten = _datum(widget.bisher?.erhaltenAm);
+  late final _erhalten = DatumController(
+    art: Datumsart.vergangen,
+    text: widget.bisher?.erhaltenAm == null ? '' : datumText(widget.bisher!.erhaltenAm!),
+  );
   late final _vorauszahlung = _zahl(widget.bisher?.vorauszahlungMonat);
   late final _wohnflaeche = _zahl(widget.bisher?.wohnflaeche);
   late final _wohnflaecheHaus = _zahl(widget.bisher?.wohnflaecheHaus);
@@ -78,7 +81,7 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
             wohnform: Value(_wohnform.bezeichnung),
             von: Value(datumAusFeld(ref, _von.text)),
             bis: Value(datumAusFeld(ref, _bis.text)),
-            erhaltenAm: Value(datumAusFeld(ref, _erhalten.text)),
+            erhaltenAm: Value(_erhalten.datum(ref)),
             vorauszahlungMonat: Value(zahlAusText(_vorauszahlung.text) ?? 0),
             wohnflaeche: Value(zahlAusText(_wohnflaeche.text) ?? 0),
             wohnflaecheHaus: Value(zahlAusText(_wohnflaecheHaus.text) ?? 0),

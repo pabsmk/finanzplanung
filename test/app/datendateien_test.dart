@@ -61,6 +61,28 @@ void main() {
       expect(ersetzt.art, Dateiart.ersetzt);
       expect(ersetzt.zeitpunkt, DateTime(2026, 12, 3));
       expect(ersetzt.nummer, 2);
+
+      final jahresende = erkenne('finanzplanung-jahresende-2026.sqlite')!;
+      expect(jahresende.art, Dateiart.jahresende);
+      expect(jahresende.zeitpunkt, DateTime(2026, 12, 31));
+      expect(jahresende.stand, isNull);
+      expect(jahresende.nummer, 1);
+      expect(erkenne('finanzplanung-jahresende-2026-3.sqlite')!.nummer, 3);
+    });
+
+    test('den Namen zum Jahresende vergibt der Baustein selbst – und erkennt ihn wieder', () {
+      expect(Datendateien.jahresendname(2026), 'finanzplanung-jahresende-2026.sqlite');
+      expect(
+        Datendateien.jahresendname(2026, nummer: 2),
+        'finanzplanung-jahresende-2026-2.sqlite',
+      );
+      for (final nummer in [1, 2, 12]) {
+        final erkannt = erkenne(Datendateien.jahresendname(2031, nummer: nummer))!;
+        expect(
+          (erkannt.art, erkannt.zeitpunkt, erkannt.nummer),
+          (Dateiart.jahresende, DateTime(2031, 12, 31), nummer),
+        );
+      }
     });
 
     test('Sicherungen und Stände vor dem Wiederherstellen tragen Tag und Uhrzeit', () {
@@ -97,7 +119,12 @@ void main() {
         }
       }
       // Die anderen Arten tragen nur den Tag oder das Jahr.
-      for (final art in [Dateiart.jahresarchiv, Dateiart.vorUpdate, Dateiart.ersetzt]) {
+      for (final art in [
+        Dateiart.jahresarchiv,
+        Dateiart.vorUpdate,
+        Dateiart.ersetzt,
+        Dateiart.jahresende,
+      ]) {
         expect(() => Datendateien.zeitname(art, zeit), throwsArgumentError, reason: '$art');
       }
     });
@@ -157,6 +184,13 @@ void main() {
         'finanzplanung-sicherung.sqlite',
         vorWiederherstellung('2026-13-03-081200'),
         'finanzplanung-vor-wiederherstellung-2026-12-03.sqlite',
+        'finanzplanung-jahresende.sqlite',
+        'finanzplanung-jahresende-26.sqlite',
+        'finanzplanung-jahresende-2026-12-31.sqlite',
+        'finanzplanung-jahresende-2026-alt.sqlite',
+        'finanzplanung-jahresende-2026.sqlite-journal',
+        'finanzplanung-jahresende-2026 (1).sqlite',
+        'meine-finanzplanung-jahresende-2026.sqlite',
         'notizen.txt',
       ]) {
         expect(erkenne(name), isNull, reason: name);
@@ -169,6 +203,7 @@ void main() {
         '${vorUpdate(14, '2026-12-03', 2)}.4711.teil-journal',
         'finanzplanung-archiv-2025.sqlite.1.teil',
         'finanzplanung-ersetzt-2026-12-03.sqlite.20.teil',
+        'finanzplanung-jahresende-2026.sqlite.4711.teil',
         '$datenbankdatei.4711.teil',
         '$datenbankdatei.4711.teil-journal',
         '${sicherung('2026-12-03-081205')}.4711.teil',
@@ -316,10 +351,13 @@ void main() {
       ]..sort());
     });
 
-    test('Jahresarchive, ersetzte Datenbanken und fremde Dateien bleiben liegen', () {
+    test('Jahresarchive, Stände zum Jahresende, ersetzte Datenbanken und fremde Dateien bleiben '
+        'liegen', () {
       final namen = [
         for (var jahr = 2019; jahr <= 2025; jahr++) 'finanzplanung-archiv-$jahr.sqlite',
         'finanzplanung-archiv-2025-2.sqlite',
+        for (var jahr = 2019; jahr <= 2025; jahr++) Datendateien.jahresendname(jahr),
+        Datendateien.jahresendname(2025, nummer: 2),
         for (var tag = 1; tag <= 5; tag++) 'finanzplanung-ersetzt-2026-11-0$tag.sqlite',
         'finanzplanung-vor-update-alt.sqlite',
         'finanzplanung-sicherung-2026-12-03.sqlite',
@@ -338,6 +376,14 @@ void main() {
 
       dateien.raeumeAuf(ordner.path);
       expect(inhalt(), namen..sort());
+
+      // Auch dann, wenn die App alles andere wegräumt, was sie kennt.
+      expect(Datendateien.behalten.keys, isNot(contains(Dateiart.jahresende)));
+      dateien.raeumeAuf(ordner.path, behalten: {
+        for (final art in [Dateiart.sicherung, Dateiart.vorUpdate, Dateiart.vorWiederherstellung])
+          art: 0,
+      });
+      expect(inhalt(), namen);
     });
 
     test('von den Ständen vor dem Wiederherstellen bleiben die letzten drei', () {

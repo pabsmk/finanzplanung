@@ -249,7 +249,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('im Januar in den Dezember geblättert: „30.12.“ steht im neuen Jahr',
+    testWidgets('im Januar in den Dezember geblättert: „30.12.“ steht im Dezember davor',
         (tester) async {
       await starteApp(tester, vorbereiten: eineBuchung, uhr: () => DateTime(2027, 1, 15, 10));
       await _oeffneHaushaltsbuch(tester);
@@ -258,6 +258,21 @@ void main() {
       expect(find.textContaining('Dezember 2026 · Einnahmen'), findsOneWidget);
 
       await neueBuchung(tester, '30.12.');
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Wocheneinkauf'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im Januar in den Dezember geblättert: ein Datum im neuen Jahr meldet sich',
+        (tester) async {
+      await starteApp(tester, vorbereiten: eineBuchung, uhr: () => DateTime(2027, 1, 15, 10));
+      await _oeffneHaushaltsbuch(tester);
+      await tester.tap(find.byTooltip('Zurück'));
+      await tester.pumpAndSettle();
+
+      await neueBuchung(tester, '30.12.27');
 
       expect(find.byType(Dialog), findsNothing);
       expect(find.text('Die Buchung steht im Dezember 2027.'), findsOneWidget);

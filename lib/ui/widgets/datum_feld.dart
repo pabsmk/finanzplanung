@@ -4,15 +4,30 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
 
-/// Liest das Datum eines Eingabefelds; ein fehlendes Jahr ist das des
-/// Stichtags. Für Rückrufe – im `build` stattdessen das Jahr aus
-/// `ref.watch(stichtagProvider)` an [datumAusText] geben.
+/// Liest das Datum eines Eingabefelds der Art [Datumsart.frei]; ein
+/// fehlendes Jahr ist das des Stichtags. Felder einer anderen Art lesen über
+/// ihren [DatumController].
 DateTime? datumAusFeld(WidgetRef ref, String text) =>
-    datumAusText(text, jahr: ref.read(stichtagProvider).year);
+    datumAusText(text, stichtag: ref.read(stichtagProvider));
+
+/// Controller eines Datumsfelds, das eine Kurzform ohne Jahr nach seiner
+/// [art] versteht. Feld und Speichern lesen die Art von hier – so steht im
+/// Feld ausgeschrieben dasselbe Jahr, das gespeichert wird.
+class DatumController extends TextEditingController {
+  DatumController({super.text, required this.art});
+
+  final Datumsart art;
+
+  /// Das Datum im Feld nach [art], bezogen auf den Stichtag; `null`, wenn
+  /// das Feld leer oder unlesbar ist.
+  DateTime? datum(WidgetRef ref) =>
+      datumAusText(text, stichtag: ref.read(stichtagProvider), art: art);
+}
 
 /// Eingabefeld für ein Datum (Figma-Baustein „Eingabefeld“, Art Datum):
 /// Eingabe als `TT.MM.JJJJ` oder Auswahl im Kalender. Kurz geht auch: „5.12.“
-/// meint den 5. Dezember des laufenden Jahres, „5.12.26“ den 05.12.2026.
+/// meint den 5. Dezember – welchen, sagt die Art eines [DatumController]s
+/// (sonst das laufende Jahr) –, „5.12.26“ den 05.12.2026.
 /// Beim Verlassen des Feldes steht das Datum ausgeschrieben da.
 ///
 /// Einziger Baustein, der einen Anbieter liest: Das laufende Jahr und „heute“
@@ -28,6 +43,7 @@ class DatumFeld extends ConsumerStatefulWidget {
     this.hilfe,
   });
 
+  /// Mit einem [DatumController] gilt dessen Art, sonst [Datumsart.frei].
   final TextEditingController controller;
   final String bezeichnung;
 
@@ -56,11 +72,19 @@ class _DatumFeldState extends ConsumerState<DatumFeld> {
     super.dispose();
   }
 
+  Datumsart get _art => switch (widget.controller) {
+        DatumController(:final art) => art,
+        _ => Datumsart.frei,
+      };
+
+  DateTime? _lesen(String text, DateTime stichtag) =>
+      datumAusText(text, stichtag: stichtag, art: _art);
+
   /// Schreibt eine Kurzform beim Verlassen aus, damit das ergänzte Jahr
   /// sichtbar wird; Unlesbares bleibt stehen, wie es getippt ist.
   void _ausschreiben() {
     if (!mounted || _fokus.hasFocus) return;
-    final datum = datumAusFeld(ref, widget.controller.text);
+    final datum = _lesen(widget.controller.text, ref.read(stichtagProvider));
     if (datum == null) return;
     final voll = datumText(datum);
     if (widget.controller.text != voll) widget.controller.text = voll;
@@ -68,7 +92,7 @@ class _DatumFeldState extends ConsumerState<DatumFeld> {
 
   Future<void> _waehlen() async {
     final stichtag = ref.read(stichtagProvider);
-    final start = datumAusFeld(ref, widget.controller.text) ?? widget.kalenderStart;
+    final start = _lesen(widget.controller.text, stichtag) ?? widget.kalenderStart;
     // showDatePicker scheitert an einem Starttag außerhalb der Grenzen – etwa
     // an einem Geburtsdatum vor 1990, das schon im Feld steht.
     final frueheste = DateTime.utc(1900);
@@ -85,7 +109,7 @@ class _DatumFeldState extends ConsumerState<DatumFeld> {
 
   @override
   Widget build(BuildContext context) {
-    final jahr = ref.watch(stichtagProvider).year;
+    final stichtag = ref.watch(stichtagProvider);
     return TextFormField(
       controller: widget.controller,
       focusNode: _fokus,
@@ -103,7 +127,7 @@ class _DatumFeldState extends ConsumerState<DatumFeld> {
       validator: (text) {
         final t = (text ?? '').trim();
         if (t.isEmpty) return widget.pflicht ? 'Bitte ein Datum angeben' : null;
-        final datum = datumAusText(t, jahr: jahr);
+        final datum = _lesen(t, stichtag);
         if (datum == null) return 'Datum als TT.MM.JJJJ';
         return widget.pruefen?.call(datum);
       },

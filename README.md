@@ -48,16 +48,17 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
 - **Dashboard** – Kennzahlen des Planjahres, Cashflow je Monat, Kontostand und
   Schulden, monatliche Ausgaben nach Kategorie und Hinweise, die in das
   jeweilige Modul führen (ab November auch der Stand der Checkliste zum
-  Jahreswechsel, mit archivierten Jahren das Wachstum des Nettovermögens, mit
-  Lohn oder Renten das Ergebnis der Steuerschätzung und was an Zuschüssen
-  zusätzlich möglich ist, mit einem Wunscheinkommen die Versorgungslücke im
-  Alter, mit einem Plan der monatliche Saldo im schwächsten Szenario, mit
-  Verträgen die Zahl der fehlenden wichtigen Versicherungen, mit eingelesenen
-  Kontoumsätzen die Zahl der Buchungen ohne Kategorie, mit gebuchten Einnahmen
-  die Zahl der Einnahmen, deren Eingang vom Plan abweicht, mit einem zweiten
-  Ordner für Sicherungen das Alter der jüngsten Sicherung dort – ab 15 Tagen
-  oder ohne Sicherung als Warnung –, bei Schäden an der Datenbank ein Hinweis
-  mit Weg zu den Sicherungen)
+  Jahreswechsel, ab dem 31.12. ganz oben die Erinnerung, den Stand zum
+  Jahresende festzuhalten oder zu prüfen, mit archivierten Jahren das Wachstum
+  des Nettovermögens, mit Lohn oder Renten das Ergebnis der Steuerschätzung und
+  was an Zuschüssen zusätzlich möglich ist, mit einem Wunscheinkommen die
+  Versorgungslücke im Alter, mit einem Plan der monatliche Saldo im schwächsten
+  Szenario, mit Verträgen die Zahl der fehlenden wichtigen Versicherungen, mit
+  eingelesenen Kontoumsätzen die Zahl der Buchungen ohne Kategorie, mit
+  gebuchten Einnahmen die Zahl der Einnahmen, deren Eingang vom Plan abweicht,
+  mit einem zweiten Ordner für Sicherungen das Alter der jüngsten Sicherung
+  dort – ab 15 Tagen oder ohne Sicherung als Warnung –, bei Schäden an der
+  Datenbank ein Hinweis mit Weg zu den Sicherungen)
 - **Termine & Fristen** – Kündigungsfristen, Zählerablesungen, letzte
   Kreditraten, Sparziele, Abrechnungen, Einwendungsfrist, Ende der Zinsbindung,
   Abgabefrist der Steuererklärung und eigene Termine in einer Liste nach Datum
@@ -125,7 +126,8 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   wählt; die festen Kategorien Gehalt, Nebeneinkommen, Rente, Kapitalerträge,
   Kindergeld & Zuschüsse und Versicherungen lassen sich weder umbenennen noch
   löschen, weil Szenarien, Zuschüsse, Steuer und Versicherungscheck sie am
-  Namen erkennen); Steuer- und Sozialparameter mit Stand je Jahr.
+  Namen erkennen); Steuer- und Sozialparameter mit Stand je Jahr (der früheste
+  Stand lässt sich nicht löschen).
   **Speicherort der Daten**: Der Ordner der Datenbank ist wählbar; die App
   kopiert Datenbank, Sicherungen und die übrigen Kopien dorthin und arbeitet
   sofort dort weiter. **Sicherungen**: täglich von selbst, von Hand, zweiter
@@ -148,7 +150,14 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Ist-Ausgaben je Kategorie und Monat des Planjahres
 - **Vermögen & Sparziele** – Konten, Depots und Sachwerte mit Gesamt- und
   Nettovermögen, Notgroschen, Vermögen nach Art und festgehaltenen
-  Monatsständen; Sparziele mit nötiger Rate, Fortschritt und Sparplan-Check
+  Monatsständen – Vermögen und Schulden zum Monatsende (die Schulden gerechnet
+  aus den Zahlungen bis zu diesem Tag), dazu liquide Mittel, Kontostand der
+  Girokonten und das in Sparzielen Angesparte. Den Stand zum 31.12. hält die
+  App beim ersten Start im neuen Jahr selbst fest – mit den Werten von diesem
+  Tag, nur die Schulden zum 31.12. gerechnet –, kennzeichnet ihn als
+  „automatisch“ und erinnert, bis er geprüft ist; einen vorhandenen
+  überschreibt sie nie. Sparziele mit nötiger Rate, Fortschritt und
+  Sparplan-Check
 - **Zähler & Nebenkosten** – Zähler für Strom, Wasser, Gas, Fern- und Nahwärme
   mit Ablesungen, hochgerechnetem Jahresverbrauch, Kosten und erwartetem
   Ergebnis der Jahresabrechnung; Verbrauch je Monat. Preisverlauf je Zähler:
@@ -276,7 +285,13 @@ Einstellungen über den Bereich „Belege“ bzw. „Steuerparameter“). In Dia
 speichert die Eingabetaste aus einem Textfeld heraus – außer beim
 Jahresabschluss, beim Speicherort und beim Einlesen eines Kontoauszugs –, Esc
 bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz schreiben
-(„5.12.“ im laufenden Jahr, „5.12.26“) und steht nach dem Verlassen des Felds
+(„5.12.26“). Ohne Jahr liegt ein Datum, wo etwas geschehen ist (Buchungen,
+Zahlungen, Belege, Ablesungen, Lieferungen, Gutschriften, der Eingang einer
+Nebenkostenabrechnung, Stände im Vermögen), höchstens 31 Tage nach heute, sonst
+im Vorjahr – „31.12.“ meint im Januar den Dezember davor; wo etwas ansteht
+(Termine, das Zieldatum eines Sparziels), liegt es höchstens 31 Tage vor heute,
+sonst im Folgejahr – „15.1.“ meint im Dezember den Januar danach. Die übrigen
+Felder nehmen das laufende Jahr. Nach dem Verlassen des Felds steht das Datum
 ausgeschrieben da.
 
 Aufbau des Codes:
@@ -426,8 +441,9 @@ Unter „Einstellungen › Allgemein › Speicherort der Daten“ lässt sich ei
 anderer Ordner wählen:
 
 - **Leerer Ordner** – die App kopiert die Datenbank samt Jahresarchiven,
-  Sicherungen, Kopien vor Updates und Ständen vor einer Wiederherstellung
-  hinein und arbeitet sofort dort weiter. Am alten Ort wird nichts gelöscht.
+  Ständen zum Jahresende, Sicherungen, Kopien vor Updates und Ständen vor einer
+  Wiederherstellung hinein und arbeitet sofort dort weiter. Am alten Ort wird
+  nichts gelöscht.
 - **Ordner mit vorhandener Datenbank** – entweder mit dieser weiterarbeiten
   (etwa auf einem zweiten Rechner) oder sie durch die jetzigen Daten samt den
   genannten Kopien ersetzen; die vorhandene Datei wird dabei nicht gelöscht,
@@ -458,17 +474,21 @@ versucht es erneut. Es bleiben die neuesten 14 Sicherungen (wählbar 7, 14, 30
 oder 60; auch die von Hand angelegten zählen), dazu die letzten drei Stände vor
 einer Wiederherstellung (`finanzplanung-vor-wiederherstellung-…`); den Stand,
 den ein Wiederherstellen gerade beiseitegelegt hat, räumt die App bis zum
-Beenden nicht weg. Jahresarchive und ersetzte Datenbanken räumt sie nie weg.
-Ein zweiter Ordner, etwa auf einem USB-Stick, bekommt bei jedem Lauf die
-jüngste Sicherung, falls sie ihm fehlt, und behält ebenso viele; ist seine
-jüngste älter als 14 Tage, weisen der Dialog, das Dashboard und ein Punkt an
-„Einstellungen“ darauf hin. Beim Wiederherstellen legt die App den jetzigen
-Stand als „Vor Wiederherstellung“ beiseite; eine Sicherung aus einer älteren
-Version stellt sie um, eine aus einer neueren lehnt sie ab. Ist ein zweiter
-Ordner gewählt, bleiben Anzahl und Ordner danach, wie sie waren. Über „Aus
-Datei wiederherstellen …“ lässt sich auch eine Datei von anderswo zurückholen,
-und ein Start, bei dem sich die Datenbank nicht öffnen lässt, bietet das
-ebenfalls an.
+Beenden nicht weg. Jahresarchive, Stände zum Jahresende und ersetzte
+Datenbanken räumt sie nie weg. Beim ersten Start im neuen Jahr kopiert sie
+zusätzlich die erste Sicherung des Jahres als
+`finanzplanung-jahresende-<JJJJ>.sqlite` (Stand zum 31.12. des Vorjahrs),
+sofern noch eine Sicherung aus dem alten Jahr daliegt; ein gewählter zweiter
+Ordner bekommt sie ebenfalls und behält sie. Ein zweiter Ordner, etwa auf einem
+USB-Stick, bekommt bei jedem Lauf die jüngste Sicherung, falls sie ihm fehlt,
+und behält ebenso viele; ist seine jüngste älter als 14 Tage, weisen der
+Dialog, das Dashboard und ein Punkt an „Einstellungen“ darauf hin. Beim
+Wiederherstellen legt die App den jetzigen Stand als „Vor Wiederherstellung“
+beiseite; eine Sicherung aus einer älteren Version stellt sie um, eine aus
+einer neueren lehnt sie ab. Ist ein zweiter Ordner gewählt, bleiben Anzahl und
+Ordner danach, wie sie waren. Über „Aus Datei wiederherstellen …“ lässt sich
+auch eine Datei von anderswo zurückholen, und ein Start, bei dem sich die
+Datenbank nicht öffnen lässt, bietet das ebenfalls an.
 
 **Nur ein Fenster.** Läuft die App schon, holt ein zweiter Start ihr Fenster
 nach vorn und endet – zwei Fenster arbeiteten sonst auf derselben Datenbank.
@@ -554,7 +574,7 @@ Mit einem neuen Stand kommt eine Datei dazu; die vorhandenen bleiben, wie sie
 sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 
 ```powershell
-$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v16.sqlite"; flutter test tool\altstand_test.dart
+$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v17.sqlite"; flutter test tool\altstand_test.dart
 ```
 
 **Regeln für einen neuen Stand.** Schritte in `onUpgrade`

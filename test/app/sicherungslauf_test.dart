@@ -442,6 +442,20 @@ void main() {
       expect(geschrieben, 1);
     });
 
+    test('eine unvollständige Sicherung im zweiten Ordner weicht der ganzen', () async {
+      final name = sicherung('2026-12-05-070000');
+      final heute = lege(standard, name);
+      final kopie = File(pfad(zweit, name))..writeAsStringSync('abgebrochen');
+      datenbankDa();
+      final c = container();
+      await c.read(datenbankProvider).setzeEinstellung(Einstellung.sicherungZweitordner, zweit);
+
+      await lauf(c).beimStart();
+
+      expect(kopie.readAsBytesSync(), heute.readAsBytesSync());
+      expect(stand(c).zweit, Zweitkopie.kopiert);
+    });
+
     test('eine beschädigte Datenbank wird nicht gesichert, und nichts wird weggeräumt',
         () async {
       final vorab = await direkt();
@@ -906,6 +920,251 @@ void main() {
       expect(sicherungen(standard), [...letzte, ...spaetere]);
       expect(inhalt(zweit), [...letzte, ...spaetere]);
       expect(stand(c).lauf, 4);
+    });
+  });
+
+  group('Stand zum Jahresende', () {
+    final ende2026 = Datendateien.jahresendname(2026);
+
+    List<int> bytes(String ordner, String name) => File(pfad(ordner, name)).readAsBytesSync();
+
+    test('beim ersten Start im neuen Jahr wird die erste Sicherung des Jahres zum Stand zum '
+        'Jahresende – einmal', () async {
+      lege(standard, sicherung('2026-12-29-081200'));
+      lege(standard, sicherung('2026-12-30-081200'));
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container();
+
+      await lauf(c).beimStart();
+
+      final erste = sicherung('2027-01-02-080500');
+      expect(inhalt(standard), [
+        datenbankdatei,
+        ende2026,
+        sicherung('2026-12-29-081200'),
+        sicherung('2026-12-30-081200'),
+        erste,
+      ]..sort());
+      final quelle = bytes(standard, erste);
+      expect(bytes(standard, ende2026), quelle);
+      var s = stand(c);
+      expect((s.fehler, s.lauf), (null, 1));
+
+      // Am Tag danach bleibt es bei dieser einen; auch das Aufräumen lässt sie
+      // liegen.
+      jetzt = DateTime(2027, 1, 3, 8);
+      await lauf(c).beimStart();
+      await lauf(c).setzeAnzahl(1);
+      await lauf(c).beimStart();
+      expect(inhalt(standard), [datenbankdatei, ende2026, sicherung('2027-01-03-080000')]..sort());
+      expect(bytes(standard, ende2026), quelle);
+      s = stand(c);
+      expect(s.fehler, isNull);
+    });
+
+    test('was einmal Stand zum Jahresende ist, bleibt es', () async {
+      lege(standard, sicherung('2026-12-30-081200'));
+      lege(standard, ende2026);
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container();
+
+      await lauf(c).beimStart();
+
+      expect(mit(standard, 'finanzplanung-jahresende-'), [ende2026]);
+      expect(File(pfad(standard, ende2026)).readAsStringSync(), ende2026);
+    });
+
+    test('ohne Sicherung aus dem alten Jahr entsteht keiner – etwa nach einer neuen '
+        'Installation im Januar', () async {
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container();
+
+      await lauf(c).beimStart();
+
+      expect(inhalt(standard), [datenbankdatei, sicherung('2027-01-02-080500')]..sort());
+    });
+
+    test('sind die Sicherungen des alten Jahres schon weggeräumt, entsteht keiner', () async {
+      lege(standard, sicherung('2027-01-02-080500'));
+      lege(standard, sicherung('2027-01-03-080000'));
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 4, 8);
+      final c = container();
+
+      await lauf(c).beimStart();
+
+      expect(mit(standard, 'finanzplanung-jahresende-'), isEmpty);
+      expect(sicherungen(standard), hasLength(3));
+    });
+
+    test('kommt die App erst mitten im Januar dazu, gilt die älteste Sicherung des Jahres',
+        () async {
+      for (final name in [
+        sicherung('2026-12-30-081200'),
+        sicherung('2027-01-02-080500'),
+        sicherung('2027-01-03-080000'),
+        sicherung('2027-01-04-080000'),
+      ]) {
+        lege(standard, name);
+      }
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 10, 8);
+      final c = container();
+
+      await lauf(c).beimStart();
+
+      expect(
+        File(pfad(standard, ende2026)).readAsStringSync(),
+        sicherung('2027-01-02-080500'),
+      );
+    });
+
+    test('die Datei kommt auch in den zweiten Ordner und bleibt dort beim Aufräumen liegen',
+        () async {
+      lege(standard, sicherung('2026-12-30-081200'));
+      lege(zweit, sicherung('2026-12-30-081200'));
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container();
+      final db = c.read(datenbankProvider);
+      await db.setzeEinstellung(Einstellung.sicherungZweitordner, zweit);
+      await db.setzeEinstellung(Einstellung.sicherungenAnzahl, '1');
+
+      await lauf(c).beimStart();
+
+      final erste = sicherung('2027-01-02-080500');
+      expect(inhalt(zweit), [ende2026, erste]);
+      expect(bytes(zweit, ende2026), bytes(standard, ende2026));
+      // „Zuletzt“ nennt weiter die jüngste Sicherung.
+      expect(
+        await db.einstellung(Einstellung.sicherungZweitordnerZuletzt),
+        DateTime(2027, 1, 2, 8, 5).toIso8601String(),
+      );
+      expect(stand(c).zweit, Zweitkopie.kopiert);
+
+      jetzt = DateTime(2027, 1, 3, 8);
+      await lauf(c).beimStart();
+      expect(inhalt(zweit), [ende2026, sicherung('2027-01-03-080000')]);
+      expect(inhalt(standard), [datenbankdatei, ende2026, sicherung('2027-01-03-080000')]..sort());
+    });
+
+    test('war der zweite Ordner nicht erreichbar, holt ein späterer Lauf die Datei nach',
+        () async {
+      final stick = pfad(wurzel.path, 'Stick');
+      lege(standard, sicherung('2026-12-30-081200'));
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container();
+      await c.read(datenbankProvider).setzeEinstellung(Einstellung.sicherungZweitordner, stick);
+
+      await lauf(c).beimStart();
+      expect(stand(c).zweit, Zweitkopie.nichtErreichbar);
+      expect(mit(standard, 'finanzplanung-jahresende-'), [ende2026]);
+
+      Directory(stick).createSync();
+      jetzt = DateTime(2027, 1, 2, 15);
+      await lauf(c).beimStart();
+      expect(inhalt(stick), [ende2026, sicherung('2027-01-02-080500')]);
+    });
+
+    for (final (wie, abweichend) in [('leer', ''), ('verändert', 'von außen verändert')]) {
+      test('ist die Datei im Datenordner $wie, bleibt die im zweiten Ordner, wie sie ist',
+          () async {
+        lege(standard, sicherung('2026-12-30-081200'));
+        File(pfad(standard, ende2026)).writeAsStringSync(abweichend);
+        final gute = File(pfad(zweit, ende2026))..writeAsStringSync('der gute Stand');
+        final vorher = gute.readAsBytesSync();
+        datenbankDa();
+        jetzt = DateTime(2027, 1, 20, 8);
+        final c = container();
+        await c.read(datenbankProvider).setzeEinstellung(Einstellung.sicherungZweitordner, zweit);
+
+        await lauf(c).beimStart();
+        jetzt = DateTime(2027, 1, 20, 15);
+        await lauf(c).beimStart();
+
+        expect(bytes(zweit, ende2026), vorher);
+        expect(File(pfad(standard, ende2026)).readAsStringSync(), abweichend);
+        expect(mit(standard, 'finanzplanung-jahresende-'), [ende2026]);
+        expect(mit(zweit, 'finanzplanung-jahresende-'), [ende2026]);
+        expect(stand(c).fehler, isNull);
+      });
+    }
+
+    test('ist der Datenordner fest vorgegeben, bleibt der zweite Ordner auch dabei unberührt',
+        () async {
+      lege(standard, sicherung('2026-12-30-081200'));
+      lege(zweit, 'Urlaub.jpg');
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container(umgebung: {datenordnerVariable: standard});
+      await c.read(datenbankProvider).setzeEinstellung(Einstellung.sicherungZweitordner, zweit);
+      expect((await starte(c)).hasError, isFalse);
+
+      await lauf(c).beimStart();
+
+      expect(mit(standard, 'finanzplanung-jahresende-'), [ende2026]);
+      expect(inhalt(zweit), ['Urlaub.jpg']);
+    });
+
+    test('scheitert das Kopieren, endet der Lauf wie sonst – und ein späterer holt es nach',
+        () async {
+      lege(standard, sicherung('2026-12-30-081200'));
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      // Die Kopie entsteht unter vorläufigem Namen; ein Ordner dort versperrt
+      // ihn.
+      final sperre = Directory(pfad(standard, '$ende2026.$pid.teil'))..createSync();
+      final c = container();
+
+      await lauf(c).beimStart();
+
+      final erste = sicherung('2027-01-02-080500');
+      expect(inhalt(standard), [
+        datenbankdatei,
+        Datendateien.nameVon(sperre.path),
+        sicherung('2026-12-30-081200'),
+        erste,
+      ]..sort());
+      expect(sperre.listSync(), isEmpty);
+      var s = stand(c);
+      expect((s.fehler, s.lauf), (null, 1));
+
+      sperre.deleteSync();
+      jetzt = DateTime(2027, 1, 2, 9);
+      await lauf(c).beimStart();
+      expect(bytes(standard, ende2026), bytes(standard, erste));
+      s = stand(c);
+      expect((s.fehler, s.lauf), (null, 2));
+    });
+
+    test('hat die Prüfung nach einem Update etwas gefunden, legt die App ihn nicht ab',
+        () async {
+      lege(standard, sicherung('2026-12-30-081200'));
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container();
+      await starte(c);
+      c.read(sitzungsbefundProvider).gefunden = true;
+
+      await lauf(c).beimStart();
+      expect(await lauf(c).jetzt(), isNotNull);
+
+      expect(mit(standard, 'finanzplanung-jahresende-'), isEmpty);
+    });
+
+    test('ist die Datenbank beschädigt, entsteht keiner', () async {
+      lege(standard, sicherung('2026-12-30-081200'));
+      datenbankDa();
+      jetzt = DateTime(2027, 1, 2, 8, 5);
+      final c = container(dienst: _FindetSchaeden(uhr: () => jetzt));
+
+      await lauf(c).beimStart();
+
+      expect(stand(c).beschaedigt, isTrue);
+      expect(inhalt(standard), [datenbankdatei, sicherung('2026-12-30-081200')]..sort());
     });
   });
 

@@ -192,10 +192,32 @@ class Sicherungslauf extends Notifier<Sicherungsstand> {
     return ergebnis;
   }
 
+  /// Legt im Datenordner [ordner] den Stand zum Ende des Vorjahrs ab, wenn er
+  /// fehlt (siehe [Sicherungsdienst.legeJahresendeAn]), und bringt ihn auch
+  /// in den zweiten Ordner – ohne dort etwas wegzuräumen oder zu ersetzen und
+  /// ohne zu ändern, von wann die jüngste Sicherung dort ist: Weicht die Datei
+  /// im Datenordner später ab, bleibt die gute Kopie dort. Ob er eben
+  /// entstanden ist; ein Fehler dabei hält nichts anderes auf, und das nächste
+  /// Mal versucht es die App wieder.
+  Future<bool> _jahresende(AppDatenbank db, String ordner) async {
+    try {
+      final ergebnis = await _dienst.legeJahresendeAn(ordner);
+      if (ergebnis == null) return false;
+      final zweit = await db.einstellung(Einstellung.sicherungZweitordner);
+      if (zweit.trim().isNotEmpty && !_zweitordnerAusgesetzt) {
+        await _dienst.kopiere(ergebnis.stand, zweit, ordner, ersetzen: false);
+      }
+      return ergebnis.neu;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Sichert, wenn es [vonHand] verlangt ist oder von heute noch keine
   /// Sicherung da ist, räumt danach auf und holt im zweiten Ordner nach, was
   /// dort fehlt – etwa weil das Laufwerk beim letzten Mal nicht angeschlossen
-  /// war. Findet die Prüfung davor Schäden oder lässt sie sich nicht
+  /// war. Nach dem Sichern legt er den Stand zum Ende des Vorjahrs ab, wenn er
+  /// fehlt. Findet die Prüfung davor Schäden oder lässt sie sich nicht
   /// ausführen, geschieht nichts davon. Kein Fehler geht nach außen; er steht
   /// im Zustand.
   Future<Sicherung?> _sichere({required bool vonHand}) async {
@@ -239,11 +261,15 @@ class Sicherungslauf extends Notifier<Sicherungsstand> {
         }
         beschaedigt = false;
       }
-      if (faellig) {
-        neu = await dienst.sichere(db);
-        if (neu != null && !_befund) {
-          await dienst.raeumeAuf(ordner, anzahl: anzahl, behalte: {neu.name, ..._geschuetzt});
-        }
+      if (faellig) neu = await dienst.sichere(db);
+      // Vor dem Aufräumen: Es nähme sonst womöglich die letzte Sicherung des
+      // alten Jahres mit, und mit ihr den Beleg, dass die älteste des neuen
+      // die erste ist. Hat die Prüfung nach einem Update etwas gefunden, legt
+      // die App in dieser Sitzung nichts von selbst ab – auch nicht nach
+      // „Jetzt sichern“.
+      final jahresende = !_befund && await _jahresende(db, ordner);
+      if (neu != null && !_befund) {
+        await dienst.raeumeAuf(ordner, anzahl: anzahl, behalte: {neu.name, ..._geschuetzt});
       }
       final juengste = neu ?? _juengste(vorhanden);
       final zweit = juengste == null
@@ -252,7 +278,7 @@ class Sicherungslauf extends Notifier<Sicherungsstand> {
       _melde(
         beschaedigt: beschaedigt,
         zweit: zweit,
-        geaendert: neu != null || zweit == Zweitkopie.kopiert,
+        geaendert: neu != null || zweit == Zweitkopie.kopiert || jahresende,
       );
     } on Sicherungsfehler catch (fehler) {
       _melde(beschaedigt: beschaedigt, fehler: fehler.meldung, geaendert: neu != null);

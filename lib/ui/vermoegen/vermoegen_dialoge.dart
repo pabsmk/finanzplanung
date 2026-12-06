@@ -7,10 +7,15 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/seed/listen.dart' as listen;
+import '../../domain/vermoegen/jahresendstand.dart';
+import '../design/tokens.dart';
+import '../kredite/kredite_anbieter.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
+import '../widgets/status_chip.dart';
 import 'vermoegen_anbieter.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
@@ -49,7 +54,8 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
   late final _stand = TextEditingController(
     text: widget.bisher == null ? '' : zahlText(widget.bisher!.stand),
   );
-  late final _standPer = TextEditingController(
+  late final _standPer = DatumController(
+    art: Datumsart.vergangen,
     text: switch (widget.bisher) {
       null => datumText(ref.read(stichtagProvider)),
       final p => p.standPer == null ? '' : datumText(p.standPer!),
@@ -77,7 +83,7 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
             art: Value(_art),
             institut: Value(_institut.text.trim()),
             stand: Value(zahlAusText(_stand.text)!),
-            standPer: Value(datumAusFeld(ref, _standPer.text)),
+            standPer: Value(_standPer.datum(ref)),
             liquide: Value(_liquide),
             notiz: Value(_notiz.text.trim()),
           ),
@@ -179,7 +185,8 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
   final _formular = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.bisher?.name);
   late final _zielbetrag = _betrag(widget.bisher?.zielbetrag);
-  late final _zieldatum = TextEditingController(
+  late final _zieldatum = DatumController(
+    art: Datumsart.kuenftig,
     text: widget.bisher?.zieldatum == null ? '' : datumText(widget.bisher!.zieldatum!),
   );
   late final _gespart = _betrag(widget.bisher?.bereitsGespart ?? 0);
@@ -206,7 +213,7 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
             name: Value(_name.text.trim()),
             prioritaet: Value(_prioritaet),
             zielbetrag: Value(zahlAusText(_zielbetrag.text)!),
-            zieldatum: Value(datumAusFeld(ref, _zieldatum.text)),
+            zieldatum: Value(_zieldatum.datum(ref)),
             bereitsGespart: Value(zahlAusText(_gespart.text)!),
             geplanteRate: Value(zahlAusText(_rate.text)!),
           ),
@@ -279,23 +286,39 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
   }
 }
 
-/// Dialog, der Vermögen und Schulden zum Ende eines Monats festhält.
+/// Kleiner Text zwischen den Feldern eines Dialogs.
+class _Kleintext extends StatelessWidget {
+  const _Kleintext(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: Mass.abstand20),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+        ),
+      );
+}
+
+/// Fehlertext für ein Monatsende nach dem laufenden Monat.
+const _monatsendeZuSpaet = 'Höchstens das Ende des laufenden Monats';
+
+/// Dialog, der Vermögen und Schulden zum Ende eines Monats festhält, dazu die
+/// liquiden Mittel, den Kontostand der Girokonten und das in Sparzielen
+/// Angesparte (Figma: „Dialog · Stand festhalten“, „Dialog · Stand
+/// bearbeiten“).
 class StandDialog extends ConsumerStatefulWidget {
-  const StandDialog({
-    super.key,
-    this.bisher,
-    required this.monat,
-    required this.vermoegen,
-    required this.schulden,
-  });
+  /// Hält einen neuen Stand fest, vorbelegt mit dem Ende des Monats [monat]
+  /// und den Werten von jetzt.
+  const StandDialog({super.key, required DateTime this.monat}) : bisher = null;
 
-  /// Der zu ändernde Stand; `null` hält einen neuen fest.
+  /// Ändert den festgehaltenen Stand [bisher]; es stehen seine Werte da.
+  const StandDialog.bearbeiten(VermoegensstandZeile this.bisher, {super.key}) : monat = null;
+
   final VermoegensstandZeile? bisher;
-
-  /// Vorbelegung: Monatsende und die aktuellen Werte.
-  final DateTime monat;
-  final double vermoegen;
-  final double schulden;
+  final DateTime? monat;
 
   @override
   ConsumerState<StandDialog> createState() => _StandDialogState();
@@ -303,55 +326,166 @@ class StandDialog extends ConsumerStatefulWidget {
 
 class _StandDialogState extends ConsumerState<StandDialog> {
   final _formular = GlobalKey<FormState>();
-  late final _monat = TextEditingController(text: datumText(widget.monat));
-  late final _vermoegen = TextEditingController(text: zahlText(widget.vermoegen));
-  late final _schulden = TextEditingController(text: zahlText(widget.schulden));
+  late final _bisher = widget.bisher;
+  late final _start = _bisher?.monat ?? widget.monat!;
+  late final _monat = DatumController(art: Datumsart.vergangen, text: datumText(_start));
+  late final _vermoegen = _betrag(_bisher?.vermoegen);
+  late final _schulden = _betrag(_bisher?.schulden);
+  late final _liquide = _betrag(_bisher?.liquide);
+  late final _kontostand = _betrag(_bisher?.kontostand);
+  late final _sparziele = _betrag(_bisher?.sparziele);
   bool _speichert = false;
+
+  /// Das zuletzt gültige Monatsende im Feld – ein halb getipptes oder zu
+  /// spätes ändert nichts. Hilfetext und Schulden folgen ihm.
+  late DateTime _monatsende = eomonth(_start);
+
+  /// Die Schulden hat der Nutzer selbst eingetragen; sie folgen dem
+  /// Monatsende nicht mehr.
+  bool _schuldenSelbst = false;
+
+  /// Die Werte von jetzt stehen in den Feldern.
+  bool _vorbelegt = false;
+
+  ProviderSubscription<AsyncValue<double>>? _restschuld;
+
+  bool get _neu => _bisher == null;
+
+  static TextEditingController _betrag(double? wert) =>
+      TextEditingController(text: wert == null ? '' : zahlText(wert));
+
+  @override
+  void initState() {
+    super.initState();
+    _monat.addListener(_monatGeaendert);
+    // Beim Bearbeiten stehen die gespeicherten Werte da; nichts wird
+    // nachgeführt.
+    if (!_neu) return;
+    ref.listenManual(aktuelleStandwerteProvider, (_, werte) {
+      final w = werte.value;
+      if (_vorbelegt || w == null) return;
+      _vorbelegt = true;
+      _uebernehmen(w);
+    }, fireImmediately: true);
+    _schuldenFolgen();
+  }
 
   @override
   void dispose() {
-    for (final c in [_monat, _vermoegen, _schulden]) {
+    _monat.removeListener(_monatGeaendert);
+    for (final c in [_monat, _vermoegen, _schulden, _liquide, _kontostand, _sparziele]) {
       c.dispose();
     }
     super.dispose();
   }
 
+  void _monatGeaendert() {
+    final stichtag = ref.read(stichtagProvider);
+    final datum = _monat.datum(ref);
+    if (datum == null || !monatsendeZulaessig(datum, stichtag)) return;
+    final ende = eomonth(datum);
+    if (ende == _monatsende) return;
+    setState(() => _monatsende = ende);
+    if (_neu) _schuldenFolgen();
+  }
+
+  /// Trägt die Restschuld zum Monatsende in das Feld Schulden ein, sobald sie
+  /// gerechnet ist – solange der Nutzer dort nichts selbst eingetragen hat.
+  /// Das Eintragen von hier zählt nicht als eigene Eingabe: `onChanged` des
+  /// Felds kommt nur vom Tippen.
+  void _schuldenFolgen() {
+    _restschuld?.close();
+    _restschuld = ref.listenManual(
+      restschuldZumTagProvider(schuldentag(_monatsende, ref.read(stichtagProvider))),
+      (_, wert) {
+        final betrag = wert.value;
+        if (betrag != null && !_schuldenSelbst) _schulden.text = zahlText(betrag);
+      },
+      fireImmediately: true,
+    );
+  }
+
+  /// Setzt alles außer den Schulden auf die Werte von jetzt.
+  void _uebernehmen(Standwerte w) {
+    String text(double? wert) => wert == null ? '' : zahlText(wert);
+    _vermoegen.text = text(w.vermoegen);
+    _liquide.text = text(w.liquide);
+    _kontostand.text = text(w.kontostand);
+    _sparziele.text = text(w.sparziele);
+  }
+
+  static double? _freiwillig(TextEditingController c) =>
+      c.text.trim().isEmpty ? null : zahlAusText(c.text);
+
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
-    final repo = ref.read(vermoegenRepositoryProvider);
-    // Ein Stand gilt immer für das Ende seines Monats.
-    final monat = eomonth(datumAusFeld(ref, _monat.text)!);
-    final bisher = widget.bisher;
-    if (bisher != null && bisher.monat != monat) await repo.loescheStand(bisher.monat);
-    await repo.speichereStand(
-      monat: monat,
-      vermoegen: zahlAusText(_vermoegen.text)!,
-      schulden: zahlAusText(_schulden.text)!,
-    );
+    // Ein Stand gilt immer für das Ende seines Monats. Von Hand gespeichert
+    // gilt er als geprüft.
+    await ref.read(vermoegenRepositoryProvider).speichereStand(
+          monat: eomonth(_monat.datum(ref)!),
+          vermoegen: zahlAusText(_vermoegen.text)!,
+          schulden: zahlAusText(_schulden.text)!,
+          liquide: _freiwillig(_liquide),
+          kontostand: _freiwillig(_kontostand),
+          sparziele: _freiwillig(_sparziele),
+          bisherigerMonat: _bisher?.monat,
+        );
     if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _loeschen() async {
-    await ref.read(vermoegenRepositoryProvider).loescheStand(widget.bisher!.monat);
+    await ref.read(vermoegenRepositoryProvider).loescheStand(_bisher!.monat);
     if (mounted) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    Widget betrag(TextEditingController controller, String bezeichnung) => TextFormField(
+    final stichtag = ref.watch(stichtagProvider);
+    final mitKrediten = ref.watch(kredituebersichtProvider).value?.isNotEmpty ?? false;
+    final jetzt = ref.watch(aktuelleStandwerteProvider).value;
+    final automatischAm = _bisher?.automatischAm;
+    // Beim Bearbeiten wird nichts nachgeführt: Gerechnet sind die Schulden nur
+    // bei einem automatischen Stand, und nur für seinen eigenen Monat. Woher
+    // die Schulden eines anderen Stands stammen, weiß der Dialog nicht.
+    final schuldenGerechnet =
+        _neu || (automatischAm != null && _monatsende == eomonth(_start));
+
+    Widget betrag(
+      TextEditingController controller,
+      String bezeichnung, {
+      bool pflicht = true,
+      ValueChanged<String>? onChanged,
+    }) =>
+        TextFormField(
           controller: controller,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(labelText: bezeichnung, suffixText: '€'),
-          validator: _betragPruefen,
+          validator: (t) => !pflicht && (t ?? '').trim().isEmpty ? null : _betragPruefen(t),
+          onChanged: onChanged,
         );
 
     return Dialograhmen(
-      titel: widget.bisher == null ? 'Stand festhalten' : 'Stand bearbeiten',
+      titel: _neu ? 'Stand festhalten' : 'Stand bearbeiten',
       formular: _formular,
+      // Breiter als üblich: Die Hilfetexte unter den Feldern passen so in eine
+      // Zeile, und es stehen zwei Beträge nebeneinander.
+      breite: 608,
       onSpeichern: _speichert ? null : _speichern,
-      onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
+      onLoeschen: _neu || _speichert ? null : _loeschen,
       kinder: [
+        if (automatischAm != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Hinweisband(
+              typ: StatusTyp.warnung,
+              text: 'Die App hat diesen Stand am ${datumText(automatischAm)} selbst '
+                  'festgehalten. Prüfe die Werte gegen deine Auszüge zum '
+                  '${_start.day}.${_start.month}. – mit „Speichern“ gilt er als geprüft.',
+              aktion: 'Aktuelle Werte übernehmen',
+              onAktion: jetzt == null ? null : () => _uebernehmen(jetzt),
+            ),
+          ),
         const Dialoghinweis(
           'Der Stand gilt für das Ende des Monats. Ein vorhandener Stand desselben Monats wird '
           'ersetzt.',
@@ -360,12 +494,41 @@ class _StandDialogState extends ConsumerState<StandDialog> {
           DatumFeld(
             controller: _monat,
             bezeichnung: 'Monatsende',
-            kalenderStart: widget.monat,
+            kalenderStart: _start,
             pflicht: true,
+            pruefen: (datum) => monatsendeZulaessig(datum, stichtag) ? null : _monatsendeZuSpaet,
           ),
           const SizedBox.shrink(),
         ]),
-        Formularzeile(felder: [betrag(_vermoegen, 'Vermögen'), betrag(_schulden, 'Schulden')]),
+        Formularzeile(felder: [
+          betrag(_vermoegen, 'Vermögen'),
+          betrag(_schulden, 'Schulden', onChanged: (_) => _schuldenSelbst = true),
+        ]),
+        if (mitKrediten && schuldenGerechnet)
+          _Kleintext(
+            !_neu || _monatsende.isBefore(stichtag)
+                ? 'Schulden: Restschuld der Kredite zum ${datumText(_monatsende)} – gerechnet, '
+                    'nicht der Stand von heute.'
+                : 'Schulden: Restschuld der Kredite von heute.',
+          ),
+        Formularzeile(felder: [
+          betrag(_liquide, 'Davon liquide', pflicht: false),
+          betrag(_kontostand, 'Kontostand Girokonto', pflicht: false),
+        ]),
+        Formularzeile(felder: [
+          betrag(_sparziele, 'Sparziele angespart', pflicht: false),
+          const SizedBox.shrink(),
+        ]),
+        if (_neu)
+          const _Kleintext(
+            'Vorbelegt mit den heutigen Ständen deiner Positionen und Sparziele. Hast du seit dem '
+            'Monatsende neuere Werte eingetragen, trag hier die Werte vom Monatsende ein.',
+          )
+        else if (automatischAm != null)
+          const _Kleintext(
+            '„Aktuelle Werte übernehmen“ setzt Vermögen, liquide Mittel, Kontostand und '
+            'Sparziele auf den Stand von heute; die Schulden bleiben zum Monatsende gerechnet.',
+          ),
       ],
     );
   }

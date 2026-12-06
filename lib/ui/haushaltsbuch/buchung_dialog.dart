@@ -31,7 +31,8 @@ class BuchungDialog extends ConsumerStatefulWidget {
 
 class _BuchungDialogState extends ConsumerState<BuchungDialog> {
   final _formular = GlobalKey<FormState>();
-  late final _datum = TextEditingController(
+  late final _datum = DatumController(
+    art: Datumsart.vergangen,
     text: datumText(widget.bisher?.datum ?? widget.vorgabeDatum),
   );
   late final _beschreibung = TextEditingController(text: widget.bisher?.beschreibung);
@@ -53,7 +54,7 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
-    final datum = datumAusFeld(ref, _datum.text)!;
+    final datum = _datum.datum(ref)!;
     await ref.read(buchungenRepositoryProvider).speichern(
           BuchungenCompanion(
             datum: Value(datum),

@@ -48,7 +48,8 @@ const checkliste = [
   Checklistenaufgabe(
     'vermoegensstaende',
     'Vermögensstände zum 31.12. eintragen',
-    'Kontoauszüge und Depotauszug zum Jahresende',
+    'Kontoauszüge und Depotauszug zum Jahresende – danach unter „Vermögen & Sparziele“ den '
+        'Stand zum 31.12. festhalten',
     modul: Modul.vermoegen,
   ),
   Checklistenaufgabe(
@@ -77,8 +78,9 @@ const checkliste = [
   ),
   Checklistenaufgabe(
     'abrechnungen',
-    'Abrechnungen: erledigte löschen, erwartete neu eintragen',
-    'z. B. Nebenkosten, Strom, Steuererstattung',
+    'Abrechnungen: erwartete fürs neue Jahr eintragen',
+    'z. B. Nebenkosten, Strom, Steuererstattung – erledigte stehen lassen, sie gehören zum '
+        'alten Jahr',
     modul: Modul.jahresplan,
     nachAbschluss: true,
   ),

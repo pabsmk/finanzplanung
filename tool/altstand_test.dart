@@ -3,7 +3,7 @@
 // unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
 // Aufruf aus dem Projektordner:
 //
-//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v16.sqlite"
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v17.sqlite"
 //   flutter test tool\altstand_test.dart
 import 'dart:io';
 
@@ -169,6 +169,24 @@ Future<void> _ergaenze(AppDatenbank db) async {
         kapitalertragsteuer: const Value(62.51),
       ));
   await db.into(db.steuerjahre).insert(SteuerjahreCompanion.insert(steuerjahr: const Value(2025)));
+
+  // Vermögensverlauf: der jüngste Stand von der App selbst festgehalten (ohne
+  // Girokonto), der davor von Hand mit allen drei Beträgen, die älteren ohne.
+  final staende = await (db.select(db.vermoegensstaende)
+        ..orderBy([(s) => OrderingTerm(expression: s.monat, mode: OrderingMode.desc)]))
+      .get();
+  await (db.update(db.vermoegensstaende)..where((s) => s.monat.equalsValue(staende[0].monat)))
+      .write(VermoegensstaendeCompanion(
+    liquide: const Value(18450.25),
+    sparziele: const Value(6300),
+    automatischAm: Value(tag(2026, 12, 1)),
+  ));
+  await (db.update(db.vermoegensstaende)..where((s) => s.monat.equalsValue(staende[1].monat)))
+      .write(const VermoegensstaendeCompanion(
+    liquide: Value(17980.4),
+    kontostand: Value(2315.87),
+    sparziele: Value(6050),
+  ));
 
   // Rentenanpassung zum 1. Juli – Person 2 bezieht in den Beispieldaten Rente.
   await db.into(db.rentenanpassungen).insert(RentenanpassungenCompanion.insert(

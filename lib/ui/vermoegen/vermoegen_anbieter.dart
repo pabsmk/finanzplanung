@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
+import '../../data/jahresabschluss_repository.dart';
 import '../../data/seed/listen.dart' as listen;
 import '../../data/vermoegen_repository.dart';
+import '../../domain/vermoegen/jahresendstand.dart';
 import '../../domain/vermoegen/sparziele.dart';
 import '../../domain/vermoegen/vermoegen.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
@@ -96,4 +98,140 @@ final sparzieluebersichtProvider = Provider<AsyncValue<Sparzieluebersicht>>((ref
       staende: [for (final z in ziele) z.stand],
     ),
   ));
+});
+
+/// Die Vermögensart der Girokonten – die erste der Liste. Aus der Liste
+/// genommen, damit eine Umbenennung dort nicht an zwei Stellen nötig wird.
+final artGirokonto = listen.vermoegensarten.first;
+
+/// Die Werte von jetzt für einen Stand: Vermögen, davon liquide, Kontostand
+/// der Girokonten und Sparziele angespart (siehe [standwerte]).
+final aktuelleStandwerteProvider = Provider<AsyncValue<Standwerte>>((ref) {
+  final positionen = ref.watch(vermoegenspositionenProvider);
+  final ziele = ref.watch(_sparzielzeilenProvider);
+
+  for (final quelle in <AsyncValue<Object?>>[positionen, ziele]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (!quelle.hasValue) return const AsyncLoading();
+  }
+
+  return AsyncData(standwerte(
+    positionen: [
+      for (final p in positionen.requireValue) (art: p.art, stand: p.stand, liquide: p.liquide),
+    ],
+    bereitsGespart: [for (final z in ziele.requireValue) z.bereitsGespart],
+    artGirokonto: artGirokonto,
+  ));
+});
+
+/// Ob es etwas festzuhalten gibt – mindestens eine Position, einen Kredit
+/// oder ein Sparziel; `null`, solange etwas davon lädt oder nicht zu lesen ist.
+final _etwasFestzuhaltenProvider = Provider<bool?>((ref) {
+  final positionen = ref.watch(vermoegenspositionenProvider).value;
+  final ziele = ref.watch(_sparzielzeilenProvider).value;
+  final kredite = ref.watch(kredituebersichtProvider).value;
+  if (positionen == null || ziele == null || kredite == null) return null;
+  return positionen.isNotEmpty || ziele.isNotEmpty || kredite.isNotEmpty;
+});
+
+/// Die abgeschlossenen Jahre – die Zeilen der Tabelle `Jahre`. Eigens hier
+/// gelesen: Die Anbieter des Jahresabschlusses bauen auf diese Datei auf.
+final _abgeschlosseneJahreProvider = StreamProvider<Set<int>>(
+  (ref) => JahresabschlussRepository(ref.watch(datenbankProvider))
+      .beobachteJahre()
+      .map((jahre) => {for (final j in jahre) j.jahr}),
+);
+
+/// Wie es um den Stand zum 31.12. des Planjahrs steht.
+class Jahresendstand {
+  const Jahresendstand({required this.lage, this.planjahr, this.dezemberstand});
+
+  /// Solange etwas lädt: keine Lage, nichts bekannt.
+  static const unbekannt = Jahresendstand(lage: Jahresendlage.keine);
+
+  final Jahresendlage lage;
+
+  /// Das Planjahr; `null`, solange die Einstellungen laden.
+  final int? planjahr;
+
+  /// Der festgehaltene Stand zum 31.12. des Planjahrs; `null`, wenn es keinen
+  /// gibt oder die Stände noch laden.
+  final VermoegensstandZeile? dezemberstand;
+}
+
+/// Die Lage zum Jahresende samt Planjahr und Dezember-Stand (siehe
+/// [jahresendlage]); [Jahresendstand.unbekannt], solange etwas lädt oder nicht
+/// zu lesen ist – auch die abgeschlossenen Jahre.
+final jahresendstandProvider = Provider<Jahresendstand>((ref) {
+  final stichtag = ref.watch(stichtagProvider);
+  final planjahr = ref.watch(planjahrProvider);
+  final staende = ref.watch(vermoegensstaendeProvider).value;
+  final etwas = ref.watch(_etwasFestzuhaltenProvider);
+  final abgeschlossen = ref.watch(_abgeschlosseneJahreProvider).value;
+  if (planjahr == null || staende == null || etwas == null || abgeschlossen == null) {
+    return Jahresendstand.unbekannt;
+  }
+
+  final ende = jahresende(planjahr);
+  final dezember = staende.where((s) => s.monat == ende).firstOrNull;
+  return Jahresendstand(
+    lage: jahresendlage(
+      stichtag: stichtag,
+      planjahr: planjahr,
+      dezemberstand: dezember == null ? null : (automatischAm: dezember.automatischAm),
+      etwasFestzuhalten: etwas,
+      planjahrAbgeschlossen: abgeschlossen.contains(planjahr),
+    ),
+    planjahr: planjahr,
+    dezemberstand: dezember,
+  );
+});
+
+/// Was die App zum 31.12. von selbst festhält: das Jahr, die Werte von jetzt
+/// und die Schulden zum Jahresende.
+typedef Jahresendvorhaben = ({int jahr, Standwerte werte, double schulden});
+
+/// Das Festhalten des Stands zum 31.12., wenn es jetzt fällig ist (siehe
+/// [jahresendstandFaellig]); sonst `null` – auch, solange irgendetwas dafür
+/// noch lädt, neu lädt oder nicht zu lesen ist: Halb geladen wären die Werte
+/// falsch. Festhalten mit [VermoegenRepository.halteJahresendstandFest].
+///
+/// Gefragt wird `isLoading`, nicht nur, ob ein Wert da ist: Öffnet die App
+/// die Datenbank neu (Wiederherstellen, Wechsel des Datenordners), behalten
+/// die Ströme ihren alten Wert, bis die neue Datenbank liefert. Das Vorhaben
+/// bestünde sonst einen Augenblick lang aus Werten der vorigen Datenbank oder
+/// einem Gemisch, und der Wächter schriebe sie in die neue. Ebenso `hasError`:
+/// Scheitert ein Strom der neuen Datenbank, bleibt der alte Wert dennoch da.
+final faelligerJahresendstandProvider = Provider<Jahresendvorhaben?>((ref) {
+  final quellen = <AsyncValue<Object?>>[
+    ref.watch(einstellungenProvider),
+    ref.watch(vermoegenspositionenProvider),
+    ref.watch(_sparzielzeilenProvider),
+    ref.watch(_abgeschlosseneJahreProvider),
+  ];
+  final kreditdatenLaden = ref.watch(kreditdatenLadenProvider);
+  if (kreditdatenLaden || quellen.any((q) => q.isLoading || q.hasError)) return null;
+
+  final stichtag = ref.watch(stichtagProvider);
+  final einstellungen = ref.watch(einstellungenProvider).value;
+  final planjahr = ref.watch(planjahrProvider);
+  final etwas = ref.watch(_etwasFestzuhaltenProvider);
+  final abgeschlossen = ref.watch(_abgeschlosseneJahreProvider).value;
+  if (einstellungen == null || planjahr == null || etwas == null || abgeschlossen == null) {
+    return null;
+  }
+  final faellig = jahresendstandFaellig(
+    stichtag: stichtag,
+    planjahr: planjahr,
+    gemerktesJahr: gemerktesJahrAus(einstellungen[Einstellung.jahresendstandJahr.schluessel]),
+    etwasFestzuhalten: etwas,
+    planjahrAbgeschlossen: abgeschlossen.contains(planjahr),
+  );
+  if (!faellig) return null;
+
+  final werte = ref.watch(aktuelleStandwerteProvider).value;
+  final schulden =
+      ref.watch(restschuldZumTagProvider(schuldentag(jahresende(planjahr), stichtag))).value;
+  if (werte == null || schulden == null) return null;
+  return (jahr: planjahr, werte: werte, schulden: schulden);
 });

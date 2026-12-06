@@ -8,6 +8,7 @@ import '../ui/shell/app_shell.dart';
 import '../ui/shell/speicherortpruefung.dart';
 import '../ui/shell/startpruefung.dart';
 import '../ui/termine/benachrichtigungswaechter.dart';
+import '../ui/vermoegen/jahresendwaechter.dart';
 
 class FinanzplanungApp extends StatelessWidget {
   const FinanzplanungApp({super.key});
@@ -23,14 +24,15 @@ class FinanzplanungApp extends StatelessWidget {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       // Erst wenn feststeht, wo die Datenbank liegt, öffnet die App sie – und
       // erst wenn sie offen ist, zeigt sie ihren Inhalt, merkt Erinnerungen
-      // vor, sucht nach Updates und legt die Sicherung des Tages an.
+      // vor, sucht nach Updates, legt die Sicherung des Tages an und hält zum
+      // Jahreswechsel den Stand zum 31.12. fest.
       home: const Speicherortpruefung(
         child: Startpruefung(
           child: Benachrichtigungswaechter(
             child: Updatewaechter(
               child: Sicherungswaechter(
                 sicherungenOeffnen: _sicherungenOeffnen,
-                child: AppShell(),
+                child: Jahresendwaechter(child: AppShell()),
               ),
             ),
           ),

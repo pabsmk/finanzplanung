@@ -127,18 +127,69 @@ double? zahlAusText(String text) {
   return double.tryParse(t);
 }
 
+/// Wie ein Datumsfeld eine Kurzform ohne Jahr („5.12.“) versteht.
+enum Datumsart {
+  /// Etwas, das geschehen ist (gebucht, gezahlt, abgelesen): Das Datum liegt
+  /// höchstens 31 Tage nach dem Stichtag, sonst im Vorjahr.
+  vergangen,
+
+  /// Etwas, das ansteht (ein Termin): Das Datum liegt höchstens 31 Tage vor
+  /// dem Stichtag, sonst im Folgejahr.
+  kuenftig,
+
+  /// Das Jahr des Stichtags.
+  frei,
+}
+
+/// Höchstens so viele Tage darf eine Kurzform gegen ihre [Datumsart] laufen,
+/// bevor sie das Jahr wechselt – ein Nachtrag für die letzten Wochen, ein
+/// Termin, der gerade verstrichen ist.
+const _kulanzTage = 31;
+
 /// Liest ein Datum der Form `TT.MM.JJJJ`, `TT.MM.JJ` oder `TT.MM.` (auch ohne
-/// Schlusspunkt). Ohne Jahr gilt [jahr], zwei Ziffern meinen 20JJ. Ungültige
-/// Kalendertage ergeben `null`.
-DateTime? datumAusText(String text, {required int jahr}) {
+/// Schlusspunkt). Zwei Ziffern meinen 20JJ; ein getipptes Jahr gilt immer
+/// wörtlich. Ungültige Kalendertage ergeben `null`.
+///
+/// Ohne Jahr entscheidet die [art], bezogen auf den [stichtag]:
+/// - [Datumsart.vergangen]: am 02.01.2027 ist „31.12.“ der 31.12.2026,
+///   „20.1.“ der 20.01.2027;
+/// - [Datumsart.kuenftig]: am 20.12.2026 ist „15.1.“ der 15.01.2027,
+///   „5.12.“ der 05.12.2026;
+/// - [Datumsart.frei]: das Jahr des Stichtags – am 02.01.2027 ist „31.12.“
+///   der 31.12.2027.
+///
+/// Der 29.2. gilt nur, wenn es ihn im so bestimmten Jahr gibt.
+DateTime? datumAusText(
+  String text, {
+  required DateTime stichtag,
+  Datumsart art = Datumsart.frei,
+}) {
   final m = RegExp(r'^(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4})?)?$').firstMatch(text.trim());
   if (m == null) return null;
   final tag = int.parse(m[1]!), monat = int.parse(m[2]!);
   final j = m[3];
-  final volljahr = j == null ? jahr : (j.length == 2 ? 2000 + int.parse(j) : int.parse(j));
+  final volljahr = j == null
+      ? _jahrNachArt(tag, monat, stichtag, art)
+      : (j.length == 2 ? 2000 + int.parse(j) : int.parse(j));
   final d = DateTime.utc(volljahr, monat, tag);
   // DateTime rechnet den 31.02. stillschweigend in den März um.
   return (d.day == tag && d.month == monat) ? d : null;
+}
+
+/// Jahr einer Kurzform ohne Jahr. Einen Tag, den es im Jahr des Stichtags
+/// nicht gibt (29.2.), rechnet DateTime in den Folgetag um; für den Abstand
+/// ist das der Tag nach dem 28.2. – genau dort läge er. Ob es ihn gibt,
+/// prüft erst [datumAusText] im so bestimmten Jahr.
+int _jahrNachArt(int tag, int monat, DateTime stichtag, Datumsart art) {
+  final jahr = stichtag.year;
+  if (art == Datumsart.frei || monat < 1 || monat > 12 || tag < 1 || tag > 31) return jahr;
+  final heute = DateTime.utc(jahr, stichtag.month, stichtag.day);
+  final abstand = DateTime.utc(jahr, monat, tag).difference(heute).inDays;
+  return switch (art) {
+    Datumsart.vergangen when abstand > _kulanzTage => jahr - 1,
+    Datumsart.kuenftig when abstand < -_kulanzTage => jahr + 1,
+    _ => jahr,
+  };
 }
 
 /// Abstand eines Termins zum Stichtag in Worten: „in 28 Tagen“, „heute“,
