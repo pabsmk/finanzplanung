@@ -3,6 +3,7 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -224,6 +225,48 @@ void main() {
     expect(find.text('heute'), findsOneWidget);
     expect(find.text('Sonstiges'), findsOneWidget);
     expect(_kennzahlen(tester).first, ('Dringend', '1', 'in den nächsten 30 Tagen'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter im Bereich übernimmt erst den Vorschlag und speichert dann',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneTermine(tester);
+    await _tippe(tester, find.text('Neuer Termin'));
+    await tester.enterText(_feld('Termin'), 'Reisepass verlängern');
+    await tester.enterText(_feld('Datum'), '10.01.2027');
+    await tester.enterText(_feld('Bereich'), 'Mob');
+    await tester.pumpAndSettle();
+
+    // Die Taste allein überlässt der Rahmen dem Feld; abgeschickt wird erst
+    // über die Eingabeaktion.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(tester.widget<TextFormField>(_feld('Bereich')).controller!.text, 'Mobilität');
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Reisepass verlängern'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter im Feld „Termin“ speichert', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneTermine(tester);
+    await _tippe(tester, find.text('Neuer Termin'));
+    await tester.enterText(_feld('Datum'), '10.01.2027');
+    await tester.enterText(_feld('Termin'), 'Reisepass verlängern');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Reisepass verlängern'), findsOneWidget);
     await beendeApp(tester);
   });
 }

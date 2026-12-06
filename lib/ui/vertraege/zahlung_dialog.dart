@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../data/zahlungsziel.dart';
 import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
+import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import 'vertraege_anbieter.dart';
 
@@ -43,100 +45,81 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
-    await ref.read(vertraegeRepositoryProvider).zahlungErfassen(
-          vertrag: _vertrag.name,
-          datum: datumAusText(_datum.text)!,
-          betrag: zahlAusText(_betrag.text)!,
-          notiz: _notiz.text.trim(),
-        );
-    if (mounted) Navigator.of(context).pop();
+    try {
+      await ref.read(vertraegeRepositoryProvider).zahlungErfassen(
+            vertrag: _vertrag.name,
+            datum: datumAusFeld(ref, _datum.text)!,
+            betrag: zahlAusText(_betrag.text)!,
+            notiz: _notiz.text.trim(),
+          );
+      if (mounted) Navigator.of(context).pop();
+    } on ZahlungszielFehlt catch (e) {
+      // Der Vertrag wurde gelöscht oder umbenannt, während der Dialog offen war.
+      if (!mounted) return;
+      setState(() => _speichert = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Mass.abstand24),
-          child: Form(
-            key: _formular,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Zahlung erfassen',
-                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
+    return Dialograhmen(
+      titel: 'Zahlung erfassen',
+      formular: _formular,
+      onSpeichern: _speichert ? null : _speichern,
+      kinder: [
+        Formularzeile(felder: [
+          DropdownButtonFormField<VertragZeile>(
+            isExpanded: true,
+            icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+            initialValue: _vertrag,
+            decoration: const InputDecoration(labelText: 'Vertrag'),
+            items: [
+              for (final v in widget.vertraege)
+                DropdownMenuItem(
+                  value: v,
+                  child: Text(v.name, overflow: TextOverflow.ellipsis),
                 ),
-                const SizedBox(height: Mass.abstand24),
-                Formularzeile(felder: [
-                  DropdownButtonFormField<VertragZeile>(
-                    isExpanded: true,
-                    icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-                    initialValue: _vertrag,
-                    decoration: const InputDecoration(labelText: 'Vertrag'),
-                    items: [
-                      for (final v in widget.vertraege)
-                        DropdownMenuItem(value: v, child: Text(v.name, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) {
-                      if (v == null) return;
-                      // Der vereinbarte Betrag des gewählten Vertrags ist der Vorschlag.
-                      setState(() => _vertrag = v);
-                      _betrag.text = zahlText(v.betrag);
-                    },
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DatumFeld(
-                    controller: _datum,
-                    bezeichnung: 'Datum',
-                    kalenderStart: ref.watch(stichtagProvider),
-                    pflicht: true,
-                  ),
-                  TextFormField(
-                    controller: _betrag,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
-                    validator: (t) {
-                      final betrag = zahlAusText(t ?? '');
-                      if (betrag == null) return 'Betrag angeben, z. B. 39,99';
-                      return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
-                    },
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _notiz,
-                    decoration: const InputDecoration(labelText: 'Notiz'),
-                  ),
-                ]),
-                Text(
-                  'Vereinbart: ${euro(_vertrag.betrag)} ${_vertrag.intervall}',
-                  style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Abbrechen'),
-                    ),
-                    const SizedBox(width: Mass.abstand8),
-                    FilledButton(
-                      onPressed: _speichert ? null : _speichern,
-                      child: const Text('Speichern'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              // Der vereinbarte Betrag des gewählten Vertrags ist der Vorschlag.
+              setState(() => _vertrag = v);
+              _betrag.text = zahlText(v.betrag);
+            },
           ),
+        ]),
+        Formularzeile(felder: [
+          DatumFeld(
+            controller: _datum,
+            bezeichnung: 'Datum',
+            kalenderStart: ref.watch(stichtagProvider),
+            pflicht: true,
+          ),
+          TextFormField(
+            controller: _betrag,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
+            validator: (t) {
+              final betrag = zahlAusText(t ?? '');
+              if (betrag == null) return 'Betrag angeben, z. B. 39,99';
+              return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
+            },
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _notiz,
+            decoration: const InputDecoration(labelText: 'Notiz'),
+          ),
+        ]),
+        Text(
+          'Vereinbart: ${euro(_vertrag.betrag)} ${_vertrag.intervall}',
+          style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
         ),
-      ),
+        const SizedBox(height: Mass.abstand20),
+      ],
     );
   }
 }

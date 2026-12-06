@@ -7,6 +7,8 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kontoimport_repository.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/seed/stichworte.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/data/zahlungsziel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -34,6 +36,14 @@ void main() {
         verwendungszweck: text,
         betrag: betrag,
       );
+
+  Future<void> kreditAnlegen(String name) => db.into(db.kredite).insert(KrediteCompanion.insert(
+        name: name,
+        kreditsumme: 18000,
+        zinssatz: 0.049,
+        laufzeitMonate: 60,
+        ersteRate: DateTime.utc(2024, 4, 15),
+      ));
 
   test('eine neue Datenbank startet mit den Stichwörtern der Finanzmappe', () async {
     final liste = await repo.beobachteStichworte().first;
@@ -168,6 +178,7 @@ void main() {
 
   test('übernehmen schreibt Buchungen und Zahlungen und nimmt die Zeilen aus der Liste',
       () async {
+    await kreditAnlegen('Autokredit');
     await repo.einlesen([
       zeile(2, 'REWE SAGT DANKE 4711', -84.37),
       zeile(8, 'Musterbank Rate Autokredit', -338.86),
@@ -257,6 +268,127 @@ void main() {
 
     expect(await db.select(db.buchungen).get(), isEmpty);
     expect(await repo.beobachteImport().first, hasLength(2));
+  });
+
+  test('übernehmen lehnt eine Zahlung ohne Vertrag oder Kredit ab und lässt alles, wie es war',
+      () async {
+    await kreditAnlegen('Autokredit');
+    await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+          name: 'Strom',
+          kategorie: 'Energie',
+          betrag: 95,
+          intervall: 'monatlich',
+        ));
+    await repo.einlesen([
+      zeile(2, 'REWE', -84.37),
+      zeile(8, 'Rate', -338.86),
+      zeile(9, 'Abschlag', -95),
+    ]);
+    final liste = await repo.beobachteImport().first;
+    Uebernahme zahlung(ImportZeile z, String zahlungsart, String zuordnung) => (
+          importId: z.id,
+          buchung: null,
+          zahlung: ZahlungenCompanion.insert(
+            datum: z.buchungstag,
+            zahlungsart: zahlungsart,
+            zuordnung: zuordnung,
+            betrag: z.betrag.abs(),
+          ),
+        );
+    final Uebernahme buchung = (
+      importId: liste[0].id,
+      zahlung: null,
+      buchung: BuchungenCompanion.insert(
+        datum: liste[0].buchungstag,
+        beschreibung: liste[0].verwendungszweck,
+        kategorie: 'Lebensmittel',
+        typ: buchungstypAusgabe,
+        betrag: 84.37,
+      ),
+    );
+
+    // Den Namen trägt jeweils nur das andere: ein Kredit, kein Vertrag – und umgekehrt.
+    final ohneZiel = {
+      zahlung(liste[1], zahlungsartKreditrate, 'Küche'): 'Den Kredit „Küche“ gibt es nicht mehr.',
+      zahlung(liste[1], zahlungsartSondertilgung, 'Strom'):
+          'Den Kredit „Strom“ gibt es nicht mehr.',
+      zahlung(liste[2], zahlungsartVertrag, 'Autokredit'):
+          'Den Vertrag „Autokredit“ gibt es nicht mehr.',
+    };
+    for (final MapEntry(key: verwaist, value: meldung) in ohneZiel.entries) {
+      await expectLater(
+        repo.uebernehmen([
+          buchung,
+          zahlung(liste[2], zahlungsartVertrag, 'Strom'),
+          verwaist,
+        ]),
+        throwsA(isA<ZahlungszielFehlt>().having((f) => '$f', 'Text', meldung)),
+      );
+      // Auch was davor stand und für sich in Ordnung war, ist nicht gebucht.
+      expect(await db.select(db.buchungen).get(), isEmpty);
+      expect(await db.select(db.zahlungen).get(), isEmpty);
+      expect(await repo.beobachteImport().first, hasLength(3));
+    }
+
+    // Mit Zielen, die es gibt, geht dieselbe Übernahme durch.
+    await repo.uebernehmen([
+      buchung,
+      zahlung(liste[1], zahlungsartSondertilgung, 'Autokredit'),
+      zahlung(liste[2], zahlungsartVertrag, 'Strom'),
+    ]);
+    expect(
+      {for (final z in await db.select(db.zahlungen).get()) z.zahlungsart: z.zuordnung},
+      {zahlungsartSondertilgung: 'Autokredit', zahlungsartVertrag: 'Strom'},
+    );
+    expect(await repo.beobachteImport().first, isEmpty);
+  });
+
+  test('steht eine Zeile nicht mehr in der Importliste, wird nichts übernommen', () async {
+    await repo.einlesen([zeile(2, 'REWE', -84.37), zeile(3, 'ARAL', -61.2)]);
+    final liste = await repo.beobachteImport().first;
+    Uebernahme uebernahme(ImportZeile z) => (
+          importId: z.id,
+          zahlung: null,
+          buchung: BuchungenCompanion.insert(
+            datum: z.buchungstag,
+            beschreibung: z.verwendungszweck,
+            kategorie: 'Lebensmittel',
+            typ: buchungstypAusgabe,
+            betrag: z.betrag.abs(),
+          ),
+        );
+    await repo.uebernehmen([uebernahme(liste[0])]);
+    expect(await db.select(db.buchungen).get(), hasLength(1));
+
+    // Ein zweites Übernehmen derselben Zeile – etwa aus einem veralteten Dialog.
+    await expectLater(
+      repo.uebernehmen([uebernahme(liste[1]), uebernahme(liste[0])]),
+      throwsA(isA<ImportzeileFehlt>()
+          .having((f) => f.importId, 'importId', liste[0].id)
+          .having((f) => '$f', 'Text', 'Die Buchung steht nicht mehr in der Importliste.')),
+    );
+    // Alles oder nichts: Auch die Zeile davor ist weder gebucht noch entfernt.
+    expect(await db.select(db.buchungen).get(), hasLength(1));
+    expect([for (final z in await repo.beobachteImport().first) z.id], [liste[1].id]);
+
+    // Eine Zahlung auf eine verschwundene Zeile wird ebenso wenig gebucht.
+    await kreditAnlegen('Autokredit');
+    await expectLater(
+      repo.uebernehmen([
+        (
+          importId: liste[0].id,
+          buchung: null,
+          zahlung: ZahlungenCompanion.insert(
+            datum: liste[0].buchungstag,
+            zahlungsart: zahlungsartKreditrate,
+            zuordnung: 'Autokredit',
+            betrag: 84.37,
+          ),
+        ),
+      ]),
+      throwsA(isA<ImportzeileFehlt>()),
+    );
+    expect(await db.select(db.zahlungen).get(), isEmpty);
   });
 
   test('eine Datenbank der Version 12 bekommt Tabellen und Stichwörter und behält ihre Daten',

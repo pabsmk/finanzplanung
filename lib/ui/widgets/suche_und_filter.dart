@@ -9,9 +9,13 @@ class Suchfeld extends StatelessWidget {
     required this.controller,
     required this.hinweis,
     required this.onChanged,
+    this.focusNode,
   });
 
   final TextEditingController controller;
+
+  /// Fokus des Eingabefelds – damit Strg+F die Schreibmarke hineinsetzen kann.
+  final FocusNode? focusNode;
 
   /// Platzhalter, der sagt, wonach gesucht wird.
   final String hinweis;
@@ -36,6 +40,7 @@ class Suchfeld extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
+              focusNode: focusNode,
               onChanged: onChanged,
               style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
               decoration: InputDecoration.collapsed(

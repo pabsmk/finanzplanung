@@ -44,8 +44,9 @@ final beendenProvider = Provider<Future<void> Function()>((ref) {
   return () async {
     try {
       await ref.read(datenbankProvider).close();
-    } on Exception {
-      // Beenden geht vor.
+    } catch (_) {
+      // Beenden geht vor – auch von einem Startbildschirm aus, auf dem die
+      // Datenbank nie geöffnet wurde und schon das Schließen scheitert.
     }
     exit(0);
   };

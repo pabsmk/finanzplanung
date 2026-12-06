@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -138,6 +139,25 @@ void main() {
     // Kein Monatswert: überall der Strich wie in der Mappe.
     expect(find.text('–'), findsWidgets);
     expect(find.text('Noch keine Abrechnungen erfasst.'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter speichert den Anfangssaldo genau einmal', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneJahresplan(tester);
+    await tester.tap(find.text('Anfangssaldo ändern'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(_feld('Anfangssaldo'), '3.500');
+    // Zweimal Enter ohne Bild dazwischen: Ein zweites Schließen träfe sonst
+    // die Seite hinter dem Dialog.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Anfangssaldo ändern'), findsOneWidget);
+    expect(find.textContaining('Anfangssaldo 3.500,00'), findsOneWidget);
     await beendeApp(tester);
   });
 }

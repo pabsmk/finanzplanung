@@ -9,6 +9,7 @@ import '../../data/db/datenbank.dart';
 import '../../domain/vermoegen/sparziele.dart';
 import '../../domain/vermoegen/vermoegen.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/anteilskarte.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/detailzeile.dart';
@@ -62,6 +63,9 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
 
   void _zeige(Widget dialog) => showDialog<void>(context: context, builder: (_) => dialog);
 
+  void _neu() =>
+      _zeige(_bereich == _Bereich.vermoegen ? const PositionDialog() : const SparzielDialog());
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -69,18 +73,19 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Vermögen & Sparziele',
-            untertitel: 'Konten, Depots und Sachwerte, Notgroschen und Sparziele',
-            aktionen: [
-              FilledButton.icon(
-                onPressed: () => _zeige(
-                  _bereich == _Bereich.vermoegen ? const PositionDialog() : const SparzielDialog(),
+          Modulkuerzel(
+            onNeu: _neu,
+            child: Modulkopf(
+              titel: 'Vermögen & Sparziele',
+              untertitel: 'Konten, Depots und Sachwerte, Notgroschen und Sparziele',
+              aktionen: [
+                FilledButton.icon(
+                  onPressed: _neu,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: Text(_bereich.neu),
                 ),
-                icon: const Icon(Icons.add, size: 20),
-                label: Text(_bereich.neu),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           ...switch (_bereich) {

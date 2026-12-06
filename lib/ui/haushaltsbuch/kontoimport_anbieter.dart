@@ -20,12 +20,55 @@ final stichwortzeilenProvider = StreamProvider<List<StichwortZeile>>(
   (ref) => ref.watch(kontoimportRepositoryProvider).beobachteStichworte(),
 );
 
-final _importzeilenProvider = StreamProvider<List<ImportZeile>>(
+/// Die eingelesenen Buchungen, die noch nicht übernommen sind.
+final importzeilenProvider = StreamProvider<List<ImportZeile>>(
   (ref) => ref.watch(kontoimportRepositoryProvider).beobachteImport(),
 );
 
 /// Auf welchen Vertrag oder Kredit eine Zahlung gebucht wird.
 typedef Zahlungszuordnung = ({String zahlungsart, String name});
+
+/// Ein schon erfasster Eintrag, der einer Importzeile in Tag und Betrag
+/// gleicht: eine Buchung des Haushaltsbuchs oder eine Zahlung – genau eines
+/// von beiden ist gesetzt.
+typedef Zwilling = ({BuchungZeile? buchung, ZahlungZeile? zahlung});
+
+/// Was aus einer Importzeile wird: beim Ziel „Zahlungen“ eine Zahlung auf
+/// [zuordnung] – die dann feststehen muss –, sonst eine Buchung unter
+/// [kategorie].
+Uebernahme uebernahmeAus({
+  required int importId,
+  required Umsatz umsatz,
+  required String kategorie,
+  required Importziel ziel,
+  Zahlungszuordnung? zuordnung,
+}) {
+  if (ziel == Importziel.zahlungen) {
+    return (
+      importId: importId,
+      buchung: null,
+      zahlung: ZahlungenCompanion.insert(
+        datum: umsatz.buchungstag,
+        zahlungsart: zuordnung!.zahlungsart,
+        zuordnung: zuordnung.name,
+        betrag: umsatz.betragAbsolut,
+        notiz: Value(umsatz.text),
+      ),
+    );
+  }
+  return (
+    importId: importId,
+    zahlung: null,
+    buchung: BuchungenCompanion.insert(
+      datum: umsatz.buchungstag,
+      // Ohne Text der Bank heißt die Buchung wie ihre Kategorie.
+      beschreibung: umsatz.text.isEmpty ? kategorie : umsatz.text,
+      kategorie: kategorie,
+      typ: umsatz.einnahme ? buchungstypEinnahme : buchungstypAusgabe,
+      betrag: umsatz.betragAbsolut,
+    ),
+  );
+}
 
 /// Eine eingelesene Buchung mit dem, was der Kontoimport dazu ausrechnet.
 class ImportierteBuchung {
@@ -34,6 +77,7 @@ class ImportierteBuchung {
     required this.pruefung,
     this.zuordnung,
     this.zuordnungGewaehlt = false,
+    this.zwillinge = const [],
   });
 
   final ImportZeile zeile;
@@ -46,6 +90,9 @@ class ImportierteBuchung {
   /// Die Zuordnung ist von Hand gewählt, nicht vorgeschlagen.
   final bool zuordnungGewaehlt;
 
+  /// Die Einträge, deretwegen die Zeile als bereits erfasst gilt; sonst leer.
+  final List<Zwilling> zwillinge;
+
   /// Die Zahlung ist neu, aber es steht noch nicht fest, auf welchen Vertrag
   /// oder Kredit sie gehört.
   bool get zuordnungFehlt =>
@@ -55,34 +102,13 @@ class ImportierteBuchung {
   bool get uebernehmbar => pruefung.status.neu && !zuordnungFehlt;
 
   /// Was aus der Zeile wird, wenn sie übernommen wird.
-  Uebernahme get uebernahme {
-    final u = pruefung.umsatz;
-    if (pruefung.status == Importstatus.neuZahlungen) {
-      return (
+  Uebernahme get uebernahme => uebernahmeAus(
         importId: zeile.id,
-        buchung: null,
-        zahlung: ZahlungenCompanion.insert(
-          datum: u.buchungstag,
-          zahlungsart: zuordnung!.zahlungsart,
-          zuordnung: zuordnung!.name,
-          betrag: u.betragAbsolut,
-          notiz: Value(u.text),
-        ),
-      );
-    }
-    return (
-      importId: zeile.id,
-      zahlung: null,
-      buchung: BuchungenCompanion.insert(
-        datum: u.buchungstag,
-        // Ohne Text der Bank heißt die Buchung wie ihre Kategorie.
-        beschreibung: u.text.isEmpty ? pruefung.kategorie! : u.text,
+        umsatz: pruefung.umsatz,
         kategorie: pruefung.kategorie!,
-        typ: u.einnahme ? buchungstypEinnahme : buchungstypAusgabe,
-        betrag: u.betragAbsolut,
-      ),
-    );
-  }
+        ziel: pruefung.ziel,
+        zuordnung: zuordnung,
+      );
 }
 
 /// Alles, was die Ansicht „Kontoimport“ zeigt.
@@ -159,7 +185,7 @@ Zahlungszuordnung? _zuordnung(ImportZeile zeile, List<Zahlungsziel> ziele) {
 /// Der Kontoimport: die Importliste geprüft gegen Stichwörter, Haushaltsbuch
 /// und Zahlungen, dazu die möglichen Ziele einer Zahlung.
 final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
-  final importzeilen = ref.watch(_importzeilenProvider);
+  final importzeilen = ref.watch(importzeilenProvider);
   final stichworte = ref.watch(stichwortzeilenProvider);
   final buchungen = ref.watch(buchungenProvider);
   final zahlungen = ref.watch(alleZahlungenProvider);
@@ -185,6 +211,19 @@ final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
       Zahlungsziel(name: k.zeile.name, anbieter: k.zeile.bank, kredit: true),
   ];
   final zeilen = importzeilen.requireValue;
+  // Die Rechnung sagt nur, dass es einen Eintrag mit gleichem Tag und Betrag
+  // gibt; der Dialog zeigt auch, welcher es ist.
+  final erfasst = <String, List<Zwilling>>{};
+  for (final b in buchungen.requireValue) {
+    erfasst
+        .putIfAbsent(dublettenschluessel(b.datum, b.betrag), () => [])
+        .add((buchung: b, zahlung: null));
+  }
+  for (final z in zahlungen.requireValue) {
+    erfasst
+        .putIfAbsent(dublettenschluessel(z.datum, z.betrag), () => [])
+        .add((buchung: null, zahlung: z));
+  }
   final rechnung = Kontoimport.berechne(
     umsaetze: [for (final z in zeilen) umsatzAus(z)],
     stichworte: [for (final s in stichworte.requireValue) stichwortAus(s)],
@@ -202,11 +241,16 @@ final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
           final pruefung = rechnung.zeilen[i];
           final fuerZahlung = pruefung.ziel == Importziel.zahlungen;
           final zuordnung = fuerZahlung ? _zuordnung(zeile, ziele) : null;
+          final umsatz = pruefung.umsatz;
           return ImportierteBuchung(
             zeile: zeile,
             pruefung: pruefung,
             zuordnung: zuordnung,
             zuordnungGewaehlt: zuordnung != null && zuordnung.name == zeile.zuordnung,
+            zwillinge: pruefung.bereitsErfasst
+                ? erfasst[dublettenschluessel(umsatz.buchungstag, umsatz.betragAbsolut)] ??
+                    const []
+                : const [],
           );
         }(),
     ],

@@ -8,6 +8,7 @@ import '../../data/db/datenbank.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'zaehler_anbieter.dart';
 import 'zaehler_hilfen.dart';
 
@@ -53,7 +54,7 @@ class _LieferungDialogState extends ConsumerState<LieferungDialog> {
     setState(() => _speichert = true);
     await ref.read(zaehlerRepositoryProvider).speichereLieferung(
           zaehlerId: _zaehlerId,
-          datum: datumAusText(_datum.text)!,
+          datum: datumAusFeld(ref, _datum.text)!,
           menge: zahlAusText(_menge.text)!,
           betrag: zahlAusText(_betrag.text)!,
           notiz: _notiz.text.trim(),
@@ -64,7 +65,18 @@ class _LieferungDialogState extends ConsumerState<LieferungDialog> {
   }
 
   Future<void> _loeschen() async {
-    await ref.read(zaehlerRepositoryProvider).loescheLieferung(widget.bisher!.id);
+    final bisher = widget.bisher!;
+    final vorrat = widget.vorraete.where((z) => z.id == bisher.zaehlerId).firstOrNull;
+    final name = vorrat == null ? '' : ' für „${vorrat.name}“';
+    final ja = await loeschenBestaetigen(
+      context,
+      'Lieferung löschen?',
+      'Die Lieferung vom ${datumText(bisher.datum)}$name '
+          '(${mengeText(bisher.menge, vorrat?.einheit ?? '')}, ${euro(bisher.betrag)}) wird '
+          'gelöscht. Ein Bestand, der mit ihr als Ablesung gespeichert wurde, bleibt stehen.',
+    );
+    if (!ja || !mounted) return;
+    await ref.read(zaehlerRepositoryProvider).loescheLieferung(bisher.id);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -210,8 +222,8 @@ class _ZaehlerabrechnungDialogState extends ConsumerState<ZaehlerabrechnungDialo
     setState(() => _speichert = true);
     await ref.read(zaehlerRepositoryProvider).speichereAbrechnung(
           zaehlerId: _zaehlerId,
-          von: datumAusText(_von.text)!,
-          bis: datumAusText(_bis.text)!,
+          von: datumAusFeld(ref, _von.text)!,
+          bis: datumAusFeld(ref, _bis.text)!,
           anfangsstand: zahlAusText(_anfang.text)!,
           endstand: zahlAusText(_ende.text)!,
           kosten: zahlAusText(_kosten.text),
@@ -237,8 +249,8 @@ class _ZaehlerabrechnungDialogState extends ConsumerState<ZaehlerabrechnungDialo
 
   /// Was die App für den eingetragenen Zeitraum rechnet.
   String _lautApp() {
-    final von = datumAusText(_von.text);
-    final bis = datumAusText(_bis.text);
+    final von = datumAusFeld(ref, _von.text);
+    final bis = datumAusFeld(ref, _bis.text);
     final anfang = zahlAusText(_anfang.text);
     final ende = zahlAusText(_ende.text);
     if (von == null || bis == null || anfang == null || ende == null || bis.isBefore(von)) {
@@ -304,7 +316,7 @@ class _ZaehlerabrechnungDialogState extends ConsumerState<ZaehlerabrechnungDialo
             kalenderStart: stichtag,
             pflicht: true,
             pruefen: (bis) {
-              final von = datumAusText(_von.text);
+              final von = datumAusFeld(ref, _von.text);
               return von != null && bis.isBefore(von) ? 'Das Ende liegt vor dem Beginn' : null;
             },
           ),

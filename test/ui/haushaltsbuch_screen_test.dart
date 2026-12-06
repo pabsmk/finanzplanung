@@ -1,3 +1,5 @@
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -144,5 +146,191 @@ void main() {
     expect(find.text('Miete November'), findsNothing);
     expect(find.textContaining('Ausgaben 1.486,55'), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  testWidgets('ein Datum ohne Jahr bekommt das laufende Jahr', (tester) async {
+    await starteApp(tester);
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.text('Neue Buchung').first);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(_feld('Datum'), '5.12.');
+    await tester.enterText(_feld('Beschreibung'), 'Wocheneinkauf');
+    await tester.enterText(_feld('Betrag'), '42,90');
+    await tester.tap(find.widgetWithText(DropdownButtonFormField<String>, 'Kategorie'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lebensmittel').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    // Stichtag 03.12.2026: „5.12.“ ist der 05.12.2026.
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Wocheneinkauf'), findsOneWidget);
+    expect(find.text('05.12.2026'), findsOneWidget);
+    expect(find.textContaining('Ausgaben 42,90'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('beim Verlassen steht das Datum ausgeschrieben da, Unlesbares bleibt stehen',
+      (tester) async {
+    await starteApp(tester);
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.text('Neue Buchung').first);
+    await tester.pumpAndSettle();
+    String datum() => tester.widget<TextFormField>(_feld('Datum')).controller!.text;
+
+    await tester.enterText(_feld('Datum'), '5.12.');
+    await tester.pump();
+    expect(datum(), '5.12.'); // Während der Eingabe bleibt die Kurzform stehen.
+    await tester.tap(_feld('Beschreibung'));
+    await tester.pumpAndSettle();
+    expect(datum(), '05.12.2026');
+
+    await tester.enterText(_feld('Datum'), '7.1.27');
+    await tester.tap(_feld('Beschreibung'));
+    await tester.pumpAndSettle();
+    expect(datum(), '07.01.2027');
+
+    await tester.enterText(_feld('Datum'), '5.13.');
+    await tester.tap(_feld('Beschreibung'));
+    await tester.pumpAndSettle();
+    expect(datum(), '5.13.');
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(find.text('Datum als TT.MM.JJJJ'), findsOneWidget);
+    expect(find.byType(Dialog), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter im Betragsfeld speichert die Buchung', (tester) async {
+    await starteApp(tester);
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.text('Neue Buchung').first);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(_feld('Beschreibung'), 'Wocheneinkauf');
+    await tester.tap(find.widgetWithText(DropdownButtonFormField<String>, 'Kategorie'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lebensmittel').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(_feld('Betrag'), '142,30');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Wocheneinkauf'), findsOneWidget);
+    expect(find.textContaining('Ausgaben 142,30'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  group('Hinweis, wenn die gespeicherte Buchung nicht im gezeigten Zeitraum steht', () {
+    Future<void> eineBuchung(AppDatenbank db) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 12, 5),
+              beschreibung: 'Weihnachtsmarkt',
+              kategorie: 'Lebensmittel',
+              typ: 'Ausgabe',
+              betrag: 35,
+            ));
+
+    /// Füllt „Neue Buchung“ mit [datum] und speichert.
+    Future<void> neueBuchung(WidgetTester tester, String datum) async {
+      await tester.tap(find.text('Neue Buchung').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Datum'), datum);
+      await tester.enterText(_feld('Beschreibung'), 'Wocheneinkauf');
+      await tester.enterText(_feld('Betrag'), '42,90');
+      await tester.tap(find.widgetWithText(DropdownButtonFormField<String>, 'Kategorie'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lebensmittel').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('im Januar in den Dezember geblättert: „30.12.“ steht im neuen Jahr',
+        (tester) async {
+      await starteApp(tester, vorbereiten: eineBuchung, uhr: () => DateTime(2027, 1, 15, 10));
+      await _oeffneHaushaltsbuch(tester);
+      await tester.tap(find.byTooltip('Zurück'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Dezember 2026 · Einnahmen'), findsOneWidget);
+
+      await neueBuchung(tester, '30.12.');
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Die Buchung steht im Dezember 2027.'), findsOneWidget);
+      expect(find.text('Wocheneinkauf'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Buchung im gezeigten Monat meldet nichts', (tester) async {
+      await starteApp(tester, vorbereiten: eineBuchung);
+      await _oeffneHaushaltsbuch(tester);
+
+      await neueBuchung(tester, '5.12.');
+      expect(find.text('Wocheneinkauf'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      // Auch Ändern innerhalb des Monats meldet nichts.
+      await tester.tap(find.text('Weihnachtsmarkt'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Betrag'), '40');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine geänderte Buchung außerhalb des Jahres meldet Monat und Jahr',
+        (tester) async {
+      await starteApp(tester, vorbereiten: eineBuchung);
+      await _oeffneHaushaltsbuch(tester);
+      await tester.tap(find.text('Ganzes Jahr'));
+      await tester.pumpAndSettle();
+
+      // In einen anderen Monat desselben Jahres: In der Jahresansicht bleibt
+      // sie sichtbar.
+      await tester.tap(find.text('Weihnachtsmarkt'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Datum'), '05.11.2026');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tester.tap(find.text('Weihnachtsmarkt'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Datum'), '3.1.27');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Die Buchung steht im Januar 2027.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Abbrechen und Löschen melden nichts', (tester) async {
+      await starteApp(tester, vorbereiten: eineBuchung, uhr: () => DateTime(2027, 1, 15, 10));
+      await _oeffneHaushaltsbuch(tester);
+      await tester.tap(find.byTooltip('Zurück'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Weihnachtsmarkt'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Datum'), '30.12.');
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tester.tap(find.text('Weihnachtsmarkt'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Löschen'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Löschen').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Weihnachtsmarkt'), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      await beendeApp(tester);
+    });
   });
 }

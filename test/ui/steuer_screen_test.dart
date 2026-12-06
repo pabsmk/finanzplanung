@@ -1,5 +1,7 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/data/steuer_repository.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
@@ -10,6 +12,7 @@ import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -624,6 +627,64 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('Kapitalerträge zählen mit dem Teil, der im Steuerjahr anfällt', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      // 320 € jährlich ohne Beginn: Der Zahltermin ist unbekannt, es zählen die Monate.
+      await (db.update(db.einnahmen)..where((e) => e.bezeichnung.equals('Zinsen & Dividenden')))
+          .write(EinnahmenCompanion(ende: Value(DateTime.utc(2026, 9, 30))));
+      await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+            bezeichnung: 'Festgeld-Zinsen',
+            kategorie: 'Kapitalerträge',
+            betrag: 600,
+            intervall: 'jährlich',
+            beginn: Value(DateTime.utc(2026, 12)),
+          ));
+      await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+            bezeichnung: 'Anleihe-Kupon',
+            kategorie: 'Kapitalerträge',
+            betrag: 150,
+            intervall: 'vierteljährlich',
+            beginn: Value(DateTime.utc(2026, 11)),
+          ));
+    });
+    await _oeffne(tester, 'Renten & Kapital');
+
+    (String, String, String, String) kapital() =>
+        _steuerzeilen(tester, 'Kapitalerträge – Anlage KAP')['Kapitalerträge im Jahr']!;
+    const ganzjaehrig = 'aus den Einnahmen „Kapitalerträge“';
+
+    // Die Zinsen ohne Beginn zählen nach Monaten (9 × 26,67 € = 240 €), die
+    // Festgeld-Zinsen vom Dezember ganz (600 €), vom Kupon fällt 2026 nur der
+    // vom November an (150 €). Ganz nach Monaten wären es 240 + 50 + 100 = 390 €.
+    expect(
+      kapital(),
+      ('', '', euro(990), 'aus den Einnahmen „Kapitalerträge“ – nur der Teil, der 2026 anfällt'),
+    );
+    await _tippe(tester, find.text('Haushalt ändern'));
+    expect(find.text('leer = ${euro(990)} aus den Einnahmen'), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen'));
+
+    // 2027 laufen die Zinsen nicht mehr; Festgeld und Kupon zahlen ein ganzes Jahr.
+    await _tippe(tester, find.byTooltip('Weiter'));
+    expect(find.text('Steuer 2027'), findsOneWidget);
+    expect(kapital(), ('', '', euro(1200), ganzjaehrig));
+
+    await _tippe(tester, find.byTooltip('Zurück'));
+    await _tippe(tester, find.byTooltip('Zurück'));
+    expect(find.text('Steuer 2025'), findsOneWidget);
+    expect(kapital(), ('', '', euro(320), ganzjaehrig));
+
+    // Ein eigener Wert geht vor; der Hinweis nennt weiter den Betrag aus den Einnahmen.
+    await _tippe(tester, find.byTooltip('Weiter'));
+    await _tippe(tester, find.text('Haushalt ändern'));
+    expect(find.text('Haushalt 2026'), findsOneWidget);
+    await tester.enterText(_feld('Kapitalerträge im Jahr'), '500');
+    await _tippe(tester, find.text('Speichern'));
+    expect(kapital(), ('', '', euro(500), 'von Hand eingetragen – Einnahmen: ${euro(990)}'));
+    await beendeApp(tester);
+  });
+
   testWidgets('eine Rentenanpassung zählt ab ihrem Monat und lässt sich ändern und löschen',
       (tester) async {
     final db = await starteApp(tester, vorbereiten: ladeMappe);
@@ -736,6 +797,89 @@ void main() {
       find.text('Für Person 1 sind noch keine Renten erfasst – zuerst „Person 1 ändern“ wählen.'),
       findsOneWidget,
     );
+    await beendeApp(tester);
+  });
+
+  testWidgets('nach „Betrag ändern ab …“ zählen Kapitalerträge ohne Beginn nicht doppelt',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+            bezeichnung: 'Tagesgeld-Zinsen',
+            kategorie: 'Kapitalerträge',
+            betrag: 320,
+            intervall: 'jährlich',
+          ));
+    });
+    await _oeffne(tester, 'Renten & Kapital');
+    (String, String, String, String) kapital() =>
+        _steuerzeilen(tester, 'Kapitalerträge – Anlage KAP')['Kapitalerträge im Jahr']!;
+
+    expect(kapital(), ('', '', euro(320), 'aus den Einnahmen „Kapitalerträge“'));
+
+    await tester.runAsync(() async {
+      final repo = PostenRepository(db);
+      final zinsen = (await repo.beobachte(Postenart.einnahme).first).single;
+      await repo.betragAendern(zinsen, betrag: 400, ab: DateTime.utc(2026, 3));
+    });
+    await tester.pumpAndSettle();
+    // 2/12 × 320 € + 10/12 × 400 € – nicht 320 € + 400 €.
+    expect(
+      kapital(),
+      ('', '', euro(386.67), 'aus den Einnahmen „Kapitalerträge“ – nur der Teil, der 2026 anfällt'),
+    );
+
+    await _tippe(tester, find.byTooltip('Weiter'));
+    expect(find.text('Steuer 2027'), findsOneWidget);
+    expect(kapital(), ('', '', euro(400), 'aus den Einnahmen „Kapitalerträge“'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter im Datumsfeld speichert den Beleg', (tester) async {
+    final db = await starteApp(tester);
+    await _oeffne(tester, 'Belege');
+
+    await _tippe(tester, find.text('Beleg erfassen'));
+    await tester.enterText(_feld('Beschreibung'), 'Brille');
+    await _tippe(tester, _auswahl<String>('Steuerkategorie'));
+    await _tippe(tester, find.text('Krankheitskosten').last);
+    await tester.enterText(_feld('Betrag'), '320');
+    // Zuletzt das Datum, in Kurzform – Enter speichert direkt aus dem Feld.
+    await tester.enterText(_feld('Datum'), '5.12.');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Brille'), findsOneWidget);
+    final beleg = await db.select(db.steuerbelege).getSingle();
+    expect(
+      (beleg.beschreibung, beleg.datum, beleg.betrag),
+      ('Brille', DateTime.utc(2026, 12, 5), 320),
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter mit Strg oder auf „Abbrechen“ speichert nicht', (tester) async {
+    final db = await starteApp(tester);
+    await _oeffne(tester, 'Belege');
+
+    await _tippe(tester, find.text('Beleg erfassen'));
+    await tester.enterText(_feld('Beschreibung'), 'Brille');
+    await _tippe(tester, _auswahl<String>('Steuerkategorie'));
+    await _tippe(tester, find.text('Krankheitskosten').last);
+    await tester.enterText(_feld('Betrag'), '320');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+
+    // Auf „Abbrechen“ löst Enter diesen Knopf aus.
+    Focus.of(tester.element(find.text('Abbrechen'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(await db.select(db.steuerbelege).get(), isEmpty);
     await beendeApp(tester);
   });
 }

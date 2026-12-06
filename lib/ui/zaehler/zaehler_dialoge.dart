@@ -6,10 +6,13 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/zaehler_repository.dart';
+import '../../domain/zaehler/ablesepruefung.dart';
 import '../../domain/zaehler/medien.dart';
+import '../../domain/zaehler/zaehler.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'zaehler_anbieter.dart';
 import 'zaehler_hilfen.dart';
 
@@ -103,7 +106,7 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
               abrechnungseinheit:
                   Value(_istVorrat || abgerechnetIn == einheit ? '' : abgerechnetIn),
               preisInCent: Value(!_istVorrat && _preisInCent),
-              abrechnungsbeginn: Value(datumAusText(_beginn.text)),
+              abrechnungsbeginn: Value(datumAusFeld(ref, _beginn.text)),
               standBeiBeginn: Value(zahlAusText(_anfangsstand.text)),
               meldebestand: Value(_istVorrat ? zahlAusText(_meldebestand.text) : null),
             ),
@@ -287,8 +290,9 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
 class AblesungDialog extends ConsumerStatefulWidget {
   const AblesungDialog({super.key, required this.zaehler, this.bisher, this.vorgabeZaehlerId});
 
-  /// Die Zähler und Vorräte zur Auswahl; mindestens einer.
-  final List<ZaehlerZeile> zaehler;
+  /// Die Zähler und Vorräte zur Auswahl, mit ihren Ablesungen zum Vergleich;
+  /// mindestens einer.
+  final List<ZaehlerMitStand> zaehler;
 
   /// Die zu bearbeitende Ablesung; `null` erfasst eine neue.
   final ZaehlerstandZeile? bisher;
@@ -303,7 +307,7 @@ class AblesungDialog extends ConsumerStatefulWidget {
 class _AblesungDialogState extends ConsumerState<AblesungDialog> {
   final _formular = GlobalKey<FormState>();
   late int _zaehlerId =
-      widget.bisher?.zaehlerId ?? widget.vorgabeZaehlerId ?? widget.zaehler.first.id;
+      widget.bisher?.zaehlerId ?? widget.vorgabeZaehlerId ?? widget.zaehler.first.zeile.id;
   late final _datum = TextEditingController(
     text: datumText(widget.bisher?.datum ?? ref.read(stichtagProvider)),
   );
@@ -322,21 +326,55 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
     super.dispose();
   }
 
-  ZaehlerZeile? get _zaehler => widget.zaehler.where((z) => z.id == _zaehlerId).firstOrNull;
+  ZaehlerMitStand? get _zaehler =>
+      widget.zaehler.where((z) => z.zeile.id == _zaehlerId).firstOrNull;
+
+  /// Die übrigen Ablesungen des gewählten Zählers – ohne die bearbeitete.
+  Ablesevergleich? get _vergleich => _zaehler?.vergleichOhne(widget.bisher?.id);
+
+  /// Die Eingabe als Ablesung; `null`, solange Datum oder Stand nicht lesbar
+  /// sind.
+  Rohablesung? get _eingabe {
+    final datum = datumAusFeld(ref, _datum.text);
+    final stand = zahlAusText(_stand.text);
+    if (datum == null || stand == null) return null;
+    final wechsel = _wechsel && !(_zaehler?.zeile.istVorrat ?? false);
+    return (datum: datum, stand: stand, neuerStand: wechsel ? zahlAusText(_neuerStand.text) : null);
+  }
 
   Future<void> _speichern() async {
     _vorhanden = false;
     if (!_formular.currentState!.validate()) return;
+    final eingabe = _eingabe!;
+    final z = _zaehler;
+    final bisher = widget.bisher;
+    // Wer nur die Notiz einer schon gespeicherten Ablesung ändert, wird
+    // nicht noch einmal gefragt.
+    final geaendert = bisher == null ||
+        bisher.zaehlerId != _zaehlerId ||
+        bisher.datum != eingabe.datum ||
+        bisher.stand != eingabe.stand ||
+        bisher.neuerStand != eingabe.neuerStand;
+    if (geaendert && z != null) {
+      final pruefung = _vergleich!.pruefe(eingabe, stichtag: ref.read(stichtagProvider));
+      if (pruefung.hinweise.isNotEmpty) {
+        final ja = await trotzdemSpeichern(
+          context,
+          'Ablesung trotzdem speichern?',
+          ablesehinweisTexte(pruefung, z.zeile),
+        );
+        if (!ja || !mounted) return;
+      }
+    }
     setState(() => _speichert = true);
-    final wechsel = _wechsel && !(_zaehler?.istVorrat ?? false);
     try {
       await ref.read(zaehlerRepositoryProvider).speichereStand(
             zaehlerId: _zaehlerId,
-            datum: datumAusText(_datum.text)!,
-            stand: zahlAusText(_stand.text)!,
-            neuerStand: wechsel ? zahlAusText(_neuerStand.text) : null,
+            datum: eingabe.datum,
+            stand: eingabe.stand,
+            neuerStand: eingabe.neuerStand,
             notiz: _notiz.text.trim(),
-            id: widget.bisher?.id,
+            id: bisher?.id,
           );
       if (mounted) Navigator.of(context).pop();
     } on AblesungVorhanden {
@@ -350,15 +388,30 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
   }
 
   Future<void> _loeschen() async {
-    await ref.read(zaehlerRepositoryProvider).loescheStand(widget.bisher!.id);
+    final bisher = widget.bisher!;
+    // Der Zähler der gespeicherten Ablesung – nicht die vielleicht umgestellte Auswahl.
+    final zaehler = widget.zaehler.where((z) => z.zeile.id == bisher.zaehlerId).firstOrNull;
+    final name = zaehler == null ? '' : ' für „${zaehler.zeile.name}“';
+    final ja = await loeschenBestaetigen(
+      context,
+      'Ablesung löschen?',
+      'Die Ablesung vom ${datumText(bisher.datum)}$name '
+          '(${mengeText(bisher.stand, zaehler?.zeile.einheit ?? '')}) wird gelöscht.'
+          '${bisher.neuerStand == null ? '' : ' Damit entfällt auch der Zählerwechsel an '
+              'diesem Tag.'}',
+    );
+    if (!ja || !mounted) return;
+    await ref.read(zaehlerRepositoryProvider).loescheStand(bisher.id);
     if (mounted) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final zaehler = _zaehler;
-    final einheit = zaehler?.einheit;
-    final istVorrat = zaehler?.istVorrat ?? false;
+    final einheit = zaehler?.zeile.einheit;
+    final istVorrat = zaehler?.zeile.istVorrat ?? false;
+    final vergleich = _vergleich;
+    final stichtag = ref.watch(stichtagProvider);
     return Dialograhmen(
       titel: widget.bisher == null ? 'Ablesung erfassen' : 'Ablesung bearbeiten',
       formular: _formular,
@@ -367,27 +420,36 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
       kinder: [
         Formularzeile(felder: [
           Zaehlerauswahl(
-            zaehler: widget.zaehler,
+            zaehler: [for (final z in widget.zaehler) z.zeile],
             gewaehlt: _zaehlerId,
             onChanged: (id) => setState(() => _zaehlerId = id),
           ),
         ]),
-        Formularzeile(felder: [
-          DatumFeld(
-            controller: _datum,
-            bezeichnung: 'Datum',
-            kalenderStart: ref.watch(stichtagProvider),
-            pflicht: true,
-            pruefen: (_) => _vorhanden ? 'Für diesen Tag gibt es schon eine Ablesung' : null,
-          ),
-          Zahlenfeld(
-            controller: _stand,
-            bezeichnung: istVorrat ? 'Bestand' : 'Zählerstand',
-            einheit: einheit,
-            pflicht: true,
-            autofocus: widget.bisher == null,
-          ),
-        ]),
+        ListenableBuilder(
+          listenable: _datum,
+          builder: (context, _) {
+            final datum = datumAusFeld(ref, _datum.text);
+            return Formularzeile(felder: [
+              DatumFeld(
+                controller: _datum,
+                bezeichnung: 'Datum',
+                kalenderStart: stichtag,
+                pflicht: true,
+                pruefen: (_) => _vorhanden ? 'Für diesen Tag gibt es schon eine Ablesung' : null,
+              ),
+              Zahlenfeld(
+                controller: _stand,
+                bezeichnung: istVorrat ? 'Bestand' : 'Zählerstand',
+                einheit: einheit,
+                pflicht: true,
+                autofocus: widget.bisher == null,
+                hilfe: zaehler == null || vergleich == null || datum == null
+                    ? null
+                    : davorText(vergleich.vor(datum), zaehler.zeile),
+              ),
+            ]);
+          },
+        ),
         if (!istVorrat)
           CheckboxListTile(
             value: _wechsel,
@@ -419,6 +481,20 @@ class _AblesungDialogState extends ConsumerState<AblesungDialog> {
             decoration: const InputDecoration(labelText: 'Notiz'),
           ),
         ]),
+        // Ruhig während der Eingabe: Beim Tippen liegt der Stand zwischendurch
+        // unter dem vorigen – gewarnt wird erst beim Speichern.
+        ListenableBuilder(
+          listenable: Listenable.merge([_datum, _stand, _neuerStand]),
+          builder: (context, _) {
+            final eingabe = _eingabe;
+            if (zaehler == null || vergleich == null || eingabe == null) {
+              return const SizedBox.shrink();
+            }
+            final pruefung = vergleich.pruefe(eingabe, stichtag: stichtag);
+            final text = verbrauchText(pruefung, zaehler.zeile);
+            return text.isEmpty ? const SizedBox.shrink() : Dialogfusstext(text);
+          },
+        ),
       ],
     );
   }

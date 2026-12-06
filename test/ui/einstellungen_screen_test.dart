@@ -1,5 +1,11 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellung_dialoge.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,6 +31,47 @@ Future<void> _oeffne(WidgetTester tester, [String? bereich]) async {
 Future<void> _speichere(WidgetTester tester, String bezeichnung, String wert) async {
   await tester.enterText(_feld(bezeichnung), wert);
   await _tippe(tester, find.text('Speichern'));
+}
+
+Future<void> _kategorie(AppDatenbank db, String liste, String wert) =>
+    db.into(db.listenwerte).insert(ListenwerteCompanion.insert(
+          liste: liste,
+          wert: wert,
+          position: 99,
+        ));
+
+Future<void> _stichwort(AppDatenbank db, String stichwort, String kategorie) =>
+    db.into(db.stichworte).insert(StichworteCompanion.insert(
+          position: 99,
+          stichwort: stichwort,
+          kategorie: kategorie,
+        ));
+
+/// Eine offene Zeile der Importliste, deren Kategorie von Hand gewählt ist.
+Future<void> _importzeile(AppDatenbank db, double betrag, String kategorie) =>
+    db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+          buchungstag: DateTime.utc(2026, 12, 1),
+          verwendungszweck: 'Umsatz $betrag',
+          betrag: betrag,
+          kategorieManuell: Value(kategorie),
+        ));
+
+/// Was die Zeile der Kategorie [name] rechts über deren Verwendung sagt.
+String _verwendung(WidgetTester tester, String name) {
+  final zeile = find.ancestor(of: find.text(name), matching: find.byType(InkWell)).first;
+  final texte = find.descendant(of: zeile, matching: find.byType(Text));
+  return tester.widgetList<Text>(texte).last.data!;
+}
+
+/// Der rote Button der Rückfrage – der obere von zweien, die „Löschen“ heißen.
+TextButton _loeschenInRueckfrage(WidgetTester tester) =>
+    tester.widget<TextButton>(find.widgetWithText(TextButton, 'Löschen').last);
+
+/// Die Kategorie „Haustier“ der Ausgaben, die nur ein Stichwort verwendet.
+Future<void> _nurImKontoimport(AppDatenbank db) async {
+  await ladeMappe(db);
+  await _kategorie(db, Listen.kategorienAusgaben, 'Haustier');
+  await _stichwort(db, 'Fressnapf', 'Haustier');
 }
 
 void main() {
@@ -140,7 +187,7 @@ void main() {
   });
 
   testWidgets('Kategorien anlegen, umbenennen und löschen', (tester) async {
-    await starteApp(tester, vorbereiten: ladeMappe);
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffne(tester, 'Auswahllisten');
 
     expect(find.text('Kategorien Einnahmen'), findsOneWidget);
@@ -168,10 +215,277 @@ void main() {
     await _speichere(tester, 'Bezeichnung', 'Strom & Wärme');
     expect(find.text('Energie'), findsNothing);
     expect(find.text('Strom & Wärme'), findsOneWidget);
+    // Auch der Kontoimport bucht künftig unter dem neuen Namen.
+    final stichworte = await tester.runAsync(() => db.select(db.stichworte).get());
+    expect(
+      stichworte!.singleWhere((s) => s.stichwort == 'Stadtwerke').kategorie,
+      'Strom & Wärme',
+    );
 
     await _tippe(tester, find.text('Verträge'));
     // Der Stromvertrag trägt jetzt die umbenannte Kategorie.
     expect(find.text('Strom & Wärme'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine feste Kategorie ist im Dialog gesperrt', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      // Auch unbenutzt und mit Ersatz zur Hand bleibt eine feste Kategorie stehen.
+      await _importzeile(db, 3250, 'Gehalt');
+    });
+    await _oeffne(tester, 'Auswahllisten');
+    const hinweis = 'Diese Kategorie ist fest: Szenarien, Zuschüsse, Steuer und '
+        'Versicherungscheck erkennen sie am Namen.';
+
+    for (final kategorie in [
+      'Gehalt',
+      'Nebeneinkommen',
+      'Rente',
+      'Kapitalerträge',
+      'Kindergeld & Zuschüsse',
+      'Versicherungen',
+    ]) {
+      // „Rente“ heißt auch ein Modul in der Seitenleiste – die Liste steht dahinter.
+      await _tippe(tester, find.text(kategorie).last);
+      expect(find.text('Kategorie bearbeiten'), findsOneWidget, reason: kategorie);
+      expect(find.text(hinweis), findsOneWidget, reason: kategorie);
+      // Der Hinweis steht statt der Verwendung da.
+      expect(find.textContaining('Wird '), findsNothing, reason: kategorie);
+      expect(tester.widget<TextFormField>(_feld('Bezeichnung')).enabled, isFalse);
+      expect(
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Speichern')).onPressed,
+        isNull,
+        reason: kategorie,
+      );
+      expect(find.text('Löschen'), findsNothing, reason: kategorie);
+      // Ein Klick auf das gesperrte „Speichern“ ändert nichts und schließt nichts.
+      await tester.tap(find.text('Speichern'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.text('Kategorie bearbeiten'), findsOneWidget, reason: kategorie);
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.text('Kategorie bearbeiten'), findsNothing, reason: kategorie);
+    }
+
+    // Daneben bleibt jede andere Kategorie änderbar – auch eine, die bei den
+    // Einnahmen fest wäre, in der Liste der Ausgaben.
+    await _tippe(tester, find.text('Neue Kategorie').last);
+    await _speichere(tester, 'Bezeichnung', 'Rente');
+    await _tippe(tester, find.text('Rente').last);
+    expect(find.text(hinweis), findsNothing);
+    expect(tester.widget<TextFormField>(_feld('Bezeichnung')).enabled, isTrue);
+    await _speichere(tester, 'Bezeichnung', 'Rentenbeiträge');
+    expect(find.text('Rentenbeiträge'), findsOneWidget);
+
+    final einnahmen = await tester.runAsync(() => db.listenwerteVon(Listen.kategorienEinnahmen));
+    expect(einnahmen, containsAll(['Gehalt', 'Nebeneinkommen', 'Rente', 'Kapitalerträge']));
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Kategorie, die nur der Kontoimport benutzt, wird mit Ersatz gelöscht',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _nurImKontoimport);
+    await _oeffne(tester, 'Auswahllisten');
+
+    expect(_verwendung(tester, 'Haustier'), '1 Stichwort');
+    await _tippe(tester, find.text('Haustier'));
+    expect(
+      find.text('Wird von 1 Stichwort verwendet. Es wird mit umbenannt. Zum Löschen wählst du '
+          'eine Ersatzkategorie.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, find.text('Löschen'));
+    expect(find.text('Kategorie löschen?'), findsOneWidget);
+    expect(
+      find.text('„Haustier“ wird aus der Liste entfernt. Der Kontoimport verwendet die '
+          'Kategorie noch (1 Stichwort). Wähle die Kategorie, die dort stattdessen gelten soll.'),
+      findsOneWidget,
+    );
+    // Zur Wahl stehen die übrigen Kategorien der Ausgaben in ihrer Reihenfolge.
+    final ausgaben = await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben));
+    expect(
+      tester.widget<ErsatzkategorieDialog>(find.byType(ErsatzkategorieDialog)).kandidaten,
+      [...ausgaben!]..remove('Haustier'),
+    );
+    expect(ausgaben, isNot(contains('Kreditraten')));
+    // Ohne Ersatz lässt sich nicht löschen.
+    expect(_loeschenInRueckfrage(tester).onPressed, isNull);
+
+    await _tippe(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Ersatzkategorie'));
+    await _tippe(tester, find.text('Sonstiges').last);
+    expect(_loeschenInRueckfrage(tester).onPressed, isNotNull);
+    await _tippe(tester, find.text('Löschen').last);
+
+    // Beide Dialoge sind zu, die Kategorie fehlt in der Karte.
+    expect(find.text('Kategorie löschen?'), findsNothing);
+    expect(find.text('Kategorie bearbeiten'), findsNothing);
+    expect(find.text('Haustier'), findsNothing);
+    expect(
+      await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben)),
+      [...ausgaben]..remove('Haustier'),
+    );
+    final stichworte = await tester.runAsync(() => db.select(db.stichworte).get());
+    expect(stichworte!.singleWhere((s) => s.stichwort == 'Fressnapf').kategorie, 'Sonstiges');
+    await beendeApp(tester);
+  });
+
+  testWidgets('Abbrechen der Ersatzfrage ändert nichts', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _nurImKontoimport);
+    await _oeffne(tester, 'Auswahllisten');
+
+    await _tippe(tester, find.text('Haustier'));
+    await _tippe(tester, find.text('Löschen'));
+    await _tippe(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Ersatzkategorie'));
+    await _tippe(tester, find.text('Sonstiges').last);
+    await _tippe(tester, find.text('Abbrechen').last);
+
+    // Die Rückfrage ist zu, der Dialog der Kategorie steht noch.
+    expect(find.text('Kategorie löschen?'), findsNothing);
+    expect(find.text('Kategorie bearbeiten'), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(_verwendung(tester, 'Haustier'), '1 Stichwort');
+    final stichworte = await tester.runAsync(() => db.select(db.stichworte).get());
+    expect(stichworte!.singleWhere((s) => s.stichwort == 'Fressnapf').kategorie, 'Haustier');
+    await beendeApp(tester);
+  });
+
+  testWidgets('Listenzeile und Dialog nennen Einträge, Stichwörter und Importzeilen',
+      (tester) async {
+    // Eine neue Datenbank bringt die Stichwörter ab Werk mit: „Stadtwerke“
+    // zeigt auf „Energie“, „Miete“ auf „Wohnen“.
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _kategorie(db, Listen.kategorienAusgaben, 'Haustier');
+      await _stichwort(db, 'Fressnapf', 'Haustier');
+      await _stichwort(db, 'Futterhaus', 'Haustier');
+      await _importzeile(db, -20, 'Haustier');
+      await _importzeile(db, -35, 'Freizeit & Urlaub');
+      for (final (bezeichnung, betrag) in [('Brennholz', 300.0), ('Heizöl', 1200.0)]) {
+        await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+              bezeichnung: bezeichnung,
+              kategorie: 'Energie',
+              art: 'Variabel',
+              betrag: betrag,
+              intervall: 'jährlich',
+            ));
+      }
+      await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+            bezeichnung: 'Miete',
+            kategorie: 'Wohnen',
+            art: 'Fix',
+            betrag: 900,
+            intervall: 'monatlich',
+          ));
+      // Bei den Einnahmen bleibt eine einzige Kategorie – ohne Ersatz.
+      await (db.delete(db.listenwerte)
+            ..where((l) => l.liste.equals(Listen.kategorienEinnahmen)))
+          .go();
+      await _kategorie(db, Listen.kategorienEinnahmen, 'Flohmarkt');
+      await _stichwort(db, 'Trödel', 'Flohmarkt');
+    });
+    await _oeffne(tester, 'Auswahllisten');
+
+    Future<void> pruefe(
+      String kategorie,
+      String zeile,
+      String hinweis, {
+      bool loeschbar = false,
+    }) async {
+      expect(_verwendung(tester, kategorie), zeile);
+      await _tippe(tester, find.text(kategorie));
+      expect(find.text(hinweis), findsOneWidget, reason: kategorie);
+      expect(find.text('Löschen'), loeschbar ? findsOneWidget : findsNothing, reason: kategorie);
+      await _tippe(tester, find.text('Abbrechen'));
+    }
+
+    await pruefe(
+      'Energie',
+      '2 Einträge · 1 Stichwort',
+      'Wird von 2 Einträgen und 1 Stichwort verwendet. Sie werden mit umbenannt.',
+    );
+    await pruefe(
+      'Wohnen',
+      '1 Eintrag · 1 Stichwort',
+      'Wird von 1 Eintrag und 1 Stichwort verwendet. Sie werden mit umbenannt.',
+    );
+    await pruefe(
+      'Haustier',
+      '2 Stichwörter · 1 Importzeile',
+      'Wird von 2 Stichwörtern und 1 Zeile der Importliste verwendet. Sie werden mit umbenannt. '
+          'Zum Löschen wählst du eine Ersatzkategorie.',
+      loeschbar: true,
+    );
+    await pruefe(
+      'Freizeit & Urlaub',
+      '1 Importzeile',
+      'Wird von 1 Zeile der Importliste verwendet. Sie wird mit umbenannt. Zum Löschen wählst '
+          'du eine Ersatzkategorie.',
+      loeschbar: true,
+    );
+    // Die einzige Kategorie ihrer Liste hat keinen Ersatz – sie bleibt.
+    await pruefe(
+      'Flohmarkt',
+      '1 Stichwort',
+      'Wird von 1 Stichwort verwendet. Es wird mit umbenannt.',
+    );
+
+    // Die Rückfrage nennt Stichwörter und Importzeilen; der Ersatz gilt für beide.
+    await _tippe(tester, find.text('Haustier'));
+    await _tippe(tester, find.text('Löschen'));
+    expect(
+      find.text('„Haustier“ wird aus der Liste entfernt. Der Kontoimport verwendet die '
+          'Kategorie noch (2 Stichwörter, 1 Zeile der Importliste). Wähle die Kategorie, die '
+          'dort stattdessen gelten soll.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Ersatzkategorie'));
+    await _tippe(tester, find.text('Freizeit & Urlaub').last);
+    await _tippe(tester, find.text('Löschen').last);
+    expect(find.text('Haustier'), findsNothing);
+    expect(_verwendung(tester, 'Freizeit & Urlaub'), '2 Stichwörter · 2 Importzeilen');
+    final zeilen = await tester.runAsync(() => db.select(db.importzeilen).get());
+    expect(zeilen!.map((z) => z.kategorieManuell), everyElement('Freizeit & Urlaub'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('die längste Verwendung lässt dem Namen auch im schmalen Fenster Platz',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _kategorie(db, Listen.kategorienAusgaben, 'Haustier');
+      for (var i = 1; i <= 12; i++) {
+        await _stichwort(db, 'Futter $i', 'Haustier');
+        await _importzeile(db, -10.0 - i, 'Haustier');
+        await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 11, i),
+              beschreibung: 'Tierbedarf',
+              kategorie: 'Haustier',
+              typ: buchungstypAusgabe,
+              betrag: 5,
+            ));
+      }
+    });
+    await _oeffne(tester, 'Auswahllisten');
+
+    bool gekuerzt(String text) =>
+        tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines;
+    const verwendung = '12 Einträge · 12 Stichwörter · 12 Importzeilen';
+    expect(_verwendung(tester, 'Haustier'), verwendung);
+    expect(gekuerzt(verwendung), isFalse);
+
+    // Schmaler kürzt die Verwendung, nicht der Name; ein Überlauf ließe den Test scheitern.
+    tester.view.physicalSize = const Size(1000, 960);
+    await tester.pumpAndSettle();
+    expect(gekuerzt(verwendung), isTrue);
+    expect(gekuerzt('Haustier'), isFalse);
+
+    // Der Dialog zählt alle drei auf; mit Einträgen bleibt nur das Umbenennen.
+    await _tippe(tester, find.text('Haustier'));
+    expect(
+      find.text('Wird von 12 Einträgen, 12 Stichwörtern und 12 Zeilen der Importliste verwendet. '
+          'Sie werden mit umbenannt.'),
+      findsOneWidget,
+    );
+    expect(find.text('Löschen'), findsNothing);
+    await _tippe(tester, find.text('Abbrechen'));
     await beendeApp(tester);
   });
 
@@ -225,12 +539,53 @@ void main() {
     await _speichere(tester, 'Wert', '14,75');
     expect(find.text('14,75\u00A0%'), findsOneWidget);
 
-    final satz = await tester.runAsync(() => db.parametersatz(DateTime.now().year));
+    final satz = await tester.runAsync(() => db.parametersatz(testStichtag.year));
     expect(satz!.wert('P_KV'), closeTo(0.1475, 1e-12));
 
     await tester.enterText(find.byType(TextField).first, 'gibt es nicht');
     await tester.pumpAndSettle();
     expect(find.text('Kein Parameter passt zur Suche.'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter speichert den Dialog; ein ungültiger Wert bleibt mit Fehlertext offen',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester);
+
+    for (final (taste, tage) in [
+      (LogicalKeyboardKey.enter, '90'),
+      (LogicalKeyboardKey.numpadEnter, '45'),
+    ]) {
+      await _tippe(tester, find.text('Warnfrist Kündigung'));
+      await tester.enterText(_feld('Warnfrist Kündigung'), 'bald');
+      await tester.sendKeyEvent(taste);
+      await tester.pumpAndSettle();
+      expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
+      expect(find.byType(Dialog), findsOneWidget);
+
+      await tester.enterText(_feld('Warnfrist Kündigung'), tage);
+      await tester.sendKeyEvent(taste);
+      await tester.pumpAndSettle();
+      expect(find.text('$tage Tage'), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
+    }
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter legt eine neue Kategorie genau einmal an', (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester, 'Auswahllisten');
+
+    await _tippe(tester, find.text('Neue Kategorie').last);
+    await tester.enterText(_feld('Bezeichnung'), 'Haustier');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Kategorien Ausgaben'), findsOneWidget);
+    final ausgaben = await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben));
+    expect(ausgaben!.where((k) => k == 'Haustier'), hasLength(1));
     await beendeApp(tester);
   });
 }

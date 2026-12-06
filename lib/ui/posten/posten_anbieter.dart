@@ -48,6 +48,19 @@ final postenuebersichtProvider =
   ]);
 });
 
+/// Die Einnahmen, die am Stichtag laufen: Beendete fehlen, künftige kommen
+/// erst mit ihrem Beginn dazu. Szenarien und Zuschüsse rechnen damit – bewusst
+/// anders als die Finanzmappe, die jede Zeile von tblEinnahmen zählt. Nach
+/// „Betrag ändern ab …“ zählt so nur der Betrag, der gerade gilt.
+final aktiveEinnahmenProvider = Provider<AsyncValue<List<PostenMitStand>>>(
+  (ref) => ref.watch(postenuebersichtProvider(Postenart.einnahme)).whenData(
+        (einnahmen) => [
+          for (final p in einnahmen)
+            if (p.status == Postenstatus.aktiv) p,
+        ],
+      ),
+);
+
 /// Der jüngste Eingang im Haushaltsbuch je monatlicher Einnahme, die am
 /// Stichtag läuft – nach der Kennung der Einnahme. Einnahmen ohne passende
 /// Buchung fehlen.

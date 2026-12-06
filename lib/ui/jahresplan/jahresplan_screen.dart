@@ -5,6 +5,7 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
@@ -72,20 +73,23 @@ class JahresplanScreen extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Jahresplan ${plan.jahr}',
-            untertitel: 'Monatlicher Cashflow nach Plan, verglichen mit dem Haushaltsbuch · '
-                'Anfangssaldo ${euro(plan.anfangssaldo)}',
-            aktionen: [
-              OutlinedButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) =>
-                      AnfangssaldoDialog(planjahr: plan.jahr, bisher: plan.anfangssaldo),
+          Modulkuerzel(
+            onNeu: abrechnungOeffnen,
+            child: Modulkopf(
+              titel: 'Jahresplan ${plan.jahr}',
+              untertitel: 'Monatlicher Cashflow nach Plan, verglichen mit dem Haushaltsbuch · '
+                  'Anfangssaldo ${euro(plan.anfangssaldo)}',
+              aktionen: [
+                OutlinedButton(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) =>
+                        AnfangssaldoDialog(planjahr: plan.jahr, bisher: plan.anfangssaldo),
+                  ),
+                  child: const Text('Anfangssaldo ändern'),
                 ),
-                child: const Text('Anfangssaldo ändern'),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           Row(

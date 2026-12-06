@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/zaehler/zaehler.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
@@ -162,7 +163,7 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
           : () => _zeige(PreisstandDialog(zaehler: zaehler, vorgabeZaehlerId: filter)),
       _Bereich.ablesungen => zaehler.isEmpty
           ? null
-          : () => _zeige(AblesungDialog(zaehler: zeilen, vorgabeZaehlerId: filter)),
+          : () => _zeige(AblesungDialog(zaehler: zaehler, vorgabeZaehlerId: filter)),
       _Bereich.lieferungen => vorraete.isEmpty
           ? null
           : () => _zeige(LieferungDialog(
@@ -180,17 +181,20 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Zähler & Nebenkosten',
-            untertitel: 'Zähler und Vorräte mit Preisverlauf, Ablesungen, Abrechnungen und '
-                'Nebenkostenabrechnung',
-            aktionen: [
-              FilledButton.icon(
-                onPressed: neu,
-                icon: const Icon(Icons.add, size: 20),
-                label: Text(_bereich.neu),
-              ),
-            ],
+          Modulkuerzel(
+            onNeu: neu,
+            child: Modulkopf(
+              titel: 'Zähler & Nebenkosten',
+              untertitel: 'Zähler und Vorräte mit Preisverlauf, Ablesungen, Abrechnungen und '
+                  'Nebenkostenabrechnung',
+              aktionen: [
+                FilledButton.icon(
+                  onPressed: neu,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: Text(_bereich.neu),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           if (_bereich == _Bereich.nebenkosten)
@@ -242,7 +246,7 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
                 ..._filterzeile(zeilen, filter, 'Alle Zähler'),
                 _Ablesungstabelle(
                   zaehler: gefiltert,
-                  onTap: (a) => _zeige(AblesungDialog(zaehler: zeilen, bisher: a.zeile)),
+                  onTap: (a) => _zeige(AblesungDialog(zaehler: zaehler, bisher: a.zeile)),
                 ),
                 const SizedBox(height: Mass.abstand12),
                 Text(

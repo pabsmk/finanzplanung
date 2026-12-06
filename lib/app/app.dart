@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/design/thema.dart';
+import '../ui/einstellungen/sicherungen_dialog.dart';
+import '../ui/einstellungen/sicherungswaechter.dart';
 import '../ui/hilfe/updatewaechter.dart';
 import '../ui/shell/app_shell.dart';
 import '../ui/shell/speicherortpruefung.dart';
+import '../ui/shell/startpruefung.dart';
 import '../ui/termine/benachrichtigungswaechter.dart';
 
 class FinanzplanungApp extends StatelessWidget {
@@ -18,10 +21,24 @@ class FinanzplanungApp extends StatelessWidget {
       locale: const Locale('de', 'DE'),
       supportedLocales: const [Locale('de', 'DE')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      // Erst wenn feststeht, wo die Datenbank liegt, öffnet die App sie.
+      // Erst wenn feststeht, wo die Datenbank liegt, öffnet die App sie – und
+      // erst wenn sie offen ist, zeigt sie ihren Inhalt, merkt Erinnerungen
+      // vor, sucht nach Updates und legt die Sicherung des Tages an.
       home: const Speicherortpruefung(
-        child: Benachrichtigungswaechter(child: Updatewaechter(child: AppShell())),
+        child: Startpruefung(
+          child: Benachrichtigungswaechter(
+            child: Updatewaechter(
+              child: Sicherungswaechter(
+                sicherungenOeffnen: _sicherungenOeffnen,
+                child: AppShell(),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 }
+
+/// Der Weg vom Hinweis auf Schäden zu den Sicherungen.
+void _sicherungenOeffnen(BuildContext context) => zeigeSicherungenDialog(context);

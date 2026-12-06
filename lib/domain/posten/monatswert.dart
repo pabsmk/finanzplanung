@@ -36,3 +36,143 @@ bool aktivImMonat({DateTime? beginn, DateTime? ende, required DateTime monat}) {
   final nichtBeendet = ende == null || !ende.isBefore(erster);
   return begonnen && nichtBeendet;
 }
+
+/// In wie vielen Monaten von [jahr] ein Posten zählt (0 bis 12) – Monat für
+/// Monat wie im Jahresplan, siehe [aktivImMonat].
+int monateImJahr({DateTime? beginn, DateTime? ende, required int jahr}) {
+  var monate = 0;
+  for (var m = 1; m <= 12; m++) {
+    if (aktivImMonat(beginn: beginn, ende: ende, monat: DateTime.utc(jahr, m))) monate++;
+  }
+  return monate;
+}
+
+/// Was ein wiederkehrender Posten mit [betrag] je Zahlung in [jahr] einbringt.
+///
+/// Kommt er seltener als monatlich und im Abstand ganzer Monate (jährlich,
+/// halbjährlich, vierteljährlich …), zählen die ganzen Zahlungen, die im
+/// Rhythmus des Intervalls ab dem Beginn ins Jahr fallen und nicht nach dem
+/// Ende liegen – eine Jahreszahlung im Dezember fällt ganz in dieses Jahr und
+/// nicht zu einem Zwölftel. Ohne Beginn kennt die App keinen Zahltermin; dann
+/// zählt der Posten nach Monaten wie alle übrigen: Monatswert × Monate, in
+/// denen er im Jahr läuft ([monateImJahr]). Läuft er das ganze Jahr, ist das
+/// der volle Jahreswert. Monatliche Posten und alle übrigen Intervalle zählen
+/// ebenso nach Monaten.
+///
+/// Das ist der Fall eines Postens ohne Vorgänger und Nachfolger, siehe
+/// [betraegeImJahr].
+double betragImJahr({
+  required double betrag,
+  required int? zahlungenProJahr,
+  DateTime? beginn,
+  DateTime? ende,
+  required int jahr,
+}) =>
+    betraegeImJahr([
+      (
+        bezeichnung: '',
+        intervall: '',
+        zahlungenProJahr: zahlungenProJahr,
+        betrag: betrag,
+        beginn: beginn,
+        ende: ende,
+      ),
+    ], jahr: jahr)
+        .single;
+
+/// Ein wiederkehrender Posten, wie [betraegeImJahr] ihn braucht. [betrag] ist
+/// der Betrag je Zahlung, [zahlungenProJahr] gehört zu [intervall].
+typedef Zahlungsposten = ({
+  String bezeichnung,
+  String intervall,
+  int? zahlungenProJahr,
+  double betrag,
+  DateTime? beginn,
+  DateTime? ende,
+});
+
+/// Je Posten aus [posten] der Betrag, der in [jahr] anfällt – in derselben
+/// Reihenfolge wie [posten].
+///
+/// „Betrag ändern ab …“ teilt einen Posten in einen Vorgänger, der am Vortag
+/// endet, und einen Nachfolger mit gleicher Bezeichnung und gleichem
+/// Intervall. Der Beginn des Nachfolgers ist kein Zahltermin. Posten, bei
+/// denen der Beginn des einen auf den Tag nach dem Ende des anderen fällt,
+/// zählen deshalb als eine Kette: Den Rhythmus gibt der Beginn des ersten
+/// Glieds vor, an jedem Zahltermin zählt der Betrag des Glieds, das an diesem
+/// Tag läuft, und nach dem Ende des letzten Glieds zählt nichts mehr. Hat das
+/// erste Glied keinen Beginn oder ist das Intervall monatlich oder ohne ganze
+/// Monate, zählt jedes Glied für sich nach [betragImJahr].
+///
+/// Kommen für ein Glied zwei Nachfolger oder zwei Vorgänger in Frage, rät die
+/// Funktion nicht: Dort reißt die Kette, und jede Seite zählt für sich.
+List<double> betraegeImJahr(List<Zahlungsposten> posten, {required int jahr}) {
+  final ergebnis = List<double>.filled(posten.length, 0);
+  final nachfolger = [for (final _ in posten) <int>[]];
+  final vorgaenger = [for (final _ in posten) <int>[]];
+  for (final (i, p) in posten.indexed) {
+    final ende = p.ende;
+    if (ende == null) continue;
+    final folgetag = plusTage(ende, 1);
+    for (final (j, q) in posten.indexed) {
+      final beginn = q.beginn;
+      if (i == j || beginn == null) continue;
+      if (q.bezeichnung == p.bezeichnung &&
+          q.intervall == p.intervall &&
+          nurDatum(beginn) == folgetag) {
+        nachfolger[i].add(j);
+        vorgaenger[j].add(i);
+      }
+    }
+  }
+  int? weiter(int i) =>
+      nachfolger[i].length == 1 && vorgaenger[nachfolger[i].single].length == 1
+          ? nachfolger[i].single
+          : null;
+  bool hatVorgaenger(int j) =>
+      vorgaenger[j].length == 1 && nachfolger[vorgaenger[j].single].length == 1;
+
+  void rechne(List<int> kette) {
+    final erstes = posten[kette.first];
+    final n = erstes.zahlungenProJahr;
+    final beginn = erstes.beginn;
+    if (beginn == null || n == null || n < 1 || n >= 12 || 12 % n != 0) {
+      for (final g in kette) {
+        final p = posten[g];
+        ergebnis[g] = monatswert(p.betrag, p.zahlungenProJahr) *
+            monateImJahr(beginn: p.beginn, ende: p.ende, jahr: jahr);
+      }
+      return;
+    }
+    final abstand = 12 ~/ n;
+    final ende = posten[kette.last].ende;
+    // Jeder Termin vom ersten Beginn aus gerechnet, damit ein Monatsende
+    // (31.01.) nicht über einen kurzen Monat auf Dauer zum 28. wird.
+    for (var k = 0;; k++) {
+      final termin = edate(beginn, k * abstand);
+      if (termin.year > jahr || (ende != null && termin.isAfter(ende))) break;
+      if (termin.year != jahr) continue;
+      // Die Glieder schließen lückenlos aneinander an: Es zahlt das erste,
+      // das am Termin noch nicht beendet ist.
+      final glied = kette.firstWhere((g) => !(posten[g].ende?.isBefore(termin) ?? false));
+      ergebnis[glied] += posten[glied].betrag;
+    }
+  }
+
+  final gerechnet = <int>{};
+  for (var i = 0; i < posten.length; i++) {
+    if (hatVorgaenger(i)) continue;
+    final kette = [i];
+    for (var n = weiter(i); n != null && !kette.contains(n); n = weiter(n)) {
+      kette.add(n);
+    }
+    rechne(kette);
+    gerechnet.addAll(kette);
+  }
+  // Nur bei widersprüchlichen Daten (Beginn nach dem Ende) kann ein Kreis
+  // ohne erstes Glied entstehen; seine Posten zählen je für sich.
+  for (var i = 0; i < posten.length; i++) {
+    if (!gerechnet.contains(i)) rechne([i]);
+  }
+  return ergebnis;
+}

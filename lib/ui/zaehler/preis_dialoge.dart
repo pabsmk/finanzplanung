@@ -11,6 +11,7 @@ import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'zaehler_anbieter.dart';
 import 'zaehler_hilfen.dart';
 
@@ -141,7 +142,7 @@ class _PreisstandDialogState extends ConsumerState<PreisstandDialog> {
 
   /// Der Preisstand aus den Feldern; `null`, solange etwas fehlt.
   Preisstand? _lesen() {
-    final ab = datumAusText(_ab.text);
+    final ab = datumAusFeld(ref, _ab.text);
     if (ab == null) return null;
     final bestandteile = <Preisbestandteil>[];
     for (final t in _teile) {
@@ -161,7 +162,7 @@ class _PreisstandDialogState extends ConsumerState<PreisstandDialog> {
       faktor: z.rechnetUm ? zahlAusText(_faktor.text) ?? 1 : 1,
       anbieter: _anbieter.text.trim(),
       tarif: _tarif.text.trim(),
-      preisgarantieBis: datumAusText(_garantie.text),
+      preisgarantieBis: datumAusFeld(ref, _garantie.text),
       notiz: _notiz.text.trim(),
     );
   }
@@ -445,7 +446,7 @@ class _GutschriftDialogState extends ConsumerState<GutschriftDialog> {
     setState(() => _speichert = true);
     await ref.read(zaehlerRepositoryProvider).speichereGutschrift(
           zaehlerId: _zaehlerId,
-          datum: datumAusText(_datum.text)!,
+          datum: datumAusFeld(ref, _datum.text)!,
           bezeichnung: _bezeichnung.text.trim(),
           betrag: zahlAusText(_betrag.text)!,
           id: widget.bisher?.id,
@@ -454,7 +455,15 @@ class _GutschriftDialogState extends ConsumerState<GutschriftDialog> {
   }
 
   Future<void> _loeschen() async {
-    await ref.read(zaehlerRepositoryProvider).loescheGutschrift(widget.bisher!.id);
+    final bisher = widget.bisher!;
+    final ja = await loeschenBestaetigen(
+      context,
+      'Gutschrift löschen?',
+      '„${bisher.bezeichnung}“ vom ${datumText(bisher.datum)} über ${euro(bisher.betrag)} wird '
+          'gelöscht.',
+    );
+    if (!ja || !mounted) return;
+    await ref.read(zaehlerRepositoryProvider).loescheGutschrift(bisher.id);
     if (mounted) Navigator.of(context).pop();
   }
 

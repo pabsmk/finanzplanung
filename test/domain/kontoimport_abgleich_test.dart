@@ -241,6 +241,15 @@ void main() {
       expect(p.status, Importstatus.bereitsErfasst);
     });
 
+    test('der Schlüssel vergleicht Tag und Betrag in Cent', () {
+      final schluessel = dublettenschluessel(tag, 84.37);
+      expect(dublettenschluessel(tag, 84.3700001), schluessel);
+      expect(dublettenschluessel(DateTime.utc(2026, 12, 1), 84.37), isNot(schluessel));
+      expect(dublettenschluessel(tag, 84.38), isNot(schluessel));
+      // Die Uhrzeit zählt nicht mit.
+      expect(dublettenschluessel(DateTime.utc(2026, 12, 2, 18, 30), 84.37), schluessel);
+    });
+
     test('die Übersicht zählt jede Zeile genau einmal', () {
       final rechnung = Kontoimport.berechne(
         umsaetze: [

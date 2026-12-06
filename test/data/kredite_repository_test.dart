@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/data/zahlungsziel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -16,6 +17,31 @@ void main() {
         laufzeitMonate: const Value(60),
         ersteRate: Value(DateTime.utc(2024, 4, 15)),
       );
+
+  VertraegeCompanion vertrag(String name) => VertraegeCompanion.insert(
+        name: name,
+        kategorie: 'Mobilität',
+        betrag: 45,
+        intervall: 'monatlich',
+      );
+
+  /// Eine offene Importzeile, die von Hand auf [zuordnung] gebucht werden soll.
+  Future<void> handwahl(String text, String zahlungsart, String zuordnung) =>
+      db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+            buchungstag: DateTime.utc(2026, 12, 8),
+            verwendungszweck: text,
+            betrag: -338.86,
+            kategorieManuell: const Value('Kreditraten'),
+            zielManuell: const Value('Zahlungen'),
+            zahlungsart: Value(zahlungsart),
+            zuordnung: Value(zuordnung),
+          ));
+
+  /// Je Importzeile, was von Hand gewählt ist: Kategorie, Ziel, Zahlungsart, Zuordnung.
+  Future<Map<String, (String, String, String, String)>> handwahlen() async => {
+        for (final z in await db.select(db.importzeilen).get())
+          z.verwendungszweck: (z.kategorieManuell, z.zielManuell, z.zahlungsart, z.zuordnung),
+      };
 
   setUp(() {
     db = AppDatenbank(NativeDatabase.memory());
@@ -62,6 +88,7 @@ void main() {
     await repo.zahlungErfassen(
         kredit: 'Küche', datum: DateTime.utc(2026, 11, 1), betrag: 197.71, sondertilgung: false);
     // Ein Vertrag darf denselben Namen tragen wie ein Kredit.
+    await db.into(db.vertraege).insert(vertrag('Auto'));
     await VertraegeRepository(db)
         .zahlungErfassen(vertrag: 'Auto', datum: DateTime.utc(2026, 11, 2), betrag: 45);
     final auto = (await repo.beobachteKredite().first).first;
@@ -77,5 +104,69 @@ void main() {
     expect({for (final z in alle) '${z.zahlungsart}: ${z.zuordnung}'},
         {'Kreditrate: Küche', 'Vertragszahlung: Auto'});
     expect((await repo.beobachteKredite().first).map((k) => k.name), ['Küche']);
+  });
+
+  test('beim Umbenennen zieht die Handwahl offener Importzeilen mit um', () async {
+    await repo.speichern(kredit('Auto'));
+    await repo.speichern(kredit('Küche'));
+    await handwahl('Rate Auto', zahlungsartKreditrate, 'Auto');
+    await handwahl('Sonderzahlung Auto', zahlungsartSondertilgung, 'Auto');
+    await handwahl('Rate Küche', zahlungsartKreditrate, 'Küche');
+    // Ein Vertrag darf denselben Namen tragen; seine Zuordnung bleibt unberührt.
+    await handwahl('Leasing', zahlungsartVertrag, 'Auto');
+    final auto = (await repo.beobachteKredite().first).first;
+
+    await repo.speichern(kredit('Autokredit'), bisher: auto);
+
+    expect(await handwahlen(), {
+      'Rate Auto': ('Kreditraten', 'Zahlungen', zahlungsartKreditrate, 'Autokredit'),
+      'Sonderzahlung Auto': ('Kreditraten', 'Zahlungen', zahlungsartSondertilgung, 'Autokredit'),
+      'Rate Küche': ('Kreditraten', 'Zahlungen', zahlungsartKreditrate, 'Küche'),
+      'Leasing': ('Kreditraten', 'Zahlungen', zahlungsartVertrag, 'Auto'),
+    });
+  });
+
+  test('Löschen leert die Handwahl offener Importzeilen', () async {
+    await repo.speichern(kredit('Auto'));
+    await repo.speichern(kredit('Küche'));
+    await handwahl('Rate Auto', zahlungsartKreditrate, 'Auto');
+    await handwahl('Sonderzahlung Auto', zahlungsartSondertilgung, 'Auto');
+    await handwahl('Rate Küche', zahlungsartKreditrate, 'Küche');
+    await handwahl('Leasing', zahlungsartVertrag, 'Auto');
+    final auto = (await repo.beobachteKredite().first).first;
+
+    await repo.loeschen(auto);
+
+    expect(await handwahlen(), {
+      // Kategorie und Ziel bleiben gewählt; nur der Kredit steht wieder auf „nach Vorschlag“.
+      'Rate Auto': ('Kreditraten', 'Zahlungen', '', ''),
+      'Sonderzahlung Auto': ('Kreditraten', 'Zahlungen', '', ''),
+      'Rate Küche': ('Kreditraten', 'Zahlungen', zahlungsartKreditrate, 'Küche'),
+      'Leasing': ('Kreditraten', 'Zahlungen', zahlungsartVertrag, 'Auto'),
+    });
+  });
+
+  test('eine Zahlung auf einen unbekannten Kredit wird abgelehnt', () async {
+    await repo.speichern(kredit('Auto'));
+    // Ein gleichnamiger Vertrag ist kein Kredit.
+    await db.into(db.vertraege).insert(vertrag('Leasing'));
+
+    for (final sondertilgung in [false, true]) {
+      for (final name in ['Küche', 'Leasing', 'auto']) {
+        await expectLater(
+          repo.zahlungErfassen(
+            kredit: name,
+            datum: DateTime.utc(2026, 11, 15),
+            betrag: 338.86,
+            sondertilgung: sondertilgung,
+          ),
+          throwsA(isA<ZahlungszielFehlt>()
+              .having((f) => f.kredit, 'kredit', isTrue)
+              .having((f) => f.name, 'name', name)
+              .having((f) => '$f', 'Text', 'Den Kredit „$name“ gibt es nicht mehr.')),
+        );
+      }
+    }
+    expect(await db.select(db.zahlungen).get(), isEmpty);
   });
 }

@@ -5,9 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
-import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
+import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'jahresplan_anbieter.dart';
 
 /// Dialog zum Anlegen und Bearbeiten einer einmaligen Abrechnung
@@ -53,7 +54,7 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
     await ref.read(abrechnungenRepositoryProvider).speichern(
           AbrechnungenCompanion(
             name: Value(_name.text.trim()),
-            faelligAm: Value(datumAusText(_faelligAm.text)),
+            faelligAm: Value(datumAusFeld(ref, _faelligAm.text)),
             betrag: Value(_guthaben ? betrag : -betrag),
             quelle: Value(_quelle.text.trim()),
             beruecksichtigen: Value(_beruecksichtigen),
@@ -65,133 +66,90 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
 
   Future<void> _loeschen() async {
     final abrechnung = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Abrechnung löschen?'),
-        content: Text('„${abrechnung.name}“ wird gelöscht und zählt dann nicht mehr im Plan. '
-            'Soll sie nur vorübergehend nicht zählen, stelle „Im Plan berücksichtigen“ auf Nein.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Abrechnung löschen?',
+      '„${abrechnung.name}“ wird gelöscht und zählt dann nicht mehr im Plan. '
+          'Soll sie nur vorübergehend nicht zählen, stelle „Im Plan berücksichtigen“ auf Nein.',
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(abrechnungenRepositoryProvider).loeschen(abrechnung.id);
     if (mounted) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
     const pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
 
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Mass.abstand24),
-          child: Form(
-            key: _formular,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  widget.bisher == null ? 'Neue Abrechnung' : 'Abrechnung bearbeiten',
-                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _name,
-                    autofocus: widget.bisher == null,
-                    decoration: const InputDecoration(labelText: 'Abrechnung'),
-                    validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DropdownButtonFormField<bool>(
-                    isExpanded: true,
-                    icon: pfeil,
-                    initialValue: _guthaben,
-                    decoration: const InputDecoration(labelText: 'Art'),
-                    items: const [
-                      DropdownMenuItem(value: false, child: Text('Nachzahlung', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: true, child: Text('Guthaben', overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (g) => _guthaben = g ?? false,
-                  ),
-                  TextFormField(
-                    controller: _betrag,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
-                    validator: (t) {
-                      final betrag = zahlAusText(t ?? '');
-                      if (betrag == null) return 'Betrag angeben, z. B. 180,00';
-                      return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
-                    },
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DatumFeld(
-                    controller: _faelligAm,
-                    bezeichnung: 'Fällig am',
-                    kalenderStart: ref.watch(stichtagProvider),
-                    pflicht: true,
-                  ),
-                  DropdownButtonFormField<bool>(
-                    isExpanded: true,
-                    icon: pfeil,
-                    initialValue: _beruecksichtigen,
-                    decoration: const InputDecoration(labelText: 'Im Plan berücksichtigen'),
-                    items: const [
-                      DropdownMenuItem(value: true, child: Text('Ja', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: false, child: Text('Nein', overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (b) => _beruecksichtigen = b ?? true,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _quelle,
-                    decoration: const InputDecoration(labelText: 'Quelle'),
-                  ),
-                ]),
-                const SizedBox(height: Mass.abstand4),
-                Row(
-                  children: [
-                    if (widget.bisher != null)
-                      TextButton(
-                        style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-                        onPressed: _speichert ? null : _loeschen,
-                        child: const Text('Löschen'),
-                      ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Abbrechen'),
-                    ),
-                    const SizedBox(width: Mass.abstand8),
-                    FilledButton(
-                      onPressed: _speichert ? null : _speichern,
-                      child: const Text('Speichern'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+    return Dialograhmen(
+      titel: widget.bisher == null ? 'Neue Abrechnung' : 'Abrechnung bearbeiten',
+      formular: _formular,
+      onSpeichern: _speichert ? null : _speichern,
+      onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
+      kinder: [
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _name,
+            autofocus: widget.bisher == null,
+            decoration: const InputDecoration(labelText: 'Abrechnung'),
+            validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
           ),
-        ),
-      ),
+        ]),
+        Formularzeile(felder: [
+          DropdownButtonFormField<bool>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _guthaben,
+            decoration: const InputDecoration(labelText: 'Art'),
+            items: const [
+              DropdownMenuItem(
+                value: false,
+                child: Text('Nachzahlung', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: true,
+                child: Text('Guthaben', overflow: TextOverflow.ellipsis),
+              ),
+            ],
+            onChanged: (g) => _guthaben = g ?? false,
+          ),
+          TextFormField(
+            controller: _betrag,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
+            validator: (t) {
+              final betrag = zahlAusText(t ?? '');
+              if (betrag == null) return 'Betrag angeben, z. B. 180,00';
+              return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
+            },
+          ),
+        ]),
+        Formularzeile(felder: [
+          DatumFeld(
+            controller: _faelligAm,
+            bezeichnung: 'Fällig am',
+            kalenderStart: ref.watch(stichtagProvider),
+            pflicht: true,
+          ),
+          DropdownButtonFormField<bool>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _beruecksichtigen,
+            decoration: const InputDecoration(labelText: 'Im Plan berücksichtigen'),
+            items: const [
+              DropdownMenuItem(value: true, child: Text('Ja', overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: false, child: Text('Nein', overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (b) => _beruecksichtigen = b ?? true,
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _quelle,
+            decoration: const InputDecoration(labelText: 'Quelle'),
+          ),
+        ]),
+      ],
     );
   }
 }
@@ -210,6 +168,7 @@ class AnfangssaldoDialog extends ConsumerStatefulWidget {
 class _AnfangssaldoDialogState extends ConsumerState<AnfangssaldoDialog> {
   final _formular = GlobalKey<FormState>();
   late final _saldo = TextEditingController(text: zahlText(widget.bisher));
+  bool _speichert = false;
 
   @override
   void dispose() {
@@ -219,6 +178,7 @@ class _AnfangssaldoDialogState extends ConsumerState<AnfangssaldoDialog> {
 
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
+    setState(() => _speichert = true);
     await ref
         .read(datenbankProvider)
         .setzeEinstellung(Einstellung.anfangssaldo, zahlAusText(_saldo.text)!.toString());
@@ -227,56 +187,28 @@ class _AnfangssaldoDialogState extends ConsumerState<AnfangssaldoDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
-        child: Padding(
-          padding: const EdgeInsets.all(Mass.abstand24),
-          child: Form(
-            key: _formular,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Anfangssaldo',
-                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Text(
-                  'Kontostand des Girokontos am 01.01.${widget.planjahr}. Von ihm aus rechnet der '
-                  'Jahresplan den Kontostand jedes Monats.',
-                  style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-                ),
-                const SizedBox(height: Mass.abstand20),
-                TextFormField(
-                  controller: _saldo,
-                  autofocus: true,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true, signed: true),
-                  decoration: const InputDecoration(labelText: 'Anfangssaldo', suffixText: '€'),
-                  // Ein überzogenes Konto ist möglich, deshalb sind negative Werte erlaubt.
-                  validator: (t) =>
-                      zahlAusText(t ?? '') == null ? 'Betrag angeben, z. B. 2.500,00' : null,
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Abbrechen'),
-                    ),
-                    const SizedBox(width: Mass.abstand8),
-                    FilledButton(onPressed: _speichern, child: const Text('Speichern')),
-                  ],
-                ),
-              ],
-            ),
-          ),
+    return Dialograhmen(
+      titel: 'Anfangssaldo',
+      formular: _formular,
+      breite: 400,
+      onSpeichern: _speichert ? null : _speichern,
+      kinder: [
+        Dialoghinweis(
+          'Kontostand des Girokontos am 01.01.${widget.planjahr}. Von ihm aus rechnet der '
+          'Jahresplan den Kontostand jedes Monats.',
         ),
-      ),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _saldo,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+            decoration: const InputDecoration(labelText: 'Anfangssaldo', suffixText: '€'),
+            // Ein überzogenes Konto ist möglich, deshalb sind negative Werte erlaubt.
+            validator: (t) =>
+                zahlAusText(t ?? '') == null ? 'Betrag angeben, z. B. 2.500,00' : null,
+          ),
+        ]),
+      ],
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:finanzplanung/domain/termine/erinnerungen.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
 import 'package:finanzplanung/ui/termine/benachrichtigungswaechter.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,10 +47,12 @@ void main() {
     WidgetTester tester,
     _Protokoll dienst, {
     Future<void> Function(AppDatenbank db)? vorbereiten,
+    DateTime Function()? uhr,
   }) =>
       starteApp(
         tester,
         vorbereiten: vorbereiten,
+        uhr: uhr,
         ueberschreiben: [benachrichtigungsdienstProvider.overrideWithValue(dienst)],
       );
 
@@ -57,6 +60,18 @@ void main() {
   Future<void> abgleichen(WidgetTester tester) async {
     await tester.pump(Benachrichtigungswaechter.wartezeit);
     await tester.pumpAndSettle();
+  }
+
+  /// Das Fenster der App verliert den Fokus und bekommt ihn wieder.
+  Future<void> fensterNachVorn() async {
+    for (final zustand in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+        'flutter/lifecycle',
+        const StringCodec().encodeMessage('$zustand'),
+        (_) {},
+      );
+    }
   }
 
   Future<void> zuTermine(WidgetTester tester) async {
@@ -129,6 +144,119 @@ void main() {
         (DateTime(2026, 12, 20, 9), 'Hauptuntersuchung (TÜV) Auto', 'Heute fällig · Mobilität'),
       ],
     );
+
+    await beendeApp(tester);
+  });
+
+  testWidgets('nach Tagen im Standby rechnen Terminliste und Erinnerungen mit dem neuen Tag',
+      (tester) async {
+    var jetzt = DateTime(2026, 12, 3, 8);
+    final dienst = _Protokoll();
+    await starte(
+      tester,
+      dienst,
+      uhr: () => jetzt,
+      vorbereiten: (db) async {
+        await db.into(db.termine).insert(TermineCompanion.insert(
+              datum: DateTime.utc(2026, 12, 20),
+              termin: 'Hauptuntersuchung (TÜV) Auto',
+              bereich: const Value('Mobilität'),
+            ));
+      },
+    );
+    await abgleichen(tester);
+    await zuTermine(tester);
+
+    expect(
+      [for (final e in dienst.plaene.single) e.zeitpunkt],
+      [DateTime(2026, 12, 13, 9), DateTime(2026, 12, 20, 9)],
+    );
+    expect(find.text('in 17 Tagen'), findsOneWidget);
+
+    // Zehn Tage später wacht der Rechner auf; für die App ist eine Stunde vergangen.
+    jetzt = DateTime(2026, 12, 13, 10);
+    await tester.pump(const Duration(hours: 1));
+    await abgleichen(tester);
+
+    expect(find.text('in 7 Tagen'), findsOneWidget);
+    expect(find.text('in 17 Tagen'), findsNothing);
+    expect(dienst.plaene, hasLength(2));
+    // Die Erinnerung sieben Tage vorher wäre heute um 9 Uhr gekommen – vorbei.
+    expect(
+      [for (final e in dienst.plaene.last) (e.zeitpunkt, e.text)],
+      [(DateTime(2026, 12, 20, 9), 'Heute fällig · Mobilität')],
+    );
+
+    // Bleibt der Tag derselbe, geht der unveränderte Plan nicht erneut an Windows.
+    jetzt = DateTime(2026, 12, 13, 11);
+    await tester.pump(const Duration(hours: 1));
+    await abgleichen(tester);
+    expect(dienst.plaene, hasLength(2));
+    expect(find.text('in 7 Tagen'), findsOneWidget);
+
+    await beendeApp(tester);
+  });
+
+  testWidgets('im Stundentakt fällt eine verstrichene Erinnerung aus dem Plan', (tester) async {
+    var jetzt = DateTime(2026, 12, 3, 8);
+    final dienst = _Protokoll();
+    await starte(
+      tester,
+      dienst,
+      uhr: () => jetzt,
+      vorbereiten: (db) async {
+        await db.into(db.termine).insert(TermineCompanion.insert(
+              datum: DateTime.utc(2026, 12, 10),
+              termin: 'Hauptuntersuchung (TÜV) Auto',
+            ));
+      },
+    );
+    await abgleichen(tester);
+    expect(
+      [for (final e in dienst.plaene.single) e.zeitpunkt],
+      [DateTime(2026, 12, 3, 9), DateTime(2026, 12, 10, 9)],
+    );
+
+    // Derselbe Tag, aber die Erinnerung von 9 Uhr ist vorbei.
+    jetzt = DateTime(2026, 12, 3, 9, 30);
+    await tester.pump(const Duration(hours: 1));
+    await abgleichen(tester);
+
+    expect(dienst.plaene, hasLength(2));
+    expect([for (final e in dienst.plaene.last) e.zeitpunkt], [DateTime(2026, 12, 10, 9)]);
+
+    await beendeApp(tester);
+  });
+
+  testWidgets('kommt das Fenster nach vorn, geht nur ein geänderter Plan an Windows',
+      (tester) async {
+    var jetzt = DateTime(2026, 12, 3, 8);
+    final dienst = _Protokoll();
+    await starte(
+      tester,
+      dienst,
+      uhr: () => jetzt,
+      vorbereiten: (db) async {
+        await db.into(db.termine).insert(TermineCompanion.insert(
+              datum: DateTime.utc(2026, 12, 10),
+              termin: 'Hauptuntersuchung (TÜV) Auto',
+            ));
+      },
+    );
+    await abgleichen(tester);
+    expect(dienst.plaene, hasLength(1));
+
+    // Vor 9 Uhr stehen noch dieselben Erinnerungen aus.
+    jetzt = DateTime(2026, 12, 3, 8, 30);
+    await fensterNachVorn();
+    await abgleichen(tester);
+    expect(dienst.plaene, hasLength(1));
+
+    jetzt = DateTime(2026, 12, 3, 9, 30);
+    await fensterNachVorn();
+    await abgleichen(tester);
+    expect(dienst.plaene, hasLength(2));
+    expect([for (final e in dienst.plaene.last) e.zeitpunkt], [DateTime(2026, 12, 10, 9)]);
 
     await beendeApp(tester);
   });

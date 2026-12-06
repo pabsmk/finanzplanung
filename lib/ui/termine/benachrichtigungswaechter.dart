@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../app/benachrichtigungsdienst.dart';
+import '../../core/excel/datum.dart';
 import '../shell/app_shell.dart';
 import '../shell/modul.dart';
 import 'benachrichtigungen_anbieter.dart';
@@ -11,7 +13,8 @@ import 'benachrichtigungen_anbieter.dart';
 /// Hält die bei Windows vorgemerkten Erinnerungen auf dem Stand der
 /// Terminliste und öffnet „Termine & Fristen“, wenn jemand eine
 /// Benachrichtigung anklickt. Umschließt die App, damit das unabhängig vom
-/// gerade gezeigten Modul geschieht.
+/// gerade gezeigten Modul geschieht. Hält außerdem den Stichtag auf dem Stand
+/// der Uhr, wenn die App über Tage offen bleibt.
 class Benachrichtigungswaechter extends ConsumerStatefulWidget {
   const Benachrichtigungswaechter({super.key, required this.child});
 
@@ -28,6 +31,7 @@ class Benachrichtigungswaechter extends ConsumerStatefulWidget {
 class _BenachrichtigungswaechterState extends ConsumerState<Benachrichtigungswaechter> {
   Timer? _verzoegerung;
   Timer? _takt;
+  late final AppLifecycleListener _beobachter;
   bool _gestartet = false;
 
   /// Was zuletzt vorgemerkt wurde – ein unveränderter Plan geht nicht erneut an Windows.
@@ -41,16 +45,28 @@ class _BenachrichtigungswaechterState extends ConsumerState<Benachrichtigungswae
       _abgleichen();
     });
     // Mit der Zeit rücken weitere Termine in den geplanten Zeitraum.
-    _takt = Timer.periodic(const Duration(hours: 1), (_) {
-      if (mounted) ref.invalidate(erinnerungsplanProvider);
-    });
+    _takt = Timer.periodic(const Duration(hours: 1), (_) => _zeitPruefen());
+    // Nach dem Standby kommt der Takt verspätet – das Fenster aber nach vorn.
+    _beobachter = AppLifecycleListener(onResume: _zeitPruefen);
   }
 
   @override
   void dispose() {
     _verzoegerung?.cancel();
     _takt?.cancel();
+    _beobachter.dispose();
     super.dispose();
+  }
+
+  /// Die Zeit ist weitergelaufen: Zeigt die Uhr einen anderen Tag als der
+  /// Stichtag, erneuert er sich – und mit ihm Terminliste, Dashboard und alle
+  /// Module. Der Erinnerungsplan rechnet in jedem Fall mit der neuen Uhrzeit.
+  void _zeitPruefen() {
+    if (!mounted) return;
+    if (nurDatum(ref.read(uhrProvider)()) != ref.read(stichtagProvider)) {
+      ref.invalidate(stichtagProvider);
+    }
+    ref.invalidate(erinnerungsplanProvider);
   }
 
   void _termineOeffnen() {

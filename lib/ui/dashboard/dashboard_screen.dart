@@ -2,16 +2,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
+import '../../app/sicherungslauf.dart';
 import '../../core/excel/runden.dart' as excel;
 import '../../core/format.dart';
 import '../../domain/dashboard/dashboard.dart';
 import '../../domain/jahresplan/jahresplan.dart';
+import '../../domain/sicherung/sicherungshinweis.dart';
 import '../../domain/szenarien/szenarien.dart' show saldoKnapp;
 import '../baufinanzierung/baufinanzierung_texte.dart';
 import '../design/tokens.dart';
+import '../einstellungen/sicherungen_dialog.dart';
 import '../haushaltsbuch/buchung_dialog.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../shell/modul.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/anteilskarte.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
@@ -32,6 +36,7 @@ class _Hinweis {
     required this.status,
     required this.modul,
     this.kontoimport = false,
+    this.sicherungen = false,
   });
 
   final String text;
@@ -41,6 +46,9 @@ class _Hinweis {
 
   /// Führt im Haushaltsbuch direkt in die Ansicht „Kontoimport“.
   final bool kontoimport;
+
+  /// Öffnet über dem Dashboard den Dialog „Sicherungen“.
+  final bool sicherungen;
 }
 
 String _anzahl(int n, String einzahl, String mehrzahl) => n == 1 ? '1 $einzahl' : '$n $mehrzahl';
@@ -74,24 +82,29 @@ class DashboardScreen extends ConsumerWidget {
     final stichtag = ref.watch(stichtagProvider);
     final k = daten.kennzahlen;
 
+    void buchungErfassen() => showDialog<void>(
+          context: context,
+          builder: (_) => BuchungDialog(vorgabeDatum: stichtag),
+        );
+
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Dashboard',
-            untertitel: 'Stichtag ${datumText(stichtag)} · Planjahr ${daten.plan.jahr}',
-            aktionen: [
-              FilledButton.icon(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => BuchungDialog(vorgabeDatum: stichtag),
+          Modulkuerzel(
+            onNeu: buchungErfassen,
+            child: Modulkopf(
+              titel: 'Dashboard',
+              untertitel: 'Stichtag ${datumText(stichtag)} · Planjahr ${daten.plan.jahr}',
+              aktionen: [
+                FilledButton.icon(
+                  onPressed: buchungErfassen,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Buchung erfassen'),
                 ),
-                icon: const Icon(Icons.add, size: 20),
-                label: const Text('Buchung erfassen'),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           if (daten.leer)
@@ -163,9 +176,22 @@ class DashboardScreen extends ConsumerWidget {
                 const SizedBox(width: Mass.abstand16),
                 Expanded(
                   child: _Hinweiskarte(
-                    hinweise: _hinweise(daten, ref.watch(personennamenProvider), stichtag),
-                    onTap: (h) =>
-                        h.kontoimport ? onKontoimportOeffnen() : onModulOeffnen(h.modul),
+                    hinweise: _hinweise(
+                      daten,
+                      ref.watch(personennamenProvider),
+                      stichtag,
+                      zweitordner: ref.watch(zweitordnerstandProvider),
+                      beschaedigt: ref.watch(sicherungslaufProvider.select((s) => s.beschaedigt)),
+                    ),
+                    onTap: (h) {
+                      if (h.sicherungen) {
+                        zeigeSicherungenDialog(context);
+                      } else if (h.kontoimport) {
+                        onKontoimportOeffnen();
+                      } else {
+                        onModulOeffnen(h.modul);
+                      }
+                    },
                   ),
                 ),
               ],
@@ -177,7 +203,16 @@ class DashboardScreen extends ConsumerWidget {
   }
 
   /// Die Hinweiszähler der Mappe, jeder mit dem Modul, das ihn auflöst.
-  List<_Hinweis> _hinweise(DashboardDaten daten, (String, String) personen, DateTime stichtag) {
+  ///
+  /// Dazu die Sicherung im zweiten Ordner – nur, wenn einer gewählt ist – und
+  /// Schäden, die die Prüfung vor dem Sichern gefunden hat.
+  List<_Hinweis> _hinweise(
+    DashboardDaten daten,
+    (String, String) personen,
+    DateTime stichtag, {
+    required Zweitordnerstand? zweitordner,
+    required bool beschaedigt,
+  }) {
     final h = daten.hinweise;
     final ausgleich = daten.kreditAusgleich;
     final einnahmen = daten.einnahmenAbweichend;
@@ -331,6 +366,22 @@ class DashboardScreen extends ConsumerWidget {
           status: importOffen == 0 ? 'keine' : _anzahl(importOffen, 'Buchung', 'Buchungen'),
           modul: Modul.haushaltsbuch,
           kontoimport: true,
+        ),
+      if (zweitordner != null)
+        _Hinweis(
+          text: 'Sicherung im zweiten Ordner',
+          typ: zweitordner.ueberfaellig ? StatusTyp.warnung : StatusTyp.positiv,
+          status: alterText(zweitordner.tage),
+          modul: Modul.einstellungen,
+          sicherungen: true,
+        ),
+      if (beschaedigt)
+        const _Hinweis(
+          text: 'Datenbank: Prüfung meldet Schäden',
+          typ: StatusTyp.kritisch,
+          status: 'wiederherstellen',
+          modul: Modul.einstellungen,
+          sicherungen: true,
         ),
       if (checkliste != null)
         _Hinweis(

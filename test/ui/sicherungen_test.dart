@@ -1,0 +1,472 @@
+import 'package:finanzplanung/app/datendateien.dart';
+import 'package:finanzplanung/app/sicherung.dart';
+import 'package:finanzplanung/app/sicherungslauf.dart';
+import 'package:finanzplanung/app/speicherort.dart';
+import 'package:finanzplanung/app/version.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/einstellungen/ordnerwahl.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/einstellungen/sicherungen_dialog.dart';
+import 'package:finanzplanung/ui/einstellungen/sicherungswaechter.dart';
+import 'package:finanzplanung/ui/shell/modul.dart';
+import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'mappe_daten.dart';
+import 'test_app.dart';
+
+/// Hier liegt die Datenbank für den Sicherungsdienst der Tests.
+const _datei = '$testDatenordner\\finanzplanung.sqlite';
+
+Future<void> _tippe(WidgetTester tester, Finder ziel) async {
+  await tester.ensureVisible(ziel);
+  await tester.pumpAndSettle();
+  await tester.tap(ziel);
+  await tester.pumpAndSettle();
+}
+
+Sicherung _sicherung(
+  String name,
+  Dateiart art,
+  DateTime zeitpunkt, {
+  int groesse = 225280,
+  int? stand = AppDatenbank.schema,
+}) =>
+    Sicherung(
+      pfad: '$testDatenordner\\$name',
+      art: art,
+      zeitpunkt: zeitpunkt,
+      groesse: groesse,
+      stand: stand,
+    );
+
+/// Von heute früh, von gestern und eine Kopie vor einem Update.
+List<Sicherung> _drei() => [
+      _sicherung(
+        'finanzplanung-sicherung-2026-12-03-071200.sqlite',
+        Dateiart.sicherung,
+        DateTime(2026, 12, 3, 7, 12),
+      ),
+      _sicherung(
+        'finanzplanung-sicherung-2026-12-02-195500.sqlite',
+        Dateiart.sicherung,
+        DateTime(2026, 12, 2, 19, 55),
+        groesse: 204800,
+      ),
+      _sicherung(
+        'finanzplanung-vor-update-schema14-2026-11-30.sqlite',
+        Dateiart.vorUpdate,
+        DateTime(2026, 11, 30),
+        groesse: 184320,
+        stand: 14,
+      ),
+    ];
+
+Future<void> _oeffneUeberEinstellungen(WidgetTester tester) async {
+  await _tippe(tester, find.text('Einstellungen'));
+  await _tippe(tester, find.text('Sicherungen'));
+}
+
+Finder _wiederherstellen() => find.widgetWithText(TextButton, 'Wiederherstellen …');
+
+bool _bereit<T extends ButtonStyleButton>(WidgetTester tester, String text) =>
+    tester.widget<T>(find.widgetWithText(T, text)).onPressed != null;
+
+Iterable<Hinweisband> _baender(WidgetTester tester) =>
+    tester.widgetList<Hinweisband>(find.byType(Hinweisband));
+
+/// Ein Sicherungslauf, dem das Zurückholen gelingt.
+class _Gelingt extends Sicherungslauf {
+  _Gelingt(this.vorher);
+
+  final Sicherung? vorher;
+  final geholt = <String>[];
+
+  @override
+  Future<Sicherung?> stelleWiederHer(Sicherung s) async {
+    geholt.add(s.name);
+    return vorher;
+  }
+}
+
+void main() {
+  testWidgets('die Einstellungen nennen die letzte Sicherung; der Dialog listet alle auf',
+      (tester) async {
+    await starteApp(tester, sicherung: TestSicherung(vorhanden: _drei()));
+    expect(tester.widget<Seitenleiste>(find.byType(Seitenleiste)).hinweise,
+        isNot(contains(Modul.einstellungen)));
+    await _tippe(tester, find.text('Einstellungen'));
+    expect(find.text('Letzte Sicherung: heute, 07:12 Uhr'), findsOneWidget);
+    expect(find.text('Nur Datenordner'), findsOneWidget);
+
+    await _tippe(tester, find.text('Sicherungen'));
+    expect(find.byType(SicherungenDialog), findsOneWidget);
+    expect(find.text('Heute, 07:12 Uhr'), findsOneWidget);
+    expect(find.text('Sicherung · 220 KB'), findsOneWidget);
+    expect(find.text('Gestern, 19:55 Uhr'), findsOneWidget);
+    expect(find.text('Sicherung · 200 KB'), findsOneWidget);
+    // Eine Kopie vor einem Update trägt nur den Tag – und ihren älteren Stand.
+    expect(find.text('30.11.2026'), findsOneWidget);
+    expect(find.text('Vor Update · Stand 14 · 180 KB'), findsOneWidget);
+    expect(_wiederherstellen(), findsNWidgets(3));
+    expect(find.text('3 Kopien, zusammen 600 KB – die neuesten zuerst'), findsOneWidget);
+    expect(find.text('Jetzt sichern'), findsOneWidget);
+    expect(find.text('Aufheben'), findsOneWidget);
+    expect(find.text('Noch keiner gewählt'), findsOneWidget);
+
+    await _tippe(tester, find.text('Schließen'));
+    expect(find.byType(SicherungenDialog), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Sicherung sagt die Liste es, und „Jetzt sichern“ legt eine an',
+      (tester) async {
+    final sicherung = TestSicherung(datei: _datei);
+    await starteApp(tester, sicherung: sicherung);
+    await _tippe(tester, find.text('Einstellungen'));
+    expect(find.text('Noch keine Sicherung'), findsOneWidget);
+    await _tippe(tester, find.text('Sicherungen'));
+    expect(find.text('Noch keine Sicherung vorhanden.'), findsOneWidget);
+
+    await _tippe(tester, find.text('Jetzt sichern'));
+    expect(sicherung.aufrufe, contains('sichere'));
+    expect(find.text('Gesichert um 08:00 Uhr.'), findsOneWidget);
+    expect(find.text('Heute, 08:00 Uhr'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Datei gibt es nichts zu sichern – das sagt der Dialog in Rot', (tester) async {
+    await starteApp(tester);
+    await _oeffneUeberEinstellungen(tester);
+    await _tippe(tester, find.text('Jetzt sichern'));
+    final text = tester.widget<Text>(
+      find.text('Die Datenbank liegt nicht in einer Datei – es gibt nichts zu sichern.'),
+    );
+    expect(text.style?.color, isNot(isNull));
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein zweiter Ordner lässt sich wählen und wieder abwählen – nicht der Datenordner',
+      (tester) async {
+    var gewaehlt = testDatenordner;
+    final db = await starteApp(tester, ueberschreiben: [
+      sicherungsordnerwahlProvider.overrideWithValue(() async => gewaehlt),
+    ]);
+    await _oeffneUeberEinstellungen(tester);
+    expect(find.text('Nicht mehr verwenden'), findsNothing);
+
+    await _tippe(tester, find.text('Ordner wählen …'));
+    expect(find.text(Sicherungsdienst.istDatenordner), findsOneWidget);
+    expect(find.text('Noch keiner gewählt'), findsOneWidget);
+
+    gewaehlt = r'E:\Sicherung';
+    await _tippe(tester, find.text('Ordner wählen …'));
+    expect(find.text(Sicherungsdienst.istDatenordner), findsNothing);
+    expect(find.text(r'E:\Sicherung'), findsOneWidget);
+    expect(find.text('Zweiter Ordner · zuletzt gesichert noch nie'), findsOneWidget);
+    expect(find.text('Im zweiten Ordner liegt noch keine Sicherung.'), findsOneWidget);
+    expect(await tester.runAsync(() => db.einstellung(Einstellung.sicherungZweitordner)),
+        r'E:\Sicherung');
+
+    await _tippe(tester, find.text('Nicht mehr verwenden'));
+    expect(find.text('Noch keiner gewählt'), findsOneWidget);
+    expect(await tester.runAsync(() => db.einstellung(Einstellung.sicherungZweitordner)), '');
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein veralteter zweiter Ordner zeigt sein Alter', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await db.setzeEinstellung(Einstellung.sicherungZweitordner, r'E:\Sicherung');
+      await db.setzeEinstellung(Einstellung.sicherungZweitordnerZuletzt, '2026-11-18T08:00:00');
+    });
+    // Die Seitenleiste markiert die Einstellungen.
+    expect(tester.widget<Seitenleiste>(find.byType(Seitenleiste)).hinweise,
+        contains(Modul.einstellungen));
+    await _tippe(tester, find.text('Einstellungen'));
+    expect(find.text('Zweiter Ordner veraltet'), findsOneWidget);
+    await _tippe(tester, find.text('Sicherungen'));
+    expect(find.text('Zweiter Ordner · zuletzt gesichert am 18.11.2026'), findsOneWidget);
+    expect(
+      find.textContaining('Die letzte Sicherung im zweiten Ordner ist 15 Tage alt.'),
+      findsOneWidget,
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Aufheben“ legt fest, wie viele Sicherungen bleiben', (tester) async {
+    final db = await starteApp(tester);
+    await _oeffneUeberEinstellungen(tester);
+    expect(find.text('14 Sicherungen'), findsOneWidget);
+
+    await _tippe(tester, find.text('14 Sicherungen'));
+    await _tippe(tester, find.text('30 Sicherungen').last);
+    expect(await tester.runAsync(() => db.einstellung(Einstellung.sicherungenAnzahl)), '30');
+    expect(find.text('30 Sicherungen'), findsOneWidget);
+    expect(find.textContaining('hebt die letzten 30 Sicherungen auf'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('scheitert die tägliche Sicherung, sagt es der Dialog – bis eine gelingt',
+      (tester) async {
+    const meldung = 'Die Sicherung ließ sich nicht anlegen. (Kein Platz)';
+    // Von heute liegt noch keine – sonst gäbe es nichts zu tun.
+    final sicherung = TestSicherung(datei: _datei, vorhanden: _drei().skip(1).toList())
+      ..fehler = const Sicherungsfehler(meldung);
+    await starteApp(tester, sicherung: sicherung);
+    await tester.pump(Sicherungswaechter.wartezeit);
+    await tester.pumpAndSettle();
+    expect(sicherung.aufrufe, contains('sichere'));
+
+    await _oeffneUeberEinstellungen(tester);
+    expect(tester.widget<Text>(find.text(meldung)).style?.color, AppFarben.statusKritisch);
+    expect(find.textContaining('Kopien, zusammen'), findsNothing);
+
+    sicherung.fehler = null;
+    await _tippe(tester, find.text('Jetzt sichern'));
+    expect(find.text(meldung), findsNothing);
+    expect(find.text('Gesichert um 08:00 Uhr.'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('meldet die Prüfung Schäden, führen Hinweis, Dashboard und Seitenleiste zu den '
+      'Sicherungen', (tester) async {
+    final sicherung = TestSicherung(datei: _datei, vorhanden: _drei().skip(1).toList())
+      ..heil = false;
+    await starteApp(tester, sicherung: sicherung, vorbereiten: ladeMappe);
+    expect(find.text('Datenbank: Prüfung meldet Schäden'), findsNothing);
+    await tester.pump(Sicherungswaechter.wartezeit);
+    await tester.pumpAndSettle();
+
+    expect(sicherung.aufrufe, ['prüfe gründlich']);
+    expect(tester.widget<Seitenleiste>(find.byType(Seitenleiste)).hinweise,
+        contains(Modul.einstellungen));
+    expect(
+      tester.widget<StatusChip>(find.widgetWithText(StatusChip, 'wiederherstellen')).typ,
+      StatusTyp.kritisch,
+    );
+    await tester.tap(find.widgetWithText(SnackBarAction, 'Sicherungen'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SicherungenDialog), findsOneWidget);
+    expect(_baender(tester).map((b) => b.typ), [StatusTyp.kritisch]);
+    expect(find.textContaining('Die Prüfung der Datenbank hat Schäden gefunden.'), findsOneWidget);
+    await _tippe(tester, find.text('Schließen'));
+
+    await _tippe(tester, find.text('Datenbank: Prüfung meldet Schäden'));
+    expect(find.byType(SicherungenDialog), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ist der Datenordner fest vorgegeben, sagt der Dialog, dass der zweite Ordner ruht',
+      (tester) async {
+    final sicherung = TestSicherung(datei: _datei, vorhanden: _drei().skip(1).toList());
+    await starteApp(
+      tester,
+      sicherung: sicherung,
+      speicherort: Speicherortdienst(
+        standardordner: () async => testDatenordner,
+        umgebung: const {datenordnerVariable: testDatenordner},
+        uhr: () => testUhrzeit,
+      ),
+      vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.sicherungZweitordner, r'E:\Sicherung');
+        await db.setzeEinstellung(Einstellung.sicherungZweitordnerZuletzt, '2026-11-18T08:00:00');
+      },
+    );
+    await tester.pump(Sicherungswaechter.wartezeit);
+    await tester.pumpAndSettle();
+
+    // Gesichert wird im Datenordner, in den zweiten Ordner kommt nichts – und
+    // nichts warnt, dass dort keine Sicherung mehr ankommt.
+    expect(sicherung.aufrufe, contains('sichere'));
+    expect(sicherung.aufrufe.where((a) => a.startsWith('kopiere')), isEmpty);
+    expect(find.text('Sicherung im zweiten Ordner'), findsNothing);
+    expect(tester.widget<Seitenleiste>(find.byType(Seitenleiste)).hinweise,
+        isNot(contains(Modul.einstellungen)));
+    await _tippe(tester, find.text('Einstellungen'));
+    expect(find.text('Nur Datenordner'), findsOneWidget);
+
+    await _tippe(tester, find.text('Sicherungen'));
+    // Der gewählte Ordner bleibt zu sehen.
+    expect(find.text(r'E:\Sicherung'), findsOneWidget);
+    expect(find.text('Zweiter Ordner'), findsOneWidget);
+    expect(_baender(tester).map((b) => (b.typ, b.text)), [
+      (
+        StatusTyp.neutral,
+        'Der Datenordner ist fest vorgegeben. Der zweite Ordner wird dabei nicht benutzt.',
+      ),
+    ]);
+    expect(find.text('Nicht mehr verwenden'), findsOneWidget);
+
+    await _tippe(tester, find.text('Jetzt sichern'));
+    expect(find.text('Gesichert um 08:00 Uhr.'), findsOneWidget);
+    expect(sicherung.aufrufe.where((a) => a.startsWith('kopiere')), isEmpty);
+    await beendeApp(tester);
+  });
+
+  group('Rückfrage „Sicherung wiederherstellen?“', () {
+    testWidgets('warnt vor dem, was verloren geht, und bleibt bei einem Fehler stehen',
+        (tester) async {
+      final sicherung = TestSicherung(datei: _datei, vorhanden: _drei());
+      await starteApp(tester, sicherung: sicherung);
+      await _oeffneUeberEinstellungen(tester);
+      await _tippe(tester, _wiederherstellen().first);
+
+      expect(find.text('Sicherung wiederherstellen?'), findsOneWidget);
+      expect(find.text('Sicherung · 220 KB'), findsNWidgets(2));
+      expect(find.text('03.12.2026, 07:12 Uhr'), findsOneWidget);
+      expect(
+        find.text('Alles, was du seit dem 03.12.2026 eingetragen hast, steht danach nicht mehr '
+            'in der App.'),
+        findsOneWidget,
+      );
+      expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung]);
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Wiederherstellen'));
+      expect(sicherung.aufrufe, contains('stelle ${_drei().first.name} wieder her'));
+      expect(find.text('Sicherung wiederherstellen?'), findsOneWidget);
+      expect(_baender(tester).last.typ, StatusTyp.kritisch);
+      expect(find.textContaining('Im Test wird nichts wiederhergestellt.'), findsOneWidget);
+
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.text('Sicherung wiederherstellen?'), findsNothing);
+      expect(find.byType(SicherungenDialog), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine ältere Sicherung wird umgestellt, eine neuere nicht angeboten',
+        (tester) async {
+      final neuer = _sicherung(
+        'finanzplanung-sicherung-2026-12-01-090000.sqlite',
+        Dateiart.sicherung,
+        DateTime(2026, 12, 1, 9),
+        stand: AppDatenbank.schema + 1,
+      );
+      await starteApp(tester, sicherung: TestSicherung(vorhanden: [..._drei(), neuer]));
+      await _oeffneUeberEinstellungen(tester);
+
+      await _tippe(tester, _wiederherstellen().at(2));
+      expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung, StatusTyp.info]);
+      expect(find.textContaining('aus einer älteren Version der App'), findsOneWidget);
+      expect(_bereit<FilledButton>(tester, 'Wiederherstellen'), isTrue);
+      await _tippe(tester, find.text('Abbrechen'));
+
+      await _tippe(tester, _wiederherstellen().at(3));
+      expect(_baender(tester).map((b) => b.typ), [StatusTyp.kritisch]);
+      expect(find.textContaining('Version $appVersion nicht wiederherstellen'), findsOneWidget);
+      expect(_bereit<FilledButton>(tester, 'Wiederherstellen'), isFalse);
+      await _tippe(tester, find.text('Abbrechen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('gelingt es, schließen beide Dialoge, und die App sagt, wo der Stand von eben '
+        'liegt', (tester) async {
+      final vorher = _sicherung(
+        'finanzplanung-vor-wiederherstellung-2026-12-03-080000.sqlite',
+        Dateiart.vorWiederherstellung,
+        DateTime(2026, 12, 3, 8),
+      );
+      final lauf = _Gelingt(vorher);
+      await starteApp(
+        tester,
+        sicherung: TestSicherung(vorhanden: _drei()),
+        ueberschreiben: [sicherungslaufProvider.overrideWith(() => lauf)],
+      );
+      await _oeffneUeberEinstellungen(tester);
+      await _tippe(tester, _wiederherstellen().at(1));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Wiederherstellen'));
+
+      expect(lauf.geholt, [_drei()[1].name]);
+      expect(find.text('Sicherung wiederherstellen?'), findsNothing);
+      expect(find.byType(SicherungenDialog), findsNothing);
+      expect(
+        find.text('Stand vom 02.12.2026, 19:55 Uhr wiederhergestellt. Der Stand von eben steht '
+            'unter „Sicherungen“ als „Vor Wiederherstellung“.'),
+        findsOneWidget,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Aus Datei wiederherstellen …“ beginnt im Datenordner und nennt die Datei',
+        (tester) async {
+      const pfad = r'E:\Alt\finanzplanung-kopie.sqlite';
+      final sicherung = TestSicherung(vorhanden: _drei());
+      sicherung.einzeln[pfad] = Sicherung(
+        pfad: pfad,
+        art: Dateiart.sicherung,
+        zeitpunkt: DateTime(2026, 10, 1, 12),
+        groesse: 409600,
+        stand: AppDatenbank.schema,
+        fremd: true,
+      );
+      final start = <String?>[];
+      await starteApp(tester, sicherung: sicherung, ueberschreiben: [
+        sicherungsdateiwahlProvider.overrideWithValue((ordner) async {
+          start.add(ordner);
+          return start.length == 1 ? pfad : r'E:\Alt\unbekannt.sqlite';
+        }),
+      ]);
+      await _oeffneUeberEinstellungen(tester);
+
+      await _tippe(tester, find.text('Aus Datei wiederherstellen …'));
+      expect(start, [testDatenordner]);
+      expect(find.text('Sicherung wiederherstellen?'), findsOneWidget);
+      expect(find.text('Datei · Sicherung · 400 KB'), findsOneWidget);
+      expect(find.text(pfad), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+
+      // Was der Dienst nicht beschreiben kann, nennt der Dialog.
+      await _tippe(tester, find.text('Aus Datei wiederherstellen …'));
+      expect(find.text('Sicherung wiederherstellen?'), findsNothing);
+      expect(find.text(r'Die Datei E:\Alt\unbekannt.sqlite ließ sich nicht lesen.'),
+          findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  group('erreichbar', () {
+    testWidgets('über die Hilfe', (tester) async {
+      await starteApp(tester);
+      await _tippe(tester, find.text('Hilfe').first);
+      await _tippe(tester, find.widgetWithText(TextButton, 'Sicherungen'));
+      expect(find.byType(SicherungenDialog), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('über das Dashboard – mit dem Alter der Sicherung im zweiten Ordner',
+        (tester) async {
+      Future<void> mitZuletzt(String zuletzt) => starteApp(tester, vorbereiten: (db) async {
+            await ladeMappe(db);
+            await db.setzeEinstellung(Einstellung.sicherungZweitordner, r'E:\Sicherung');
+            await db.setzeEinstellung(Einstellung.sicherungZweitordnerZuletzt, zuletzt);
+          });
+
+      await mitZuletzt('2026-11-18T08:00:00');
+      expect(find.text('Sicherung im zweiten Ordner'), findsOneWidget);
+      expect(find.widgetWithText(StatusChip, 'vor 15 Tagen'), findsOneWidget);
+      expect(
+        tester.widget<StatusChip>(find.widgetWithText(StatusChip, 'vor 15 Tagen')).typ,
+        StatusTyp.warnung,
+      );
+      await _tippe(tester, find.text('Sicherung im zweiten Ordner'));
+      expect(find.byType(SicherungenDialog), findsOneWidget);
+      await beendeApp(tester);
+
+      await mitZuletzt('2026-11-19T08:00:00');
+      expect(
+        tester.widget<StatusChip>(find.widgetWithText(StatusChip, 'vor 14 Tagen')).typ,
+        StatusTyp.positiv,
+      );
+      await _tippe(tester, find.text('Einstellungen'));
+      expect(find.text('Mit zweitem Ordner'), findsOneWidget);
+      await beendeApp(tester);
+
+      await starteApp(tester, vorbereiten: ladeMappe);
+      expect(find.text('Kontoimport: Buchungen ohne Kategorie'), findsOneWidget);
+      expect(find.text('Sicherung im zweiten Ordner'), findsNothing);
+      await beendeApp(tester);
+    });
+  });
+}

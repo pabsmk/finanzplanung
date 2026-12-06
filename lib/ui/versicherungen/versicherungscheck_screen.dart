@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../domain/versicherungen/versicherungscheck.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
@@ -104,17 +105,20 @@ class VersicherungscheckScreen extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Versicherungscheck',
-            untertitel: 'Bedarfsliste gegen die Verträge geprüft – Lücken, Doppelungen und eher '
-                'unnötige Policen. Allgemeine Orientierung, keine Beratung.',
-            aktionen: [
-              FilledButton.icon(
-                onPressed: () => oeffne(const VersicherungDialog()),
-                icon: const Icon(Icons.add, size: 20),
-                label: const Text('Neue Versicherung'),
-              ),
-            ],
+          Modulkuerzel(
+            onNeu: () => oeffne(const VersicherungDialog()),
+            child: Modulkopf(
+              titel: 'Versicherungscheck',
+              untertitel: 'Bedarfsliste gegen die Verträge geprüft – Lücken, Doppelungen und '
+                  'eher unnötige Policen. Allgemeine Orientierung, keine Beratung.',
+              aktionen: [
+                FilledButton.icon(
+                  onPressed: () => oeffne(const VersicherungDialog()),
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Neue Versicherung'),
+                ),
+              ],
+            ),
           ),
           abstand,
           Row(

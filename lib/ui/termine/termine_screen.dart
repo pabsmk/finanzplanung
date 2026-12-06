@@ -8,6 +8,7 @@ import '../../data/db/datenbank.dart';
 import '../../domain/termine/termine.dart';
 import '../design/tokens.dart';
 import '../shell/modul.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
@@ -79,12 +80,29 @@ class TermineScreen extends ConsumerStatefulWidget {
 
 class _TermineScreenState extends ConsumerState<TermineScreen> {
   final _suche = TextEditingController();
+  final _suchfokus = FocusNode();
   _Filter _filter = _Filter.alle;
+
+  /// Solange die Auswahl der Vorschau offen ist, wirken die Kürzel nicht. Ein
+  /// schlichtes Feld: Die Auswahl meldet sich auch mitten im Aufbau, und an der
+  /// Seite ändert sich dadurch nichts.
+  bool _vorschauOffen = false;
 
   @override
   void dispose() {
     _suche.dispose();
+    _suchfokus.dispose();
     super.dispose();
+  }
+
+  void _neu() {
+    if (!_vorschauOffen) _bearbeiten();
+  }
+
+  void _zurSuche() {
+    if (_vorschauOffen) return;
+    _suchfokus.requestFocus();
+    _suche.selection = TextSelection(baseOffset: 0, extentOffset: _suche.text.length);
   }
 
   Future<void> _bearbeiten([TerminZeile? termin]) async {
@@ -159,42 +177,47 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Termine & Fristen',
-            untertitel: '${anzahl == 1 ? '1 Termin' : '$anzahl Termine und Fristen'} aus '
-                'Verträgen, Zählern, Krediten, Sparzielen, Abrechnungen und eigenen Einträgen',
-            aktionen: [
-              _Vorschauwahl(
-                monate: vorschau,
-                onGewaehlt: (monate) => ref
-                    .read(datenbankProvider)
-                    .setzeEinstellung(Einstellung.terminVorschauMonate, '$monate'),
-              ),
-              IconButton.outlined(
-                tooltip: 'Benachrichtigungen',
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => const BenachrichtigungenDialog(),
+          Modulkuerzel(
+            onNeu: _neu,
+            onSuchen: liste.termine.isEmpty && eigene.isEmpty ? null : _zurSuche,
+            child: Modulkopf(
+              titel: 'Termine & Fristen',
+              untertitel: '${anzahl == 1 ? '1 Termin' : '$anzahl Termine und Fristen'} aus '
+                  'Verträgen, Zählern, Krediten, Sparzielen, Abrechnungen und eigenen Einträgen',
+              aktionen: [
+                _Vorschauwahl(
+                  monate: vorschau,
+                  onGewaehlt: (monate) => ref
+                      .read(datenbankProvider)
+                      .setzeEinstellung(Einstellung.terminVorschauMonate, '$monate'),
+                  onOffen: (offen) => _vorschauOffen = offen,
                 ),
-                style: IconButton.styleFrom(
-                  fixedSize: const Size(40, 40),
-                  foregroundColor: AppFarben.primaer,
-                  side: const BorderSide(color: AppFarben.rahmenStark),
+                IconButton.outlined(
+                  tooltip: 'Benachrichtigungen',
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => const BenachrichtigungenDialog(),
+                  ),
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size(40, 40),
+                    foregroundColor: AppFarben.primaer,
+                    side: const BorderSide(color: AppFarben.rahmenStark),
+                  ),
+                  // Die einfache Glocke steht schon für das Modul selbst.
+                  icon: Icon(
+                    erinnert
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_off_outlined,
+                    size: 20,
+                  ),
                 ),
-                // Die einfache Glocke steht schon für das Modul selbst.
-                icon: Icon(
-                  erinnert
-                      ? Icons.notifications_active_outlined
-                      : Icons.notifications_off_outlined,
-                  size: 20,
+                FilledButton.icon(
+                  onPressed: _bearbeiten,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Neuer Termin'),
                 ),
-              ),
-              FilledButton.icon(
-                onPressed: _bearbeiten,
-                icon: const Icon(Icons.add, size: 20),
-                label: const Text('Neuer Termin'),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           if (liste.termine.isEmpty && eigene.isEmpty)
@@ -244,6 +267,7 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
               children: [
                 Suchfeld(
                   controller: _suche,
+                  focusNode: _suchfokus,
                   hinweis: 'Termin oder Bereich suchen',
                   onChanged: (_) => setState(() {}),
                 ),
@@ -275,16 +299,22 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
 
 /// Figma: „Auswahl · Vorschau“ – legt fest, wie weit die Liste vorausschaut.
 class _Vorschauwahl extends StatelessWidget {
-  const _Vorschauwahl({required this.monate, required this.onGewaehlt});
+  const _Vorschauwahl({required this.monate, required this.onGewaehlt, required this.onOffen});
 
   final int monate;
   final ValueChanged<int> onGewaehlt;
+
+  /// Meldet, ob die Auswahl gerade aufgeklappt ist. Sie ist keine eigene Seite,
+  /// deshalb hält die Prüfung auf offene Dialoge die Kürzel hier nicht auf.
+  final ValueChanged<bool> onOffen;
 
   static const _auswahl = [3, 6, 12, 24, 36];
 
   @override
   Widget build(BuildContext context) {
     return MenuAnchor(
+      onOpen: () => onOffen(true),
+      onClose: () => onOffen(false),
       builder: (context, menue, _) => OutlinedButton.icon(
         onPressed: () => menue.isOpen ? menue.close() : menue.open(),
         iconAlignment: IconAlignment.end,

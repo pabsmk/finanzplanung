@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
@@ -103,20 +104,23 @@ class _Uebersicht extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Kredite & Tilgungsplan',
-            untertitel: krediteZusammenfassung(kredite),
-            aktionen: [
-              OutlinedButton(
-                onPressed: kredite.isEmpty ? null : onZahlung,
-                child: const Text('Zahlung erfassen'),
-              ),
-              FilledButton.icon(
-                onPressed: onNeu,
-                icon: const Icon(Icons.add, size: 20),
-                label: const Text('Neuer Kredit'),
-              ),
-            ],
+          Modulkuerzel(
+            onNeu: onNeu,
+            child: Modulkopf(
+              titel: 'Kredite & Tilgungsplan',
+              untertitel: krediteZusammenfassung(kredite),
+              aktionen: [
+                OutlinedButton(
+                  onPressed: kredite.isEmpty ? null : onZahlung,
+                  child: const Text('Zahlung erfassen'),
+                ),
+                FilledButton.icon(
+                  onPressed: onNeu,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Neuer Kredit'),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           if (kredite.isEmpty)

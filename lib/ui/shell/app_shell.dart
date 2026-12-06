@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
+import '../../app/sicherungslauf.dart';
 import '../../app/updatepruefung.dart';
 import '../baufinanzierung/baufinanzierung_screen.dart';
 import '../budget/budget_screen.dart';
@@ -23,7 +25,9 @@ import '../versicherungen/versicherungscheck_screen.dart';
 import '../zuschuesse/zuschuesse_screen.dart';
 import '../vertraege/vertraege_screen.dart';
 import 'modul.dart';
+import 'modulkuerzel.dart';
 import 'seitenleiste.dart';
+import 'startpruefung.dart';
 
 /// Das in der Seitenleiste gewählte Modul.
 class AusgewaehltesModul extends Notifier<Modul> {
@@ -50,7 +54,7 @@ final ausgewaehltesModulProvider =
     NotifierProvider<AusgewaehltesModul, Modul>(AusgewaehltesModul.new);
 
 /// Rahmen der App: Seitenleiste links, rechts der Inhalt des gewählten Moduls.
-/// F1 öffnet die Hilfe.
+/// F1 öffnet die Hilfe, Strg+N und Strg+F wirken im sichtbaren Modul.
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -72,11 +76,28 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   bool _taste(KeyEvent ereignis) {
-    if (ereignis is! KeyDownEvent || ereignis.logicalKey != LogicalKeyboardKey.f1) return false;
-    // Über einem offenen Dialog wechselt das Modul nicht.
+    if (ereignis is! KeyDownEvent) return false;
+    final tasten = HardwareKeyboard.instance;
+    // AltGr meldet sich als Strg+Alt und zählt nicht.
+    final nurStrg = tasten.isControlPressed &&
+        !tasten.isAltPressed &&
+        !tasten.isShiftPressed &&
+        !tasten.isMetaPressed;
+    final f1 = ereignis.logicalKey == LogicalKeyboardKey.f1;
+    final neu = nurStrg && ereignis.logicalKey == LogicalKeyboardKey.keyN;
+    final suchen = nurStrg && ereignis.logicalKey == LogicalKeyboardKey.keyF;
+    if (!f1 && !neu && !suchen) return false;
+    // Über einem offenen Dialog, einer Auswahlliste oder dem Kalender wechselt
+    // das Modul nicht und öffnet sich nichts. Das gilt auch, solange die App
+    // meldet, was beim Start geschehen ist – deren Dialog kommt erst noch.
     if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    ref.read(ausgewaehltesModulProvider.notifier).waehle(Modul.hilfe);
-    return true;
+    if (ref.read(startmeldungenProvider)) return false;
+    if (f1) {
+      ref.read(ausgewaehltesModulProvider.notifier).waehle(Modul.hilfe);
+      return true;
+    }
+    final kuerzel = ref.read(modulkuerzelProvider);
+    return neu ? kuerzel.neu() : kuerzel.suchen();
   }
 
   @override
@@ -85,6 +106,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     final auswahl = ref.read(ausgewaehltesModulProvider.notifier);
     final waehle = auswahl.waehle;
     final update = ref.watch(updatepruefungProvider.select((stand) => stand.verfuegbar));
+    // Die Sicherung im zweiten Ordner ist überfällig, oder die Prüfung vor dem
+    // Sichern hat Schäden gefunden.
+    final sicherung =
+        ref.watch(zweitordnerstandProvider.select((stand) => stand?.ueberfaellig ?? false)) ||
+            ref.watch(sicherungslaufProvider.select((stand) => stand.beschaedigt));
     return Scaffold(
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -92,7 +118,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           Seitenleiste(
             aktiv: modul,
             onAuswahl: waehle,
-            hinweise: {if (update) Modul.hilfe},
+            hinweise: {if (update) Modul.hilfe, if (sicherung) Modul.einstellungen},
           ),
           Expanded(
             child: switch (modul) {

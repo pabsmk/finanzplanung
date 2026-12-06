@@ -2,6 +2,7 @@ import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -103,10 +104,20 @@ void main() {
     expect(find.text('Ablesung erfassen'), findsOneWidget);
     // Vorbelegt mit dem Stichtag und dem ersten Zähler.
     expect(_inhalt(tester, _feld('Datum')), '03.12.2026');
+    // Unter dem Stand steht die vorige Ablesung.
+    expect(find.text('davor: 46.585 kWh am 01.12.2026'), findsOneWidget);
     await _tippe(tester, find.text('Speichern'));
     expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
     await tester.enterText(_feld('Zählerstand'), '46.600');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Seit dem 01.12.2026: 15 kWh in 2 Tagen, 7,5 kWh pro Tag. '
+          'Bisher im Schnitt 7,51 kWh pro Tag.'),
+      findsOneWidget,
+    );
+    // Nichts Auffälliges: gespeichert wird ohne Rückfrage.
     await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Ablesung trotzdem speichern?'), findsNothing);
 
     // 15 kWh in zwei Tagen seit dem 01.12.
     expect(find.text('46.600 kWh'), findsOneWidget);
@@ -124,7 +135,101 @@ void main() {
     await _tippe(tester, find.text('46.600 kWh'));
     expect(find.text('Ablesung bearbeiten'), findsOneWidget);
     await _tippe(tester, find.text('Löschen'));
+    expect(find.text('Ablesung löschen?'), findsOneWidget);
+    expect(
+      find.text('Die Ablesung vom 03.12.2026 für „Strom Haushalt“ (46.600 kWh) wird gelöscht.'),
+      findsOneWidget,
+    );
+    // Abgebrochen bleibt die Ablesung.
+    await _tippe(tester, find.text('Abbrechen').last);
+    expect(find.text('Ablesung löschen?'), findsNothing);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('46.600 kWh'), findsOneWidget);
+
+    await _tippe(tester, find.text('46.600 kWh'));
+    await _tippe(tester, find.text('Löschen'));
+    await _tippe(tester, find.text('Löschen').last);
     expect(find.text('46.600 kWh'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Ablesung: Rückfrage bei sinkendem Stand und beim Vielfachen – speichern geht '
+      'trotzdem',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester, 'Ablesungen');
+
+    await _tippe(tester, find.text('Neue Ablesung'));
+    await tester.enterText(_feld('Zählerstand'), '4.660');
+    await tester.pumpAndSettle();
+    // Unter dem vorigen Stand gibt es keinen Fußtext – gewarnt wird beim Speichern.
+    expect(find.textContaining('Seit dem'), findsNothing);
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Ablesung trotzdem speichern?'), findsOneWidget);
+    expect(
+      find.text('Der Stand liegt unter dem vom 01.12.2026 (46.585 kWh). Wurde der Zähler '
+          'getauscht, erfasse zuerst die Ablesung vom Tag des Wechsels.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen').last);
+    expect(find.text('Ablesung trotzdem speichern?'), findsNothing);
+    expect(find.text('Ablesung erfassen'), findsOneWidget);
+
+    // Nachgetragen: Mitte November kann der Stand nicht über dem vom 01.12. liegen.
+    await tester.enterText(_feld('Datum'), '15.11.2026');
+    await tester.enterText(_feld('Zählerstand'), '46.590');
+    await tester.pumpAndSettle();
+    expect(find.text('davor: 46.312 kWh am 01.11.2026'), findsOneWidget);
+    await _tippe(tester, find.text('Speichern'));
+    expect(
+      find.text('Die nächste Ablesung vom 01.12.2026 (46.585 kWh) liegt unter diesem Stand.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen').last);
+
+    // Ein einzelner Tag steht in der Einzahl da.
+    await tester.enterText(_feld('Datum'), '02.12.2026');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Seit dem 01.12.2026: 5 kWh in 1 Tag, 5 kWh pro Tag. '
+          'Bisher im Schnitt 7,51 kWh pro Tag.'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(_feld('Datum'), '03.12.2026');
+    await tester.enterText(_feld('Zählerstand'), '56.600');
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Ablesung trotzdem speichern?'), findsOneWidget);
+    expect(
+      find.text('5.007,5 kWh pro Tag seit dem 01.12.2026 – rund 666-mal so viel wie bisher '
+          '(7,51 kWh pro Tag).'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Trotzdem speichern'));
+    expect(find.text('Ablesung erfassen'), findsNothing);
+    expect(find.text('56.600 kWh'), findsOneWidget);
+
+    // Nur die Notiz geändert: keine neue Rückfrage.
+    await _tippe(tester, find.text('56.600 kWh'));
+    expect(find.text('Ablesung bearbeiten'), findsOneWidget);
+    await tester.enterText(_feld('Notiz'), 'nachgesehen');
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Ablesung trotzdem speichern?'), findsNothing);
+    expect(find.text('Ablesung bearbeiten'), findsNothing);
+    expect(find.text('nachgesehen'), findsOneWidget);
+
+    // Verglichen wird ohne die bearbeitete Ablesung selbst; mit geändertem
+    // Stand fragt die App wieder nach.
+    await _tippe(tester, find.text('56.600 kWh'));
+    expect(find.text('davor: 46.585 kWh am 01.12.2026'), findsOneWidget);
+    expect(find.textContaining('Seit dem 01.12.2026: 10.015 kWh in 2 Tagen'), findsOneWidget);
+    await tester.enterText(_feld('Zählerstand'), '4.660');
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Ablesung trotzdem speichern?'), findsOneWidget);
+    expect(find.textContaining('liegt unter dem vom 01.12.2026 (46.585 kWh)'), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen').last);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('56.600 kWh'), findsOneWidget);
     await beendeApp(tester);
   });
 
@@ -323,12 +428,44 @@ void main() {
     // Ein Vorrat hat einen Bestand und keinen Zählerwechsel.
     expect(find.text('Zähler wurde an diesem Tag getauscht'), findsNothing);
     await tester.enterText(_feld('Datum'), '01.12.2026');
-    await tester.enterText(_feld('Bestand'), '1330');
+    await tester.pumpAndSettle();
+    expect(find.text('davor: 2.800 l am 01.03.2026'), findsOneWidget);
+    // Mehr da, als geliefert wurde: Die App fragt nach.
+    await tester.enterText(_feld('Bestand'), '3500');
     await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Ablesung trotzdem speichern?'), findsOneWidget);
+    expect(
+      find.text('Es ist mehr da als am 01.03.2026 (2.800 l), ohne dass dazwischen so viel '
+          'geliefert wurde. Fehlt eine Lieferung?'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen').last);
+    await tester.enterText(_feld('Bestand'), '1330');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Seit dem 01.03.2026: 1.470 l in 275 Tagen, 5,35 l pro Tag. '
+          'Bisher im Schnitt 3,39 l pro Tag.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Ablesung trotzdem speichern?'), findsNothing);
     // 2.800 − 1.330 = 1.470 l in 275 Tagen zu 0,90 €.
     expect(find.text('1.470 l'), findsOneWidget);
     expect(find.text('275'), findsOneWidget);
     expect(find.text(euro(1470 * 0.9)), findsOneWidget);
+
+    // Nachgetragen: Im Juni kann nicht weniger da gewesen sein als im Dezember.
+    await _tippe(tester, find.text('Neue Ablesung'));
+    await tester.enterText(_feld('Datum'), '01.06.2026');
+    await tester.enterText(_feld('Bestand'), '1300');
+    await _tippe(tester, find.text('Speichern'));
+    expect(
+      find.text('Am 01.12.2026 (1.330 l) ist mehr da, als nach diesem Bestand und den '
+          'Lieferungen möglich ist.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen').last);
+    await _tippe(tester, find.text('Abbrechen'));
 
     // 1.670 l in 334 Tagen: 5 l am Tag, 1.825 l im Jahr zu 0,90 €. Am
     // Stichtag sind noch 1.320 l da – das reicht 264 Tage.
@@ -350,6 +487,29 @@ void main() {
     expect(find.text('Nachbestellen: Öltank'), findsOneWidget);
     expect(find.text('16.05.2027'), findsOneWidget);
     expect(find.text('Bestand ablesen: Öltank'), findsOneWidget);
+
+    // Eine Lieferung zu löschen lässt den mit ihr gespeicherten Bestand stehen.
+    await _oeffne(tester, 'Lieferungen');
+    await _tippe(tester, find.text('2.000 l'));
+    await _tippe(tester, find.text('Löschen'));
+    expect(find.text('Lieferung löschen?'), findsOneWidget);
+    expect(
+      find.text('Die Lieferung vom 01.03.2026 für „Öltank“ (2.000 l, ${euro(1800)}) wird '
+          'gelöscht. Ein Bestand, der mit ihr als Ablesung gespeichert wurde, bleibt stehen.'),
+      findsOneWidget,
+    );
+    // Abgebrochen bleibt die Lieferung.
+    await _tippe(tester, find.text('Abbrechen').last);
+    expect(find.text('Lieferung löschen?'), findsNothing);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('2.000 l'), findsOneWidget);
+
+    await _tippe(tester, find.text('2.000 l'));
+    await _tippe(tester, find.text('Löschen'));
+    await _tippe(tester, find.text('Löschen').last);
+    expect(find.text('Noch keine Lieferungen erfasst.'), findsOneWidget);
+    await _tippe(tester, _chip('Ablesungen'));
+    expect(find.text('2.800 l'), findsOneWidget);
     await beendeApp(tester);
   });
 
@@ -444,8 +604,14 @@ void main() {
     // Eine Woche später zeigt der neue Zähler 35 kWh: 5 kWh am Tag.
     await _tippe(tester, find.text('Neue Ablesung'));
     await tester.enterText(_feld('Datum'), '10.12.2026');
+    await tester.pumpAndSettle();
+    expect(find.text('davor: 0 kWh am 03.12.2026 (neuer Zähler)'), findsOneWidget);
     await tester.enterText(_feld('Zählerstand'), '35');
     await _tippe(tester, find.text('Speichern'));
+    // Der 10.12. liegt nach dem Stichtag – die App fragt nach, sperrt aber nicht.
+    expect(find.text('Ablesung trotzdem speichern?'), findsOneWidget);
+    expect(find.text('Das Datum liegt in der Zukunft.'), findsOneWidget);
+    await _tippe(tester, find.text('Trotzdem speichern'));
     expect(find.text('35 kWh'), findsNWidgets(2));
     expect(find.text('5 kWh'), findsOneWidget);
 
@@ -455,6 +621,37 @@ void main() {
     expect(find.text('35 kWh'), findsOneWidget);
     expect(find.text('am 10.12.2026'), findsOneWidget);
     expect(find.text(mengeGanz(1425 / 192 * 365)), findsOneWidget);
+
+    // Wer die Ablesung vom Wechseltag löscht, nimmt auch den Wechsel weg.
+    await _tippe(tester, _chip('Ablesungen'));
+    await _tippe(tester, find.text('Zählerwechsel · neu ab 0 kWh'));
+    await _tippe(tester, find.text('Löschen'));
+    expect(find.text('Ablesung löschen?'), findsOneWidget);
+    expect(
+      find.text('Die Ablesung vom 03.12.2026 für „Strom Haushalt“ (46.600 kWh) wird gelöscht. '
+          'Damit entfällt auch der Zählerwechsel an diesem Tag.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen').last);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('Zählerwechsel · neu ab 0 kWh'), findsOneWidget);
+
+    await _tippe(tester, _chip('Preise'));
+    await _tippe(tester, find.text('Neukundenbonus'));
+    await _tippe(tester, find.text('Löschen'));
+    expect(find.text('Gutschrift löschen?'), findsOneWidget);
+    expect(find.text('„Neukundenbonus“ vom 03.12.2026 über ${euro(50)} wird gelöscht.'),
+        findsOneWidget);
+    // Abgebrochen bleibt die Gutschrift.
+    await _tippe(tester, find.text('Abbrechen').last);
+    expect(find.text('Gutschrift löschen?'), findsNothing);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('Neukundenbonus'), findsOneWidget);
+
+    await _tippe(tester, find.text('Neukundenbonus'));
+    await _tippe(tester, find.text('Löschen'));
+    await _tippe(tester, find.text('Löschen').last);
+    expect(find.text('Noch keine Boni oder Gutschriften erfasst.'), findsOneWidget);
     await beendeApp(tester);
   });
 
@@ -487,6 +684,31 @@ void main() {
     await _tippe(tester, _chip('Nebenkosten'));
     expect(find.text('Noch keine Kostenpositionen'), findsOneWidget);
     expect(find.text('Neue Kostenart'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter in der Ablesung fragt genau einmal nach, bevor gespeichert wird',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester, 'Ablesungen');
+
+    await _tippe(tester, find.text('Neue Ablesung'));
+    await tester.enterText(_feld('Zählerstand'), '4.660');
+    // Zweimal Enter vor dem nächsten Bild: Die Rückfrage erscheint nur einmal.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Ablesung trotzdem speichern?'), findsOneWidget);
+    expect(find.text('4.660 kWh'), findsNothing);
+
+    // Enter in der Rückfrage bestätigt nichts.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Ablesung trotzdem speichern?'), findsOneWidget);
+
+    await _tippe(tester, find.text('Trotzdem speichern'));
+    expect(find.text('Ablesung erfassen'), findsNothing);
+    expect(find.text('4.660 kWh'), findsOneWidget);
     await beendeApp(tester);
   });
 }

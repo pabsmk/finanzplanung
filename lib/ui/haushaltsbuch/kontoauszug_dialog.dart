@@ -110,6 +110,8 @@ class _KontoauszugDialogState extends ConsumerState<KontoauszugDialog> {
       breite: 608,
       speichernText: '${_umsaetze(neu.length)} einlesen',
       onSpeichern: _speichert || neu.isEmpty ? null : () => _einlesen(neu),
+      // Einlesen schreibt alle Umsätze der Datei auf einmal in die Importliste.
+      enterSpeichert: false,
       kinder: [
         Dialoghinweis('„${widget.dateiname}“: $ueberblick'),
         Formularzeile(felder: [

@@ -356,6 +356,15 @@ void main() {
       }
       await beendeApp(tester);
     });
+
+    test('die Kurzanleitung nennt die Tastenkürzel im letzten Thema', () {
+      expect(
+        hilfethemen.where(
+          (t) => t.text.contains('F1') && t.text.contains('Strg+N') && t.text.contains('Strg+F'),
+        ),
+        [hilfethemen.last],
+      );
+    });
   });
 
   group('Über die App und Daten', () {

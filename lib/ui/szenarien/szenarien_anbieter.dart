@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
-import '../../data/posten_repository.dart';
 import '../../data/szenarien_repository.dart';
 import '../../domain/szenarien/szenarien.dart';
 import '../baufinanzierung/baufinanzierung_anbieter.dart';
@@ -63,12 +62,13 @@ Szenarioeingaben _eingaben(SzenarioangabenZeile? z) => z == null
       );
 
 /// Die Szenarien zum Stichtag: Einnahmen und Ausgaben aus dem Jahresplan,
-/// Gehälter aus den Einnahmen, dazu Rente, Baufinanzierung und Vermögen.
+/// Gehälter aus den Einnahmen, die am Stichtag laufen, dazu Rente,
+/// Baufinanzierung und Vermögen.
 final szenarienuebersichtProvider = Provider<AsyncValue<Szenarienuebersicht>>((ref) {
   final stichtag = ref.watch(stichtagProvider);
   final angaben = ref.watch(szenarioangabenProvider);
   final plan = ref.watch(jahresplanProvider);
-  final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
+  final einnahmen = ref.watch(aktiveEinnahmenProvider);
   final rente = ref.watch(rentenuebersichtProvider);
   final baufinanzierung = ref.watch(baufinanzierungProvider);
   final vermoegen = ref.watch(vermoegensuebersichtProvider);

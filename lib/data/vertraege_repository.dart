@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'db/datenbank.dart';
+import 'zahlungsziel.dart';
 
 /// Wert von [Zahlungen.zahlungsart] für Zahlungen auf Verträge.
 const zahlungsartVertrag = 'Vertragszahlung';
@@ -35,8 +36,9 @@ class VertraegeRepository {
 
   /// Legt einen Vertrag an oder ändert [bisher].
   ///
-  /// Wird ein Vertrag umbenannt, ziehen seine Zahlungen mit um. Wirft
-  /// [VertragsnameVergeben], wenn der Name schon verwendet wird.
+  /// Wird ein Vertrag umbenannt, ziehen seine Zahlungen und die Handwahl
+  /// offener Importzeilen mit um. Wirft [VertragsnameVergeben], wenn der Name
+  /// schon verwendet wird.
   Future<void> speichern(VertraegeCompanion daten, {VertragZeile? bisher}) {
     return _db.transaction(() async {
       final name = daten.name.value;
@@ -52,34 +54,49 @@ class VertraegeRepository {
       if (bisher.name != name) {
         await (_db.update(_db.zahlungen)..where((z) => _zahlungVon(z, bisher.name)))
             .write(ZahlungenCompanion(zuordnung: Value(name)));
+        await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, bisher.name)))
+            .write(ImportzeilenCompanion(zuordnung: Value(name)));
       }
     });
   }
 
-  /// Löscht den Vertrag samt seinen erfassten Zahlungen.
+  /// Löscht den Vertrag samt seinen erfassten Zahlungen. Offene Importzeilen,
+  /// die ihm von Hand zugeordnet waren, stehen danach wieder auf „nach
+  /// Vorschlag“.
   Future<void> loeschen(VertragZeile vertrag) {
     return _db.transaction(() async {
       await (_db.delete(_db.zahlungen)..where((z) => _zahlungVon(z, vertrag.name))).go();
+      await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, vertrag.name)))
+          .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));
       await (_db.delete(_db.vertraege)..where((v) => v.id.equals(vertrag.id))).go();
     });
   }
 
+  /// Erfasst eine Zahlung auf den Vertrag mit dem Namen [vertrag]. Wirft
+  /// [ZahlungszielFehlt], wenn es ihn nicht gibt.
   Future<void> zahlungErfassen({
     required String vertrag,
     required DateTime datum,
     required double betrag,
     String notiz = '',
   }) {
-    return _db.into(_db.zahlungen).insert(ZahlungenCompanion.insert(
-          datum: datum,
-          zahlungsart: zahlungsartVertrag,
-          zuordnung: vertrag,
-          betrag: betrag,
-          notiz: Value(notiz),
-        ));
+    return _db.transaction(() async {
+      await pruefeZahlungsziel(_db, kredit: false, name: vertrag);
+      await _db.into(_db.zahlungen).insert(ZahlungenCompanion.insert(
+            datum: datum,
+            zahlungsart: zahlungsartVertrag,
+            zuordnung: vertrag,
+            betrag: betrag,
+            notiz: Value(notiz),
+          ));
+    });
   }
 
   /// Bedingung: Zahlung gehört zum Vertrag mit diesem Namen.
   Expression<bool> _zahlungVon($ZahlungenTable z, String vertragsname) =>
       z.zuordnung.equals(vertragsname) & z.zahlungsart.equals(zahlungsartVertrag);
+
+  /// Bedingung: Die Importzeile ist von Hand diesem Vertrag zugeordnet.
+  Expression<bool> _handwahlAuf($ImportzeilenTable i, String vertragsname) =>
+      i.zuordnung.equals(vertragsname) & i.zahlungsart.equals(zahlungsartVertrag);
 }

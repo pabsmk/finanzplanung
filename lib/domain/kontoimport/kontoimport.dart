@@ -136,14 +136,14 @@ class Kontoimport {
     required Iterable<Erfasst> zahlungen,
   }) {
     final erfasst = {
-      for (final e in buchungen.followedBy(zahlungen)) _schluessel(e.datum, e.betrag),
+      for (final e in buchungen.followedBy(zahlungen)) dublettenschluessel(e.datum, e.betrag),
     };
     return Kontoimport._([
       for (final u in umsaetze)
         Umsatzpruefung(
           umsatz: u,
           stichwort: _erstes(stichworte, u.text),
-          bereitsErfasst: erfasst.contains(_schluessel(u.buchungstag, u.betragAbsolut)),
+          bereitsErfasst: erfasst.contains(dublettenschluessel(u.buchungstag, u.betragAbsolut)),
         ),
     ]);
   }
@@ -171,7 +171,9 @@ class Kontoimport {
 }
 
 /// Tag und Betrag in Cent – so vergleicht die Mappe mit `ZÄHLENWENNS`.
-String _schluessel(DateTime datum, double betrag) =>
+/// Buchungen und Zahlungen stehen mit positivem Betrag, ein Umsatz wird mit
+/// seinem Absolutbetrag verglichen.
+String dublettenschluessel(DateTime datum, double betrag) =>
     '${datum.year}-${datum.month}-${datum.day}|${(betrag * 100).round()}';
 
 /// Welche der [gelesen]en Umsätze noch nicht in der Importliste ([vorhanden])
@@ -179,7 +181,7 @@ String _schluessel(DateTime datum, double betrag) =>
 /// Buchung in der Datei öfter vor als in der Liste, bleibt der Überschuss –
 /// zwei gleiche Einkäufe am selben Tag gehen also nicht verloren.
 List<Umsatz> neueUmsaetze(List<Umsatz> gelesen, Iterable<Umsatz> vorhanden) {
-  String schluessel(Umsatz u) => '${_schluessel(u.buchungstag, u.betrag)}|${u.text}';
+  String schluessel(Umsatz u) => '${dublettenschluessel(u.buchungstag, u.betrag)}|${u.text}';
   final offen = <String, int>{};
   for (final u in vorhanden) {
     offen.update(schluessel(u), (n) => n + 1, ifAbsent: () => 1);

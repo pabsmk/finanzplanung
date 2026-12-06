@@ -10,6 +10,7 @@ import '../../data/seed/parameter_seed.dart';
 import '../../data/seed/steuerparameter_2026.dart';
 import '../../domain/parameter/parametersatz.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
+import '../haushaltsbuch/kontoimport_anbieter.dart';
 import '../posten/posten_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 
@@ -17,26 +18,90 @@ final einstellungenRepositoryProvider = Provider<EinstellungenRepository>(
   (ref) => EinstellungenRepository(ref.watch(datenbankProvider)),
 );
 
-/// Wie viele Einnahmen, Ausgaben, Verträge und Buchungen jeden Wert der
-/// Kategorienliste [liste] tragen.
-final kategorieverwendungProvider = Provider.family<Map<String, int>, String>((ref, liste) {
-  final zaehler = <String, int>{};
-  void zaehle(String kategorie) => zaehler[kategorie] = (zaehler[kategorie] ?? 0) + 1;
+/// Wer eine Kategorie verwendet.
+class Kategorieverwendung {
+  const Kategorieverwendung({this.eintraege = 0, this.stichworte = 0, this.importzeilen = 0});
+
+  /// Einnahmen, Ausgaben, Verträge und Buchungen mit dieser Kategorie.
+  final int eintraege;
+
+  /// Stichwörter des Kontoimports, die auf die Kategorie zeigen.
+  final int stichworte;
+
+  /// Offene Importzeilen, bei denen die Kategorie von Hand gewählt ist.
+  final int importzeilen;
+
+  int get kontoimport => stichworte + importzeilen;
+
+  int get gesamt => eintraege + kontoimport;
+
+  /// Nur noch Stichwörter oder Importzeilen tragen die Kategorie – sie lässt
+  /// sich löschen, wenn der Kontoimport eine andere dafür bekommt.
+  bool get nurKontoimport => eintraege == 0 && kontoimport > 0;
+}
+
+/// Wie oft jeder Wert der Kategorienliste [liste] verwendet wird: von
+/// Einnahmen, Ausgaben, Verträgen und Buchungen und vom Kontoimport.
+final kategorieverwendungProvider =
+    Provider.family<Map<String, Kategorieverwendung>, String>((ref, liste) {
+  final eintraege = <String, int>{};
+  final stichworte = <String, int>{};
+  final importzeilen = <String, int>{};
+  void zaehle(Map<String, int> zaehler, String kategorie) =>
+      zaehler[kategorie] = (zaehler[kategorie] ?? 0) + 1;
 
   final einnahmen = liste == Listen.kategorienEinnahmen;
   final art = einnahmen ? Postenart.einnahme : Postenart.ausgabe;
   for (final p in ref.watch(postenuebersichtProvider(art)).value ?? const <PostenMitStand>[]) {
-    zaehle(p.posten.kategorie);
+    zaehle(eintraege, p.posten.kategorie);
   }
   if (!einnahmen) {
     for (final v in ref.watch(vertragsuebersichtProvider).value ?? const <VertragMitStand>[]) {
-      zaehle(v.vertrag.kategorie);
+      zaehle(eintraege, v.vertrag.kategorie);
     }
   }
+  final listeEinnahmen =
+      ref.watch(listenwerteProvider(Listen.kategorienEinnahmen)).value ?? const <String>[];
+  final listeAusgaben =
+      ref.watch(listenwerteProvider(Listen.kategorienAusgaben)).value ?? const <String>[];
   for (final b in ref.watch(buchungenProvider).value ?? const <BuchungZeile>[]) {
-    if ((b.typ == buchungstypEinnahme) == einnahmen) zaehle(b.kategorie);
+    // Auch Erstattungen: Eingänge unter einer Kategorie, die nur die Ausgaben führen.
+    final zaehltZu = EinstellungenRepository.buchungZaehltZu(
+      liste,
+      einnahme: b.typ == buchungstypEinnahme,
+      kategorie: b.kategorie,
+      einnahmen: listeEinnahmen,
+      ausgaben: listeAusgaben,
+    );
+    if (zaehltZu) zaehle(eintraege, b.kategorie);
   }
-  return zaehler;
+
+  for (final s in ref.watch(stichwortzeilenProvider).value ?? const <StichwortZeile>[]) {
+    final zaehltZu = EinstellungenRepository.stichworteZaehlenZu(
+      liste,
+      s.kategorie,
+      einnahmen: listeEinnahmen,
+      ausgaben: listeAusgaben,
+    );
+    if (zaehltZu) {
+      zaehle(stichworte, s.kategorie);
+    }
+  }
+  for (final z in ref.watch(importzeilenProvider).value ?? const <ImportZeile>[]) {
+    // Wie beim Umbenennen: Ein Betrag über 0 ist eine Einnahme.
+    if (z.kategorieManuell.isNotEmpty && (z.betrag > 0) == einnahmen) {
+      zaehle(importzeilen, z.kategorieManuell);
+    }
+  }
+
+  return {
+    for (final kategorie in {...eintraege.keys, ...stichworte.keys, ...importzeilen.keys})
+      kategorie: Kategorieverwendung(
+        eintraege: eintraege[kategorie] ?? 0,
+        stichworte: stichworte[kategorie] ?? 0,
+        importzeilen: importzeilen[kategorie] ?? 0,
+      ),
+  };
 });
 
 /// Ein Steuer- oder Sozialparameter mit dem Stand, der im Planjahr gilt.

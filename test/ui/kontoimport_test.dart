@@ -1,8 +1,9 @@
 import 'dart:convert';
 
-import 'package:drift/drift.dart' show OrderingTerm;
+import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
+import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
@@ -117,6 +118,34 @@ List<List<List<String>>> _tabelle(WidgetTester tester, String titel) {
     status: z[5].single,
   );
 }
+
+/// Die Einträge, denen die geöffnete Buchung gleicht: wo sie stehen, wie sie
+/// heißen und worunter sie gebucht sind.
+List<(String, String, String)> _zwillinge(WidgetTester tester) => [
+      for (final z in _tabelle(tester, 'Erfasst in')) (z[0].single, z[1].single, z[2].single),
+    ];
+
+/// Die Beispieldaten und dazu je ein Eintrag mit dem Tag und dem Betrag zweier
+/// Zeilen der Importliste: des Einkaufs bei REWE und der Rate des Autokredits.
+Future<void> _mitErfassten(AppDatenbank db) async {
+  await ladeMappe(db);
+  await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+        datum: DateTime.utc(2026, 12, 2),
+        beschreibung: 'Wocheneinkauf',
+        kategorie: 'Lebensmittel',
+        typ: buchungstypAusgabe,
+        betrag: 84.37,
+      ));
+  await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+        datum: DateTime.utc(2026, 12, 8),
+        zahlungsart: zahlungsartKreditrate,
+        zuordnung: 'Autokredit',
+        betrag: 338.86,
+      ));
+}
+
+Future<int> _anzahl(WidgetTester tester, Future<List<Object>> Function() lesen) async =>
+    (await tester.runAsync(lesen))!.length;
 
 /// Der Button, der die zugeordneten Buchungen übernimmt.
 FilledButton _uebernehmen(WidgetTester tester) => tester.widget<FilledButton>(
@@ -435,25 +464,126 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('fehlt der Kredit einer Zahlung, wird nichts übernommen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    final buchungenVorher = (await tester.runAsync(() => db.select(db.buchungen).get()))!.length;
+    final zahlungenVorher = (await tester.runAsync(() => db.select(db.zahlungen).get()))!.length;
+    await _oeffne(tester);
+    expect(_zeile(tester, 'Musterbank Rate Autokredit').zuordnung, 'Kredit „Autokredit“');
+
+    // Der Kredit verschwindet, nachdem die Liste ihn zugeordnet hat – an der
+    // App vorbei, damit die Liste ihn weiter anbietet.
+    await tester.runAsync(
+      () => db.customStatement("DELETE FROM kredite WHERE name = 'Autokredit'"),
+    );
+    await _tippe(tester, find.text('10 übernehmen'));
+
+    expect(find.text('Übernahme nicht möglich'), findsOneWidget);
+    expect(
+      find.text(
+        'Den Kredit „Autokredit“ gibt es nicht mehr. Es wurde nichts übernommen. '
+        'Ordne die Buchung neu zu.',
+      ),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Schließen'));
+
+    // Auch die Buchungen fürs Haushaltsbuch und die Zahlung auf den Vertrag
+    // sind nicht geschrieben; die Importliste ist vollständig.
+    expect(await tester.runAsync(() => db.select(db.buchungen).get()), hasLength(buchungenVorher));
+    expect(await tester.runAsync(() => db.select(db.zahlungen).get()), hasLength(zahlungenVorher));
+    expect(_zusammenfassung(tester, _import), startsWith('11 Buchungen'));
+    expect(_uebernehmen(tester).onPressed, isNotNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('steht eine Zeile nicht mehr in der Liste, wird nichts übernommen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    final zahlungenVorher = await _anzahl(tester, () => db.select(db.zahlungen).get());
+    await _oeffne(tester);
+
+    // Die Zeile verschwindet an der App vorbei – die Liste zeigt sie noch.
+    await tester.runAsync(
+      () => db.customStatement(
+        "DELETE FROM importzeilen WHERE verwendungszweck = 'REWE SAGT DANKE 4711'",
+      ),
+    );
+    await _tippe(tester, find.text('10 übernehmen'));
+
+    expect(find.text('Übernahme nicht möglich'), findsOneWidget);
+    expect(
+      find.text('Eine der Buchungen steht nicht mehr in der Importliste. Es wurde nichts '
+          'übernommen – sieh dir die Liste noch einmal an.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Schließen'));
+    expect(await _anzahl(tester, () => db.select(db.buchungen).get()), buchungenVorher);
+    expect(await _anzahl(tester, () => db.select(db.zahlungen).get()), zahlungenVorher);
+    expect(await _anzahl(tester, () => db.select(db.importzeilen).get()), 10);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Trotzdem übernehmen“ auf eine verschwundene Zeile bucht nichts', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mitErfassten);
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    await _oeffne(tester);
+
+    await _oeffneZeile(tester, _import, 'REWE SAGT DANKE 4711');
+    await tester.runAsync(
+      () => db.customStatement(
+        "DELETE FROM importzeilen WHERE verwendungszweck = 'REWE SAGT DANKE 4711'",
+      ),
+    );
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(
+      find.text('Die Buchung steht nicht mehr in der Importliste – es wurde nichts übernommen.'),
+      findsOneWidget,
+    );
+    expect(find.text('1 Buchung ins Haushaltsbuch übernommen.'), findsNothing);
+    expect(await _anzahl(tester, () => db.select(db.buchungen).get()), buchungenVorher);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Erstattung wird als Einnahme unter der Ausgaben-Kategorie gebucht – '
+      'die Datenprüfung findet daran nichts', (tester) async {
+    final db = await starteApp(
+      tester,
+      vorbereiten: (db) => db.delete(db.importzeilen).go(),
+      ueberschreiben: [
+        _datei((
+          name: 'erstattung.csv',
+          bytes: latin1.encode(
+            '"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";'
+            '"Beguenstigter/Zahlungspflichtiger";"Betrag";"Waehrung";"Info"\n'
+            '"Girokonto";"04.12.26";"04.12.26";"GUTSCHRIFT";"Pfand";"REWE Markt";'
+            '"3,25";"EUR";"Umsatz gebucht"\n',
+          ),
+        )),
+      ],
+    );
+    await _oeffne(tester);
+    await _tippe(tester, find.text('CSV-Datei wählen').first);
+    await _tippe(tester, find.text('1 Umsatz einlesen'));
+
+    // Das Stichwort „REWE“ ordnet den Eingang „Lebensmittel“ zu.
+    expect(_zeile(tester, 'REWE Markt Pfand').kategorie, 'Lebensmittel');
+    await _tippe(tester, find.text('1 übernehmen'));
+
+    final buchung = (await tester.runAsync(() => db.select(db.buchungen).getSingle()))!;
+    expect(
+      (buchung.beschreibung, buchung.kategorie, buchung.typ, buchung.betrag),
+      ('REWE Markt Pfand', 'Lebensmittel', buchungstypEinnahme, 3.25),
+    );
+    expect(await tester.runAsync(() => DatenpruefungRepository(db).pruefe()), isEmpty);
+    await beendeApp(tester);
+  });
+
   testWidgets('was schon im Haushaltsbuch oder bei den Zahlungen steht, gilt als erfasst',
       (tester) async {
-    await starteApp(tester, vorbereiten: (db) async {
-      await ladeMappe(db);
-      // Gleicher Tag und gleicher Betrag wie zwei Zeilen der Importliste.
-      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
-            datum: DateTime.utc(2026, 12, 2),
-            beschreibung: 'Wocheneinkauf',
-            kategorie: 'Lebensmittel',
-            typ: buchungstypAusgabe,
-            betrag: 84.37,
-          ));
-      await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
-            datum: DateTime.utc(2026, 12, 8),
-            zahlungsart: zahlungsartKreditrate,
-            zuordnung: 'Autokredit',
-            betrag: 338.86,
-          ));
-    });
+    final db = await starteApp(tester, vorbereiten: _mitErfassten);
     await _oeffne(tester);
 
     expect(_kennzahlen(tester).map((k) => k.$2), ['8', '1', '2']);
@@ -461,10 +591,307 @@ void main() {
     expect(_zeile(tester, 'REWE SAGT DANKE 4711').status, 'bereits erfasst');
     expect(_zeile(tester, 'Musterbank Rate Autokredit').status, 'bereits erfasst');
     expect(_beschriftung(_uebernehmen(tester)), '8 übernehmen');
+    expect(
+      find.textContaining('Ist es doch eine andere Buchung, öffne die Zeile und wähle '
+          '„Trotzdem übernehmen“.'),
+      findsOneWidget,
+    );
+
+    // Eine neue Buchung braucht den Umweg nicht.
+    await _oeffneZeile(tester, _import, 'EDEKA Center');
+    expect(find.text('Trotzdem übernehmen'), findsNothing);
+    expect(find.textContaining('Gilt als bereits erfasst'), findsNothing);
+    expect(find.byType(Datentabelle), findsNWidgets(2));
+    await _tippe(tester, find.text('Abbrechen'));
+
+    // Der Dialog nennt den Eintrag, dem die Buchung gleicht.
+    await _oeffneZeile(tester, _import, 'REWE SAGT DANKE 4711');
+    expect(
+      find.text('Gilt als bereits erfasst: Mit diesem Datum und diesem Betrag steht schon ein '
+          'Eintrag in der App.'),
+      findsOneWidget,
+    );
+    expect(_zwillinge(tester), [('Haushaltsbuch', 'Wocheneinkauf', 'Lebensmittel · Ausgabe')]);
+    expect(
+      find.text('Ist das eine andere Buchung, wähle „Trotzdem übernehmen“ – sie wird sofort '
+          'gebucht und aus der Importliste genommen. „Speichern“ merkt nur Kategorie und Ziel.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(find.text('1 Buchung ins Haushaltsbuch übernommen.'), findsOneWidget);
+
+    // Im Haushaltsbuch stehen jetzt beide Einkäufe dieses Tages.
+    final buchungen = (await tester.runAsync(() => db.select(db.buchungen).get()))!;
+    expect(
+      [
+        for (final b in buchungen)
+          if (datumText(b.datum) == '02.12.2026' && b.betrag == 84.37)
+            (b.beschreibung, b.kategorie, b.typ),
+      ],
+      [
+        ('Wocheneinkauf', 'Lebensmittel', buchungstypAusgabe),
+        ('REWE SAGT DANKE 4711', 'Lebensmittel', buchungstypAusgabe),
+      ],
+    );
+    expect(
+      _tabelle(tester, _import).map((z) => z[1].single),
+      isNot(contains('REWE SAGT DANKE 4711')),
+    );
+    expect(_zusammenfassung(tester, _import), startsWith('10 Buchungen'));
+    expect(_kennzahlen(tester).map((k) => k.$2), ['8', '1', '1']);
+    expect(_beschriftung(_uebernehmen(tester)), '8 übernehmen');
+    await beendeApp(tester);
+  });
+
+  testWidgets('Trotzdem übernehmen bucht eine Zahlung auf den Kredit', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mitErfassten);
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    await _oeffne(tester);
+
+    await _oeffneZeile(tester, _import, 'Musterbank Rate Autokredit');
+    // Eine Zahlung ohne Notiz hat keine Beschreibung.
+    expect(_zwillinge(tester), [('Zahlungen', '–', 'Kredit: Autokredit')]);
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(find.text('1 Zahlung gebucht.'), findsOneWidget);
+
+    final zahlungen = (await tester.runAsync(() => db.select(db.zahlungen).get()))!;
+    expect(
+      [
+        for (final z in zahlungen)
+          if (datumText(z.datum) == '08.12.2026' && z.betrag == 338.86)
+            (z.zahlungsart, z.zuordnung, z.notiz),
+      ],
+      [
+        (zahlungsartKreditrate, 'Autokredit', ''),
+        (zahlungsartKreditrate, 'Autokredit', 'Musterbank Rate Autokredit'),
+      ],
+    );
+    expect(await _anzahl(tester, () => db.select(db.buchungen).get()), buchungenVorher);
+    expect(_zusammenfassung(tester, _import), startsWith('10 Buchungen'));
+    expect(_kennzahlen(tester).map((k) => k.$2), ['8', '1', '1']);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein Doppelklick auf „Trotzdem übernehmen“ bucht nur einmal', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mitErfassten);
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    await _oeffne(tester);
 
     await _oeffneZeile(tester, _import, 'REWE SAGT DANKE 4711');
-    expect(find.textContaining('Die Buchung wird deshalb nicht übernommen.'), findsOneWidget);
-    await _tippe(tester, find.text('Abbrechen'));
+    // Der zweite Klick kommt, bevor sich der Button sperrt.
+    await tester.tap(find.text('Trotzdem übernehmen'));
+    await tester.tap(find.text('Trotzdem übernehmen'));
+    await tester.pumpAndSettle();
+
+    expect(await _anzahl(tester, () => db.select(db.buchungen).get()), buchungenVorher + 1);
+    // Nur der Dialog ist zu – die Ansicht dahinter steht noch und meldet einmal.
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(find.text('1 Buchung ins Haushaltsbuch übernommen.'), findsOneWidget);
+    expect(_zusammenfassung(tester, _import), startsWith('10 Buchungen'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein Doppelklick auf „übernehmen“ übernimmt einmal und meldet keinen Fehler',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    final zahlungenVorher = await _anzahl(tester, () => db.select(db.zahlungen).get());
+    await _oeffne(tester);
+
+    // Der zweite Klick kommt, bevor sich der Button sperrt.
+    await tester.tap(find.text('10 übernehmen'));
+    await tester.tap(find.text('10 übernehmen'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Übernahme nicht möglich'), findsNothing);
+    final buchungen = await _anzahl(tester, () => db.select(db.buchungen).get());
+    final zahlungen = await _anzahl(tester, () => db.select(db.zahlungen).get());
+    expect(buchungen + zahlungen, buchungenVorher + zahlungenVorher + 10);
+    // Übrig bleibt nur die Zeile, die nichts zum Übernehmen hat.
+    expect(await _anzahl(tester, () => db.select(db.importzeilen).get()), 1);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Kategorie lässt sich nichts trotzdem übernehmen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 7),
+            beschreibung: 'Geburtstagsgeschenk',
+            kategorie: 'Freizeit & Urlaub',
+            typ: buchungstypAusgabe,
+            betrag: 49.99,
+          ));
+    });
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    await _oeffne(tester);
+
+    // „Bereits erfasst“ geht vor „Kategorie fehlt“.
+    expect(_zeile(tester, 'PayPal *Spielwaren Online').status, 'bereits erfasst');
+    expect(_kennzahlen(tester).map((k) => k.$2), ['10', '0', '1']);
+
+    await _oeffneZeile(tester, _import, 'PayPal *Spielwaren Online');
+    expect(
+      _zwillinge(tester),
+      [('Haushaltsbuch', 'Geburtstagsgeschenk', 'Freizeit & Urlaub · Ausgabe')],
+    );
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Zum Übernehmen eine Kategorie wählen'), findsOneWidget);
+    expect(find.text('Importierte Buchung'), findsOneWidget);
+    expect(await _anzahl(tester, () => db.select(db.buchungen).get()), buchungenVorher);
+    expect(await _anzahl(tester, () => db.select(db.importzeilen).get()), 11);
+
+    // Mit Kategorie wird gebucht – und das Stichwort aus dem Dialog gemerkt.
+    await _waehle<String>(tester, 'Kategorie', 'Kinder');
+    await tester.enterText(_feld('Als Stichwort merken'), 'spielwaren');
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(find.text('1 Buchung ins Haushaltsbuch übernommen.'), findsOneWidget);
+
+    final buchungen = (await tester.runAsync(() => db.select(db.buchungen).get()))!;
+    expect(buchungen, hasLength(buchungenVorher + 1));
+    final neu = buchungen.singleWhere((b) => b.beschreibung == 'PayPal *Spielwaren Online');
+    expect(
+      (datumText(neu.datum), neu.kategorie, neu.typ, neu.betrag),
+      ('07.12.2026', 'Kinder', buchungstypAusgabe, 49.99),
+    );
+    expect(await _anzahl(tester, () => db.select(db.importzeilen).get()), 10);
+    expect(_tabelle(tester, _stichworte).first.sublist(1).map((z) => z.single), [
+      'spielwaren',
+      'Kinder',
+      'Haushaltsbuch',
+    ]);
+    expect(_tabelle(tester, _stichworte), hasLength(23));
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Zahlung braucht zum Trotzdem-Übernehmen einen Vertrag oder Kredit',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 4),
+            beschreibung: 'Großeinkauf',
+            kategorie: 'Lebensmittel',
+            typ: buchungstypAusgabe,
+            betrag: 112.45,
+          ));
+    });
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    final zahlungenVorher = await _anzahl(tester, () => db.select(db.zahlungen).get());
+    await _oeffne(tester);
+
+    await _oeffneZeile(tester, _import, 'EDEKA Center');
+    await _waehle<Importziel?>(tester, 'Ziel', 'Zahlungen');
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Zum Übernehmen einen Vertrag oder Kredit wählen'), findsOneWidget);
+    expect(find.text('Importierte Buchung'), findsOneWidget);
+    expect(await _anzahl(tester, () => db.select(db.zahlungen).get()), zahlungenVorher);
+
+    await _waehle<Zahlungszuordnung>(tester, 'Zuordnung', 'Vertrag: Zeitschriften-Abo');
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(find.text('1 Zahlung gebucht.'), findsOneWidget);
+
+    final zahlungen = (await tester.runAsync(() => db.select(db.zahlungen).get()))!;
+    expect(zahlungen, hasLength(zahlungenVorher + 1));
+    final neu = zahlungen.singleWhere((z) => z.notiz == 'EDEKA Center');
+    expect(
+      (datumText(neu.datum), neu.zahlungsart, neu.zuordnung, neu.betrag),
+      ('04.12.2026', zahlungsartVertrag, 'Zeitschriften-Abo', 112.45),
+    );
+    expect(await _anzahl(tester, () => db.select(db.buchungen).get()), buchungenVorher);
+    await beendeApp(tester);
+  });
+
+  testWidgets('fehlt der Kredit beim Trotzdem-Übernehmen, sagt es das Feld „Zuordnung“',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mitErfassten);
+    final zahlungenVorher = await _anzahl(tester, () => db.select(db.zahlungen).get());
+    await _oeffne(tester);
+
+    // Der Kredit verschwindet an der App vorbei – der Dialog bietet ihn weiter an.
+    await tester.runAsync(
+      () => db.customStatement("DELETE FROM kredite WHERE name = 'Autokredit'"),
+    );
+    await _oeffneZeile(tester, _import, 'Musterbank Rate Autokredit');
+    await tester.enterText(_feld('Als Stichwort merken'), 'Musterbank');
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+
+    expect(find.text('Den Kredit „Autokredit“ gibt es nicht mehr.'), findsOneWidget);
+    expect(find.text('Importierte Buchung'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    // Nichts ist geschrieben – auch das Stichwort nicht.
+    expect(await _anzahl(tester, () => db.select(db.zahlungen).get()), zahlungenVorher);
+    expect(await _anzahl(tester, () => db.select(db.importzeilen).get()), 11);
+    expect(await _anzahl(tester, () => db.select(db.stichworte).get()), 22);
+
+    // Mit einem Kredit, den es gibt, geht es weiter; das Stichwort entsteht einmal.
+    await _waehle<Zahlungszuordnung>(tester, 'Zuordnung', 'Kredit: Küchenfinanzierung');
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(find.text('1 Zahlung gebucht.'), findsOneWidget);
+    final zahlungen = (await tester.runAsync(() => db.select(db.zahlungen).get()))!;
+    expect(zahlungen, hasLength(zahlungenVorher + 1));
+    final neu = zahlungen.singleWhere((z) => z.notiz == 'Musterbank Rate Autokredit');
+    expect(
+      (neu.zahlungsart, neu.zuordnung, neu.betrag),
+      (zahlungsartKreditrate, 'Küchenfinanzierung', 338.86),
+    );
+    final stichworte = (await tester.runAsync(() => db.select(db.stichworte).get()))!;
+    expect(stichworte, hasLength(23));
+    final gemerkt = stichworte.singleWhere((s) => s.stichwort == 'Musterbank');
+    expect((gemerkt.position, gemerkt.kategorie, gemerkt.ziel), (1, 'Kreditraten', 'Zahlungen'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('Speichern einer erfassten Zeile bucht nichts', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _mitErfassten(db);
+      // Ein zweiter Eintrag mit dem Tag und dem Betrag des Einkaufs.
+      await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 2),
+            zahlungsart: zahlungsartVertrag,
+            zuordnung: 'Strom',
+            betrag: 84.37,
+            notiz: const Value('Nachzahlung'),
+          ));
+    });
+    final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+    final zahlungenVorher = await _anzahl(tester, () => db.select(db.zahlungen).get());
+    await _oeffne(tester);
+
+    await _oeffneZeile(tester, _import, 'REWE SAGT DANKE 4711');
+    expect(
+      find.text('Gilt als bereits erfasst: Mit diesem Datum und diesem Betrag stehen schon 2 '
+          'Einträge in der App.'),
+      findsOneWidget,
+    );
+    expect(_zwillinge(tester), [
+      ('Haushaltsbuch', 'Wocheneinkauf', 'Lebensmittel · Ausgabe'),
+      ('Zahlungen', 'Nachzahlung', 'Vertrag: Strom'),
+    ]);
+
+    await _waehle<String>(tester, 'Kategorie', 'Freizeit & Urlaub');
+    await _speichere(tester);
+    expect(find.text('Importierte Buchung'), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+      _zeile(tester, 'REWE SAGT DANKE 4711'),
+      (
+        kategorie: 'Freizeit & Urlaub',
+        woher: 'von Hand gewählt',
+        ziel: 'Haushaltsbuch',
+        zuordnung: null,
+        status: 'bereits erfasst',
+      ),
+    );
+    expect(_zusammenfassung(tester, _import), startsWith('11 Buchungen'));
+    expect(await _anzahl(tester, () => db.select(db.buchungen).get()), buchungenVorher);
+    expect(await _anzahl(tester, () => db.select(db.zahlungen).get()), zahlungenVorher);
     await beendeApp(tester);
   });
 

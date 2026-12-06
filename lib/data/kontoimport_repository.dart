@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 
 import 'db/datenbank.dart';
+import 'vertraege_repository.dart';
+import 'zahlungsziel.dart';
 
 /// Was aus einer Zeile der Importliste wird: eine Buchung im Haushaltsbuch
 /// oder eine Zahlung auf einen Vertrag oder Kredit.
@@ -102,12 +104,39 @@ class KontoimportRepository {
   Future<void> listeLeeren() => _db.delete(_db.importzeilen).go();
 
   /// Schreibt die [zeilen] ins Haushaltsbuch bzw. zu den Zahlungen und nimmt
-  /// sie aus der Importliste – alles oder nichts.
+  /// sie aus der Importliste – alles oder nichts. Wirft [ZahlungszielFehlt],
+  /// wenn es den Vertrag oder Kredit einer Zahlung nicht gibt, und
+  /// [ImportzeileFehlt], wenn eine der Zeilen nicht mehr in der Importliste
+  /// steht – sie ist dann schon übernommen oder entfernt.
   Future<void> uebernehmen(List<Uebernahme> zeilen) => _db.transaction(() async {
         for (final z in zeilen) {
+          final zahlung = z.zahlung;
+          if (zahlung != null) {
+            await pruefeZahlungsziel(
+              _db,
+              // Wie die Importliste es liest: Was kein Vertrag ist, ist ein Kredit.
+              kredit: zahlung.zahlungsart.value != zahlungsartVertrag,
+              name: zahlung.zuordnung.value,
+            );
+          }
+          // Vor dem Buchen aus der Liste nehmen: Steht die Zeile nicht mehr
+          // darin, buchte ein zweites Übernehmen dieselbe Buchung noch einmal.
+          final entfernt =
+              await (_db.delete(_db.importzeilen)..where((i) => i.id.equals(z.importId))).go();
+          if (entfernt == 0) throw ImportzeileFehlt(z.importId);
           if (z.buchung != null) await _db.into(_db.buchungen).insert(z.buchung!);
-          if (z.zahlung != null) await _db.into(_db.zahlungen).insert(z.zahlung!);
-          await (_db.delete(_db.importzeilen)..where((i) => i.id.equals(z.importId))).go();
+          if (zahlung != null) await _db.into(_db.zahlungen).insert(zahlung);
         }
       });
+}
+
+/// Eine Zeile soll übernommen werden, die nicht mehr in der Importliste
+/// steht. Übernommen ist dann nichts.
+class ImportzeileFehlt implements Exception {
+  const ImportzeileFehlt(this.importId);
+
+  final int importId;
+
+  @override
+  String toString() => 'Die Buchung steht nicht mehr in der Importliste.';
 }

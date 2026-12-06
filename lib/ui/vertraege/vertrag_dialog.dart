@@ -9,19 +9,31 @@ import '../../data/vertraege_repository.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
+import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'vertraege_anbieter.dart';
 
 /// Dialog zum Anlegen und Bearbeiten eines Vertrags
 /// (Figma: „Dialog · Vertrag bearbeiten“).
 class VertragDialog extends ConsumerStatefulWidget {
-  const VertragDialog({super.key, this.bisher, required this.vergebeneNamen});
+  const VertragDialog({
+    super.key,
+    this.bisher,
+    required this.vergebeneNamen,
+    this.gekuendigteNamen = const {},
+  });
 
   /// Der zu bearbeitende Vertrag; `null` legt einen neuen an.
   final VertragZeile? bisher;
 
   /// Namen aller anderen Verträge – der Name muss eindeutig sein.
   final Set<String> vergebeneNamen;
+
+  /// Die davon, deren Vertrag nicht mehr läuft. Zahlungen hängen am Namen:
+  /// Auch der Nachfolger eines gekündigten Vertrags braucht deshalb einen
+  /// eigenen – das Feld sagt dann, woran es liegt.
+  final Set<String> gekuendigteNamen;
 
   @override
   ConsumerState<VertragDialog> createState() => _VertragDialogState();
@@ -53,7 +65,14 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
   @override
   void dispose() {
     for (final c in [
-      _name, _anbieter, _nummer, _betrag, _beginn, _mindestlaufzeit, _verlaengerung, _kuendigungsfrist,
+      _name,
+      _anbieter,
+      _nummer,
+      _betrag,
+      _beginn,
+      _mindestlaufzeit,
+      _verlaengerung,
+      _kuendigungsfrist,
     ]) {
       c.dispose();
     }
@@ -73,9 +92,19 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
   static String? _monatePruefen(String? text) =>
       _monate(text ?? '') == null ? 'Ganze Zahl ab 0' : null;
 
+  /// Der Name muss unter allen Verträgen eindeutig sein, auch gegenüber den
+  /// gekündigten.
+  String? _namePruefen(String name) {
+    if (widget.gekuendigteNamen.contains(name)) {
+      return 'So heißt schon ein gekündigter Vertrag – gib dem neuen einen eigenen Namen, '
+          'z. B. mit Jahr';
+    }
+    return widget.vergebeneNamen.contains(name) ? 'Diesen Namen gibt es schon' : null;
+  }
+
   /// Zeigt schon beim Ausfüllen, welche Termine sich aus den Angaben ergeben.
   String _fristenVorschau(DateTime stichtag) {
-    final beginn = datumAusText(_beginn.text);
+    final beginn = datumAusFeld(ref, _beginn.text);
     final mlz = _monate(_mindestlaufzeit.text);
     final verlaengerung = _monate(_verlaengerung.text);
     final frist = _monate(_kuendigungsfrist.text);
@@ -107,7 +136,7 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
       betrag: Value(zahlAusText(_betrag.text)!),
       intervall: Value(_intervall!),
       status: Value(_status),
-      beginn: Value(datumAusText(_beginn.text)),
+      beginn: Value(datumAusFeld(ref, _beginn.text)),
       mindestlaufzeitMonate: Value(_monate(_mindestlaufzeit.text)!),
       verlaengerungMonate: Value(_monate(_verlaengerung.text)!),
       kuendigungsfristMonate: Value(_monate(_kuendigungsfrist.text)!),
@@ -124,28 +153,13 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
 
   Future<void> _loeschen() async {
     final vertrag = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Vertrag löschen?'),
-        content: Text(
-          '„${vertrag.name}“ und alle dazu erfassten Zahlungen werden gelöscht. '
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Vertrag löschen?',
+      '„${vertrag.name}“ und alle dazu erfassten Zahlungen werden gelöscht. '
           'Das lässt sich nicht rückgängig machen.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(vertraegeRepositoryProvider).loeschen(vertrag);
     if (mounted) Navigator.of(context).pop();
   }
@@ -170,141 +184,108 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
 
     // Ein gespeicherter Wert bleibt wählbar, auch wenn er nicht mehr in der Liste steht.
     List<DropdownMenuItem<String>> auswahl(List<String> werte, String? aktuell) => [
-          for (final w in {...werte, ?aktuell}) DropdownMenuItem(value: w, child: Text(w, overflow: TextOverflow.ellipsis)),
+          for (final w in {...werte, ?aktuell})
+            DropdownMenuItem(value: w, child: Text(w, overflow: TextOverflow.ellipsis)),
         ];
 
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 608),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Mass.abstand24),
-          child: Form(
-            key: _formular,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  widget.bisher == null ? 'Neuer Vertrag' : 'Vertrag bearbeiten',
-                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
+    return Dialograhmen(
+      titel: widget.bisher == null ? 'Neuer Vertrag' : 'Vertrag bearbeiten',
+      formular: _formular,
+      breite: 608,
+      onSpeichern: _speichert ? null : _speichern,
+      onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
+      kinder: [
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _name,
+            autofocus: widget.bisher == null,
+            // Im halb breiten Feld braucht der Hinweis auf den gekündigten
+            // Vertrag drei Zeilen.
+            decoration: const InputDecoration(labelText: 'Vertrag', errorMaxLines: 3),
+            validator: (t) => _pflicht(t) ?? _namePruefen(t!.trim()),
+          ),
+          TextFormField(
+            controller: _anbieter,
+            decoration: const InputDecoration(labelText: 'Anbieter'),
+          ),
+        ]),
+        Formularzeile(felder: [
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+            initialValue: _kategorie,
+            decoration: const InputDecoration(labelText: 'Kategorie'),
+            items: auswahl(kategorien, _kategorie),
+            onChanged: (w) => _kategorie = w,
+            validator: (w) => w == null ? 'Pflichtfeld' : null,
+          ),
+          TextFormField(
+            controller: _nummer,
+            decoration: const InputDecoration(labelText: 'Vertragsnummer'),
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _betrag,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
+            validator: (t) {
+              final betrag = zahlAusText(t ?? '');
+              if (betrag == null) return 'Betrag angeben, z. B. 39,99';
+              return betrag < 0 ? 'Betrag darf nicht negativ sein' : null;
+            },
+          ),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+            initialValue: _intervall,
+            decoration: const InputDecoration(labelText: 'Intervall'),
+            items: auswahl(intervalle, _intervall),
+            onChanged: (w) => _intervall = w,
+            validator: (w) => w == null ? 'Pflichtfeld' : null,
+          ),
+        ]),
+        Formularzeile(felder: [
+          DatumFeld(controller: _beginn, bezeichnung: 'Beginn', kalenderStart: stichtag),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+            initialValue: _status,
+            decoration: const InputDecoration(labelText: 'Status'),
+            items: auswahl(statuswerte, _status),
+            onChanged: (w) => _status = w ?? statusAktiv,
+          ),
+        ]),
+        Formularzeile(felder: [
+          for (final (bezeichnung, controller) in [
+            ('Mindestlaufzeit', _mindestlaufzeit),
+            ('Verlängerung', _verlaengerung),
+            ('Kündigungsfrist', _kuendigungsfrist),
+          ])
+            ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) => TextFormField(
+                controller: controller,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: bezeichnung,
+                  suffixText: controller.text.trim() == '1' ? 'Monat' : 'Monate',
                 ),
-                const SizedBox(height: Mass.abstand24),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _name,
-                    autofocus: widget.bisher == null,
-                    decoration: const InputDecoration(labelText: 'Vertrag'),
-                    validator: (t) =>
-                        _pflicht(t) ??
-                        (widget.vergebeneNamen.contains(t!.trim())
-                            ? 'Diesen Namen gibt es schon'
-                            : null),
-                  ),
-                  TextFormField(
-                    controller: _anbieter,
-                    decoration: const InputDecoration(labelText: 'Anbieter'),
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-                    initialValue: _kategorie,
-                    decoration: const InputDecoration(labelText: 'Kategorie'),
-                    items: auswahl(kategorien, _kategorie),
-                    onChanged: (w) => _kategorie = w,
-                    validator: (w) => w == null ? 'Pflichtfeld' : null,
-                  ),
-                  TextFormField(
-                    controller: _nummer,
-                    decoration: const InputDecoration(labelText: 'Vertragsnummer'),
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _betrag,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
-                    validator: (t) {
-                      final betrag = zahlAusText(t ?? '');
-                      if (betrag == null) return 'Betrag angeben, z. B. 39,99';
-                      return betrag < 0 ? 'Betrag darf nicht negativ sein' : null;
-                    },
-                  ),
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-                    initialValue: _intervall,
-                    decoration: const InputDecoration(labelText: 'Intervall'),
-                    items: auswahl(intervalle, _intervall),
-                    onChanged: (w) => _intervall = w,
-                    validator: (w) => w == null ? 'Pflichtfeld' : null,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DatumFeld(controller: _beginn, bezeichnung: 'Beginn', kalenderStart: stichtag),
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-                    initialValue: _status,
-                    decoration: const InputDecoration(labelText: 'Status'),
-                    items: auswahl(statuswerte, _status),
-                    onChanged: (w) => _status = w ?? statusAktiv,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  for (final (bezeichnung, controller) in [
-                    ('Mindestlaufzeit', _mindestlaufzeit),
-                    ('Verlängerung', _verlaengerung),
-                    ('Kündigungsfrist', _kuendigungsfrist),
-                  ])
-                    ListenableBuilder(
-                      listenable: controller,
-                      builder: (context, _) => TextFormField(
-                        controller: controller,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: bezeichnung,
-                          suffixText: controller.text.trim() == '1' ? 'Monat' : 'Monate',
-                        ),
-                        validator: _monatePruefen,
-                      ),
-                    ),
-                ]),
-                ListenableBuilder(
-                  listenable:
-                      Listenable.merge([_beginn, _mindestlaufzeit, _verlaengerung, _kuendigungsfrist]),
-                  builder: (context, _) => Text(
-                    _fristenVorschau(stichtag),
-                    style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-                  ),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Row(
-                  children: [
-                    if (widget.bisher != null)
-                      TextButton(
-                        style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-                        onPressed: _speichert ? null : _loeschen,
-                        child: const Text('Löschen'),
-                      ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Abbrechen'),
-                    ),
-                    const SizedBox(width: Mass.abstand8),
-                    FilledButton(
-                      onPressed: _speichert ? null : _speichern,
-                      child: const Text('Speichern'),
-                    ),
-                  ],
-                ),
-              ],
+                validator: _monatePruefen,
+              ),
             ),
+        ]),
+        ListenableBuilder(
+          listenable: Listenable.merge(
+            [_beginn, _mindestlaufzeit, _verlaengerung, _kuendigungsfrist],
+          ),
+          builder: (context, _) => Text(
+            _fristenVorschau(stichtag),
+            style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
           ),
         ),
-      ),
+        const SizedBox(height: Mass.abstand20),
+      ],
     );
   }
 }

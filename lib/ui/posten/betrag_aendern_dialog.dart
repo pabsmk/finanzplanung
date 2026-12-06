@@ -61,7 +61,7 @@ class _BetragAendernDialogState extends ConsumerState<BetragAendernDialog> {
   /// Zeigt, welcher Betrag bis wann und ab wann gilt.
   String _vorschau() {
     final betrag = zahlAusText(_betrag.text);
-    final tag = datumAusText(_ab.text);
+    final tag = datumAusFeld(ref, _ab.text);
     if (betrag == null || tag == null || _datumPruefen(tag) != null) {
       return 'Neuer Betrag und Datum ergeben, bis wann der bisherige Betrag zählt.';
     }
@@ -76,7 +76,7 @@ class _BetragAendernDialogState extends ConsumerState<BetragAendernDialog> {
     await ref.read(postenRepositoryProvider).betragAendern(
           widget.posten,
           betrag: zahlAusText(_betrag.text)!,
-          ab: datumAusText(_ab.text)!,
+          ab: datumAusFeld(ref, _ab.text)!,
         );
     if (mounted) Navigator.of(context).pop(true);
   }

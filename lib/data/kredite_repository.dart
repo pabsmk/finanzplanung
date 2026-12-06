@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'db/datenbank.dart';
+import 'zahlungsziel.dart';
 
 /// Werte von [Zahlungen.zahlungsart] für Zahlungen auf Kredite.
 const zahlungsartKreditrate = 'Kreditrate';
@@ -37,7 +38,8 @@ class KrediteRepository {
       (_db.select(_db.zahlungen)..where(_istKreditzahlung)).watch();
 
   /// Legt einen Kredit an oder ändert [bisher]; beim Umbenennen ziehen die
-  /// Zahlungen mit um. Wirft [KreditnameVergeben] bei doppeltem Namen.
+  /// Zahlungen und die Handwahl offener Importzeilen mit um. Wirft
+  /// [KreditnameVergeben] bei doppeltem Namen.
   Future<void> speichern(KrediteCompanion daten, {KreditZeile? bisher}) {
     return _db.transaction(() async {
       final name = daten.name.value;
@@ -53,18 +55,26 @@ class KrediteRepository {
       if (bisher.name != name) {
         await (_db.update(_db.zahlungen)..where((z) => _zahlungVon(z, bisher.name)))
             .write(ZahlungenCompanion(zuordnung: Value(name)));
+        await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, bisher.name)))
+            .write(ImportzeilenCompanion(zuordnung: Value(name)));
       }
     });
   }
 
-  /// Löscht den Kredit samt seinen erfassten Zahlungen.
+  /// Löscht den Kredit samt seinen erfassten Zahlungen. Offene Importzeilen,
+  /// die ihm von Hand zugeordnet waren, stehen danach wieder auf „nach
+  /// Vorschlag“.
   Future<void> loeschen(KreditZeile kredit) {
     return _db.transaction(() async {
       await (_db.delete(_db.zahlungen)..where((z) => _zahlungVon(z, kredit.name))).go();
+      await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, kredit.name)))
+          .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));
       await (_db.delete(_db.kredite)..where((k) => k.id.equals(kredit.id))).go();
     });
   }
 
+  /// Erfasst eine Rate oder Sondertilgung auf den Kredit mit dem Namen
+  /// [kredit]. Wirft [ZahlungszielFehlt], wenn es ihn nicht gibt.
   Future<void> zahlungErfassen({
     required String kredit,
     required DateTime datum,
@@ -73,14 +83,17 @@ class KrediteRepository {
     String gezahltVon = gezahltVonGemeinsam,
     String notiz = '',
   }) {
-    return _db.into(_db.zahlungen).insert(ZahlungenCompanion.insert(
-          datum: datum,
-          zahlungsart: sondertilgung ? zahlungsartSondertilgung : zahlungsartKreditrate,
-          zuordnung: kredit,
-          betrag: betrag,
-          gezahltVon: Value(gezahltVon),
-          notiz: Value(notiz),
-        ));
+    return _db.transaction(() async {
+      await pruefeZahlungsziel(_db, kredit: true, name: kredit);
+      await _db.into(_db.zahlungen).insert(ZahlungenCompanion.insert(
+            datum: datum,
+            zahlungsart: sondertilgung ? zahlungsartSondertilgung : zahlungsartKreditrate,
+            zuordnung: kredit,
+            betrag: betrag,
+            gezahltVon: Value(gezahltVon),
+            notiz: Value(notiz),
+          ));
+    });
   }
 
   Expression<bool> _istKreditzahlung($ZahlungenTable z) =>
@@ -88,4 +101,9 @@ class KrediteRepository {
 
   Expression<bool> _zahlungVon($ZahlungenTable z, String kreditname) =>
       z.zuordnung.equals(kreditname) & _istKreditzahlung(z);
+
+  /// Bedingung: Die Importzeile ist von Hand diesem Kredit zugeordnet.
+  Expression<bool> _handwahlAuf($ImportzeilenTable i, String kreditname) =>
+      i.zuordnung.equals(kreditname) &
+      i.zahlungsart.isIn(const [zahlungsartKreditrate, zahlungsartSondertilgung]);
 }

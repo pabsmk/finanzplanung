@@ -7,10 +7,10 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/seed/listen.dart' as listen;
-import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'vermoegen_anbieter.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
@@ -22,29 +22,6 @@ String? _betragPruefen(String? text, {bool groesserNull = false}) {
   if (betrag == null) return 'Betrag angeben, z. B. 1.250,00';
   if (groesserNull && betrag <= 0) return 'Betrag muss größer als 0 sein';
   return betrag < 0 ? 'Betrag darf nicht negativ sein' : null;
-}
-
-/// Fragt, ob [was] gelöscht werden soll.
-Future<bool> _loeschenBestaetigen(BuildContext context, String titel, String was) async {
-  final bestaetigt = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(titel),
-      content: Text(was),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Abbrechen'),
-        ),
-        TextButton(
-          style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Löschen'),
-        ),
-      ],
-    ),
-  );
-  return bestaetigt ?? false;
 }
 
 List<DropdownMenuItem<String>> _auswahl(Iterable<String> werte, String aktuell) => [
@@ -100,7 +77,7 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
             art: Value(_art),
             institut: Value(_institut.text.trim()),
             stand: Value(zahlAusText(_stand.text)!),
-            standPer: Value(datumAusText(_standPer.text)),
+            standPer: Value(datumAusFeld(ref, _standPer.text)),
             liquide: Value(_liquide),
             notiz: Value(_notiz.text.trim()),
           ),
@@ -111,7 +88,7 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
 
   Future<void> _loeschen() async {
     final p = widget.bisher!;
-    final ja = await _loeschenBestaetigen(
+    final ja = await loeschenBestaetigen(
       context,
       'Position löschen?',
       '„${p.bezeichnung}“ mit ${euro(p.stand)} wird gelöscht.',
@@ -229,7 +206,7 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
             name: Value(_name.text.trim()),
             prioritaet: Value(_prioritaet),
             zielbetrag: Value(zahlAusText(_zielbetrag.text)!),
-            zieldatum: Value(datumAusText(_zieldatum.text)),
+            zieldatum: Value(datumAusFeld(ref, _zieldatum.text)),
             bereitsGespart: Value(zahlAusText(_gespart.text)!),
             geplanteRate: Value(zahlAusText(_rate.text)!),
           ),
@@ -240,7 +217,7 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
 
   Future<void> _loeschen() async {
     final z = widget.bisher!;
-    final ja = await _loeschenBestaetigen(
+    final ja = await loeschenBestaetigen(
       context,
       'Sparziel löschen?',
       '„${z.name}“ über ${euro(z.zielbetrag)} wird gelöscht.',
@@ -344,7 +321,7 @@ class _StandDialogState extends ConsumerState<StandDialog> {
     setState(() => _speichert = true);
     final repo = ref.read(vermoegenRepositoryProvider);
     // Ein Stand gilt immer für das Ende seines Monats.
-    final monat = eomonth(datumAusText(_monat.text)!);
+    final monat = eomonth(datumAusFeld(ref, _monat.text)!);
     final bisher = widget.bisher;
     if (bisher != null && bisher.monat != monat) await repo.loescheStand(bisher.monat);
     await repo.speichereStand(

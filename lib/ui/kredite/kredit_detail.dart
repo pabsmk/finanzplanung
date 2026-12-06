@@ -7,6 +7,7 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../domain/kredite/tilgungsplan.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
@@ -64,23 +65,26 @@ class KreditDetail extends ConsumerWidget {
         ),
       ),
       const SizedBox(height: Mass.abstand8),
-      Modulkopf(
-        titel: z.name,
-        untertitel: [
-          if (z.bank.isNotEmpty) z.bank,
-          euro(z.kreditsumme),
-          '${zahlKurz(z.zinssatz * 100)} %',
-          '${z.laufzeitMonate} Monate',
-          'erste Rate ${datumText(z.ersteRate)}',
-        ].join(' · '),
-        aktionen: [
-          OutlinedButton(onPressed: onBearbeiten, child: const Text('Bearbeiten')),
-          FilledButton.icon(
-            onPressed: onZahlung,
-            icon: const Icon(Icons.add, size: 20),
-            label: const Text('Zahlung erfassen'),
-          ),
-        ],
+      Modulkuerzel(
+        onNeu: onZahlung,
+        child: Modulkopf(
+          titel: z.name,
+          untertitel: [
+            if (z.bank.isNotEmpty) z.bank,
+            euro(z.kreditsumme),
+            '${zahlKurz(z.zinssatz * 100)} %',
+            '${z.laufzeitMonate} Monate',
+            'erste Rate ${datumText(z.ersteRate)}',
+          ].join(' · '),
+          aktionen: [
+            OutlinedButton(onPressed: onBearbeiten, child: const Text('Bearbeiten')),
+            FilledButton.icon(
+              onPressed: onZahlung,
+              icon: const Icon(Icons.add, size: 20),
+              label: const Text('Zahlung erfassen'),
+            ),
+          ],
+        ),
       ),
       const SizedBox(height: Mass.abstand16),
       Row(

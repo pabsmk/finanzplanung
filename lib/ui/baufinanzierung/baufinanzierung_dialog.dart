@@ -6,10 +6,10 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/baufinanzierung/baufinanzierung.dart';
-import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'baufinanzierung_anbieter.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
@@ -92,7 +92,7 @@ class _BaufinanzierungDialogState extends ConsumerState<BaufinanzierungDialog> {
             darlehen: zahlAusText(_darlehen.text)!,
             sollzins: anteil(_sollzins),
             tilgung: anteil(_tilgung),
-            ersteRate: datumAusText(_ersteRate.text)!,
+            ersteRate: datumAusFeld(ref, _ersteRate.text)!,
             bindungJahre: int.parse(_bindung.text.trim()),
             sondertilgung: Value(zahlAusText(_sonder.text) ?? 0),
             restlaufzeitJahre: Value(int.parse(_restlaufzeit.text.trim())),
@@ -104,28 +104,13 @@ class _BaufinanzierungDialogState extends ConsumerState<BaufinanzierungDialog> {
   }
 
   Future<void> _loeschen() async {
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Baufinanzierung löschen?'),
-        content: Text(
-          'Das Darlehen über ${euro(widget.bisher!.darlehen)} wird gelöscht. '
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Baufinanzierung löschen?',
+      'Das Darlehen über ${euro(widget.bisher!.darlehen)} wird gelöscht. '
           'Die Termine zur Zinsbindung entfallen.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(baufinanzierungRepositoryProvider).loesche();
     if (mounted) Navigator.of(context).pop();
   }

@@ -10,7 +10,9 @@ import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
 import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
+import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'kredite_anbieter.dart';
 
 /// Dialog zum Anlegen und Bearbeiten eines Kredits
@@ -80,7 +82,7 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
     final summe = zahlAusText(_summe.text);
     final zins = _anteil(_zins.text);
     final laufzeit = _laufzeitMonate;
-    final ersteRate = datumAusText(_ersteRate.text);
+    final ersteRate = datumAusFeld(ref, _ersteRate.text);
     if (summe == null || summe <= 0 || zins == null || laufzeit == null || ersteRate == null) {
       return 'Kreditsumme, Zinssatz, Laufzeit und erste Rate ergeben die Monatsrate.';
     }
@@ -98,8 +100,8 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
       kreditsumme: Value(zahlAusText(_summe.text)!),
       zinssatz: Value(_anteil(_zins.text)!),
       laufzeitMonate: Value(_laufzeitMonate!),
-      ersteRate: Value(datumAusText(_ersteRate.text)!),
-      erfasstAb: Value(datumAusText(_erfasstAb.text)),
+      ersteRate: Value(datumAusFeld(ref, _ersteRate.text)!),
+      erfasstAb: Value(datumAusFeld(ref, _erfasstAb.text)),
       anteilPerson1: Value(_anteil(_anteil1.text)!),
       verwendung: Value(_verwendung!),
     );
@@ -115,28 +117,13 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
 
   Future<void> _loeschen() async {
     final kredit = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Kredit löschen?'),
-        content: Text(
-          '„${kredit.name}“ und alle dazu erfassten Raten und Sondertilgungen werden gelöscht. '
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Kredit löschen?',
+      '„${kredit.name}“ und alle dazu erfassten Raten und Sondertilgungen werden gelöscht. '
           'Das lässt sich nicht rückgängig machen.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(krediteRepositoryProvider).loeschen(kredit);
     if (mounted) Navigator.of(context).pop();
   }
@@ -158,147 +145,114 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
     }
     _verwendung ??= verwendungen.firstOrNull;
 
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 608),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Mass.abstand24),
-          child: Form(
-            key: _formular,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  widget.bisher == null ? 'Neuer Kredit' : 'Kredit bearbeiten',
-                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
+    return Dialograhmen(
+      titel: widget.bisher == null ? 'Neuer Kredit' : 'Kredit bearbeiten',
+      formular: _formular,
+      breite: 608,
+      onSpeichern: _speichert ? null : _speichern,
+      onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
+      kinder: [
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _name,
+            autofocus: widget.bisher == null,
+            decoration: const InputDecoration(labelText: 'Kredit'),
+            validator: (t) =>
+                _pflicht(t) ??
+                (widget.vergebeneNamen.contains(t!.trim())
+                    ? 'Diesen Namen gibt es schon'
+                    : null),
+          ),
+          TextFormField(
+            controller: _bank,
+            decoration: const InputDecoration(labelText: 'Bank'),
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _summe,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Kreditsumme', suffixText: '€'),
+            validator: (t) {
+              final summe = zahlAusText(t ?? '');
+              return (summe == null || summe <= 0) ? 'Betrag über 0 angeben' : null;
+            },
+          ),
+          TextFormField(
+            controller: _zins,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration:
+                const InputDecoration(labelText: 'Zinssatz pro Jahr', suffixText: '%'),
+            validator: (t) =>
+                _anteil(t ?? '') == null ? 'Zinssatz von 0 bis 100 angeben' : null,
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _laufzeit,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Laufzeit', suffixText: 'Monate'),
+            validator: (_) =>
+                _laufzeitMonate == null ? 'Ganze Zahl von 1 bis $_maxLaufzeit' : null,
+          ),
+          DatumFeld(
+            controller: _ersteRate,
+            bezeichnung: 'Erste Rate',
+            kalenderStart: stichtag,
+            pflicht: true,
+          ),
+        ]),
+        Formularzeile(felder: [
+          DatumFeld(
+            controller: _erfasstAb,
+            bezeichnung: 'Zahlungen erfasst ab',
+            kalenderStart: stichtag,
+          ),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+            initialValue: _verwendung,
+            decoration: const InputDecoration(labelText: 'Verwendung'),
+            items: [
+              for (final w in {...verwendungen, ?_verwendung})
+                DropdownMenuItem(value: w, child: Text(w, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (w) => _verwendung = w,
+            validator: (w) => w == null ? 'Pflichtfeld' : null,
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _anteil1,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: 'Anteil $name1', suffixText: '%'),
+            validator: (t) =>
+                _anteil(t ?? '') == null ? 'Anteil von 0 bis 100 angeben' : null,
+          ),
+          // Der zweite Anteil ergibt sich; er ist nur zur Kontrolle sichtbar.
+          ListenableBuilder(
+            listenable: _anteil1,
+            builder: (context, _) {
+              final anteil = _anteil(_anteil1.text);
+              return InputDecorator(
+                decoration: InputDecoration(labelText: 'Anteil $name2', enabled: false),
+                child: Text(
+                  anteil == null ? '–' : prozent(1 - anteil, nachkommastellen: 0),
+                  style: text.bodyLarge?.copyWith(color: AppFarben.textTertiaer),
                 ),
-                const SizedBox(height: Mass.abstand24),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _name,
-                    autofocus: widget.bisher == null,
-                    decoration: const InputDecoration(labelText: 'Kredit'),
-                    validator: (t) =>
-                        _pflicht(t) ??
-                        (widget.vergebeneNamen.contains(t!.trim())
-                            ? 'Diesen Namen gibt es schon'
-                            : null),
-                  ),
-                  TextFormField(
-                    controller: _bank,
-                    decoration: const InputDecoration(labelText: 'Bank'),
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _summe,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Kreditsumme', suffixText: '€'),
-                    validator: (t) {
-                      final summe = zahlAusText(t ?? '');
-                      return (summe == null || summe <= 0) ? 'Betrag über 0 angeben' : null;
-                    },
-                  ),
-                  TextFormField(
-                    controller: _zins,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration:
-                        const InputDecoration(labelText: 'Zinssatz pro Jahr', suffixText: '%'),
-                    validator: (t) =>
-                        _anteil(t ?? '') == null ? 'Zinssatz von 0 bis 100 angeben' : null,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _laufzeit,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Laufzeit', suffixText: 'Monate'),
-                    validator: (_) =>
-                        _laufzeitMonate == null ? 'Ganze Zahl von 1 bis $_maxLaufzeit' : null,
-                  ),
-                  DatumFeld(
-                    controller: _ersteRate,
-                    bezeichnung: 'Erste Rate',
-                    kalenderStart: stichtag,
-                    pflicht: true,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DatumFeld(
-                    controller: _erfasstAb,
-                    bezeichnung: 'Zahlungen erfasst ab',
-                    kalenderStart: stichtag,
-                  ),
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-                    initialValue: _verwendung,
-                    decoration: const InputDecoration(labelText: 'Verwendung'),
-                    items: [
-                      for (final w in {...verwendungen, ?_verwendung})
-                        DropdownMenuItem(value: w, child: Text(w, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (w) => _verwendung = w,
-                    validator: (w) => w == null ? 'Pflichtfeld' : null,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _anteil1,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(labelText: 'Anteil $name1', suffixText: '%'),
-                    validator: (t) =>
-                        _anteil(t ?? '') == null ? 'Anteil von 0 bis 100 angeben' : null,
-                  ),
-                  // Der zweite Anteil ergibt sich; er ist nur zur Kontrolle sichtbar.
-                  ListenableBuilder(
-                    listenable: _anteil1,
-                    builder: (context, _) {
-                      final anteil = _anteil(_anteil1.text);
-                      return InputDecorator(
-                        decoration: InputDecoration(labelText: 'Anteil $name2', enabled: false),
-                        child: Text(
-                          anteil == null ? '–' : prozent(1 - anteil, nachkommastellen: 0),
-                          style: text.bodyLarge?.copyWith(color: AppFarben.textTertiaer),
-                        ),
-                      );
-                    },
-                  ),
-                ]),
-                ListenableBuilder(
-                  listenable: Listenable.merge([_summe, _zins, _laufzeit, _ersteRate]),
-                  builder: (context, _) => Text(
-                    _vorschau,
-                    style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-                  ),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Row(
-                  children: [
-                    if (widget.bisher != null)
-                      TextButton(
-                        style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-                        onPressed: _speichert ? null : _loeschen,
-                        child: const Text('Löschen'),
-                      ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Abbrechen'),
-                    ),
-                    const SizedBox(width: Mass.abstand8),
-                    FilledButton(
-                      onPressed: _speichert ? null : _speichern,
-                      child: const Text('Speichern'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              );
+            },
+          ),
+        ]),
+        ListenableBuilder(
+          listenable: Listenable.merge([_summe, _zins, _laufzeit, _ersteRate]),
+          builder: (context, _) => Text(
+            _vorschau,
+            style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
           ),
         ),
-      ),
+        const SizedBox(height: Mass.abstand20),
+      ],
     );
   }
 }

@@ -5,8 +5,10 @@ import '../../app/anbieter.dart';
 import '../../core/excel/runden.dart';
 import '../../core/format.dart';
 import '../../data/kredite_repository.dart';
+import '../../data/zahlungsziel.dart';
 import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
+import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import 'kredite_anbieter.dart';
 
@@ -53,15 +55,22 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
-    await ref.read(krediteRepositoryProvider).zahlungErfassen(
-          kredit: _kredit.zeile.name,
-          datum: datumAusText(_datum.text)!,
-          betrag: zahlAusText(_betrag.text)!,
-          sondertilgung: _sondertilgung,
-          gezahltVon: _gezahltVon,
-          notiz: _notiz.text.trim(),
-        );
-    if (mounted) Navigator.of(context).pop();
+    try {
+      await ref.read(krediteRepositoryProvider).zahlungErfassen(
+            kredit: _kredit.zeile.name,
+            datum: datumAusFeld(ref, _datum.text)!,
+            betrag: zahlAusText(_betrag.text)!,
+            sondertilgung: _sondertilgung,
+            gezahltVon: _gezahltVon,
+            notiz: _notiz.text.trim(),
+          );
+      if (mounted) Navigator.of(context).pop();
+    } on ZahlungszielFehlt catch (e) {
+      // Der Kredit wurde gelöscht oder umbenannt, während der Dialog offen war.
+      if (!mounted) return;
+      setState(() => _speichert = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
   }
 
   @override
@@ -70,116 +79,105 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
     final (name1, name2) = ref.watch(personennamenProvider);
     const pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
 
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Mass.abstand24),
-          child: Form(
-            key: _formular,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Zahlung erfassen',
-                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
+    return Dialograhmen(
+      titel: 'Zahlung erfassen',
+      formular: _formular,
+      onSpeichern: _speichert ? null : _speichern,
+      kinder: [
+        Formularzeile(felder: [
+          DropdownButtonFormField<KreditMitStand>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _kredit,
+            decoration: const InputDecoration(labelText: 'Kredit'),
+            items: [
+              for (final k in widget.kredite)
+                DropdownMenuItem(
+                  value: k,
+                  child: Text(k.zeile.name, overflow: TextOverflow.ellipsis),
                 ),
-                const SizedBox(height: Mass.abstand24),
-                Formularzeile(felder: [
-                  DropdownButtonFormField<KreditMitStand>(
-                    isExpanded: true,
-                    icon: pfeil,
-                    initialValue: _kredit,
-                    decoration: const InputDecoration(labelText: 'Kredit'),
-                    items: [
-                      for (final k in widget.kredite)
-                        DropdownMenuItem(value: k, child: Text(k.zeile.name, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (k) {
-                      if (k == null) return;
-                      setState(() => _kredit = k);
-                      _betragVorschlagen();
-                    },
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DropdownButtonFormField<bool>(
-                    isExpanded: true,
-                    icon: pfeil,
-                    initialValue: _sondertilgung,
-                    decoration: const InputDecoration(labelText: 'Art'),
-                    items: const [
-                      DropdownMenuItem(value: false, child: Text(zahlungsartKreditrate, overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: true, child: Text(zahlungsartSondertilgung, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (s) {
-                      if (s == null) return;
-                      setState(() => _sondertilgung = s);
-                      _betragVorschlagen();
-                    },
-                  ),
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    icon: pfeil,
-                    initialValue: _gezahltVon,
-                    decoration: const InputDecoration(labelText: 'Gezahlt von'),
-                    items: [
-                      const DropdownMenuItem(value: gezahltVonGemeinsam, child: Text('Gemeinsam', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: gezahltVonPerson1, child: Text(name1, overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: gezahltVonPerson2, child: Text(name2, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) => _gezahltVon = v ?? gezahltVonGemeinsam,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DatumFeld(
-                    controller: _datum,
-                    bezeichnung: 'Datum',
-                    kalenderStart: ref.watch(stichtagProvider),
-                    pflicht: true,
-                  ),
-                  TextFormField(
-                    controller: _betrag,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
-                    validator: (t) {
-                      final betrag = zahlAusText(t ?? '');
-                      if (betrag == null) return 'Betrag angeben, z. B. 250,00';
-                      return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
-                    },
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _notiz,
-                    decoration: const InputDecoration(labelText: 'Notiz'),
-                  ),
-                ]),
-                Text(
-                  'Vereinbarte Rate: ${euro(_kredit.stand.monatsrate)}',
-                  style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Abbrechen'),
-                    ),
-                    const SizedBox(width: Mass.abstand8),
-                    FilledButton(
-                      onPressed: _speichert ? null : _speichern,
-                      child: const Text('Speichern'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+            ],
+            onChanged: (k) {
+              if (k == null) return;
+              setState(() => _kredit = k);
+              _betragVorschlagen();
+            },
           ),
+        ]),
+        Formularzeile(felder: [
+          DropdownButtonFormField<bool>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _sondertilgung,
+            decoration: const InputDecoration(labelText: 'Art'),
+            items: const [
+              DropdownMenuItem(
+                value: false,
+                child: Text(zahlungsartKreditrate, overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: true,
+                child: Text(zahlungsartSondertilgung, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+            onChanged: (s) {
+              if (s == null) return;
+              setState(() => _sondertilgung = s);
+              _betragVorschlagen();
+            },
+          ),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _gezahltVon,
+            decoration: const InputDecoration(labelText: 'Gezahlt von'),
+            items: [
+              const DropdownMenuItem(
+                value: gezahltVonGemeinsam,
+                child: Text('Gemeinsam', overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: gezahltVonPerson1,
+                child: Text(name1, overflow: TextOverflow.ellipsis),
+              ),
+              DropdownMenuItem(
+                value: gezahltVonPerson2,
+                child: Text(name2, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+            onChanged: (v) => _gezahltVon = v ?? gezahltVonGemeinsam,
+          ),
+        ]),
+        Formularzeile(felder: [
+          DatumFeld(
+            controller: _datum,
+            bezeichnung: 'Datum',
+            kalenderStart: ref.watch(stichtagProvider),
+            pflicht: true,
+          ),
+          TextFormField(
+            controller: _betrag,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
+            validator: (t) {
+              final betrag = zahlAusText(t ?? '');
+              if (betrag == null) return 'Betrag angeben, z. B. 250,00';
+              return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
+            },
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _notiz,
+            decoration: const InputDecoration(labelText: 'Notiz'),
+          ),
+        ]),
+        Text(
+          'Vereinbarte Rate: ${euro(_kredit.stand.monatsrate)}',
+          style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
         ),
-      ),
+        const SizedBox(height: Mass.abstand20),
+      ],
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/zuschuesse/wohngeld.dart';
@@ -371,13 +372,20 @@ void main() {
       {
         'Unterkunftskosten kalt': euro(zahl(hilfsrechnung['unterkunftskosten'])),
         'Erwerbseinkommen der Eltern, brutto': euro(zahl(hilfsrechnung['erwerbseinkommen'])),
-        'Nettoeinkommen der Eltern': euro(zahl(hilfsrechnung['nettoeinkommen'])),
+        // Der Nebenjob der Mappe endete am 30.06.2026 – die App zählt ihn am
+        // Stichtag nicht mehr, bewusst anders als Zuschüsse!C82.
+        'Nettoeinkommen der Eltern': euro(zahl(hilfsrechnung['nettoeinkommen']) - 450),
         'Elternbedarf': euro(zahl(hilfsrechnung['elternbedarf'])),
         'Kinderzuschlag geschätzt': euro(zahl(hilfsrechnung['kinderzuschlag'])),
         'Mindesteinkommen erreicht': hilfsrechnung['mindesteinkommen'] == true ? 'Ja' : 'Nein',
         'Bedarf Grundsicherung im Alter': euro(zahl(hilfsrechnung['bedarfGrundsicherung'])),
         'Renten netto Haushalt': euro(zahl(hilfsrechnung['rentenNetto'])),
       },
+    );
+    expect(hilfe['Nettoeinkommen der Eltern']!.$1.single, euro(6330.19));
+    expect(
+      hilfe['Nettoeinkommen der Eltern']!.$2,
+      'aktive Einnahmen zum Stichtag: Gehalt, Nebeneinkommen, Rente und Kapitalerträge',
     );
     expect(
       hilfe['Kinderzuschlag geschätzt']!.$2,
@@ -387,6 +395,38 @@ void main() {
     expect(
       hilfe['Mindesteinkommen erreicht']!.$2,
       'Paare ${euroGanz(900)}, Alleinerziehende ${euroGanz(600)} brutto im Monat',
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets(
+      'beendete und künftige Einnahmen zählen weder zum Nettoeinkommen '
+      'noch als bezogenes Kindergeld', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await (db.update(db.einnahmen)..where((e) => e.bezeichnung.equals('Kindergeld')))
+          .write(EinnahmenCompanion(ende: Value(DateTime.utc(2026, 11, 30))));
+      final repo = PostenRepository(db);
+      final einnahmen = await repo.beobachte(Postenart.einnahme).first;
+      await repo.betragAendern(
+        einnahmen.firstWhere((p) => p.bezeichnung == 'Nettogehalt Person 1'),
+        betrag: 3400,
+        ab: DateTime.utc(2027),
+      );
+    });
+    await _oeffne(tester);
+
+    final kindergeld = _check(tester)['Kindergeld']!;
+    expect(
+      (kindergeld.typ, kindergeld.status, kindergeld.monat, kindergeld.zusaetzlich),
+      (StatusTyp.info, 'beantragen', euro(259), euro(259)),
+    );
+
+    // Zählte jede Zeile, stünden hier 10.180,19 € – mit dem Nebenjob und beiden Gehältern.
+    await _tippe(tester, _chip('Einkommen'));
+    expect(
+      _werte(tester, _hilfsrechnungTitel)['Nettoeinkommen der Eltern']!.$1.single,
+      euro(6330.19),
     );
     await beendeApp(tester);
   });

@@ -13,6 +13,40 @@ final _zahlGenau = NumberFormat('#,##0.######', 'de_DE');
 /// Datum in deutscher Schreibweise, z. B. `03.12.2026`.
 String datumText(DateTime d) => _datum.format(d);
 
+final _uhrzeit = DateFormat('HH:mm');
+
+/// Uhrzeit eines Zeitpunkts, z. B. `09:30 Uhr`.
+String uhrzeitVon(DateTime d) => '${_uhrzeit.format(d)} Uhr';
+
+/// Datum mit Uhrzeit, z. B. `05.12.2026, 09:30 Uhr`.
+String zeitpunktText(DateTime d) => '${_datum.format(d)}, ${uhrzeitVon(d)}';
+
+/// Zeitpunkt [d] von [jetzt] aus gesehen: `heute, 08:12 Uhr`, `gestern, 07:55
+/// Uhr`, sonst `03.12.2026, 19:40 Uhr`. Ohne [mitUhrzeit] nur `heute`,
+/// `gestern` oder das Datum.
+String zeitpunktNah(DateTime d, DateTime jetzt, {bool mitUhrzeit = true}) {
+  final tag = DateTime(d.year, d.month, d.day);
+  final heute = DateTime(jetzt.year, jetzt.month, jetzt.day);
+  final String datum;
+  if (tag == heute) {
+    datum = 'heute';
+  } else if (tag == DateTime(heute.year, heute.month, heute.day - 1)) {
+    datum = 'gestern';
+  } else {
+    datum = _datum.format(d);
+  }
+  return mitUhrzeit ? '$datum, ${uhrzeitVon(d)}' : datum;
+}
+
+/// Größe einer Datei: unter einem Megabyte in ganzen Kilobyte (`512 KB`),
+/// sonst in Megabyte mit einer Nachkommastelle (`1,2 MB`).
+String dateigroesse(int bytes) {
+  // Aufgerundet wie im Explorer: Eine Datei mit Inhalt hat nie „0 KB“.
+  final kilobyte = (bytes / 1024).ceil();
+  if (kilobyte < 1024) return '$kilobyte KB';
+  return '${_eineStelle.format(bytes / (1024 * 1024))} MB';
+}
+
 /// Betrag mit Währung, z. B. `1.234,50 €`.
 String euro(double betrag) => _euro.format(betrag);
 
@@ -93,12 +127,16 @@ double? zahlAusText(String text) {
   return double.tryParse(t);
 }
 
-/// Liest ein Datum der Form `TT.MM.JJJJ`; ungültige Kalendertage ergeben `null`.
-DateTime? datumAusText(String text) {
-  final m = RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$').firstMatch(text.trim());
+/// Liest ein Datum der Form `TT.MM.JJJJ`, `TT.MM.JJ` oder `TT.MM.` (auch ohne
+/// Schlusspunkt). Ohne Jahr gilt [jahr], zwei Ziffern meinen 20JJ. Ungültige
+/// Kalendertage ergeben `null`.
+DateTime? datumAusText(String text, {required int jahr}) {
+  final m = RegExp(r'^(\d{1,2})\.(\d{1,2})(?:\.(\d{2}|\d{4})?)?$').firstMatch(text.trim());
   if (m == null) return null;
-  final tag = int.parse(m[1]!), monat = int.parse(m[2]!), jahr = int.parse(m[3]!);
-  final d = DateTime.utc(jahr, monat, tag);
+  final tag = int.parse(m[1]!), monat = int.parse(m[2]!);
+  final j = m[3];
+  final volljahr = j == null ? jahr : (j.length == 2 ? 2000 + int.parse(j) : int.parse(j));
+  final d = DateTime.utc(volljahr, monat, tag);
   // DateTime rechnet den 31.02. stillschweigend in den März um.
   return (d.day == tag && d.month == monat) ? d : null;
 }

@@ -6,10 +6,10 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/nebenkosten/nebenkosten.dart';
-import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'nebenkosten_anbieter.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
@@ -76,9 +76,9 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
     await ref.read(nebenkostenRepositoryProvider).speichereEckdaten(
           NebenkosteneckdatenCompanion(
             wohnform: Value(_wohnform.bezeichnung),
-            von: Value(datumAusText(_von.text)),
-            bis: Value(datumAusText(_bis.text)),
-            erhaltenAm: Value(datumAusText(_erhalten.text)),
+            von: Value(datumAusFeld(ref, _von.text)),
+            bis: Value(datumAusFeld(ref, _bis.text)),
+            erhaltenAm: Value(datumAusFeld(ref, _erhalten.text)),
             vorauszahlungMonat: Value(zahlAusText(_vorauszahlung.text) ?? 0),
             wohnflaeche: Value(zahlAusText(_wohnflaeche.text) ?? 0),
             wohnflaecheHaus: Value(zahlAusText(_wohnflaecheHaus.text) ?? 0),
@@ -132,7 +132,7 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
             bezeichnung: 'Zeitraum bis',
             kalenderStart: stichtag,
             pruefen: (bis) {
-              final von = datumAusText(_von.text);
+              final von = datumAusFeld(ref, _von.text);
               return von != null && bis.isBefore(von) ? 'Liegt vor dem Beginn' : null;
             },
           ),
@@ -224,25 +224,12 @@ class _KostenpositionDialogState extends ConsumerState<KostenpositionDialog> {
 
   Future<void> _loeschen() async {
     final p = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Kostenposition löschen?'),
-        content: Text('„${p.kostenart}“ über ${euro(p.kostenHaus)} wird gelöscht.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Kostenposition löschen?',
+      '„${p.kostenart}“ über ${euro(p.kostenHaus)} wird gelöscht.',
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(nebenkostenRepositoryProvider).loeschePosition(p.id);
     if (mounted) Navigator.of(context).pop();
   }

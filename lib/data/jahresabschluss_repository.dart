@@ -126,21 +126,21 @@ class JahresabschlussRepository {
   /// Legt neben der Datenbankdatei eine vollständige Kopie ab und gibt ihren
   /// Pfad zurück – `null` bei einer Datenbank im Arbeitsspeicher.
   Future<String?> _archivkopie(int jahr) async {
-    final dateien = await _db.customSelect('PRAGMA database_list').get();
-    final pfad = dateien
-        .where((d) => d.read<String>('name') == 'main')
-        .map((d) => d.readNullable<String>('file') ?? '')
-        .firstOrNull;
-    if (pfad == null || pfad.isEmpty) return null;
+    final pfad = await _db.dateipfad();
+    if (pfad == null) return null;
 
     final quelle = File(pfad);
     final name = quelle.uri.pathSegments.last.replaceFirst(RegExp(r'\.[^.]+$'), '');
+    final stamm = '${quelle.parent.path}${Platform.pathSeparator}$name-archiv-$jahr';
     // Ein früherer Abschluss desselben Jahres bleibt erhalten.
-    var ziel = File('${quelle.parent.path}${Platform.pathSeparator}$name-archiv-$jahr.sqlite');
-    for (var nr = 2; ziel.existsSync(); nr++) {
-      ziel = File('${quelle.parent.path}${Platform.pathSeparator}$name-archiv-$jahr-$nr.sqlite');
+    String frei() {
+      var ziel = '$stamm.sqlite';
+      for (var nr = 2; FileSystemEntity.typeSync(ziel) != FileSystemEntityType.notFound; nr++) {
+        ziel = '$stamm-$nr.sqlite';
+      }
+      return ziel;
     }
-    await _db.customStatement("VACUUM INTO '${ziel.path.replaceAll("'", "''")}'");
-    return ziel.path;
+
+    return _db.schreibeKopie(frei);
   }
 }

@@ -232,9 +232,10 @@ class _Zeilen {
     final merkmal = name1 == 'Person 1' && name2 == 'Person 2'
         ? '„Person 1“ bzw. „Person 2“'
         : '„Person 1“ bzw. „Person 2“ oder den Namen der Person';
-    return 'Gehalt: Einnahmen der Kategorie „$kategorieGehalt“, deren Bezeichnung $merkmal '
-        'enthält. Arbeitslosengeld I vereinfacht vom Netto gerechnet (tatsächlich vom '
-        'pauschalierten Leistungsentgelt). Rente mit $alter: Netto-Rente vor Steuern abzüglich '
+    return 'Gehalt: am Stichtag aktive Einnahmen der Kategorie „$kategorieGehalt“, deren '
+        'Bezeichnung $merkmal enthält – beendete und künftige zählen nicht. '
+        'Arbeitslosengeld I vereinfacht vom Netto gerechnet (tatsächlich vom pauschalierten '
+        'Leistungsentgelt). Rente mit $alter: Netto-Rente vor Steuern abzüglich '
         'Abschlag – dauerhaft, auch nach der Regelaltersgrenze. Bewertung: knapp = Saldo unter '
         '${euroGanz(saldoKnapp)} · Defizit = Reserven reichen länger als ein Jahr · kritisch = '
         'Reserven reichen kein Jahr. Orientierung, keine Beratung.';

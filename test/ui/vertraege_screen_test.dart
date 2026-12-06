@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -144,6 +146,58 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('der Name eines gekündigten Vertrags wird mit Hinweis auf den Nachfolger abgelehnt',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+    await _oeffneVertraege(tester);
+    const hinweis = 'So heißt schon ein gekündigter Vertrag – gib dem neuen einen eigenen Namen, '
+        'z. B. mit Jahr';
+
+    await tester.tap(find.text('Neuer Vertrag'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_feld('Vertrag'), 'Zeitschriften-Abo');
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(find.text(hinweis), findsOneWidget);
+    expect(find.text('Diesen Namen gibt es schon'), findsNothing);
+    // Der Satz steht ganz unter dem Feld, auch wenn es nur die halbe Breite hat.
+    expect(tester.renderObject<RenderParagraph>(find.text(hinweis)).didExceedMaxLines, isFalse);
+
+    // Ein laufender Vertrag gleichen Namens bekommt die kurze Meldung.
+    await tester.enterText(_feld('Vertrag'), 'Strom');
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(find.text('Diesen Namen gibt es schon'), findsOneWidget);
+    expect(find.text(hinweis), findsNothing);
+    await tester.tap(find.text('Abbrechen'));
+    await tester.pumpAndSettle();
+
+    // Auch ein vorhandener Vertrag darf nicht so heißen wie der gekündigte …
+    await tester.tap(find.text('Strom'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_feld('Vertrag'), 'Zeitschriften-Abo');
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(find.text(hinweis), findsOneWidget);
+    await tester.tap(find.text('Abbrechen'));
+    await tester.pumpAndSettle();
+
+    // … der gekündigte selbst behält seinen Namen.
+    await tester.tap(find.text('Zeitschriften-Abo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vertrag bearbeiten'), findsOneWidget);
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vertrag bearbeiten'), findsNothing);
+
+    final gespeichert = await tester.runAsync(() => db.select(db.vertraege).get());
+    expect(
+      gespeichert!.map((v) => v.name),
+      unorderedEquals(['Strom', 'Internet & Festnetz', 'Zeitschriften-Abo']),
+    );
+    await beendeApp(tester);
+  });
+
   testWidgets('eine erfasste Zahlung aktualisiert den Zahlungscheck', (tester) async {
     await starteApp(tester, vorbereiten: _beispielvertraege);
     await _oeffneVertraege(tester);
@@ -159,6 +213,33 @@ void main() {
 
     expect(find.text('Keine Zahlung erfasst'), findsNothing);
     expect(find.text('OK'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('gibt es den Vertrag nicht mehr, wird die Zahlung nicht erfasst', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+    await _oeffneVertraege(tester);
+    await tester.tap(find.text('Zahlung erfassen'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Vereinbart: 39,99'), findsOneWidget);
+
+    // Der vorbelegte Vertrag verschwindet, während der Dialog offen ist – an
+    // der App vorbei, damit der Dialog davon nichts erfährt.
+    await tester.runAsync(
+      () => db.customStatement("DELETE FROM vertraege WHERE name = 'Internet & Festnetz'"),
+    );
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Den Vertrag „Internet & Festnetz“ gibt es nicht mehr.'), findsOneWidget);
+    // Der Dialog bleibt offen und lässt sich weiter bedienen.
+    expect(find.textContaining('Vereinbart: 39,99'), findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Speichern')).onPressed,
+      isNotNull,
+    );
+    final zahlungen = await tester.runAsync(() => db.select(db.zahlungen).get());
+    expect(zahlungen!.map((z) => z.zuordnung), ['Strom']);
     await beendeApp(tester);
   });
 
@@ -200,6 +281,23 @@ void main() {
       find.widgetWithText(OutlinedButton, 'Zahlung erfassen'),
     );
     expect(zahlungErfassen.onPressed, isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter speichert die erfasste Zahlung', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+    await _oeffneVertraege(tester);
+    await tester.tap(find.text('Zahlung erfassen'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Notiz'), 'Dezember');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('OK'), findsOneWidget);
+    final zahlungen = await tester.runAsync(() => db.select(db.zahlungen).get());
+    expect(zahlungen!.where((z) => z.zuordnung == 'Internet & Festnetz'), hasLength(1));
     await beendeApp(tester);
   });
 }

@@ -13,9 +13,6 @@ DateTime datum(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
 /// Schneidet Uhrzeit und Zeitzone ab; der Kalendertag bleibt erhalten.
 DateTime nurDatum(DateTime d) => DateTime.utc(d.year, d.month, d.day);
 
-/// Heutiger Kalendertag (Excel: `TODAY()`).
-DateTime heute() => nurDatum(DateTime.now());
-
 int tageImMonat(int jahr, int monat) => DateTime.utc(jahr, monat + 1, 0).day;
 
 /// `EDATE(start; monate)` – gleicher Tag `monate` Monate später oder früher;

@@ -5,6 +5,7 @@ import '../../core/format.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../../domain/vertraege/zahlungscheck.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
@@ -66,12 +67,19 @@ class VertraegeScreen extends ConsumerStatefulWidget {
 
 class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
   final _suche = TextEditingController();
+  final _suchfokus = FocusNode();
   _Filter _filter = _Filter.alle;
 
   @override
   void dispose() {
     _suche.dispose();
+    _suchfokus.dispose();
     super.dispose();
+  }
+
+  void _zurSuche() {
+    _suchfokus.requestFocus();
+    _suche.selection = TextSelection(baseOffset: 0, extentOffset: _suche.text.length);
   }
 
   void _vertragOeffnen(List<VertragMitStand> alle, [VertragMitStand? vertrag]) {
@@ -82,6 +90,10 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
         vergebeneNamen: {
           for (final v in alle)
             if (v.vertrag.id != vertrag?.vertrag.id) v.vertrag.name,
+        },
+        gekuendigteNamen: {
+          for (final v in alle)
+            if (v.vertrag.id != vertrag?.vertrag.id && !v.aktiv) v.vertrag.name,
         },
       ),
     );
@@ -98,7 +110,8 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
   Widget build(BuildContext context) {
     return ref.watch(vertragsuebersichtProvider).when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (fehler, _) => Center(child: Text('Verträge konnten nicht geladen werden: $fehler')),
+          error: (fehler, _) =>
+              Center(child: Text('Verträge konnten nicht geladen werden: $fehler')),
           data: (alle) => _inhalt(context, alle),
         );
   }
@@ -119,20 +132,25 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Verträge',
-            untertitel: _zusammenfassung(alle),
-            aktionen: [
-              OutlinedButton(
-                onPressed: alle.isEmpty ? null : () => _zahlungErfassen(alle),
-                child: const Text('Zahlung erfassen'),
-              ),
-              FilledButton.icon(
-                onPressed: () => _vertragOeffnen(alle),
-                icon: const Icon(Icons.add, size: 20),
-                label: const Text('Neuer Vertrag'),
-              ),
-            ],
+          Modulkuerzel(
+            onNeu: () => _vertragOeffnen(alle),
+            // Ohne Verträge gibt es kein Suchfeld.
+            onSuchen: alle.isEmpty ? null : _zurSuche,
+            child: Modulkopf(
+              titel: 'Verträge',
+              untertitel: _zusammenfassung(alle),
+              aktionen: [
+                OutlinedButton(
+                  onPressed: alle.isEmpty ? null : () => _zahlungErfassen(alle),
+                  child: const Text('Zahlung erfassen'),
+                ),
+                FilledButton.icon(
+                  onPressed: () => _vertragOeffnen(alle),
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Neuer Vertrag'),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           if (alle.isEmpty)
@@ -154,6 +172,7 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
               children: [
                 Suchfeld(
                   controller: _suche,
+                  focusNode: _suchfokus,
                   hinweis: 'Vertrag oder Anbieter suchen',
                   onChanged: (_) => setState(() {}),
                 ),

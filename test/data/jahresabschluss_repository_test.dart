@@ -182,7 +182,9 @@ void main() {
       final datei = AppDatenbank(NativeDatabase(File('${ordner.path}/finanzplanung.sqlite')));
       addTearDown(datei.close);
       await datei.setzeEinstellung(Einstellung.planjahr, '2026');
-      await datei.into(datei.zaehler).insert(ZaehlerCompanion.insert(name: 'Strom', medium: 'Strom'));
+      await datei
+          .into(datei.zaehler)
+          .insert(ZaehlerCompanion.insert(name: 'Strom', medium: 'Strom'));
       final dateiRepo = JahresabschlussRepository(datei);
 
       final ergebnis =
@@ -208,6 +210,15 @@ void main() {
         'finanzplanung-archiv-2026-2.sqlite',
       );
       expect(archivdatei.existsSync(), isTrue);
+      // Von den vorläufigen Namen, unter denen die Kopien entstehen, bleibt nichts.
+      expect(
+        [for (final eintrag in ordner.listSync()) eintrag.uri.pathSegments.last]..sort(),
+        [
+          'finanzplanung-archiv-2026-2.sqlite',
+          'finanzplanung-archiv-2026.sqlite',
+          'finanzplanung.sqlite',
+        ],
+      );
     });
   });
 

@@ -356,7 +356,8 @@ class _Zeilen {
         Wertezeile(
           'Nettoeinkommen der Eltern',
           [euro(p.grundlagen.nettoeinkommen)],
-          hinweis: 'laut Einnahmen: Gehalt, Nebeneinkommen, Rente und Kapitalerträge',
+          hinweis:
+              'aktive Einnahmen zum Stichtag: Gehalt, Nebeneinkommen, Rente und Kapitalerträge',
         ),
         Wertezeile(
           'Elternbedarf',

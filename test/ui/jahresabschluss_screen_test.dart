@@ -9,6 +9,7 @@ import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -456,6 +457,25 @@ void main() {
     await _tippe(tester, _chip('Abschluss'));
     expect(find.text('Plan und Ist 2026'), findsOneWidget);
 
+    await beendeApp(tester);
+  });
+
+  testWidgets('Enter schließt das Jahr nicht ab', (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester);
+
+    await _tippe(tester, find.text('Jahr abschließen'));
+    await tester.enterText(_feld('Notiz'), 'Erster Abschluss');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Jahr 2026 abschließen'), findsOneWidget);
+    final (jahre, planjahr) = (await tester.runAsync(() async => (
+          await (db.select(db.jahre)..where((j) => j.jahr.equals(2026))).get(),
+          await db.einstellung(Einstellung.planjahr),
+        )))!;
+    expect(jahre, isEmpty);
+    expect(planjahr, '2026');
     await beendeApp(tester);
   });
 }

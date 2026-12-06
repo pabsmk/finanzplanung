@@ -31,8 +31,9 @@ wo sie sind.
 **Deinstallieren:** in Windows unter „Einstellungen › Apps › Installierte
 Apps“. Entfernt werden das Programm, die Verknüpfungen, die bei Windows
 vorgemerkten Erinnerungen und die Einträge in der Registrierung. Die eigenen
-Daten (Datenbank und Jahresarchive, siehe „Speicherort der Daten“) bleiben
-liegen; wer sie nicht mehr braucht, löscht den Ordner von Hand.
+Daten (Datenbank, Sicherungen und Jahresarchive, siehe „Speicherort der
+Daten“) bleiben liegen; wer sie nicht mehr braucht, löscht den Ordner von Hand
+– und einen zweiten Ordner für Sicherungen, falls einer gewählt ist.
 
 ## Stand
 
@@ -53,7 +54,10 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Alter, mit einem Plan der monatliche Saldo im schwächsten Szenario, mit
   Verträgen die Zahl der fehlenden wichtigen Versicherungen, mit eingelesenen
   Kontoumsätzen die Zahl der Buchungen ohne Kategorie, mit gebuchten Einnahmen
-  die Zahl der Einnahmen, deren Eingang vom Plan abweicht)
+  die Zahl der Einnahmen, deren Eingang vom Plan abweicht, mit einem zweiten
+  Ordner für Sicherungen das Alter der jüngsten Sicherung dort – ab 15 Tagen
+  oder ohne Sicherung als Warnung –, bei Schäden an der Datenbank ein Hinweis
+  mit Weg zu den Sicherungen)
 - **Termine & Fristen** – Kündigungsfristen, Zählerablesungen, letzte
   Kreditraten, Sparziele, Abrechnungen, Einwendungsfrist, Ende der Zinsbindung,
   Abgabefrist der Steuererklärung und eigene Termine in einer Liste nach Datum
@@ -102,7 +106,9 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   „zuordnen“; das Ziel ist das Haushaltsbuch oder – über das Stichwort oder die
   Kategorie „Kreditraten“ – die Zahlungen auf Verträge und Kredite. Als
   „bereits erfasst“ gilt, was mit gleichem Datum und gleichem Betrag schon im
-  Haushaltsbuch oder bei den Zahlungen steht. Kategorie, Ziel und der Vertrag
+  Haushaltsbuch oder bei den Zahlungen steht; der Dialog der Zeile nennt diese
+  Einträge, und ist es doch eine andere Buchung, bucht „Trotzdem übernehmen“
+  sie sofort und nimmt sie aus der Importliste. Kategorie, Ziel und der Vertrag
   oder Kredit einer Zahlung lassen sich je Buchung von Hand wählen (der Vertrag
   oder Kredit wird vorgeschlagen, wenn sein Name im Text steht), ein Stichwort
   lässt sich dabei gleich merken. „Übernehmen“ schreibt alles Zugeordnete ins
@@ -113,16 +119,30 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Stichwort zählt
 - **Einstellungen** – Planjahr, Anfangssaldo, Sparziel, Warnfrist, Toleranz,
   Vorschau, angenommene Inflation und Benachrichtigungen; Personen; Kategorien
-  für Einnahmen und Ausgaben (Umbenennen zieht alle Einträge mit); Steuer- und
-  Sozialparameter mit Stand je Jahr. **Speicherort der Daten**: Der Ordner der
-  Datenbank ist wählbar; die App kopiert Datenbank und Jahresarchive dorthin
-  und arbeitet sofort dort weiter (siehe „Speicherort der Daten“ unten)
+  für Einnahmen und Ausgaben (Umbenennen zieht alle Einträge, die Stichwörter
+  und die Handwahl offener Importzeilen mit; eine Kategorie, die nur noch der
+  Kontoimport verwendet, lässt sich löschen, wenn man eine Ersatzkategorie
+  wählt; die festen Kategorien Gehalt, Nebeneinkommen, Rente, Kapitalerträge,
+  Kindergeld & Zuschüsse und Versicherungen lassen sich weder umbenennen noch
+  löschen, weil Szenarien, Zuschüsse, Steuer und Versicherungscheck sie am
+  Namen erkennen); Steuer- und Sozialparameter mit Stand je Jahr.
+  **Speicherort der Daten**: Der Ordner der Datenbank ist wählbar; die App
+  kopiert Datenbank, Sicherungen und die übrigen Kopien dorthin und arbeitet
+  sofort dort weiter. **Sicherungen**: täglich von selbst, von Hand, zweiter
+  Ordner, Wiederherstellen (siehe „Speicherort der Daten“ unten). **Daten
+  prüfen** sucht nach Einträgen, die ins Leere zeigen – Zahlungen ohne Vertrag
+  oder Kredit, Kategorien, die es nicht mehr gibt, doppelte Namen, Zeilen ohne
+  Haupteintrag – und bietet, wo es geht, eine Abhilfe an (zuordnen, löschen,
+  wieder anlegen, ersetzen, Handwahl verwerfen); meldet SQLite einen Schaden an
+  der Datei, rät der Dialog, eine ältere Kopie zurückzuholen. Lassen sich die
+  Daten gerade nicht lesen, sagt er das, ohne einen Schaden zu behaupten
 - **Hilfe** (auch über F1) – Version und Updates: nach Updates suchen, „Was ist
   neu“, das Update laden und einrichten, die Suche beim Start ein- und
-  ausschalten; eine Kurzanleitung in acht Themen mit Sprung in das jeweilige
+  ausschalten; eine Kurzanleitung in zehn Themen mit Sprung in das jeweilige
   Modul; „Über die App“ mit Lizenz, Quelltext und „Fehler melden“; der
-  Speicherort der Daten mit „Ordner öffnen“. Gibt es eine neue Version, trägt
-  der Eintrag in der Seitenleiste einen Punkt
+  Speicherort der Daten mit „Ordner öffnen“, „Speicherort ändern“ und
+  „Sicherungen“. Gibt es eine neue Version, trägt der Eintrag in der
+  Seitenleiste einen Punkt
 - **Budget** – Monatsbudget je Kategorie gegen die Ist-Ausgaben aus
   Haushaltsbuch und Zahlungen (Rest, Anteil, Status), Monat wählbar; dazu die
   Ist-Ausgaben je Kategorie und Monat des Planjahres
@@ -137,12 +157,17 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   oder Euro, Gas mit Umrechnung von m³ in kWh); bei einem Preiswechsel zwischen
   zwei Ablesungen wird nach Tagen aufgeteilt. Boni und Gutschriften,
   Zählerwechsel, festgehaltene Jahresabrechnungen mit Vergleich zur Rechnung der
-  App, Termine zu Preiswechsel, Sonderkündigung und Preisgarantie. Heizöl,
-  Flüssiggas, Pellets, Holz und Kohle als Vorrat mit Lieferungen, Bestand,
-  Durchschnittspreis, Reichweite und Meldebestand. Nebenkostenabrechnung prüfen: Kostenarten nach BetrKV mit
-  Umlageschlüssel, eigener Anteil, Vergleich zum Vorjahr und Prüfhinweis,
-  Abrechnungs- und Einwendungsfrist, Ergebnis gegen die Vorauszahlungen,
-  empfohlene Vorauszahlung und § 35a-Anteile
+  App, Termine zu Preiswechsel, Sonderkündigung und Preisgarantie. Eine
+  auffällige Ablesung – Stand unter dem vorigen oder über dem nächsten,
+  Verbrauch mindestens das Fünffache des bisherigen Schnitts je Tag (kürzere
+  Abstände zählen wie sieben Tage) oder Datum nach dem Stichtag – fragt vor dem
+  Speichern nach („Trotzdem speichern“). Heizöl, Flüssiggas, Pellets, Holz und
+  Kohle als Vorrat mit Lieferungen, Bestand, Durchschnittspreis, Reichweite und
+  Meldebestand. Nebenkostenabrechnung
+  prüfen: Kostenarten nach BetrKV mit Umlageschlüssel, eigener Anteil,
+  Vergleich zum Vorjahr und Prüfhinweis, Abrechnungs- und Einwendungsfrist,
+  Ergebnis gegen die Vorauszahlungen, empfohlene Vorauszahlung und
+  § 35a-Anteile
 - **Baufinanzierung** – ein Annuitätendarlehen mit Zinsbindung und
   Sondertilgung: Restschuld heute und am Ende der Zinsbindung, Hinweis zur
   Anschlussfinanzierung, Anschlussrate je Zinssatz (Mehrbelastung, Rate bei
@@ -171,10 +196,15 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Bereich, Filter und Suche; die § 35a-Anteile der Nebenkostenabrechnung
   erscheinen von selbst als Belege. Lohnangaben gelten je Steuerjahr und
   Person, Renten je Person, Kapitalerträge je Steuerjahr; Veranlagung und
-  Kinderzahl für alle Jahre. **Rentenanpassungen** (Karte unter „Renten &
-  Kapital“) halten die neuen Monatsrenten einer Person ab einem Monat fest; die
-  Renten selbst bleiben der Stand ab Rentenbeginn. Die Schätzung rechnet jeden
-  Rentenmonat mit dem Betrag, der in ihm gilt (z. B. 6 × 1.240,00 € +
+  Kinderzahl für alle Jahre. Dazu kommen die Einnahmen der Kategorie
+  „Kapitalerträge“ mit dem Teil, der im Steuerjahr anfällt: monatliche und
+  solche ohne Beginn je Monat, in dem sie laufen, seltenere mit ihren ganzen
+  Zahlungen – nach „Betrag ändern ab …“ im Rhythmus ab dem ersten Beginn. Die
+  Mappe rechnet jede Zeile mal zwölf (Steuer!E49). **Rentenanpassungen**
+  (Karte unter „Renten & Kapital“) halten die neuen Monatsrenten einer Person
+  ab einem Monat fest; die Renten selbst bleiben der Stand ab Rentenbeginn.
+  Die Schätzung rechnet jeden Rentenmonat mit dem Betrag, der in ihm gilt
+  (z. B. 6 × 1.240,00 € +
   6 × 1.286,38 €), auch bei Kranken- und Pflegeversicherung der Rentner. Der
   geschätzte Rentenfreibetrag bleibt auf dem Stand des Jahres nach
   Rentenbeginn; spätere Anpassungen ändern ihn nicht und sind voll
@@ -202,8 +232,9 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Person und eine grobe Hilfsrechnung zu Kinderzuschlag und Grundsicherung.
   Lohn und Renten kommen aus der Steuerschätzung des Planjahres, die Renten des
   Szenarios aus dem Modul Rente, Kindergeld und Nettoeinkommen aus den
-  Einnahmen, Zinsen und Tilgung aus laufenden Krediten (außer Konsum) – sonst
-  von Hand. Einzutragen sind Haushalt, Wohnung und Szenario; die Kinderzahl
+  Einnahmen, die am Stichtag laufen (die Mappe zählt jede Zeile,
+  Zuschüsse!C82), Zinsen und Tilgung aus laufenden Krediten (außer Konsum) –
+  sonst von Hand. Einzutragen sind Haushalt, Wohnung und Szenario; die Kinderzahl
   gilt wie in der Steuer. Höchstbeträge und Rechenwerte des Wohngelds (Stand
   2025/2026) sind fest hinterlegt, alle übrigen Sätze stehen bei den Parametern
 - **Szenarien** – Szenario- und Krisenrechner wie im Blatt „Szenarien“ der
@@ -216,10 +247,11 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Defizit, kritisch). Einnahmen und Ausgaben sind der Durchschnitt des
   Jahresplans, die Reserven das liquide Vermögen, die Rente kommt aus dem
   Modul Rente, die Mehrbelastung aus der aktiven Baufinanzierung. Als Gehalt
-  einer Person zählen Einnahmen der Kategorie „Gehalt“, deren Bezeichnung
-  „Person 1“ bzw. „Person 2“ oder den Namen der Person enthält. Einzutragen
-  sind die Annahmen (Sätze des Arbeitslosengelds, Rentenabschlag, frühester
-  Rentenbeginn), Mehr- oder Minderausgaben je Szenario und das eigene Szenario
+  einer Person zählen Einnahmen der Kategorie „Gehalt“, die am Stichtag laufen
+  und deren Bezeichnung „Person 1“ bzw. „Person 2“ oder den Namen der Person
+  enthält (die Mappe zählt jede Zeile). Einzutragen sind die Annahmen (Sätze
+  des Arbeitslosengelds, Rentenabschlag, frühester Rentenbeginn), Mehr- oder
+  Minderausgaben je Szenario und das eigene Szenario
 - **Versicherungscheck** – Bedarfsliste gegen die Verträge geprüft wie im Blatt
   „Versicherungscheck“ der Mappe: Was fehlt, was ist doppelt, was eher
   unnötig? Ein Vertrag gehört zu einer Versicherung, wenn sein Name den
@@ -238,6 +270,15 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Vertrag in der App (z. B. über den Arbeitgeber) als „ohne Vertrag
   vorhanden“ markieren
 
+Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
+Eintrag an, Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
+Einstellungen über den Bereich „Belege“ bzw. „Steuerparameter“). In Dialogen
+speichert die Eingabetaste aus einem Textfeld heraus – außer beim
+Jahresabschluss, beim Speicherort und beim Einlesen eines Kontoauszugs –, Esc
+bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz schreiben
+(„5.12.“ im laufenden Jahr, „5.12.26“) und steht nach dem Verlassen des Felds
+ausgeschrieben da.
+
 Aufbau des Codes:
 
 - `lib/core/excel` – Excel-Funktionen (PMT, FV, PV, NPER, CUMIPMT, CUMPRINC,
@@ -253,13 +294,16 @@ Aufbau des Codes:
   Kontoimport (CSV lesen, Stichwörter, Dubletten), Erinnerungen an Termine,
   Betragsänderung ab einem Monat, Abgleich der Einnahmen mit dem Haushaltsbuch,
   Rentenverlauf mit Anpassungen, Versionsnummern und Veröffentlichungen für die
-  Suche nach Updates
+  Suche nach Updates, Hinweis zum Alter der Sicherung im zweiten Ordner,
+  Prüfung der Daten auf Einträge ohne Ziel
 - `lib/data` – SQLite-Datenbank (drift) für die Tabellen der Module, Grunddaten,
   Datenzugriff je Modul
 - `lib/ui` – Thema, Seitenleiste und Modul-Screens nach dem Figma-Entwurf
 - `lib/app` – App-Rahmen, gemeinsame Anbieter, der Dienst für
   Windows-Benachrichtigungen (Paket `flutter_local_notifications`), der
-  Dienst für den Speicherort der Daten (`speicherort.dart`), die Suche nach
+  Dienst für den Speicherort der Daten (`speicherort.dart`), Start der
+  Datenbank, Sicherungen und die Dateien im Datenordner (`datenbankstart.dart`,
+  `sicherung.dart`, `sicherungslauf.dart`, `datendateien.dart`), die Suche nach
   Updates (`aktualisierungsdienst.dart`, `updatepruefung.dart`) und Name,
   Version und Adressen der App (`version.dart`)
 - `tool/installer` – Skript des Installationsprogramms (Inno Setup) und das
@@ -381,28 +425,72 @@ vollständige Kopie mit dem Stand vor dem Jahreswechsel,
 Unter „Einstellungen › Allgemein › Speicherort der Daten“ lässt sich ein
 anderer Ordner wählen:
 
-- **Leerer Ordner** – die App kopiert die Datenbank und die Jahresarchive
+- **Leerer Ordner** – die App kopiert die Datenbank samt Jahresarchiven,
+  Sicherungen, Kopien vor Updates und Ständen vor einer Wiederherstellung
   hinein und arbeitet sofort dort weiter. Am alten Ort wird nichts gelöscht.
 - **Ordner mit vorhandener Datenbank** – entweder mit dieser weiterarbeiten
-  (etwa auf einem zweiten Rechner) oder sie durch die jetzigen Daten ersetzen;
-  die vorhandene Datei wird dabei nicht gelöscht, sondern in
-  `finanzplanung-ersetzt-<Datum>.sqlite` umbenannt.
+  (etwa auf einem zweiten Rechner) oder sie durch die jetzigen Daten samt den
+  genannten Kopien ersetzen; die vorhandene Datei wird dabei nicht gelöscht,
+  sondern in `finanzplanung-ersetzt-<Datum>.sqlite` umbenannt.
 - Eine Datei, die keine Datenbank der App ist, eine Datenbank aus einer
   neueren Version und ein Ordner ohne Schreibrecht werden abgelehnt.
 
 Den gewählten Ordner merkt sich die App in `speicherort.txt` im
 Standardordner. Fehlt die Datenbank beim Start im gewählten Ordner (Laufwerk
 oder Cloud-Ordner nicht verbunden), legt die App dort keine neue, leere
-Datenbank an, sondern fragt: erneut versuchen, anderen Ordner wählen oder
-zurück zum Standardordner. In einem Cloud- oder Netzordner darf die App immer
-nur auf einem Gerät gleichzeitig geöffnet sein.
+Datenbank an, sondern fragt: erneut versuchen, eine Sicherung zurückholen
+(falls dort welche liegen), anderen Ordner wählen oder zurück zum
+Standardordner. Fehlt sie im Standardordner, während dort Sicherungen, Kopien
+vor Updates oder Stände vor einer Wiederherstellung liegen, legt die App
+ebenfalls keine leere an, sondern bietet an, eine Sicherung zurückzuholen, es
+erneut zu versuchen oder bewusst leer zu beginnen. In einem Cloud- oder
+Netzordner darf die App immer nur auf einem Gerät gleichzeitig geöffnet sein.
+
+**Sicherungen.** Rund fünf Sekunden nach dem Start und danach stündlich prüft
+die App, ob es von heute schon eine Sicherung gibt; wenn nicht, legt sie im
+Datenordner `finanzplanung-sicherung-<JJJJ-MM-TT-HHMMSS>.sqlite` an. Vorher
+prüft sie die Datei immer gründlich (`integrity_check`). Meldet SQLite einen
+Schaden, entsteht keine Sicherung und nichts wird weggeräumt; ein Hinweis führt
+zu den Sicherungen. Lässt sich die Datei nur gerade nicht prüfen – etwa weil
+ein anderes Programm sie sperrt –, gilt das nicht als Schaden: Der Dialog
+„Sicherungen“ sagt, dass die Sicherung nachgeholt wird, und der nächste Lauf
+versucht es erneut. Es bleiben die neuesten 14 Sicherungen (wählbar 7, 14, 30
+oder 60; auch die von Hand angelegten zählen), dazu die letzten drei Stände vor
+einer Wiederherstellung (`finanzplanung-vor-wiederherstellung-…`); den Stand,
+den ein Wiederherstellen gerade beiseitegelegt hat, räumt die App bis zum
+Beenden nicht weg. Jahresarchive und ersetzte Datenbanken räumt sie nie weg.
+Ein zweiter Ordner, etwa auf einem USB-Stick, bekommt bei jedem Lauf die
+jüngste Sicherung, falls sie ihm fehlt, und behält ebenso viele; ist seine
+jüngste älter als 14 Tage, weisen der Dialog, das Dashboard und ein Punkt an
+„Einstellungen“ darauf hin. Beim Wiederherstellen legt die App den jetzigen
+Stand als „Vor Wiederherstellung“ beiseite; eine Sicherung aus einer älteren
+Version stellt sie um, eine aus einer neueren lehnt sie ab. Ist ein zweiter
+Ordner gewählt, bleiben Anzahl und Ordner danach, wie sie waren. Über „Aus
+Datei wiederherstellen …“ lässt sich auch eine Datei von anderswo zurückholen,
+und ein Start, bei dem sich die Datenbank nicht öffnen lässt, bietet das
+ebenfalls an.
+
+**Nur ein Fenster.** Läuft die App schon, holt ein zweiter Start ihr Fenster
+nach vorn und endet – zwei Fenster arbeiteten sonst auf derselben Datenbank.
+Das gilt auch zwischen installierter App und Release-Build; heißt die
+Programmdatei anders, endet der zweite Start ebenso, nur ohne das Fenster nach
+vorn zu holen. Ausgenommen sind `--abmelden` und Starts mit
+gesetzter Variable `FINANZPLANUNG_DATEN` (siehe unten): Sie laufen neben einer
+offenen App. Umgekehrt startet die App ohne Variable nicht, solange eine mit
+Variable offen ist; deren Fenster kommt dann nach vorn. Auch `flutter run`
+endet deshalb sofort, wenn die App schon offen ist, außer mit gesetzter
+Variable. Hängt ein Prozess ohne Fenster, scheint die App nicht zu starten,
+bis er beendet ist.
 
 Zum Ausprobieren mit anderen Daten lässt sich der Ordner über die
 Umgebungsvariable `FINANZPLANUNG_DATEN` vorgeben; sie geht dem gewählten
 Ordner vor, und der Speicherort ist dann in der App nicht änderbar. Die App
 legt dort eine eigene Datenbank an und rührt die eigentlichen Daten nicht an.
-Achtung: Auch die bei Windows vorgemerkten Erinnerungen stammen dann aus
-diesen Daten – bis zum nächsten Start ohne die Variable.
+Einen zweiten Ordner für Sicherungen benutzt sie dabei nicht, auch wenn einer
+gewählt ist: Wer mit einer Kopie der echten Datenbank probiert, schriebe sonst
+in denselben Ordner wie die echte App und räumte dort auf. Achtung: Auch die
+bei Windows vorgemerkten Erinnerungen stammen dann aus diesen Daten – bis zum
+nächsten Start ohne die Variable.
 
 ```powershell
 $env:FINANZPLANUNG_DATEN = "C:\Temp\finanzplanung-probe"; flutter run -d windows
@@ -436,14 +524,25 @@ Registrierung bleiben dann liegen.
 ### Umstellung der Datenbank
 
 Bringt eine neue Version ein neues Schema mit, stellt die App die Datenbank
-beim ersten Start um. Vorher legt sie im Datenordner eine vollständige Kopie
+beim ersten Start um; solange steht „Die Datenbank wird auf den Stand dieser
+Version gebracht …“ da. Vorher legt sie im Datenordner eine vollständige Kopie
 im alten Stand an, `finanzplanung-vor-update-schema<Stand>-<Datum>.sqlite`
 (an einem Tag höchstens drei je Stand). Gelingt die Kopie nicht – etwa weil
-der Ordner voll ist –, stellt die App trotzdem um. Die Umstellung selbst
-geschieht in einem Zug, den neuen Stand eingeschlossen: Bricht sie ab, bleibt
-die Datei, wie sie war, und der nächste Start versucht es erneut. Die Kopien
-räumt die App nicht weg; wer sie nicht mehr braucht, löscht sie von Hand. Beim
-Wechsel des Datenordners bleiben sie am alten Ort.
+der Ordner voll ist –, stellt die App trotzdem um und sagt es danach. Die
+Umstellung selbst geschieht in einem Zug, den neuen Stand eingeschlossen:
+Bricht sie ab, bleibt die Datei, wie sie war, und der nächste Start versucht es
+erneut („Die Datenbank ließ sich nicht umstellen“).
+
+Danach prüft die App die Datei und vergleicht je Tabelle, die es vorher gab,
+die Zahl der Einträge; Grunddaten dürfen dazukommen. Das Ergebnis zeigt ein
+Dialog, der bis „OK“ gespeichert bleibt und beim nächsten Start wieder
+erscheint, falls die App vorher endet. Findet die Prüfung etwas oder lässt
+sich die Datei nicht prüfen, legt die App in dieser Sitzung keine Sicherung von
+selbst an und räumt nichts weg. Sonst behält sie beim Start die letzten drei
+Kopien vor Updates. Beim Wechsel des Datenordners ziehen die Kopien mit.
+Einmal je Stand des Schemas sucht die App
+außerdem nach Einträgen, die ins Leere zeigen, und öffnet „Daten prüfen“ nur
+bei einem Fund.
 
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die
@@ -457,6 +556,13 @@ sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 ```powershell
 $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v16.sqlite"; flutter test tool\altstand_test.dart
 ```
+
+**Regeln für einen neuen Stand.** Schritte in `onUpgrade`
+(`lib/data/db/datenbank.dart`) legen Tabellen und Spalten nur über
+`tabelleAnlegen` und `spalteAnlegen` an. Neue Werte fester Auswahllisten und
+Intervalle stehen nur in der Vorgabe (die App trägt sie beim Öffnen nach), eine
+neue Vorgabe-Kategorie kommt als Schritt über `listenwertAnhaengen`. Zu jedem
+Stand gehört ein Altstand für `test/data/umstellung_test.dart`.
 
 ## Lizenz
 

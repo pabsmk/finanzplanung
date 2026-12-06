@@ -30,11 +30,12 @@ const hilfethemen = [
   ),
   Hilfethema(
     'Buchen: Haushaltsbuch und Kontoimport',
-    'Im Haushaltsbuch stehen die tatsächlichen Buchungen – von Hand erfasst oder aus dem '
-        'Kontoauszug deiner Bank als CSV-Datei eingelesen. Der Kontoimport ordnet die Umsätze '
-        'über Stichwörter einer Kategorie zu und erkennt Dubletten; was er nicht zuordnen '
-        'kann, markiert er.',
-    [Modul.haushaltsbuch],
+    'Im Haushaltsbuch stehen die tatsächlichen Buchungen – von Hand erfasst oder als '
+        'CSV-Datei deiner Bank eingelesen. Der Kontoimport ordnet sie über Stichwörter einer '
+        'Kategorie zu; was schon erfasst scheint, übernimmt er nur über „Trotzdem übernehmen“. '
+        'Eine Kategorie, die nur noch der Import nutzt, löschst du mit einer Ersatzkategorie; '
+        'feste wie „Gehalt“ sind gesperrt.',
+    [Modul.haushaltsbuch, Modul.einstellungen],
   ),
   Hilfethema(
     'Auswerten: Dashboard, Jahresplan und Budget',
@@ -59,8 +60,11 @@ const hilfethemen = [
         'die früheren bleiben stehen, so lässt sich nachlesen, wann welcher Preis galt. Der '
         'Grundpreis geht pro Monat oder pro Jahr, weitere Bestandteile wie Abwasser, Leistungs- '
         'oder Messpreis kommen dazu. Liegt ein Preiswechsel zwischen zwei Ablesungen, wird der '
-        'Verbrauch nach Tagen aufgeteilt; eine Ablesung am Wechseltag macht es genau. Heizöl, '
-        'Pellets und andere Brennstoffe führst du als Vorrat mit Lieferungen und Bestand. Unter '
+        'Verbrauch nach Tagen aufgeteilt; eine Ablesung am Wechseltag macht es genau.\n\n'
+        'Fällt eine Ablesung aus dem Rahmen – etwa weil der Stand unter dem vorigen liegt, der '
+        'Verbrauch ein Vielfaches des bisherigen ist oder das Datum in der Zukunft liegt –, '
+        'fragt die App vor dem Speichern nach; speichern kannst du trotzdem. Heizöl, Pellets '
+        'und andere Brennstoffe führst du als Vorrat mit Lieferungen und Bestand. Unter '
         '„Abrechnungen“ hältst du die Jahresabrechnung fest – das stellt den Zähler auf das '
         'nächste Abrechnungsjahr um.',
     [Modul.zaehler, Modul.termine],
@@ -70,7 +74,9 @@ const hilfethemen = [
     '„Vermögen & Sparziele“ führt Konten, Depot, Notgroschen und Sparziele, '
         '„Baufinanzierung“ rechnet Zinsbindung und Anschlussrate, „Zähler & Nebenkosten“ prüft '
         'Verbrauch und Abrechnung. Steuer, Rente, Zuschüsse, Versicherungscheck und Szenarien '
-        'schätzen auf der Grundlage deiner Angaben – sie ersetzen keine Beratung.',
+        'sind Schätzungen, keine Beratung. Zuschüsse zählen nur Einnahmen, die am Stichtag '
+        'laufen, Szenarien nur solche Gehälter; die Steuer zählt Kapitalerträge mit den '
+        'Zahlungen, die im Steuerjahr anfallen.',
     [Modul.vermoegen, Modul.baufinanzierung, Modul.zaehler, Modul.steuer, Modul.rente],
   ),
   Hilfethema(
@@ -83,13 +89,27 @@ const hilfethemen = [
   ),
   Hilfethema(
     'Daten, Sicherung und Updates',
-    'Alle Daten liegen in einer Datei auf deinem Rechner (finanzplanung.sqlite); die App '
-        'überträgt nichts davon ins Internet. Den Ordner wählst du unter „Einstellungen › '
-        'Speicherort der Daten“ – zum Sichern genügt eine Kopie des Ordners, am besten bei '
-        'geschlossener App. Neue Versionen stehen oben auf dieser Seite. Stellt ein Update die '
-        'Datenbank um, legt die App vorher nach Möglichkeit eine Kopie in denselben Ordner '
-        '(finanzplanung-vor-update-…). Das Deinstallieren über die Einstellungen von Windows '
-        'lässt deine Daten liegen.',
+    'Alle Daten liegen in einer Datei auf deinem Rechner; die App überträgt nichts davon ins '
+        'Internet. Beim ersten Start des Tages sichert sie die Datei und hebt die letzten 14 '
+        'Sicherungen auf. Unter „Einstellungen › Sicherungen“ änderst du die Zahl, wählst einen '
+        'zweiten Ordner, etwa einen USB-Stick, und holst einen früheren Stand zurück – der '
+        'jetzige bleibt als „Vor Wiederherstellung“ liegen.\n\n'
+        'Stellt ein Update die Datenbank um, legt die App vorher nach Möglichkeit eine Kopie an '
+        'und meldet das einmal; danach sucht sie einmal nach Einträgen, die ins Leere zeigen, '
+        'und meldet sich nur bei einem Fund („Einstellungen › Daten prüfen“). Ein zweiter Start '
+        'holt das offene Fenster nach vorn. Deinstallieren lässt die Daten liegen.',
     [Modul.einstellungen],
+  ),
+  Hilfethema(
+    'Tastatur und schnelle Eingabe',
+    'F1 öffnet diese Hilfe. Strg+N legt im sichtbaren Modul einen neuen Eintrag an – etwa eine '
+        'Buchung, einen Vertrag oder einen Termin –, Strg+F setzt die Schreibmarke ins Suchfeld; '
+        'in Steuer und Einstellungen wechselt es dafür zu „Belege“ bzw. „Steuerparameter“.\n\n'
+        'In einem Dialog speichert die Eingabetaste, sobald du in einem Textfeld stehst – außer '
+        'beim Jahresabschluss, beim Speicherort und beim Einlesen eines Kontoauszugs; in '
+        'Rückfragen bestätigt sie nichts. Esc bricht einen Dialog ab, ohne zu speichern. Ein '
+        'Datum kannst du kurz schreiben: „5.12.“ meint den 5. Dezember des laufenden Jahres, '
+        '„5.12.26“ den 05.12.2026; beim Verlassen des Felds steht es ausgeschrieben da.',
+    [Modul.haushaltsbuch, Modul.posten, Modul.termine],
   ),
 ];

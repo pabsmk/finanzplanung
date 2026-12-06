@@ -9,8 +9,10 @@ import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
 import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
+import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
+import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import 'betrag_aendern_dialog.dart';
 import 'posten_anbieter.dart';
@@ -65,8 +67,8 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
   String _vorschau(Map<String, int> intervalle) {
     final betrag = zahlAusText(_betrag.text);
     if (betrag == null) return 'Betrag und Intervall ergeben den Monatswert.';
-    final beginn = datumAusText(_beginn.text);
-    final ende = datumAusText(_ende.text);
+    final beginn = datumAusFeld(ref, _beginn.text);
+    final ende = datumAusFeld(ref, _ende.text);
     final zeitraum = switch ((beginn, ende)) {
       (null, null) => 'zählt unbefristet',
       (final b?, null) => 'zählt ab ${datumText(b)}',
@@ -87,8 +89,8 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
           kostenart: _istAusgabe ? _kostenart : null,
           betrag: zahlAusText(_betrag.text)!,
           intervall: _intervall!,
-          beginn: datumAusText(_beginn.text),
-          ende: datumAusText(_ende.text),
+          beginn: datumAusFeld(ref, _beginn.text),
+          ende: datumAusFeld(ref, _ende.text),
           notiz: _notiz.text.trim(),
         ));
     if (mounted) Navigator.of(context).pop();
@@ -112,26 +114,13 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
 
   Future<void> _loeschen() async {
     final posten = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_istAusgabe ? 'Ausgabe löschen?' : 'Einnahme löschen?'),
-        content: Text('„${posten.bezeichnung}“ wird gelöscht und zählt dann in keinem Monat mehr. '
-            'Soll der Posten nur enden, trage stattdessen ein Ende ein.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      _istAusgabe ? 'Ausgabe löschen?' : 'Einnahme löschen?',
+      '„${posten.bezeichnung}“ wird gelöscht und zählt dann in keinem Monat mehr. '
+          'Soll der Posten nur enden, trage stattdessen ein Ende ein.',
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(postenRepositoryProvider).loeschen(posten);
     if (mounted) Navigator.of(context).pop();
   }
@@ -171,138 +160,102 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
       decoration: const InputDecoration(labelText: 'Notiz'),
     );
 
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 608),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Mass.abstand24),
-          child: Form(
-            key: _formular,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  widget.bisher == null ? 'Neue $was' : '$was bearbeiten',
-                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                if (eingang != null && eingang.abweichend) ...[
-                  Hinweisband(
-                    typ: StatusTyp.warnung,
-                    text: 'Eingang ${monatLang(eingang.monat)}: ${euro(eingang.betrag)} – '
-                        '${euro(eingang.abweichung.abs())} '
-                        '${eingang.abweichung > 0 ? 'mehr' : 'weniger'} als geplant.',
-                  ),
-                  const SizedBox(height: Mass.abstand20),
-                ],
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _bezeichnung,
-                    autofocus: widget.bisher == null,
-                    decoration: const InputDecoration(labelText: 'Bezeichnung'),
-                    validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
-                  ),
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    icon: pfeil,
-                    initialValue: _kategorie,
-                    decoration: const InputDecoration(labelText: 'Kategorie'),
-                    items: auswahl(kategorien, _kategorie),
-                    onChanged: (w) => _kategorie = w,
-                    validator: (w) => w == null ? 'Pflichtfeld' : null,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  TextFormField(
-                    controller: _betrag,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
-                    validator: (t) {
-                      final betrag = zahlAusText(t ?? '');
-                      if (betrag == null) return 'Betrag angeben, z. B. 120,00';
-                      return betrag < 0 ? 'Betrag darf nicht negativ sein' : null;
-                    },
-                  ),
-                  DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    icon: pfeil,
-                    initialValue: _intervall,
-                    decoration: const InputDecoration(labelText: 'Intervall'),
-                    items: auswahl(intervalle.keys, _intervall),
-                    // Der Monatswert in der Vorschau hängt vom Intervall ab.
-                    onChanged: (w) => setState(() => _intervall = w),
-                    validator: (w) => w == null ? 'Pflichtfeld' : null,
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  DatumFeld(
-                    controller: _beginn,
-                    bezeichnung: 'Beginn (optional)',
-                    kalenderStart: stichtag,
-                  ),
-                  DatumFeld(
-                    controller: _ende,
-                    bezeichnung: 'Ende (optional)',
-                    kalenderStart: stichtag,
-                    pruefen: (ende) {
-                      final beginn = datumAusText(_beginn.text);
-                      return (beginn != null && ende.isBefore(beginn))
-                          ? 'Ende liegt vor dem Beginn'
-                          : null;
-                    },
-                  ),
-                ]),
-                Formularzeile(felder: [
-                  if (_istAusgabe)
-                    DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      icon: pfeil,
-                      initialValue: _kostenart,
-                      decoration: const InputDecoration(labelText: 'Art'),
-                      items: auswahl(kostenarten, _kostenart),
-                      onChanged: (w) => _kostenart = w,
-                    ),
-                  notiz,
-                ]),
-                ListenableBuilder(
-                  listenable: Listenable.merge([_betrag, _beginn, _ende]),
-                  builder: (context, _) => Text(
-                    _vorschau(intervalle),
-                    style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-                  ),
-                ),
-                const SizedBox(height: Mass.abstand24),
-                Row(
-                  children: [
-                    if (widget.bisher != null)
-                      TextButton(
-                        style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-                        onPressed: _speichert ? null : _loeschen,
-                        child: const Text('Löschen'),
-                      ),
-                    if (widget.bisher != null)
-                      TextButton(
-                        onPressed: _speichert ? null : _betragAendern,
-                        child: const Text('Betrag ändern ab …'),
-                      ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Abbrechen'),
-                    ),
-                    const SizedBox(width: Mass.abstand8),
-                    FilledButton(
-                      onPressed: _speichert ? null : _speichern,
-                      child: const Text('Speichern'),
-                    ),
-                  ],
-                ),
-              ],
+    return Dialograhmen(
+      titel: widget.bisher == null ? 'Neue $was' : '$was bearbeiten',
+      formular: _formular,
+      breite: 608,
+      onSpeichern: _speichert ? null : _speichern,
+      onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
+      nebenaktionText: widget.bisher == null ? null : 'Betrag ändern ab …',
+      onNebenaktion: _speichert ? null : _betragAendern,
+      kinder: [
+        if (eingang != null && eingang.abweichend) ...[
+          Hinweisband(
+            typ: StatusTyp.warnung,
+            text: 'Eingang ${monatLang(eingang.monat)}: ${euro(eingang.betrag)} – '
+                '${euro(eingang.abweichung.abs())} '
+                '${eingang.abweichung > 0 ? 'mehr' : 'weniger'} als geplant.',
+          ),
+          const SizedBox(height: Mass.abstand20),
+        ],
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _bezeichnung,
+            autofocus: widget.bisher == null,
+            decoration: const InputDecoration(labelText: 'Bezeichnung'),
+            validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
+          ),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _kategorie,
+            decoration: const InputDecoration(labelText: 'Kategorie'),
+            items: auswahl(kategorien, _kategorie),
+            onChanged: (w) => _kategorie = w,
+            validator: (w) => w == null ? 'Pflichtfeld' : null,
+          ),
+        ]),
+        Formularzeile(felder: [
+          TextFormField(
+            controller: _betrag,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
+            validator: (t) {
+              final betrag = zahlAusText(t ?? '');
+              if (betrag == null) return 'Betrag angeben, z. B. 120,00';
+              return betrag < 0 ? 'Betrag darf nicht negativ sein' : null;
+            },
+          ),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _intervall,
+            decoration: const InputDecoration(labelText: 'Intervall'),
+            items: auswahl(intervalle.keys, _intervall),
+            // Der Monatswert in der Vorschau hängt vom Intervall ab.
+            onChanged: (w) => setState(() => _intervall = w),
+            validator: (w) => w == null ? 'Pflichtfeld' : null,
+          ),
+        ]),
+        Formularzeile(felder: [
+          DatumFeld(
+            controller: _beginn,
+            bezeichnung: 'Beginn (optional)',
+            kalenderStart: stichtag,
+          ),
+          DatumFeld(
+            controller: _ende,
+            bezeichnung: 'Ende (optional)',
+            kalenderStart: stichtag,
+            pruefen: (ende) {
+              final beginn = datumAusFeld(ref, _beginn.text);
+              return (beginn != null && ende.isBefore(beginn))
+                  ? 'Ende liegt vor dem Beginn'
+                  : null;
+            },
+          ),
+        ]),
+        Formularzeile(felder: [
+          if (_istAusgabe)
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              icon: pfeil,
+              initialValue: _kostenart,
+              decoration: const InputDecoration(labelText: 'Art'),
+              items: auswahl(kostenarten, _kostenart),
+              onChanged: (w) => _kostenart = w,
             ),
+          notiz,
+        ]),
+        ListenableBuilder(
+          listenable: Listenable.merge([_betrag, _beginn, _ende]),
+          builder: (context, _) => Text(
+            _vorschau(intervalle),
+            style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
           ),
         ),
-      ),
+        const SizedBox(height: Mass.abstand20),
+      ],
     );
   }
 }

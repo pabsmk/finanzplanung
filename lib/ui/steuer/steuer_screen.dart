@@ -10,6 +10,7 @@ import '../../domain/rente/rentenverlauf.dart';
 import '../../domain/steuer/steuerbelege.dart';
 import '../../domain/steuer/steuerschaetzung.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
@@ -402,9 +403,12 @@ class _Zeilen {
         _haushalt(
           'Kapitalerträge im Jahr',
           euro(s.haushalt.kapitalertraege),
-          hinweis: u.kapitalertraegeEigene == null
-              ? 'aus den Einnahmen „$kategorieKapitalertraege“'
-              : 'von Hand eingetragen – Einnahmen: ${euro(u.kapitalertraegeAusEinnahmen)}',
+          hinweis: u.kapitalertraegeEigene != null
+              ? 'von Hand eingetragen – Einnahmen: ${euro(u.kapitalertraegeAusEinnahmen)}'
+              : u.kapitalertraegeAnteilig
+                  ? 'aus den Einnahmen „$kategorieKapitalertraege“ – nur der Teil, der '
+                      '${u.steuerjahr} anfällt'
+                  : 'aus den Einnahmen „$kategorieKapitalertraege“',
         ),
         _haushalt(
           'Sparer-Pauschbetrag',
@@ -510,6 +514,7 @@ class SteuerScreen extends ConsumerStatefulWidget {
 
 class _SteuerScreenState extends ConsumerState<SteuerScreen> {
   final _suche = TextEditingController();
+  final _suchfokus = FocusNode();
   _Bereich _bereich = _Bereich.uebersicht;
 
   /// Filter der Belege; `null` zeigt alle Personen.
@@ -519,7 +524,16 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
   @override
   void dispose() {
     _suche.dispose();
+    _suchfokus.dispose();
     super.dispose();
+  }
+
+  /// Das Suchfeld steht bei den Belegen; Flutter holt den Fokus nach, sobald
+  /// das Feld dort aufgebaut ist.
+  void _zurSuche() {
+    setState(() => _bereich = _Bereich.belege);
+    _suchfokus.requestFocus();
+    _suche.selection = TextSelection(baseOffset: 0, extentOffset: _suche.text.length);
   }
 
   void _melden(String text) =>
@@ -705,20 +719,24 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
         ];
 
     return [
-      Modulkopf(
-        titel: 'Steuer $jahr',
-        untertitel: _untertitel,
-        aktionen: [
-          Zeitraumwahl(
-            text: '$jahr',
-            onZurueck: () => _jahrWaehlen(jahr - 1),
-            onWeiter: () => _jahrWaehlen(jahr + 1),
-          ),
-          FilledButton(
-            onPressed: () => _belegBearbeiten(u),
-            child: const Text('Beleg erfassen'),
-          ),
-        ],
+      Modulkuerzel(
+        onNeu: () => _belegBearbeiten(u),
+        onSuchen: _zurSuche,
+        child: Modulkopf(
+          titel: 'Steuer $jahr',
+          untertitel: _untertitel,
+          aktionen: [
+            Zeitraumwahl(
+              text: '$jahr',
+              onZurueck: () => _jahrWaehlen(jahr - 1),
+              onWeiter: () => _jahrWaehlen(jahr + 1),
+            ),
+            FilledButton(
+              onPressed: () => _belegBearbeiten(u),
+              child: const Text('Beleg erfassen'),
+            ),
+          ],
+        ),
       ),
       abstand,
       Row(
@@ -892,6 +910,7 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
           const SizedBox(width: Mass.abstand8),
           Suchfeld(
             controller: _suche,
+            focusNode: _suchfokus,
             hinweis: 'Beleg oder Kategorie suchen',
             onChanged: (_) => setState(() {}),
           ),

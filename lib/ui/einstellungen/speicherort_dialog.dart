@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
+import '../../app/datendateien.dart';
+import '../../app/sicherungslauf.dart';
 import '../../app/speicherort.dart';
 import '../../core/format.dart';
 import '../design/tokens.dart';
@@ -10,6 +14,18 @@ import '../widgets/hinweisband.dart';
 import '../widgets/pfadfeld.dart';
 import '../widgets/status_chip.dart';
 import 'ordnerwahl.dart';
+
+/// Wie der Hinweis zum Umzug die Dateien nennt, die mitkommen – in der Einzahl
+/// und in der Mehrzahl.
+const _umzugsnamen = {
+  Dateiart.jahresarchiv: ('Jahresarchiv', 'Jahresarchive'),
+  Dateiart.sicherung: ('Sicherung', 'Sicherungen'),
+  Dateiart.vorUpdate: ('Kopie vor Updates', 'Kopien vor Updates'),
+  Dateiart.vorWiederherstellung: (
+    'Stand vor einer Wiederherstellung',
+    'Stände vor einer Wiederherstellung',
+  ),
+};
 
 /// Was der Dialog bewirkt hat – für die Meldung danach.
 typedef Umzug = ({String ordner, Umzugsart art});
@@ -52,18 +68,20 @@ class _SpeicherortDialogState extends ConsumerState<SpeicherortDialog> {
   final _formular = GlobalKey<FormState>();
   Zielordner? _ziel;
   Umzugsart? _art;
-  int _archive = 0;
+
+  /// Wie viele Dateien jeder Art mit umziehen.
+  Map<Dateiart, int> _mit = const {};
   bool _laeuft = false;
   String? _fehler;
 
   Future<void> _pruefe(String ordner) async {
     final dienst = ref.read(speicherortdienstProvider);
     final ziel = await dienst.pruefe(ordner);
-    final archive = await dienst.archivanzahl();
+    final mit = {for (final art in Speicherortdienst.ziehtMit) art: await dienst.anzahl(art)};
     if (!mounted) return;
     setState(() {
       _ziel = ziel;
-      _archive = archive;
+      _mit = mit;
       // Bei einer vorhandenen Datenbank entscheidet der Nutzer ausdrücklich.
       _art = ziel.zustand == Zielzustand.leer ? Umzugsart.kopieren : null;
       _fehler = null;
@@ -103,19 +121,26 @@ class _SpeicherortDialogState extends ConsumerState<SpeicherortDialog> {
     // Die App öffnet die Datenbank am neuen Ort.
     ref.invalidate(speicherortProvider);
     ref.invalidate(datenbankProvider);
+    // Und sieht gleich nach ihr wie nach dem Start: Eine Meldung über Schäden
+    // gehörte zur bisherigen Datei und stünde sonst bis zum nächsten Takt da.
+    // Der Lauf wartet selbst, bis die Datenbank am neuen Ort offen ist.
+    unawaited(ref.read(sicherungslaufProvider.notifier).beimStart());
     Navigator.of(context).pop<Umzug>((ordner: ziel.ordner, art: art));
   }
 
   /// Was beim Kopieren in einen leeren Ordner mitkommt.
   String get _kopierhinweis {
-    final umfang = switch (_archive) {
-      0 => '',
-      1 => ': die Datenbank und 1 Jahresarchiv',
-      final n => ': die Datenbank und $n Jahresarchive',
-    };
-    final rest = _archive == 0 ? 'Die bisherige Datei bleibt' : 'Die bisherigen Dateien bleiben';
-    return 'Dort liegt noch keine Datenbank. Deine Daten werden hineinkopiert$umfang. '
-        '$rest am alten Ort liegen.';
+    final dateien = [
+      for (final art in Speicherortdienst.ziehtMit)
+        if ((_mit[art] ?? 0, _umzugsnamen[art]) case (final n, (final eine, final mehrere)?)
+            when n > 0)
+          n == 1 ? '1 $eine' : '$n $mehrere',
+    ];
+    const anfang = 'Dort liegt noch keine Datenbank. Deine Daten werden hineinkopiert';
+    if (dateien.isEmpty) return '$anfang. Die bisherige Datei bleibt am alten Ort liegen.';
+    final davor = ['die Datenbank', ...dateien.take(dateien.length - 1)].join(', ');
+    return '$anfang: $davor und ${dateien.last}. Die bisherigen Dateien bleiben am alten Ort '
+        'liegen.';
   }
 
   List<Widget> _zielhinweis(Zielordner ziel, TextStyle? sekundaer) {
@@ -192,9 +217,12 @@ class _SpeicherortDialogState extends ConsumerState<SpeicherortDialog> {
       breite: 608,
       speichernText: _art == Umzugsart.verwenden ? 'Verwenden' : 'Umziehen',
       onSpeichern: _laeuft || fest || _art == null ? null : _anwenden,
+      // Umziehen verlegt die Datenbank samt Sicherungen in einen anderen Ordner.
+      enterSpeichert: false,
       kinder: [
         const Dialoghinweis('In diesem Ordner liegt die Datenbank der App: die Datei '
-            '$datenbankdatei und die Kopien aus dem Jahresabschluss.'),
+            '$datenbankdatei samt Sicherungen, Jahresarchiven und Kopien vor Updates und '
+            'Wiederherstellungen.'),
         Pfadfeld(
           bezeichnung: 'Aktueller Ordner · ${speicherortquelleText(ort.quelle)}',
           ordner: ort.ordner,

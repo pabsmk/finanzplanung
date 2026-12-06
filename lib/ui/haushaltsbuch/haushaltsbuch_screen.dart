@@ -8,6 +8,7 @@ import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/haushaltsbuch/istsummen.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
@@ -48,36 +49,55 @@ class HaushaltsbuchScreen extends ConsumerStatefulWidget {
 
 class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
   final _suche = TextEditingController();
+  final _suchfokus = FocusNode();
 
   /// Erster Tag des angezeigten Monats; im Jahresmodus zählt nur das Jahr.
   late DateTime _monat = monatsanfang(ref.read(stichtagProvider));
   bool _ganzesJahr = false;
+
+  /// Ob der Nutzer selbst geblättert hat. Sonst folgt nur die Ansicht nicht dem
+  /// Tageswechsel – eine neue Buchung soll trotzdem den heutigen Tag vorschlagen.
+  bool _geblaettert = false;
   _Typfilter _typ = _Typfilter.alle;
   late bool _kontoimport = widget.mitKontoimport;
 
   @override
   void dispose() {
     _suche.dispose();
+    _suchfokus.dispose();
     super.dispose();
+  }
+
+  void _zurSuche() {
+    _suchfokus.requestFocus();
+    _suche.selection = TextSelection(baseOffset: 0, extentOffset: _suche.text.length);
   }
 
   bool _imZeitraum(DateTime datum) =>
       _ganzesJahr ? datum.year == _monat.year : imMonat(datum, _monat);
 
   /// Blättert einen Monat bzw. im Jahresmodus ein Jahr weiter oder zurück.
-  void _blaettern(int richtung) =>
-      setState(() => _monat = edate(_monat, richtung * (_ganzesJahr ? 12 : 1)));
+  void _blaettern(int richtung) => setState(() {
+        _monat = edate(_monat, richtung * (_ganzesJahr ? 12 : 1));
+        _geblaettert = true;
+      });
 
-  void _oeffnen([BuchungZeile? buchung]) {
+  Future<void> _oeffnen([BuchungZeile? buchung]) async {
     final stichtag = ref.read(stichtagProvider);
-    showDialog<void>(
+    final datum = await showDialog<DateTime>(
       context: context,
       builder: (_) => BuchungDialog(
         bisher: buchung,
-        // Im laufenden Monat der heutige Tag, sonst der Erste des gezeigten Monats.
-        vorgabeDatum: _imZeitraum(stichtag) ? stichtag : _monat,
+        // Der heutige Tag – nur wer bewusst in einen anderen Monat geblättert
+        // hat, bekommt den Ersten des gezeigten Monats.
+        vorgabeDatum: !_geblaettert || _imZeitraum(stichtag) ? stichtag : _monat,
       ),
     );
+    // Ein Datum ohne Jahr bekommt das laufende Jahr – wer in den Dezember des
+    // Vorjahrs geblättert hat, sähe die Buchung sonst still verschwinden.
+    if (datum == null || _imZeitraum(datum) || !mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Die Buchung steht im ${monatLang(datum)}.')));
   }
 
   @override
@@ -115,26 +135,31 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Haushaltsbuch',
-            untertitel: [
-              zeitraum,
-              'Einnahmen ${euro(summe.einnahmen)}',
-              'Ausgaben ${euro(summe.ausgaben)}',
-              'Saldo ${euro(summe.saldo)}',
-            ].join(' · '),
-            aktionen: [
-              OutlinedButton.icon(
-                onPressed: () => setState(() => _kontoimport = true),
-                icon: const Icon(Icons.file_upload_outlined, size: 20),
-                label: const Text('Kontoimport'),
-              ),
-              FilledButton.icon(
-                onPressed: _oeffnen,
-                icon: const Icon(Icons.add, size: 20),
-                label: const Text('Neue Buchung'),
-              ),
-            ],
+          Modulkuerzel(
+            onNeu: _oeffnen,
+            // Ohne Buchungen gibt es kein Suchfeld.
+            onSuchen: alle.isEmpty ? null : _zurSuche,
+            child: Modulkopf(
+              titel: 'Haushaltsbuch',
+              untertitel: [
+                zeitraum,
+                'Einnahmen ${euro(summe.einnahmen)}',
+                'Ausgaben ${euro(summe.ausgaben)}',
+                'Saldo ${euro(summe.saldo)}',
+              ].join(' · '),
+              aktionen: [
+                OutlinedButton.icon(
+                  onPressed: () => setState(() => _kontoimport = true),
+                  icon: const Icon(Icons.file_upload_outlined, size: 20),
+                  label: const Text('Kontoimport'),
+                ),
+                FilledButton.icon(
+                  onPressed: _oeffnen,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Neue Buchung'),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           if (alle.isEmpty)
@@ -178,6 +203,7 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
                 const SizedBox(width: Mass.abstand8),
                 Suchfeld(
                   controller: _suche,
+                  focusNode: _suchfokus,
                   hinweis: 'Buchung oder Kategorie suchen',
                   onChanged: (_) => setState(() {}),
                 ),

@@ -1,0 +1,911 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/anbieter.dart';
+import '../../app/datenbankstart.dart';
+import '../../core/format.dart';
+import '../../data/datenpruefung_repository.dart';
+import '../../data/db/datenbank.dart';
+import '../../data/kredite_repository.dart';
+import '../../data/vertraege_repository.dart';
+import '../../data/zahlungsziel.dart';
+import '../../domain/datenpruefung/datenpruefung.dart';
+import '../design/tokens.dart';
+import '../haushaltsbuch/importbuchung_dialog.dart' show zuordnungText;
+import '../kredite/kredite_anbieter.dart';
+import '../vertraege/vertraege_anbieter.dart';
+import '../widgets/dialograhmen.dart';
+import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
+import '../widgets/status_chip.dart';
+import '../zaehler/zaehler_hilfen.dart' show Dialogfusstext, auswahlpfeil;
+import 'datenpruefung_anbieter.dart';
+import 'einstellung_dialoge.dart' show anzahlText, aufzaehlung;
+import 'einstellungen_anbieter.dart';
+
+const _einleitung = 'Die App sucht nach Einträgen, die ins Leere zeigen: Zahlungen ohne Vertrag '
+    'oder Kredit, Einträge mit einer Kategorie, die es nicht mehr gibt, und Zeilen ohne ihren '
+    'Haupteintrag.';
+
+const _einleitungNachUpdate = 'Nach dem Update hat die App deine Daten geprüft und dabei etwas '
+    'gefunden, das ins Leere zeigt.';
+
+/// Öffnet den Dialog „Daten prüfen“ und endet, wenn er wieder zu ist.
+///
+/// Ohne [befunde] prüft der Dialog selbst. Mit [befunde] zeigt er sofort, was
+/// eine Prüfung schon gefunden hat – so öffnet ihn die App nach einem Update
+/// von selbst; [nachUpdate] gibt ihm dann die Einleitung dazu.
+Future<void> zeigeDatenpruefung(
+  BuildContext context, {
+  List<Befund>? befunde,
+  bool nachUpdate = false,
+}) =>
+    showDialog<void>(
+      context: context,
+      // Was sich von selbst geöffnet hat, soll kein Klick daneben wegwischen:
+      // Einen dauerhaften Hinweis auf offene Befunde gibt es nicht.
+      barrierDismissible: !nachUpdate,
+      builder: (_) => DatenpruefungDialog(befunde: befunde, nachUpdate: nachUpdate),
+    );
+
+/// Meldung nach dem Start: Ist die Datenbank seit dem letzten Lauf auf einen
+/// neuen Stand gebracht worden, prüft die App die Daten einmal von selbst.
+/// Ohne Befund bleibt sie still; mit Befund öffnet sich „Daten prüfen“. Ob der
+/// Nutzer dort etwas behebt oder nicht – die Prüfung gilt als erledigt, die
+/// Befunde bleiben über die Einstellungen erreichbar.
+Future<void> meldeDatenpruefung(
+  BuildContext context,
+  WidgetRef ref,
+  Startergebnis start,
+) async {
+  if (!ref.read(datenpruefungBeimStartProvider) || !_startGilt(ref, start)) return;
+  final repo = ref.read(datenpruefungRepositoryProvider);
+  List<Befund> befunde;
+  try {
+    if (!await repo.faellig()) return;
+    befunde = await repo.pruefe();
+    // Wurde unterdessen ein anderer Stand zurückgeholt, gehört das Ergebnis
+    // zu einer Datenbank, die schon geschlossen ist.
+    if (!_startGilt(ref, start)) return;
+    await repo.merkeGeprueft();
+  } catch (_) {
+    // Auch [DatenNichtLesbar]: Die Prüfung ist nicht gelaufen. Dann bleibt die
+    // Marke stehen, und der nächste Start versucht es noch einmal – am Start
+    // scheitert die App an ihr nie.
+    return;
+  }
+  while (true) {
+    // Eine Handwahl ohne Ziel ist harmlos: Beim Übernehmen schlägt die App
+    // selbst etwas vor. Dafür öffnet sich nichts von selbst.
+    if (befunde.every((b) => b.art == Befundart.handwahlOhneZiel)) return;
+    // Hat der Nutzer unterdessen selbst einen Dialog geöffnet, wartet die
+    // Prüfung, bis er wieder zu ist – nie zwei Dialoge übereinander. Wird die
+    // App abgebaut oder gilt ein anderer Start, endet das Warten.
+    var gewartet = false;
+    while (context.mounted &&
+        _startGilt(ref, start) &&
+        !(ModalRoute.isCurrentOf(context) ?? true)) {
+      gewartet = true;
+      await Future<void>.delayed(datenpruefungWartetakt);
+    }
+    // Auch während des Merkens kann ein anderer Stand gekommen sein: Die
+    // Abhilfen des Dialogs träfen sonst Zeilen der neuen Datenbank.
+    if (!context.mounted || !_startGilt(ref, start)) return;
+    if (!gewartet) {
+      await zeigeDatenpruefung(context, befunde: befunde, nachUpdate: true);
+      return;
+    }
+    // In der Wartezeit kann der Nutzer selbst etwas behoben oder geändert
+    // haben. Befunde von vorher böten dann Abhilfen an, die nicht mehr
+    // stimmen – also noch einmal prüfen und danach wieder nachsehen, ob
+    // unterdessen ein Dialog aufgegangen ist.
+    try {
+      befunde = await repo.pruefe();
+    } catch (_) {
+      // Wie oben: Am Start scheitert die App an der Prüfung nie.
+      return;
+    }
+    if (!context.mounted || !_startGilt(ref, start)) return;
+  }
+}
+
+/// In diesem Abstand sieht die Datenprüfung nach einem Update nach, ob der
+/// Dialog, den der Nutzer inzwischen geöffnet hat, wieder zu ist.
+const datenpruefungWartetakt = Duration(milliseconds: 200);
+
+/// Ob [start] noch die Datenbank beschreibt, mit der die App arbeitet. Holt
+/// der Nutzer im Dialog „Die Datenbank wurde umgestellt“ eine Sicherung
+/// zurück, ist die bisherige geschlossen, und der Start läuft neu.
+bool _startGilt(WidgetRef ref, Startergebnis start) {
+  final jetzt = ref.read(datenbankstartProvider);
+  return !jetzt.isLoading && !jetzt.hasError && identical(jetzt.value, start);
+}
+
+/// Wie die Einträge einer Tabelle heißen, die eine Kategorie tragen – im
+/// Dativ, wie er nach „von“ und „bei“ steht.
+const _traegerworte = {
+  Prueftabelle.einnahmen: ('Einnahme', 'Einnahmen'),
+  Prueftabelle.ausgaben: ('Ausgabe', 'Ausgaben'),
+  Prueftabelle.vertraege: ('Vertrag', 'Verträgen'),
+  Prueftabelle.buchungen: ('Buchung', 'Buchungen'),
+  Prueftabelle.budgets: ('Budget', 'Budgets'),
+  Prueftabelle.stichworte: ('Stichwort', 'Stichwörtern'),
+  Prueftabelle.importzeilen: ('Zeile der Importliste', 'Zeilen der Importliste'),
+};
+
+/// Wie die Zeilen der Zähler-Tabellen heißen, die an einem Haupteintrag hängen.
+const _unterzeilenworte = {
+  Prueftabelle.zaehlerstaende: ('Zählerstand', 'Zählerstände'),
+  Prueftabelle.preisstaende: ('Preisstand', 'Preisstände'),
+  Prueftabelle.zaehlergutschriften: ('Gutschrift', 'Gutschriften'),
+  Prueftabelle.lieferungen: ('Lieferung', 'Lieferungen'),
+  Prueftabelle.zaehlerabrechnungen: ('Abrechnung', 'Abrechnungen'),
+  Prueftabelle.preisbestandteile: ('Preisbestandteil', 'Preisbestandteile'),
+};
+
+/// So viele Meldungen von SQLite zeigt der Dialog höchstens, jede höchstens
+/// so lang – sie dienen der Fehlermeldung, nicht der Lektüre.
+const _meldungenHoechstens = 3;
+const _meldungslaenge = 240;
+
+double _summe(Befund b) => b.zeilen.fold(0, (summe, z) => summe + (z.betrag ?? 0));
+
+/// Die Kennungen der Zeilen eines Befunds, dessen Zeilen eine `id` haben.
+List<int> _ids(Befund b) => [for (final z in b.zeilen) int.parse(z.kennung)];
+
+/// Betrag und Zeitraum der Zahlungen eines Befunds: „Zusammen 147,00 €,
+/// 15.01.2026 bis 15.03.2026.“
+String _betragUndZeitraum(Befund b) {
+  final summe = euro(_summe(b));
+  final tage = [for (final z in b.zeilen) ?z.datum]..sort();
+  if (tage.isEmpty) return b.zeilen.length == 1 ? '$summe.' : 'Zusammen $summe.';
+  final von = datumText(tage.first);
+  final bis = datumText(tage.last);
+  if (b.zeilen.length == 1) return '$summe am $von.';
+  return von == bis ? 'Zusammen $summe, alle am $von.' : 'Zusammen $summe, $von bis $bis.';
+}
+
+/// „2 Ausgaben, 1 Vertrag und 14 Buchungen“ – wer die Kategorie eines Befunds trägt.
+String _traeger(Befund b) {
+  final anzahl = <String, int>{};
+  for (final z in b.zeilen) {
+    anzahl[z.tabelle] = (anzahl[z.tabelle] ?? 0) + 1;
+  }
+  String teil(String tabelle) {
+    final (einzahl, mehrzahl) = _traegerworte[tabelle] ?? ('Eintrag', 'Einträgen');
+    return anzahlText(anzahl[tabelle]!, einzahl, mehrzahl);
+  }
+
+  return aufzaehlung([
+    for (final tabelle in _traegerworte.keys)
+      if (anzahl.containsKey(tabelle)) teil(tabelle),
+    for (final tabelle in anzahl.keys)
+      if (!_traegerworte.containsKey(tabelle)) teil(tabelle),
+  ]);
+}
+
+String _listenname(Befund b) => (b.einnahmen ?? false) ? 'Einnahmen' : 'Ausgaben';
+
+String _liste(Befund b) =>
+    (b.einnahmen ?? false) ? Listen.kategorienEinnahmen : Listen.kategorienAusgaben;
+
+/// Einträge, denen die Kategorie ganz fehlt, meldet die Prüfung wie eine
+/// Kategorie mit leerem Namen. Anlegen lässt sich die nicht – nur ersetzen.
+bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
+
+/// Wie der Dialog einen Befund nennt und erklärt.
+({String titel, String erklaerung}) befundText(Befund b) {
+  final n = b.zeilen.length;
+  final einer = n == 1;
+  final zahlungen = anzahlText(n, 'Zahlung', 'Zahlungen');
+  switch (b.art) {
+    case Befundart.dateiBeschaedigt:
+      final meldungen = [
+        for (final z in b.zeilen.take(_meldungenHoechstens))
+          z.bezeichnung.length > _meldungslaenge
+              ? '${z.bezeichnung.substring(0, _meldungslaenge)} …'
+              : z.bezeichnung,
+        if (n > _meldungenHoechstens) '… und ${n - _meldungenHoechstens} weitere',
+      ];
+      return (
+        titel: 'Die Prüfung der Datei meldet ${anzahlText(n, 'Fehler', 'Fehler')}',
+        erklaerung: meldungen.join('\n'),
+      );
+    case Befundart.zahlungOhneVertrag:
+      return (
+        titel: '$zahlungen auf den Vertrag „${b.bezug}“',
+        erklaerung: 'Den Vertrag gibt es nicht – im Budget '
+            '${einer ? 'fehlt diese Zahlung' : 'fehlen diese Zahlungen'}. '
+            '${_betragUndZeitraum(b)}',
+      );
+    case Befundart.zahlungOhneKredit:
+      return (
+        titel: '$zahlungen auf den Kredit „${b.bezug}“',
+        erklaerung: 'Den Kredit gibt es nicht – beim Budget '
+            '${einer ? 'zählt sie' : 'zählen sie'} weiter unter „Kreditraten“, bei den Krediten '
+            '${einer ? 'fehlt sie' : 'fehlen sie'}. ${_betragUndZeitraum(b)}',
+      );
+    case Befundart.zahlungsartUnbekannt:
+      return (
+        titel: '$zahlungen mit der unbekannten Zahlungsart „${b.bezug}“',
+        erklaerung: '${einer ? 'Sie gehört' : 'Sie gehören'} weder zu einem Vertrag noch zu '
+            'einem Kredit. ${_betragUndZeitraum(b)}',
+      );
+    case Befundart.kategorieFehlt:
+      if (_ohneName(b)) {
+        return (
+          titel: 'Einträge ohne Kategorie bei den ${_listenname(b)}',
+          erklaerung: 'Bei ${_traeger(b)} fehlt die Kategorie.',
+        );
+      }
+      return (
+        titel: 'Kategorie „${b.bezug}“ steht nicht in der Liste der ${_listenname(b)}',
+        erklaerung: 'Verwendet von ${_traeger(b)}. '
+            '${einer ? 'Der Eintrag behält' : 'Die Einträge behalten'} den Namen, auswählen '
+            'lässt er sich nicht mehr.',
+      );
+    case Befundart.handwahlOhneZiel:
+      return (
+        titel: einer
+            ? '1 Buchung der Importliste zeigt auf „${b.bezug}“'
+            : '$n Buchungen der Importliste zeigen auf „${b.bezug}“',
+        erklaerung: '${(b.kredit ?? false) ? 'Den Kredit' : 'Den Vertrag'} gibt es nicht; beim '
+            'Übernehmen schlägt die App selbst etwas vor.',
+      );
+    case Befundart.unterzeileOhneHaupteintrag:
+      final worte = _unterzeilenworte[b.bezug];
+      final zeilen = einer ? 'ist die Zeile' : 'sind die Zeilen';
+      if (worte == null) {
+        return (
+          titel: '${anzahlText(n, 'Zeile', 'Zeilen')} in „${b.bezug}“ ohne Haupteintrag',
+          erklaerung: 'Der Haupteintrag wurde gelöscht; in der App $zeilen nicht mehr zu sehen.',
+        );
+      }
+      final haupt = b.bezug == Prueftabelle.preisbestandteile ? 'Preisstand' : 'Zähler';
+      return (
+        titel: '${anzahlText(n, worte.$1, worte.$2)} ohne $haupt',
+        erklaerung: 'Der $haupt wurde gelöscht; in der App $zeilen nicht mehr zu sehen.',
+      );
+    case Befundart.nameDoppelt:
+      final wer = (b.kredit ?? false) ? 'Kredite' : 'Verträge';
+      return (
+        titel: '${n == 2 ? 'Zwei' : '$n'} $wer heißen „${b.bezug}“',
+        erklaerung: 'Ihre Zahlungen lassen sich nicht auseinanderhalten. Beim Umbenennen oder '
+            'Löschen ${n == 2 ? 'eines der beiden' : 'eines von ihnen'} gehen alle Zahlungen mit.',
+      );
+    case Befundart.festeKategorieFehlt:
+      return (
+        titel: 'Kategorie „${b.bezug}“ fehlt in der Liste der ${_listenname(b)}',
+        erklaerung: (b.einnahmen ?? false)
+            ? 'Szenarien, Zuschüsse und Steuer erkennen sie am Namen.'
+            : 'Der Versicherungscheck erkennt sie am Namen.',
+      );
+  }
+}
+
+/// Dialog nach den Figma-Dialogen „Daten prüfen“: sucht nach Einträgen, die
+/// ins Leere zeigen, und bietet zu jedem Befund an, was sich dagegen tun lässt.
+class DatenpruefungDialog extends ConsumerStatefulWidget {
+  const DatenpruefungDialog({super.key, this.befunde, this.nachUpdate = false});
+
+  /// Was eine Prüfung schon gefunden hat; ohne sie prüft der Dialog selbst.
+  final List<Befund>? befunde;
+
+  /// Die App hat den Dialog nach einem Update von selbst geöffnet.
+  final bool nachUpdate;
+
+  @override
+  ConsumerState<DatenpruefungDialog> createState() => _DatenpruefungDialogState();
+}
+
+class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
+  /// `null`, solange die Prüfung läuft.
+  late List<Befund>? _befunde = widget.befunde;
+
+  /// Was die letzte Prüfung am Lesen gehindert hat; `null`, wenn sie lief.
+  String? _nichtLesbar;
+
+  /// Warum die letzte Abhilfe gescheitert ist. Steht, bis eine Abhilfe
+  /// gelingt oder der Nutzer neu prüfen lässt.
+  String? _abhilfeFehler;
+
+  /// Eine Abhilfe läuft; so lange lässt sich keine zweite anstoßen.
+  bool _beschaeftigt = false;
+
+  /// Ein Knopf ist gedrückt und seine Abhilfe – samt Unterdialog oder
+  /// Rückfrage – noch nicht zu Ende.
+  bool _angestossen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_befunde == null) _pruefen();
+  }
+
+  /// Führt [aktion] nur aus, wenn gerade keine andere läuft. Die Knöpfe sperrt
+  /// erst das nächste Bild; ein Doppelklick davor stieße die Abhilfe sonst
+  /// zweimal an.
+  Future<void> _einmal(Future<void> Function() aktion) async {
+    if (_angestossen) return;
+    _angestossen = true;
+    try {
+      await aktion();
+    } finally {
+      _angestossen = false;
+    }
+  }
+
+  Future<void> _pruefen() async {
+    var befunde = const <Befund>[];
+    String? nichtLesbar;
+    try {
+      befunde = await ref.read(datenpruefungRepositoryProvider).pruefe();
+    } catch (fehler) {
+      // Die Prüfung ist nicht gelaufen. Das sagt nichts über die Daten – aber
+      // der Dialog soll es sagen, statt für immer „wird geprüft“ zu zeigen.
+      nichtLesbar = fehler is DatenNichtLesbar ? fehler.meldung : '$fehler';
+    }
+    if (!mounted) return;
+    setState(() {
+      _befunde = befunde;
+      _nichtLesbar = nichtLesbar;
+      _beschaeftigt = false;
+    });
+  }
+
+  void _erneutPruefen() {
+    // Läuft schon eine Prüfung, braucht es keine zweite daneben.
+    if (_befunde == null) return;
+    setState(() {
+      _befunde = null;
+      _abhilfeFehler = null;
+    });
+    _pruefen();
+  }
+
+  /// Führt eine Abhilfe aus, meldet ihr Ergebnis und prüft neu. Die Liste
+  /// bleibt währenddessen stehen – sonst spränge der Dialog zwischen Ladekreis
+  /// und Liste. Ein Erfolg erscheint als SnackBar, ein Fehlschlag im Dialog:
+  /// Die SnackBar läge unter dem abgedunkelten Hintergrund.
+  Future<void> _abhelfen(Future<String> Function() abhilfe) async {
+    final melder = ScaffoldMessenger.of(context);
+    setState(() => _beschaeftigt = true);
+    String? fehlschlag;
+    try {
+      final meldung = await abhilfe();
+      melder
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(meldung)));
+    } on ZahlungszielFehlt catch (fehler) {
+      // Der Vertrag oder Kredit ist verschwunden, seit er zur Wahl stand.
+      fehlschlag = '$fehler Es wurde nichts zugeordnet.';
+    } catch (fehler) {
+      fehlschlag = '$fehler';
+    }
+    if (!mounted) {
+      // Ist der Dialog inzwischen zu, bleibt nur die SnackBar.
+      if (fehlschlag != null) {
+        melder
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('Das hat nicht geklappt: $fehlschlag')));
+      }
+      return;
+    }
+    setState(() => _abhilfeFehler = fehlschlag);
+    await _pruefen();
+  }
+
+  Future<void> _zahlungenZuordnen(Befund b) async {
+    final ziel = await showDialog<_Ziel>(
+      context: context,
+      builder: (_) => _ZahlungenZuordnenDialog(befund: b),
+    );
+    if (ziel == null || !mounted) return;
+    await _abhelfen(() async {
+      final n = await ref
+          .read(datenpruefungRepositoryProvider)
+          .zahlungenZuordnen(_ids(b), kredit: ziel.kredit, name: ziel.name);
+      if (n == 0) return 'Nichts zugeordnet – die Zahlungen zeigen nicht mehr ins Leere.';
+      return '${anzahlText(n, 'Zahlung', 'Zahlungen')} dem '
+          '${ziel.kredit ? 'Kredit' : 'Vertrag'} „${ziel.name}“ zugeordnet.';
+    });
+  }
+
+  Future<void> _zahlungenLoeschen(Befund b) async {
+    final n = b.zeilen.length;
+    final worauf = b.art == Befundart.zahlungsartUnbekannt
+        ? 'mit der Zahlungsart „${b.bezug}“'
+        : 'auf „${b.bezug}“';
+    final was = n == 1
+        ? '1 Zahlung $worauf über ${euro(_summe(b))} wird'
+        : '$n Zahlungen $worauf über zusammen ${euro(_summe(b))} werden';
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      n == 1 ? 'Zahlung löschen?' : 'Zahlungen löschen?',
+      '$was gelöscht. Das lässt sich nicht rückgängig machen.',
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(() async {
+      final geloescht = await ref.read(datenpruefungRepositoryProvider).zahlungenLoeschen(_ids(b));
+      if (geloescht == 0) return 'Nichts gelöscht – die Zahlungen zeigen nicht mehr ins Leere.';
+      return '${anzahlText(geloescht, 'Zahlung', 'Zahlungen')} gelöscht.';
+    });
+  }
+
+  Future<void> _unterzeilenLoeschen(Befund b) async {
+    final n = b.zeilen.length;
+    // Mit einem Preisstand gehen auch die Preise, die an ihm hängen.
+    final samt = b.bezug == Prueftabelle.preisstaende ? ' samt den zugehörigen Preisen' : '';
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      n == 1 ? 'Zeile löschen?' : 'Zeilen löschen?',
+      '${befundText(b).titel} ${n == 1 ? 'wird' : 'werden'}$samt gelöscht. '
+          'Das lässt sich nicht rückgängig machen.',
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(() async {
+      final geloescht =
+          await ref.read(datenpruefungRepositoryProvider).unterzeilenLoeschen(b.bezug, _ids(b));
+      if (geloescht == 0) return 'Nichts gelöscht – die Zeilen haben wieder ihren Haupteintrag.';
+      return '${anzahlText(geloescht, 'Zeile', 'Zeilen')} gelöscht.';
+    });
+  }
+
+  Future<void> _handwahlVerwerfen(Befund b) => _abhelfen(() async {
+        final n = await ref.read(datenpruefungRepositoryProvider).handwahlVerwerfen(_ids(b));
+        return switch (n) {
+          0 => 'Nichts verworfen – der Vertrag oder Kredit der Handwahl ist wieder da.',
+          1 => 'Handwahl verworfen.',
+          _ => 'Handwahl bei $n Buchungen der Importliste verworfen.',
+        };
+      });
+
+  Future<void> _wiederAnlegen(Befund b) => _abhelfen(() async {
+        await ref.read(einstellungenRepositoryProvider).listenwertAnlegen(_liste(b), b.bezug);
+        return 'Kategorie „${b.bezug}“ wieder angelegt.';
+      });
+
+  Future<void> _kategorieErsetzen(Befund b) async {
+    final neu = await showDialog<String>(
+      context: context,
+      builder: (_) => _KategorieErsetzenDialog(befund: b),
+    );
+    if (neu == null || !mounted) return;
+    await _abhelfen(() async {
+      await ref.read(einstellungenRepositoryProvider).kategorieErsetzen(_liste(b), b.bezug, neu);
+      return _ohneName(b) ? 'Kategorie „$neu“ eingetragen.' : '„${b.bezug}“ durch „$neu“ ersetzt.';
+    });
+  }
+
+  /// Die Textknöpfe eines Befunds – was die Prüfung als Abhilfe nennt, in der
+  /// Reihenfolge anlegen, zuordnen, löschen.
+  List<Widget> _knoepfe(Befund b) {
+    Widget knopf(String text, Future<void> Function() aktion, {bool rot = false}) => TextButton(
+          style: rot ? TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch) : null,
+          onPressed: _beschaeftigt ? null : () => _einmal(aktion),
+          child: Text(text),
+        );
+    bool mit(Abhilfe abhilfe) => b.abhilfen.contains(abhilfe);
+
+    return switch (b.art) {
+      Befundart.zahlungOhneVertrag ||
+      Befundart.zahlungOhneKredit ||
+      Befundart.zahlungsartUnbekannt =>
+        [
+          if (mit(Abhilfe.zuordnen)) knopf('Zuordnen …', () => _zahlungenZuordnen(b)),
+          if (mit(Abhilfe.loeschen)) knopf('Löschen', () => _zahlungenLoeschen(b), rot: true),
+        ],
+      Befundart.kategorieFehlt || Befundart.festeKategorieFehlt => [
+          if (mit(Abhilfe.wiederAnlegen) && !_ohneName(b))
+            knopf('Wieder anlegen', () => _wiederAnlegen(b)),
+          if (mit(Abhilfe.zuordnen)) knopf('Ersetzen …', () => _kategorieErsetzen(b)),
+        ],
+      Befundart.handwahlOhneZiel => [
+          if (mit(Abhilfe.loeschen)) knopf('Handwahl verwerfen', () => _handwahlVerwerfen(b)),
+        ],
+      Befundart.unterzeileOhneHaupteintrag => [
+          if (mit(Abhilfe.loeschen)) knopf('Löschen', () => _unterzeilenLoeschen(b), rot: true),
+        ],
+      Befundart.dateiBeschaedigt || Befundart.nameDoppelt => const [],
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final befunde = _befunde;
+    final nichtLesbar = _nichtLesbar;
+    final abhilfeFehler = _abhilfeFehler;
+    final beschaedigt = befunde?.any((b) => b.art == Befundart.dateiBeschaedigt) ?? false;
+    // Die beschädigte Datei hat ihr eigenes Band und zählt nicht zu den Auffälligkeiten.
+    final auffaellig = (befunde?.length ?? 0) - (beschaedigt ? 1 : 0);
+    // „Etwas gefunden“ stimmt nur, solange etwas gefunden ist.
+    final einleitung =
+        widget.nachUpdate && (befunde?.isNotEmpty ?? true) ? _einleitungNachUpdate : _einleitung;
+
+    return Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 608),
+        child: Padding(
+          padding: const EdgeInsets.all(Mass.abstand24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Daten prüfen',
+                style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
+              ),
+              const SizedBox(height: Mass.abstand24),
+              Text(einleitung, style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer)),
+              const SizedBox(height: Mass.abstand20),
+              if (befunde == null)
+                const _Laeuft()
+              else if (nichtLesbar != null)
+                _Ergebnisband(
+                  typ: StatusTyp.warnung,
+                  titel: 'Die Daten ließen sich gerade nicht lesen',
+                  zusatz: 'Die Prüfung ist nicht gelaufen – über den Zustand der Daten sagt das '
+                      'nichts. Versuch es gleich noch einmal.',
+                  meldung: 'Meldung: $nichtLesbar',
+                )
+              else ...[
+                if (befunde.isEmpty)
+                  const _Ergebnisband(
+                    typ: StatusTyp.positiv,
+                    titel: 'Alles in Ordnung',
+                    zusatz: 'Nichts zeigt ins Leere.',
+                  ),
+                if (beschaedigt)
+                  const _Ergebnisband(
+                    typ: StatusTyp.kritisch,
+                    titel: 'Die Datenbankdatei ist beschädigt',
+                    zusatz: 'Arbeite nicht weiter und hol eine ältere Kopie zurück – unter '
+                        '„Einstellungen › Sicherungen“.',
+                  ),
+                if (beschaedigt && auffaellig > 0) const SizedBox(height: Mass.abstand12),
+                if (auffaellig > 0)
+                  _Ergebnisband(
+                    typ: StatusTyp.warnung,
+                    titel: '${anzahlText(auffaellig, 'Auffälligkeit', 'Auffälligkeiten')} gefunden',
+                    zusatz: 'Solange sie bestehen, fehlen Beträge in Auswertungen oder stehen an '
+                        'der falschen Stelle.',
+                  ),
+                if (abhilfeFehler != null) ...[
+                  const SizedBox(height: Mass.abstand12),
+                  _Ergebnisband(
+                    typ: StatusTyp.kritisch,
+                    titel: 'Das hat nicht geklappt',
+                    zusatz: abhilfeFehler,
+                  ),
+                ],
+                if (befunde.isNotEmpty) ...[
+                  const SizedBox(height: Mass.abstand20),
+                  // Nur die Liste rollt; Ergebnis und Knöpfe bleiben stehen.
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (i, b) in befunde.indexed) ...[
+                            if (i > 0) const SizedBox(height: Mass.abstand12),
+                            _Befundkarte(text: befundText(b), knoepfe: _knoepfe(b)),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+              const SizedBox(height: Mass.abstand24),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: befunde == null || _beschaeftigt ? null : _erneutPruefen,
+                    child: const Text('Erneut prüfen'),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Schließen'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Zustand „Prüfung läuft“.
+class _Laeuft extends StatelessWidget {
+  const _Laeuft();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: Mass.abstand12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: Mass.abstand12),
+            Text(
+              'Daten werden geprüft …',
+              style:
+                  Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+            ),
+          ],
+        ),
+      );
+}
+
+/// Das Ergebnis der Prüfung als farbiges Band: oben, was herauskam, darunter,
+/// was das heißt. Farben und Maße wie beim `Hinweisband`, das nur eine Zeile kennt.
+class _Ergebnisband extends StatelessWidget {
+  const _Ergebnisband({
+    required this.typ,
+    required this.titel,
+    required this.zusatz,
+    this.meldung,
+  });
+
+  final StatusTyp typ;
+  final String titel;
+  final String zusatz;
+
+  /// Eine technische Meldung, klein darunter und zum Kopieren auswählbar.
+  final String? meldung;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand16, vertical: Mass.abstand12),
+      decoration: BoxDecoration(
+        color: typ.hintergrund,
+        borderRadius: BorderRadius.circular(Mass.radiusKarte),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: typ.farbe, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: Mass.abstand12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(titel, style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer)),
+                const SizedBox(height: 2),
+                Text(zusatz, style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer)),
+                if (meldung case final meldung?) ...[
+                  const SizedBox(height: Mass.abstand4),
+                  SelectableText(
+                    meldung,
+                    style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Ein Befund als umrandete Karte: Titel, Erklärung und rechts darunter die
+/// Abhilfen.
+class _Befundkarte extends StatelessWidget {
+  const _Befundkarte({required this.text, required this.knoepfe});
+
+  final ({String titel, String erklaerung}) text;
+  final List<Widget> knoepfe;
+
+  @override
+  Widget build(BuildContext context) {
+    final stil = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: AppFarben.rahmenStandard),
+        borderRadius: BorderRadius.circular(Mass.radiusKarte),
+      ),
+      child: Padding(
+        // Die Knöpfe bringen ihren Innenrand mit und rücken deshalb näher an den Rahmen.
+        padding: EdgeInsets.fromLTRB(
+          Mass.abstand16,
+          Mass.abstand16,
+          Mass.abstand8,
+          knoepfe.isEmpty ? Mass.abstand16 : Mass.abstand8,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(right: Mass.abstand8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(text.titel, style: stil.labelLarge?.copyWith(color: AppFarben.textPrimaer)),
+                  const SizedBox(height: Mass.abstand4),
+                  Text(
+                    text.erklaerung,
+                    style: stil.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+                  ),
+                ],
+              ),
+            ),
+            if (knoepfe.isNotEmpty) ...[
+              const SizedBox(height: Mass.abstand8),
+              Wrap(alignment: WrapAlignment.end, children: knoepfe),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Der Vertrag oder Kredit, dem Zahlungen zugeordnet werden.
+typedef _Ziel = ({bool kredit, String name});
+
+/// Unterdialog „Zahlungen zuordnen“: wählt den Vertrag oder Kredit, zu dem
+/// die Zahlungen eines Befunds wandern. Schließt mit der Wahl, bei Abbruch
+/// mit `null`.
+class _ZahlungenZuordnenDialog extends ConsumerStatefulWidget {
+  const _ZahlungenZuordnenDialog({required this.befund});
+
+  final Befund befund;
+
+  @override
+  ConsumerState<_ZahlungenZuordnenDialog> createState() => _ZahlungenZuordnenDialogState();
+}
+
+class _ZahlungenZuordnenDialogState extends ConsumerState<_ZahlungenZuordnenDialog> {
+  final _formular = GlobalKey<FormState>();
+  _Ziel? _ziel;
+
+  void _zuordnen() {
+    if (!_formular.currentState!.validate()) return;
+    Navigator.of(context).pop(_ziel);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.befund;
+    final n = b.zeilen.length;
+    final einer = n == 1;
+    // Als Menge: Ein doppelt vergebener Name steht nur einmal zur Wahl.
+    final ziele = <_Ziel>{
+      for (final v in ref.watch(vertragsuebersichtProvider).value ?? const <VertragMitStand>[])
+        (kredit: false, name: v.vertrag.name),
+      for (final k in ref.watch(kredituebersichtProvider).value ?? const <KreditMitStand>[])
+        (kredit: true, name: k.zeile.name),
+    };
+    final betrag = '${einer ? '1 Zahlung über' : '$n Zahlungen über zusammen'} ${euro(_summe(b))}';
+
+    return Dialograhmen(
+      titel: einer ? 'Zahlung zuordnen' : 'Zahlungen zuordnen',
+      formular: _formular,
+      speichernText: 'Zuordnen',
+      // Eine Abhilfe der Datenprüfung ändert viele Einträge auf einmal: nur per Knopf.
+      enterSpeichert: false,
+      onSpeichern: _zuordnen,
+      kinder: [
+        Dialoghinweis(
+          b.art == Befundart.zahlungsartUnbekannt
+              ? '$betrag ${einer ? 'trägt' : 'tragen'} die unbekannte Zahlungsart „${b.bezug}“.'
+              : '$betrag ${einer ? 'zeigt' : 'zeigen'} auf „${b.bezug}“.',
+        ),
+        Formularzeile(felder: [
+          DropdownButtonFormField<_Ziel>(
+            isExpanded: true,
+            icon: auswahlpfeil,
+            initialValue: _ziel,
+            decoration: InputDecoration(
+              labelText: 'Zuordnung',
+              helperText: ziele.isEmpty ? 'Noch kein Vertrag oder Kredit angelegt' : null,
+            ),
+            items: [
+              for (final z in ziele)
+                DropdownMenuItem(
+                  value: z,
+                  child: Text(
+                    zuordnungText((
+                      zahlungsart: z.kredit ? zahlungsartKreditrate : zahlungsartVertrag,
+                      name: z.name,
+                    )),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+            onChanged: (z) => _ziel = z,
+            validator: (z) => z == null ? 'Pflichtfeld' : null,
+          ),
+        ]),
+        Dialogfusstext(
+          einer
+              ? 'Die Zahlung wandert zu dem gewählten Vertrag oder Kredit.'
+              : 'Alle $n Zahlungen wandern zu dem gewählten Vertrag oder Kredit.',
+        ),
+      ],
+    );
+  }
+}
+
+/// Unterdialog „Kategorie ersetzen“: wählt aus der Liste die Kategorie, die
+/// alle Einträge eines Befunds bekommen. Schließt mit der Wahl, bei Abbruch
+/// mit `null`.
+class _KategorieErsetzenDialog extends ConsumerStatefulWidget {
+  const _KategorieErsetzenDialog({required this.befund});
+
+  final Befund befund;
+
+  @override
+  ConsumerState<_KategorieErsetzenDialog> createState() => _KategorieErsetzenDialogState();
+}
+
+class _KategorieErsetzenDialogState extends ConsumerState<_KategorieErsetzenDialog> {
+  final _formular = GlobalKey<FormState>();
+  String? _neu;
+
+  void _ersetzen() {
+    if (!_formular.currentState!.validate()) return;
+    Navigator.of(context).pop(_neu);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.befund;
+    final n = b.zeilen.length;
+    final einer = n == 1;
+    final kategorien = ref.watch(listenwerteProvider(_liste(b))).value ?? const <String>[];
+    // So geht das Ersetzen mit einem Budget um; ohne Budget steht der Satz nicht da.
+    final budget = !_ohneName(b) && b.zeilen.any((z) => z.tabelle == Prueftabelle.budgets)
+        ? ' Das Budget für „${b.bezug}“ geht auf sie über; hat sie schon eines, entfällt es.'
+        : '';
+
+    return Dialograhmen(
+      titel: 'Kategorie ersetzen',
+      formular: _formular,
+      speichernText: 'Ersetzen',
+      // Wie beim Zuordnen: nur per Knopf.
+      enterSpeichert: false,
+      onSpeichern: _ersetzen,
+      kinder: [
+        Dialoghinweis(
+          _ohneName(b)
+              ? '${einer ? '1 Eintrag' : '$n Einträge'} der ${_listenname(b)} '
+                  '${einer ? 'hat' : 'haben'} keine Kategorie.'
+              : '„${b.bezug}“ steht nicht in der Liste der ${_listenname(b)}. '
+                  '${einer ? '1 Eintrag trägt' : '$n Einträge tragen'} sie noch.',
+        ),
+        Formularzeile(felder: [
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            icon: auswahlpfeil,
+            initialValue: _neu,
+            decoration: const InputDecoration(labelText: 'Neue Kategorie'),
+            items: [
+              for (final k in kategorien)
+                if (k != b.bezug)
+                  DropdownMenuItem(value: k, child: Text(k, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (k) => _neu = k,
+            validator: (k) => k == null ? 'Pflichtfeld' : null,
+          ),
+        ]),
+        Dialogfusstext(
+          '${einer ? 'Der Eintrag bekommt' : 'Alle Einträge bekommen'} die neue Kategorie.$budget',
+        ),
+      ],
+    );
+  }
+}

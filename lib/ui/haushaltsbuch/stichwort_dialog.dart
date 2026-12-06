@@ -5,9 +5,9 @@ import '../../app/anbieter.dart';
 import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/kontoimport/kontoimport.dart';
-import '../design/tokens.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'kontoimport_anbieter.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
@@ -70,28 +70,13 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
 
   Future<void> _loeschen() async {
     final s = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Stichwort löschen?'),
-        content: Text(
-          '„${s.stichwort.trim()}“ wird gelöscht. Buchungen mit diesem Text bekommen beim '
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Stichwort löschen?',
+      '„${s.stichwort.trim()}“ wird gelöscht. Buchungen mit diesem Text bekommen beim '
           'nächsten Import keine Kategorie mehr.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(kontoimportRepositoryProvider).stichwortLoeschen(s.id);
     if (mounted) Navigator.of(context).pop();
   }

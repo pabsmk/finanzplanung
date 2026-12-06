@@ -9,6 +9,7 @@ import '../../app/updatepruefung.dart';
 import '../../app/version.dart';
 import '../../core/format.dart';
 import '../design/tokens.dart';
+import '../einstellungen/sicherungen_dialog.dart';
 import '../einstellungen/speicherort_dialog.dart';
 import '../shell/modul.dart';
 import '../widgets/hinweisband.dart';
@@ -526,8 +527,8 @@ class _DatenKarte extends ConsumerWidget {
             Text('Deine Daten', style: text.titleMedium?.copyWith(color: AppFarben.textPrimaer)),
             const SizedBox(height: Mass.abstand12),
             Text(
-              'Alle Daten liegen nur auf diesem Rechner. Zum Sichern genügt eine Kopie des '
-              'Ordners.',
+              'Alle Daten liegen nur auf diesem Rechner. Die App sichert sie täglich beim ersten '
+              'Start; unter „Sicherungen“ holst du einen früheren Stand zurück.',
               style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
             ),
             const SizedBox(height: Mass.abstand12),
@@ -544,6 +545,10 @@ class _DatenKarte extends ConsumerWidget {
                 TextButton(
                   onPressed: () => zeigeSpeicherortDialog(context),
                   child: const Text('Speicherort ändern'),
+                ),
+                TextButton(
+                  onPressed: () => zeigeSicherungenDialog(context),
+                  child: const Text('Sicherungen'),
                 ),
               ],
             ),

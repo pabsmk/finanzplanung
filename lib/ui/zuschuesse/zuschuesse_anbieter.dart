@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
-import '../../data/posten_repository.dart';
 import '../../data/zuschuesse_repository.dart';
 import '../../domain/kredite/kreditrechner.dart';
 import '../../domain/zuschuesse/zuschuesse.dart';
@@ -102,7 +101,7 @@ Zuschusseingaben _eingaben(ZuschussangabenZeile? z) => z == null
 
 /// Die Prüfung der Zuschüsse zum Stichtag: Einkommen aus der Steuerschätzung
 /// des Planjahres, Renten aus der Rentenplanung, dazu Personen, Einnahmen,
-/// Belege und Kredite.
+/// die am Stichtag laufen, Belege und Kredite.
 final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref) {
   final stichtag = ref.watch(stichtagProvider);
   final jahr = ref.watch(planjahrProvider) ?? stichtag.year;
@@ -110,7 +109,7 @@ final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref
   final steuer = ref.watch(steueruebersichtFuerProvider(jahr));
   final rente = ref.watch(rentenuebersichtProvider);
   final personen = ref.watch(personenProvider);
-  final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
+  final einnahmen = ref.watch(aktiveEinnahmenProvider);
   final belege = ref.watch(belegkategorienProvider);
   final kredite = ref.watch(kredituebersichtProvider);
   final parameter = ref.watch(parameterjahrProvider(jahr));

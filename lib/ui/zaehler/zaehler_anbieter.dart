@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/zaehler_repository.dart';
+import '../../domain/zaehler/ablesepruefung.dart';
 import '../../domain/zaehler/preise.dart';
 import '../../domain/zaehler/zaehler.dart';
 
@@ -148,6 +149,22 @@ class ZaehlerMitStand {
         gutschriften: [for (final g in gutschriften) (datum: g.datum, betrag: g.betrag)],
         kosten: kosten,
         abschlaege: abschlaege,
+      );
+
+  /// Die übrigen Ablesungen zum Vergleich – ohne die mit [ablesungId], die
+  /// gerade bearbeitet wird.
+  Ablesevergleich vergleichOhne(int? ablesungId) => Ablesevergleich(
+        andere: [
+          for (final a in ablesungen)
+            if (a.zeile.id != ablesungId)
+              (datum: a.zeile.datum, stand: a.zeile.stand, neuerStand: a.zeile.neuerStand),
+        ],
+        beginn: zeile.abrechnungsbeginn == null || zeile.standBeiBeginn == null
+            ? null
+            : (datum: zeile.abrechnungsbeginn!, stand: zeile.standBeiBeginn!),
+        lieferungen: zeile.istVorrat
+            ? [for (final l in lieferungen) (datum: l.datum, menge: l.menge, betrag: l.betrag)]
+            : null,
       );
 }
 

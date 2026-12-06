@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
@@ -243,6 +244,11 @@ void main() {
       find.textContaining('„Person 1“ bzw. „Person 2“ oder den Namen der Person enthält'),
       findsOneWidget,
     );
+    expect(
+      find.textContaining('am Stichtag aktive Einnahmen der Kategorie „Gehalt“'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('– beendete und künftige zählen nicht.'), findsOneWidget);
     expect(find.textContaining('Orientierung, keine Beratung.'), findsOneWidget);
     await beendeApp(tester);
   });
@@ -442,6 +448,65 @@ void main() {
     expect(ist['+ Mehr- / – Minderausgaben']![4], '+${euro(242.52)}');
     expect(ist['Saldo pro Monat']![4], euro(saldoHeute - mehr));
     expect(ist['Veränderung ggü. heute']![4], euro(-mehr));
+    await beendeApp(tester);
+  });
+
+  testWidgets('nach „Betrag ändern ab …“ zählt als Gehalt nur der Betrag, der am Stichtag gilt',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      final repo = PostenRepository(db);
+      final einnahmen = await repo.beobachte(Postenart.einnahme).first;
+      await repo.betragAendern(
+        einnahmen.firstWhere((p) => p.bezeichnung == 'Nettogehalt Person 1'),
+        betrag: 3400,
+        ab: DateTime.utc(2027),
+      );
+      await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+            bezeichnung: 'Nettogehalt Person 2 (alt)',
+            kategorie: 'Gehalt',
+            betrag: 1700,
+            intervall: 'monatlich',
+            ende: Value(DateTime.utc(2025, 12, 31)),
+          ));
+    });
+    await _oeffne(tester);
+
+    // Beide Änderungen liegen außerhalb von 2026: Der Jahresplan bleibt der der
+    // Mappe. Zählte jede Zeile, stünden 6.650,00 € und 3.550,00 € als Gehalt da.
+    expect(_karte(tester, 'Jobverlust & Rente').sublist(0, 2), [
+      ('Gehalt Markus', euro(3250)),
+      ('Gehalt Petra', euro(1850)),
+    ]);
+    final ist = _vergleich(tester);
+    expect(ist['– wegfallendes Einkommen'], zeile('wegfall', oderStrich));
+    expect(ist['Saldo pro Monat'], zeile('saldo', euro));
+    await beendeApp(tester);
+  });
+
+  testWidgets('beendete Gehälter zählen nicht, künftige erst ab ihrem Beginn', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      for (final (betrag, beginn, ende) in [
+        (3000.0, null, DateTime.utc(2026, 11, 30)),
+        (3200.0, DateTime.utc(2026, 12), null),
+        (3500.0, DateTime.utc(2027), null),
+      ]) {
+        await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+              bezeichnung: 'Gehalt Person 1',
+              kategorie: 'Gehalt',
+              betrag: betrag,
+              intervall: 'monatlich',
+              beginn: Value(beginn),
+              ende: Value(ende),
+            ));
+      }
+    });
+    await _oeffne(tester);
+
+    expect(_karte(tester, 'Jobverlust & Rente').sublist(0, 2), [
+      ('Gehalt Person 1', euro(3200)),
+      ('Gehalt Person 2', 'nicht zugeordnet'),
+    ]);
     await beendeApp(tester);
   });
 

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/db/umstellungsbericht.dart';
+import 'package:finanzplanung/data/umstellungspruefung.dart';
 import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -57,6 +59,33 @@ Future<_Zeilen> _zeilen(AppDatenbank db, String tabelle, [String schema = 'main'
         Map.of(zeile.data),
     ];
 
+/// Was an der Verbindung hängt – gewöhnlich nur die Datenbank selbst. Den
+/// Zwischenspeicher `temp` legt SQLite nach Bedarf selbst an; er zählt nicht.
+Future<List<Object?>> _angehaengt(AppDatenbank db) async => [
+      for (final zeile in await db.customSelect('PRAGMA database_list').get())
+        if (zeile.data['name'] != 'temp') zeile.data['name'],
+    ];
+
+/// Überschreibt in [datei] die erste Seite von [tabelle] – wie ein Schaden auf
+/// der Platte. Die Datei darf dabei nicht geöffnet sein.
+Future<void> _zerstoere(File datei, String tabelle) async {
+  late int seite, groesse;
+  final db = AppDatenbank(NativeDatabase(datei, setup: (roh) {
+    seite = roh.select("SELECT rootpage FROM sqlite_master WHERE name = '$tabelle'").single[
+        'rootpage'] as int;
+    groesse = roh.select('PRAGMA page_size').single['page_size'] as int;
+  }));
+  await db.customSelect('SELECT 1').get();
+  await db.close();
+  final griff = datei.openSync(mode: FileMode.append);
+  try {
+    griff.setPositionSync((seite - 1) * groesse);
+    griff.writeFromSync(List.filled(groesse, 0));
+  } finally {
+    griff.closeSync();
+  }
+}
+
 /// Aufbau der Datenbank: alles, was sie selbst anlegt, mit der Anweisung dazu
 /// (dort stehen auch eindeutige Schlüssel, Verweise und Bedingungen), und je
 /// Tabelle die Spalten mit Typ, Pflicht, Vorgabe und Schlüssel.
@@ -104,6 +133,9 @@ void _fremdeTabelleAnlegen(dynamic roh) =>
     roh.execute('CREATE TABLE preisstaende (id INTEGER NOT NULL PRIMARY KEY)');
 
 void _fremdeTabelleEntfernen(dynamic roh) => roh.execute('DROP TABLE preisstaende');
+
+void _neuerenStandSetzen(dynamic roh) =>
+    roh.execute('PRAGMA user_version = ${AppDatenbank.schema + 1}');
 
 void main() {
   // Mehrere Tests öffnen dieselbe Datei nacheinander mit einer neuen Datenbank.
@@ -164,8 +196,14 @@ void main() {
       // Spalten, die es vorher und nachher gibt.
       for (final tabelle in vorher.entries) {
         final nachher = await _zeilen(db, tabelle.key);
-        expect(nachher, hasLength(tabelle.value.length), reason: tabelle.key);
-        for (var i = 0; i < nachher.length; i++) {
+        if (tabelle.key == 'einstellungen') {
+          // Was der Altstand noch nicht kannte, trägt die App beim Öffnen
+          // nach – hinter den Zeilen von vorher.
+          expect(nachher.length, greaterThanOrEqualTo(tabelle.value.length));
+        } else {
+          expect(nachher, hasLength(tabelle.value.length), reason: tabelle.key);
+        }
+        for (var i = 0; i < tabelle.value.length; i++) {
           final alt = tabelle.value[i];
           final gemeinsam = alt.keys.where(nachher[i].containsKey);
           expect(gemeinsam, isNotEmpty, reason: tabelle.key);
@@ -176,6 +214,23 @@ void main() {
           );
         }
       }
+
+      // Dazugekommen sind genau die Einstellungen, die der Altstand noch nicht
+      // kannte – mit ihrer Vorgabe. Der Bericht der Umstellung ist kein fester
+      // Wert; um ihn geht es weiter unten.
+      final bekannt = {for (final zeile in vorher['einstellungen']!) zeile['schluessel']};
+      bool nachgetragen(Object? schluessel) =>
+          !bekannt.contains(schluessel) && schluessel != Einstellung.umstellungsbericht.schluessel;
+      expect(
+        {
+          for (final zeile in await _zeilen(db, 'einstellungen'))
+            if (nachgetragen(zeile['schluessel'])) zeile['schluessel']: zeile['wert'],
+        },
+        {
+          for (final e in Einstellung.values)
+            if (nachgetragen(e.schluessel)) e.schluessel: e.vorgabe,
+        },
+      );
 
       // Der Aufbau gleicht dem einer neu angelegten Datenbank, und die Datei
       // ist in Ordnung.
@@ -193,9 +248,21 @@ void main() {
       final kopien = _kopien(ordner);
       if (stand == AppDatenbank.schema) {
         expect(kopien, isEmpty);
+        // Ohne Umstellung gibt es nichts zu berichten.
+        expect(db.umstellung, isNull);
+        expect(await db.umstellungsbericht(), isNull);
       } else {
         expect(kopien.map((k) => k.path), [kopie]);
         expect(_stand(kopien.single), stand);
+        // Der Bericht nennt sie – an der Verbindung und, bis die App ihn
+        // gemeldet hat, in der Datei. Geprüft ist noch nichts.
+        for (final bericht in [db.umstellung!, (await db.umstellungsbericht())!]) {
+          expect(bericht.von, stand);
+          expect(bericht.nach, AppDatenbank.schema);
+          expect(bericht.kopie, _name(File(kopie)));
+          expect(bericht.ohneKopie, isNull);
+          expect(bericht.pruefung, isNull);
+        }
         await db.customStatement("ATTACH DATABASE '${_sql(kopie)}' AS kopie");
         final tabellen = await db.customSelect(_tabellen('kopie')).get();
         expect({for (final t in tabellen) t.data['name']}, vorher.keys.toSet());
@@ -203,6 +270,16 @@ void main() {
           expect(await _zeilen(db, tabelle.key, 'kopie'), tabelle.value, reason: tabelle.key);
         }
         await db.customStatement('DETACH DATABASE kopie');
+
+        // Die Prüfung der App kommt zum selben Schluss. Ändert ein künftiger
+        // Schritt die Zahl der Einträge, ohne es in `absichtlich` zu sagen,
+        // fällt es hier auf.
+        final ergebnis = await Umstellungspruefung(db).pruefe(db.umstellung!, kopie: kopie);
+        expect(ergebnis.dateiInOrdnung, isTrue);
+        expect(ergebnis.verglichen, isTrue);
+        expect(ergebnis.abweichungen, isEmpty);
+        expect(ergebnis.inOrdnung, isTrue);
+        expect(await _angehaengt(db), ['main']);
       }
     });
   }
@@ -245,9 +322,14 @@ void main() {
     // Eine Tabelle „preisstaende“ in fremder Form lässt die Umstellung genau
     // dort scheitern, wo die alten Preisspalten des Zählers schon entfernt sind.
     final gestoert = AppDatenbank(NativeDatabase(datei, setup: _fremdeTabelleAnlegen));
+    final kopie = _name(File(ersteKopie(14)));
     await expectLater(gestoert.customSelect('SELECT 1').get(), throwsA(anything));
     await gestoert.close();
     expect(_stand(datei), 14);
+    // Auch wenn das Öffnen scheitert, weiß die Verbindung von der Kopie.
+    expect(gestoert.umstellung!.von, 14);
+    expect(gestoert.umstellung!.kopie, kopie);
+    expect(_kopien(ordner).map(_name), [kopie]);
 
     // Beim nächsten Start ist alles wie vorher – die Preise stehen noch am Zähler.
     late List<String> spalten;
@@ -270,6 +352,11 @@ void main() {
     expect(_stand(datei), AppDatenbank.schema);
     // Beide Anläufe am selben Tag haben je eine Kopie im alten Stand hinterlassen.
     expect(_kopien(ordner).map(_stand), [14, 14]);
+    // In der Datei steht der Bericht des Anlaufs, der gelungen ist: Der
+    // gescheiterte hat seinen mit allem anderen zurückgenommen.
+    final zweiteKopie = kopie.replaceFirst(RegExp(r'\.sqlite$'), '-2.sqlite');
+    expect(db.umstellung!.kopie, zweiteKopie);
+    expect((await db.umstellungsbericht())!.kopie, zweiteKopie);
   });
 
   test('im Hintergrund-Isolate – so öffnet die App – gilt dasselbe', () async {
@@ -280,6 +367,9 @@ void main() {
     await expectLater(gestoert.customSelect('SELECT 1').get(), throwsA(anything));
     await gestoert.close();
     expect(_stand(datei), 14);
+    // Die Schritte der Umstellung laufen bei der App, nicht im Hintergrund:
+    // Der Bericht steht deshalb auch hier an der Verbindung.
+    expect(gestoert.umstellung!.kopie, _kopien(ordner).map(_name).single);
 
     final db = AppDatenbank(
       NativeDatabase.createInBackground(datei, setup: _fremdeTabelleEntfernen),
@@ -297,10 +387,12 @@ void main() {
 
   test('der neue Stand steht in der Datei, sobald die Umstellung bestätigt ist', () async {
     final datei = lege(14);
-    // Das Ergänzen der Einstellungen läuft nach der Umstellung; hier scheitert es.
+    // Das Ergänzen der Einstellungen läuft nach der Umstellung; hier scheitert
+    // es. Der Bericht entsteht schon mit der Umstellung und bleibt verschont.
     final gestoert = AppDatenbank(NativeDatabase(datei, setup: (roh) {
       roh.execute(
         'CREATE TRIGGER stoerung BEFORE INSERT ON einstellungen '
+        "WHEN NEW.schluessel <> '${Einstellung.umstellungsbericht.schluessel}' "
         "BEGIN SELECT RAISE(ABORT, 'gestört'); END",
       );
     }));
@@ -316,6 +408,10 @@ void main() {
     addTearDown(db.close);
     expect(await ZaehlerRepository(db).beobachtePreisstaende().first, hasLength(3));
     expect(_kopien(ordner).map(_stand), [14]);
+    // Diese Verbindung hat nichts umgestellt – der Bericht des ersten Starts
+    // liegt aber vor und nennt dessen Kopie.
+    expect(db.umstellung, isNull);
+    expect((await db.umstellungsbericht())!.kopie, _name(_kopien(ordner).single));
   });
 
   test('eine von 1.1.0 nur halb umgestellte Datenbank wird fertig umgestellt', () async {
@@ -342,6 +438,33 @@ void main() {
     expect(await repo.beobachteStaende().first, hasLength(24));
     expect(await repo.beobachtePreisstaende().first, isEmpty);
     expect(_stand(datei), AppDatenbank.schema);
+  });
+
+  test('eine Datenbank aus einer neueren Version wird weder umgestellt noch zurückgestellt',
+      () async {
+    final datei = lege(AppDatenbank.schema);
+    final db = AppDatenbank(NativeDatabase(datei, setup: _neuerenStandSetzen));
+    await expectLater(
+      db.customSelect('SELECT 1').get(),
+      throwsA(isA<NeuereDatenbank>()
+          .having((f) => f.stand, 'stand', AppDatenbank.schema + 1)
+          .having((f) => f.erwartet, 'erwartet', AppDatenbank.schema)),
+    );
+    await db.close();
+    expect(_stand(datei), AppDatenbank.schema + 1);
+    expect(_kopien(ordner), isEmpty);
+
+    // So öffnet die App: Auch aus dem Hintergrund-Isolate kommt der Fehler an.
+    final imHintergrund = AppDatenbank(
+      NativeDatabase.createInBackground(datei, setup: _neuerenStandSetzen),
+    );
+    await expectLater(
+      imHintergrund.customSelect('SELECT 1').get(),
+      throwsA(predicate((f) => '$f'.contains('diese Version der App kennt nur den Stand'))),
+    );
+    await imHintergrund.close();
+    expect(_stand(datei), AppDatenbank.schema + 1);
+    expect(_kopien(ordner), isEmpty);
   });
 
   test('die Kopie bekommt Stand und Tag in den Namen, höchstens drei am Tag', () {
@@ -383,6 +506,12 @@ void main() {
     expect(await ZaehlerRepository(db).beobachtePreisstaende().first, hasLength(3));
     expect(_stand(datei), AppDatenbank.schema);
     expect(_kopien(ordner), isEmpty);
+    // Der Bericht sagt, dass es keine Kopie gibt – und warum.
+    for (final bericht in [db.umstellung!, (await db.umstellungsbericht())!]) {
+      expect(bericht.von, 14);
+      expect(bericht.kopie, isNull);
+      expect(bericht.ohneKopie, startsWith('Die Kopie ließ sich nicht schreiben: '));
+    }
   });
 
   test('bricht das Kopieren mittendrin ab, bleibt nichts davon liegen', () async {
@@ -403,6 +532,8 @@ void main() {
     expect(await ZaehlerRepository(db).beobachtePreisstaende().first, hasLength(3));
     expect(_stand(datei), AppDatenbank.schema);
     expect(_kopien(ordner), isEmpty);
+    expect(db.umstellung!.kopie, isNull);
+    expect(db.umstellung!.ohneKopie, startsWith('Die Kopie ließ sich nicht schreiben: '));
   });
 
   test('ein eigener Rest von früher stört nicht und verschwindet', () async {
@@ -442,10 +573,13 @@ void main() {
     addTearDown(db.close);
     await db.customSelect('SELECT 1').get();
     expect(File(kopie).readAsStringSync(), 'vom anderen Start');
+    final zweite = kopie.replaceFirst(RegExp(r'\.sqlite$'), '-2.sqlite');
     expect(
       _kopien(ordner).where((k) => k.path != kopie).map((k) => (k.path, _stand(k))),
-      [(kopie.replaceFirst(RegExp(r'\.sqlite$'), '-2.sqlite'), 14)],
+      [(zweite, 14)],
     );
+    // Der Bericht nennt die Kopie dieses Starts, nicht die des anderen.
+    expect(db.umstellung!.kopie, _name(File(zweite)));
   });
 
   test('eine Kopie, die schon den neuen Stand hätte, wird verworfen', () async {
@@ -460,6 +594,8 @@ void main() {
     expect(await ZaehlerRepository(db).beobachtePreisstaende().first, hasLength(3));
     expect(_stand(datei), AppDatenbank.schema);
     expect(_kopien(ordner), isEmpty);
+    expect(db.umstellung!.kopie, isNull);
+    expect(db.umstellung!.ohneKopie, contains('Die Kopie hat nicht den Stand 14'));
   });
 
   test('nach drei Kopien an einem Tag entsteht vor der Umstellung keine weitere', () async {
@@ -473,6 +609,10 @@ void main() {
     await db.customSelect('SELECT 1').get();
     expect(_stand(datei), AppDatenbank.schema);
     expect(_kopien(ordner).map((k) => k.lengthSync()), [0, 0, 0]);
+    for (final bericht in [db.umstellung!, (await db.umstellungsbericht())!]) {
+      expect(bericht.kopie, isNull);
+      expect(bericht.ohneKopie, 'Von heute liegen schon 3 Kopien im Stand 14 vor.');
+    }
   });
 
   test('ein Apostroph im Ordnernamen hindert die Kopie nicht', () async {
@@ -493,6 +633,8 @@ void main() {
     await db.customSelect('SELECT 1').get();
     expect(_stand(datei), AppDatenbank.schema);
     expect(_kopien(ordner), isEmpty);
+    expect(db.umstellung, isNull);
+    expect(await db.umstellungsbericht(), isNull);
   });
 
   test('eine Datenbank im Arbeitsspeicher wird umgestellt, bekommt aber keine Kopie', () async {
@@ -514,5 +656,326 @@ void main() {
 
     expect(await ZaehlerRepository(db).beobachtePreisstaende().first, hasLength(3));
     expect(_kopien(hier).map(_name), vorher);
+    // Ihr Bericht sagt es.
+    for (final bericht in [db.umstellung!, (await db.umstellungsbericht())!]) {
+      expect((bericht.von, bericht.nach), (14, AppDatenbank.schema));
+      expect(bericht.kopie, isNull);
+      expect(bericht.ohneKopie, 'Die Datenbank liegt nicht in einer Datei.');
+    }
+  });
+
+  group('Bericht der Umstellung', () {
+    test('übersteht Schließen und Öffnen, bis die App ihn zurücknimmt', () async {
+      final datei = lege(14);
+      final kopie = _name(File(ersteKopie(14)));
+      final erste = AppDatenbank(NativeDatabase(datei));
+      await erste.customSelect('SELECT 1').get();
+      await erste.close();
+
+      // Der nächste Start stellt nichts um, findet den Bericht aber vor.
+      final zweite = AppDatenbank(NativeDatabase(datei));
+      expect(zweite.umstellung, isNull);
+      final bericht = (await zweite.umstellungsbericht())!;
+      expect((bericht.von, bericht.nach, bericht.kopie), (14, AppDatenbank.schema, kopie));
+      expect(bericht.pruefung, isNull);
+
+      // Mit dem Ergebnis der Prüfung wird er noch einmal abgelegt.
+      await zweite.merkeUmstellungsbericht(bericht.mit(
+        pruefung: const Pruefergebnis(
+          dateiInOrdnung: true,
+          verglichen: true,
+          abweichungen: ['Zahlungen: 212 Einträge statt 214'],
+        ),
+      ));
+      await zweite.close();
+
+      final dritte = AppDatenbank(NativeDatabase(datei));
+      addTearDown(dritte.close);
+      final geprueft = (await dritte.umstellungsbericht())!;
+      expect(geprueft.kopie, kopie);
+      expect(geprueft.pruefung!.dateiInOrdnung, isTrue);
+      expect(geprueft.pruefung!.verglichen, isTrue);
+      expect(geprueft.pruefung!.abweichungen, ['Zahlungen: 212 Einträge statt 214']);
+      expect(geprueft.pruefung!.inOrdnung, isFalse);
+
+      // Gemeldet: Die Zeile bleibt, ihr Wert ist wieder leer.
+      await dritte.merkeUmstellungsbericht(null);
+      expect(await dritte.umstellungsbericht(), isNull);
+      expect(await dritte.einstellung(Einstellung.umstellungsbericht), '');
+      expect(await dritte.select(dritte.einstellungen).get(), hasLength(Einstellung.values.length));
+    });
+
+    test('als Text und zurück', () {
+      const bericht = Umstellungsbericht(
+        von: 14,
+        nach: 15,
+        ohneKopie: 'Von heute liegen schon 3 Kopien im Stand 14 vor.',
+        pruefung: Pruefergebnis(dateiInOrdnung: false, verglichen: false),
+      );
+      final gelesen = Umstellungsbericht.lies(bericht.alsText())!;
+      expect((gelesen.von, gelesen.nach), (14, 15));
+      expect(gelesen.kopie, isNull);
+      expect(gelesen.ohneKopie, bericht.ohneKopie);
+      expect(gelesen.pruefung!.dateiInOrdnung, isFalse);
+      expect(gelesen.pruefung!.verglichen, isFalse);
+      expect(gelesen.pruefung!.abweichungen, isEmpty);
+      expect(gelesen.pruefung!.inOrdnung, isFalse);
+
+      const ohnePruefung = Umstellungsbericht(von: 14, nach: 15, kopie: 'kopie.sqlite');
+      expect(Umstellungsbericht.lies(ohnePruefung.alsText())!.pruefung, isNull);
+      expect(Umstellungsbericht.lies(ohnePruefung.alsText())!.kopie, 'kopie.sqlite');
+    });
+
+    test('ein Ergebnis ist nur ohne Schaden und ohne Abweichung in Ordnung', () {
+      const gut = Pruefergebnis(dateiInOrdnung: true, verglichen: true);
+      const ohneVergleich = Pruefergebnis(dateiInOrdnung: true, verglichen: false);
+      const beschaedigt = Pruefergebnis(dateiInOrdnung: false, verglichen: true);
+      const abweichend = Pruefergebnis(
+        dateiInOrdnung: true,
+        verglichen: true,
+        abweichungen: ['Termine: Tabelle fehlt'],
+      );
+      expect(gut.inOrdnung, isTrue);
+      expect(ohneVergleich.inOrdnung, isTrue);
+      expect(beschaedigt.inOrdnung, isFalse);
+      expect(abweichend.inOrdnung, isFalse);
+    });
+
+    test('ein unlesbarer Bericht gilt als keiner', () {
+      const unlesbar = ['', '   ', 'kein JSON', '[14, 15]', '"14"', '{"von": 14}', '{"nach": 15}'];
+      for (final text in unlesbar) {
+        expect(Umstellungsbericht.lies(text), isNull, reason: text);
+      }
+      // Eine Prüfung, die sich nicht lesen lässt, steht noch aus.
+      final halb =
+          Umstellungsbericht.lies('{"von": 14, "nach": 15, "pruefung": {"verglichen": 1}}')!;
+      expect(halb.von, 14);
+      expect(halb.pruefung, isNull);
+    });
+  });
+
+  group('Prüfung nach der Umstellung', () {
+    late String kopie;
+
+    /// Stellt den Altstand 14 um – so, wie die App ihn beim Start vorfindet.
+    Future<AppDatenbank> umgestellt() async {
+      kopie = ersteKopie(14);
+      final db = AppDatenbank(NativeDatabase(lege(14)));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+      expect(_name(File(kopie)), db.umstellung!.kopie);
+      return db;
+    }
+
+    Future<Pruefergebnis> pruefe(
+      AppDatenbank db, {
+      Map<int, Set<String>> ausnahmen = Umstellungspruefung.absichtlich,
+    }) =>
+        Umstellungspruefung(db, ausnahmen: ausnahmen).pruefe(db.umstellung!, kopie: kopie);
+
+    test('fehlen nach der Umstellung Zeilen, nennt die Prüfung die Tabelle', () async {
+      final db = await umgestellt();
+      await db.customStatement('DELETE FROM zaehlerstaende WHERE rowid = 1');
+      await db.customStatement("DELETE FROM personen WHERE person = 'Person 2'");
+      // Auch ein Eintrag zu viel ist nicht das, was vorher da war.
+      await db.customStatement(
+        "INSERT INTO termine (datum, termin, bereich) VALUES ('2027-01-05', 'Neu', 'Sonstiges')",
+      );
+
+      final ergebnis = await pruefe(db);
+      expect(ergebnis.abweichungen, [
+        'Termine: 6 Einträge statt 5',
+        'Ablesungen: 23 Einträge statt 24',
+        'Personen: 1 Eintrag statt 2',
+      ]);
+      expect(ergebnis.dateiInOrdnung, isTrue);
+      expect(ergebnis.verglichen, isTrue);
+      expect(ergebnis.inOrdnung, isFalse);
+      expect(await _angehaengt(db), ['main']);
+    });
+
+    test('eine fehlende Tabelle wird gemeldet', () async {
+      final db = await umgestellt();
+      await db.customStatement('DROP TABLE termine');
+
+      final ergebnis = await pruefe(db);
+      expect(ergebnis.abweichungen, ['Termine: Tabelle fehlt']);
+      expect(ergebnis.verglichen, isTrue);
+      expect(ergebnis.inOrdnung, isFalse);
+    });
+
+    test('Grunddaten dürfen wachsen, aber nicht schrumpfen', () async {
+      final db = await umgestellt();
+      await db.customStatement(
+        "INSERT INTO listenwerte (liste, wert, position) VALUES ('zahlungsarten', 'Neu', 99)",
+      );
+      expect((await pruefe(db)).inOrdnung, isTrue);
+
+      await db.customStatement("DELETE FROM intervalle WHERE intervall = 'monatlich'");
+      final ergebnis = await pruefe(db);
+      expect(ergebnis.abweichungen, ['Zahlungsintervalle: 3 Einträge statt 4']);
+      expect(ergebnis.inOrdnung, isFalse);
+    });
+
+    test('was ein Schritt mit Absicht ändert, gilt nicht als Abweichung', () async {
+      final db = await umgestellt();
+      await db.customStatement('DROP TABLE termine');
+      await db.customStatement('DELETE FROM zaehlerstaende WHERE rowid = 1');
+
+      // Ein Schritt auf dem Weg von 14 zum heutigen Stand nimmt beides aus.
+      const heute = AppDatenbank.schema;
+      final ausgenommen = await pruefe(db, ausnahmen: {
+        heute: {'termine', 'zaehlerstaende'},
+      });
+      expect(ausgenommen.abweichungen, isEmpty);
+      expect(ausgenommen.verglichen, isTrue);
+
+      // Schritte davor oder danach gehören nicht zu dieser Umstellung.
+      final andere = await pruefe(db, ausnahmen: {
+        14: {'termine'},
+        heute + 1: {'zaehlerstaende'},
+      });
+      expect(andere.abweichungen, ['Termine: Tabelle fehlt', 'Ablesungen: 23 Einträge statt 24']);
+    });
+
+    test('ohne Kopie prüft sie nur die Datei', () async {
+      final db = await umgestellt();
+      await db.customStatement('DELETE FROM zaehlerstaende WHERE rowid = 1');
+      final pruefung = Umstellungspruefung(db);
+
+      final ohne = await pruefung.pruefe(db.umstellung!, kopie: null);
+      expect(ohne.dateiInOrdnung, isTrue);
+      expect(ohne.verglichen, isFalse);
+      expect(ohne.abweichungen, isEmpty);
+      expect(ohne.inOrdnung, isTrue);
+
+      // Eine Kopie, die inzwischen fehlt, entsteht beim Prüfen nicht neu.
+      File(kopie).deleteSync();
+      final verschwunden = await pruefung.pruefe(db.umstellung!, kopie: kopie);
+      expect(verschwunden.verglichen, isFalse);
+      expect(verschwunden.inOrdnung, isTrue);
+      expect(File(kopie).existsSync(), isFalse);
+      expect(await _angehaengt(db), ['main']);
+    });
+
+    test('eine unlesbare Kopie zählt nicht als Abweichung', () async {
+      final db = await umgestellt();
+      File(kopie).writeAsStringSync('Das ist keine Datenbank. ' * 200);
+
+      final ergebnis = await pruefe(db);
+      expect(ergebnis.dateiInOrdnung, isTrue);
+      expect(ergebnis.verglichen, isFalse);
+      expect(ergebnis.abweichungen, isEmpty);
+      expect(ergebnis.inOrdnung, isTrue);
+      expect(await _angehaengt(db), ['main']);
+      // Die Datenbank arbeitet danach weiter wie zuvor.
+      expect(await db.einstellung(Einstellung.planjahr), isNotEmpty);
+    });
+
+    test('eine beschädigte Datei wird gemeldet', () async {
+      final erste = await umgestellt();
+      final bericht = erste.umstellung!;
+      final pfad = (await erste.dateipfad())!;
+      expect(await erste.unbeschaedigt(), isTrue);
+      await erste.close();
+      // Eine Tabelle, die die App zum Öffnen nicht braucht.
+      await _zerstoere(File(pfad), 'termine');
+
+      final db = AppDatenbank(NativeDatabase(File(pfad)));
+      addTearDown(db.close);
+      final pruefung = Umstellungspruefung(db);
+      expect(await db.unbeschaedigt(), isFalse);
+      final ergebnis = await pruefung.pruefe(bericht, kopie: kopie);
+      expect(ergebnis.dateiInOrdnung, isFalse);
+      expect(ergebnis.abweichungen.first, Umstellungspruefung.dateiBeschaedigt);
+      expect(ergebnis.inOrdnung, isFalse);
+      expect(await _angehaengt(db), ['main']);
+
+      // Auch ohne Kopie steht der Schaden im Ergebnis.
+      final ohne = await pruefung.pruefe(bericht, kopie: null);
+      expect(ohne.abweichungen, [Umstellungspruefung.dateiBeschaedigt]);
+      expect(ohne.inOrdnung, isFalse);
+    });
+
+    test('im Hintergrund-Isolate – so öffnet die App – prüft sie genauso', () async {
+      kopie = ersteKopie(14);
+      final db = AppDatenbank(NativeDatabase.createInBackground(lege(14)));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+
+      final gut = await pruefe(db);
+      expect(gut.verglichen, isTrue);
+      expect(gut.inOrdnung, isTrue);
+
+      await db.customStatement('DELETE FROM zaehlerstaende WHERE rowid = 1');
+      expect((await pruefe(db)).abweichungen, ['Ablesungen: 23 Einträge statt 24']);
+
+      // Der Fehler einer unlesbaren Kopie kommt von dort verpackt zurück.
+      File(kopie).writeAsStringSync('Das ist keine Datenbank. ' * 200);
+      final ohne = await pruefe(db);
+      expect(ohne.dateiInOrdnung, isTrue);
+      expect(ohne.verglichen, isFalse);
+      expect(ohne.inOrdnung, isTrue);
+      expect(await _angehaengt(db), ['main']);
+    });
+
+    test('ein Apostroph im Ordnernamen hindert den Vergleich nicht', () async {
+      final unter = Directory("${ordner.path}${Platform.pathSeparator}Petra's Daten")
+        ..createSync();
+      final datei =
+          _altstand(14).copySync('${unter.path}${Platform.pathSeparator}finanzplanung.sqlite');
+      final db = AppDatenbank(NativeDatabase(datei));
+      addTearDown(db.close);
+      await db.customSelect('SELECT 1').get();
+
+      final ergebnis = await Umstellungspruefung(db)
+          .pruefe(db.umstellung!, kopie: _kopien(unter).single.path);
+      expect(ergebnis.verglichen, isTrue);
+      expect(ergebnis.inOrdnung, isTrue);
+    });
+
+    test('jede Tabelle der Datenbank hat für Befunde einen Namen', () async {
+      final db = AppDatenbank(NativeDatabase.memory());
+      addTearDown(db.close);
+      expect(
+        Umstellungspruefung.bezeichnungen.keys,
+        unorderedEquals([for (final tabelle in db.allTables) tabelle.actualTableName]),
+      );
+      // Was wachsen darf, sind Tabellen, die es gibt.
+      expect(Umstellungspruefung.bezeichnungen.keys, containsAll(Umstellungspruefung.wachsend));
+      // Kein Schritt nimmt etwas aus, ohne dass er zu einem Stand des Schemas gehört.
+      expect(
+        Umstellungspruefung.absichtlich.keys.where((s) => s < 2 || s > AppDatenbank.schema),
+        isEmpty,
+      );
+    });
+
+    test('lässt sich die Datei nicht prüfen, heißt sie nicht beschädigt – und nichts wirft',
+        () async {
+      final db = await umgestellt();
+      final pfad = (await db.dateipfad())!;
+      // Ein anderes Programm hält die Datei, während geprüft wird.
+      final sperre = AppDatenbank(NativeDatabase(File(pfad)));
+      addTearDown(sperre.close);
+      await sperre.customStatement('PRAGMA locking_mode = EXCLUSIVE');
+      await sperre.customStatement('BEGIN EXCLUSIVE');
+
+      final mit = await pruefe(db);
+      expect(mit.dateiInOrdnung, isFalse);
+      expect(mit.abweichungen.first, Umstellungspruefung.dateiNichtPruefbar);
+      expect(mit.abweichungen, isNot(contains(Umstellungspruefung.dateiBeschaedigt)));
+      expect(mit.inOrdnung, isFalse);
+      final ohne = await Umstellungspruefung(db).pruefe(db.umstellung!, kopie: null);
+      expect(ohne.abweichungen, [Umstellungspruefung.dateiNichtPruefbar]);
+      expect(ohne.verglichen, isFalse);
+
+      // Im gespeicherten Bericht steht nur der Text – Felder kommen nicht dazu.
+      final gelesen = Pruefergebnis.ausJson(ohne.alsJson())!;
+      expect((gelesen.dateiInOrdnung, gelesen.verglichen), (false, false));
+      expect(gelesen.abweichungen, [Umstellungspruefung.dateiNichtPruefbar]);
+
+      await sperre.close();
+      expect((await pruefe(db)).inOrdnung, isTrue);
+    });
   });
 }

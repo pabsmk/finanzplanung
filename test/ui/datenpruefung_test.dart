@@ -1,0 +1,1762 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
+import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/app/datenbankstart.dart';
+import 'package:finanzplanung/app/datendateien.dart';
+import 'package:finanzplanung/app/sicherung.dart';
+import 'package:finanzplanung/app/sicherungslauf.dart';
+import 'package:finanzplanung/app/updatepruefung.dart';
+import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/datenpruefung_repository.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/db/umstellungsbericht.dart';
+import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
+import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
+import 'package:finanzplanung/ui/einstellungen/datenpruefung_anbieter.dart';
+import 'package:finanzplanung/ui/einstellungen/datenpruefung_dialog.dart';
+import 'package:finanzplanung/ui/shell/app_shell.dart';
+import 'package:finanzplanung/ui/shell/startpruefung.dart';
+import 'package:finanzplanung/ui/shell/umstellung_dialog.dart';
+import 'package:finanzplanung/ui/widgets/detailzeile.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../domain/aktualisierung_test.dart' show githubAntwort;
+import 'mappe_daten.dart';
+import 'test_app.dart';
+
+const _einleitung = 'Die App sucht nach Einträgen, die ins Leere zeigen: Zahlungen ohne Vertrag '
+    'oder Kredit, Einträge mit einer Kategorie, die es nicht mehr gibt, und Zeilen ohne ihren '
+    'Haupteintrag.';
+
+const _einleitungNachUpdate = 'Nach dem Update hat die App deine Daten geprüft und dabei etwas '
+    'gefunden, das ins Leere zeigt.';
+
+DateTime _tag(int monat, int tag) => DateTime.utc(2026, monat, tag);
+
+Future<void> _tippe(WidgetTester tester, Finder ziel) async {
+  await tester.ensureVisible(ziel);
+  await tester.pumpAndSettle();
+  await tester.tap(ziel);
+  await tester.pumpAndSettle();
+}
+
+/// Öffnet „Daten prüfen“ so, wie es die Einstellungen und der Start nach einem
+/// Update tun: über [zeigeDatenpruefung]. Liefert, ob der Dialog wieder zu ist.
+Future<bool Function()> _oeffne(
+  WidgetTester tester, {
+  List<Befund>? befunde,
+  bool nachUpdate = false,
+  bool warten = true,
+}) async {
+  var zu = false;
+  unawaited(zeigeDatenpruefung(
+    tester.element(find.byType(AppShell)),
+    befunde: befunde,
+    nachUpdate: nachUpdate,
+  ).then((_) => zu = true));
+  if (warten) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
+  return () => zu;
+}
+
+Finder _knopf(String text) => find.widgetWithText(TextButton, text);
+
+/// Wählt [wert] im einzigen Auswahlfeld des offenen Unterdialogs.
+Future<void> _waehle(WidgetTester tester, String wert) async {
+  await _tippe(tester, find.byWidgetPredicate((w) => w is DropdownButtonFormField));
+  await _tippe(tester, find.text(wert).last);
+}
+
+Future<int> _zahlung(
+  AppDatenbank db,
+  String zahlungsart,
+  String zuordnung,
+  DateTime datum,
+  double betrag,
+) =>
+    db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+          datum: datum,
+          zahlungsart: zahlungsart,
+          zuordnung: zuordnung,
+          betrag: betrag,
+          gezahltVon: const Value(gezahltVonPerson1),
+        ));
+
+Future<void> _vertrag(AppDatenbank db, String name, {String kategorie = 'Energie'}) =>
+    db.into(db.vertraege).insert(VertraegeCompanion.insert(
+          name: name,
+          kategorie: kategorie,
+          betrag: 49,
+          intervall: 'monatlich',
+        ));
+
+Future<void> _buchung(AppDatenbank db, String beschreibung, String kategorie) =>
+    db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: _tag(11, 5),
+          beschreibung: beschreibung,
+          kategorie: kategorie,
+          typ: 'Ausgabe',
+          betrag: 80,
+        ));
+
+/// Eine offene Zeile der Importliste, von Hand dem Vertrag „Strom alt“
+/// zugeordnet, den es nicht gibt.
+Future<void> _handwahl(AppDatenbank db) =>
+    db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+          buchungstag: _tag(12, 1),
+          verwendungszweck: 'Abschlag alt',
+          betrag: -95,
+          kategorieManuell: const Value('Energie'),
+          zielManuell: const Value('Zahlungen'),
+          zahlungsart: const Value(zahlungsartVertrag),
+          zuordnung: const Value('Strom alt'),
+        ));
+
+class _Panne implements Exception {
+  const _Panne(this.text);
+
+  final String text;
+
+  @override
+  String toString() => text;
+}
+
+/// Das Verwerfen einer Handwahl scheitert, solange [abhilfeScheitert] gilt;
+/// die Prüfung auf Wunsch mit [nichtLesbar] oder einer anderen [panne].
+class _ScheiterndePruefung extends DatenpruefungRepository {
+  _ScheiterndePruefung(super.db);
+
+  bool abhilfeScheitert = true;
+  String? nichtLesbar;
+  Object? panne;
+
+  @override
+  Future<List<Befund>> pruefe() async {
+    if (nichtLesbar case final meldung?) throw DatenNichtLesbar(meldung);
+    if (panne case final panne?) throw panne;
+    return super.pruefe();
+  }
+
+  @override
+  Future<int> handwahlVerwerfen(Iterable<int> importIds) async {
+    if (abhilfeScheitert) throw const _Panne('Datenbank gesperrt');
+    return super.handwahlVerwerfen(importIds);
+  }
+}
+
+/// Die Prüfung bleibt stehen, bis der Test sie weiterlaufen lässt.
+class _WartendePruefung extends DatenpruefungRepository {
+  _WartendePruefung(super.db, this._weiter);
+
+  final Completer<void> _weiter;
+
+  @override
+  Future<List<Befund>> pruefe() async {
+    await _weiter.future;
+    return super.pruefe();
+  }
+}
+
+/// Das Merken der Prüfung bleibt stehen, bis der Test es weiterlaufen lässt.
+class _WartendesMerken extends DatenpruefungRepository {
+  _WartendesMerken(super.db, this._weiter);
+
+  final Completer<void> _weiter;
+
+  @override
+  Future<void> merkeGeprueft() async {
+    await _weiter.future;
+    await super.merkeGeprueft();
+  }
+}
+
+/// Das Verwerfen einer Handwahl bleibt stehen, bis der Test es weiterlaufen
+/// lässt – und scheitert dann auf Wunsch.
+class _WartendeAbhilfe extends DatenpruefungRepository {
+  _WartendeAbhilfe(super.db, this._weiter, {this.scheitert = false});
+
+  final Completer<void> _weiter;
+  final bool scheitert;
+
+  @override
+  Future<int> handwahlVerwerfen(Iterable<int> importIds) async {
+    await _weiter.future;
+    if (scheitert) throw const _Panne('Datenbank gesperrt');
+    return super.handwahlVerwerfen(importIds);
+  }
+}
+
+/// Ein Sicherungslauf, dem das Zurückholen gelingt: Wie der echte öffnet er
+/// danach die Datenbank neu und kehrt erst zurück, wenn der neue Start steht.
+class _HoltZurueck extends Sicherungslauf {
+  int geholt = 0;
+
+  @override
+  Future<Sicherung?> stelleWiederHer(Sicherung s) async {
+    geholt++;
+    ref.invalidate(datenbankstartProvider);
+    await ref.read(datenbankstartProvider.future);
+    return null;
+  }
+}
+
+Befundzeile _zeile(String tabelle, {String kennung = '1', DateTime? datum, double? betrag}) =>
+    Befundzeile(
+      tabelle: tabelle,
+      kennung: kennung,
+      bezeichnung: tabelle,
+      datum: datum,
+      betrag: betrag,
+    );
+
+Befund _doppelt(String name, {int anzahl = 2, bool kredit = false}) => Befund(
+      art: Befundart.nameDoppelt,
+      bezug: name,
+      kredit: kredit,
+      zeilen: [
+        for (var i = 0; i < anzahl; i++)
+          _zeile(kredit ? Prueftabelle.kredite : Prueftabelle.vertraege, kennung: name),
+      ],
+      abhilfen: const {},
+    );
+
+void main() {
+  testWidgets('bei den Beispieldaten ist alles in Ordnung', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+
+    final zu = await _oeffne(tester);
+
+    expect(find.text('Daten prüfen'), findsOneWidget);
+    expect(find.text(_einleitung), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(find.text('Nichts zeigt ins Leere.'), findsOneWidget);
+    expect(find.textContaining('Auffälligkeit'), findsNothing);
+    expect(find.text('Daten werden geprüft …'), findsNothing);
+    expect(zu(), isFalse);
+
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+    expect(find.byType(DatenpruefungDialog), findsNothing);
+    expect(zu(), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('solange die Prüfung läuft, sagt der Dialog das; „Erneut prüfen“ prüft neu',
+      (tester) async {
+    final weiter = Completer<void>();
+    final db = await starteApp(tester, ueberschreiben: [
+      datenpruefungRepositoryProvider.overrideWith(
+        (ref) => _WartendePruefung(ref.watch(datenbankProvider), weiter),
+      ),
+    ]);
+
+    await _oeffne(tester, warten: false);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Daten werden geprüft …'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsNothing);
+    expect(tester.widget<TextButton>(_knopf('Erneut prüfen')).onPressed, isNull);
+    expect(
+      tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Schließen')).onPressed,
+      isNotNull,
+    );
+
+    weiter.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Daten werden geprüft …'), findsNothing);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+
+    // Was inzwischen dazugekommen ist, findet erst die nächste Prüfung.
+    await tester.runAsync(() => _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49));
+    await tester.pumpAndSettle();
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+
+    await _tippe(tester, _knopf('Erneut prüfen'));
+
+    expect(find.text('Alles in Ordnung'), findsNothing);
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Zahlungen ohne Vertrag lassen sich einem Vertrag zuordnen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      for (final monat in [1, 2, 3]) {
+        await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(monat, 15), 49);
+      }
+    });
+    Future<int> aufStrom() async => (await tester.runAsync(
+          () => (db.select(db.zahlungen)..where((z) => z.zuordnung.equals('Strom'))).get(),
+        ))!
+            .length;
+    final vorher = await aufStrom();
+
+    await _oeffne(tester);
+
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    expect(
+      find.text('Solange sie bestehen, fehlen Beträge in Auswertungen oder stehen an der '
+          'falschen Stelle.'),
+      findsOneWidget,
+    );
+    expect(find.text('3 Zahlungen auf den Vertrag „Strom alt“'), findsOneWidget);
+    expect(
+      find.text('Den Vertrag gibt es nicht – im Budget fehlen diese Zahlungen. '
+          'Zusammen ${euro(147)}, 15.01.2026 bis 15.03.2026.'),
+      findsOneWidget,
+    );
+
+    // Abbrechen ändert nichts.
+    await _tippe(tester, _knopf('Zuordnen …'));
+    expect(find.text('Zahlungen zuordnen'), findsOneWidget);
+    expect(
+      find.text('3 Zahlungen über zusammen ${euro(147)} zeigen auf „Strom alt“.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Alle 3 Zahlungen wandern zu dem gewählten Vertrag oder Kredit.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('Zahlungen zuordnen'), findsNothing);
+    expect(find.text('3 Zahlungen auf den Vertrag „Strom alt“'), findsOneWidget);
+    expect(await aufStrom(), vorher);
+
+    // Ohne Wahl geht es nicht weiter.
+    await _tippe(tester, _knopf('Zuordnen …'));
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+    expect(find.text('Pflichtfeld'), findsOneWidget);
+    expect(find.text('Zahlungen zuordnen'), findsOneWidget);
+
+    await _waehle(tester, 'Vertrag: Strom');
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+
+    expect(find.text('Zahlungen zuordnen'), findsNothing);
+    expect(find.text('3 Zahlungen dem Vertrag „Strom“ zugeordnet.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(find.text('3 Zahlungen auf den Vertrag „Strom alt“'), findsNothing);
+    expect(await aufStrom(), vorher + 3);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Zahlung ohne Kredit: Löschen fragt nach', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await _zahlung(db, zahlungsartKreditrate, 'Altkredit', _tag(2, 1), 250);
+    });
+    Future<int> aufAltkredit() async => (await tester.runAsync(
+          () => (db.select(db.zahlungen)..where((z) => z.zuordnung.equals('Altkredit'))).get(),
+        ))!
+            .length;
+
+    await _oeffne(tester);
+
+    expect(find.text('1 Zahlung auf den Kredit „Altkredit“'), findsOneWidget);
+    expect(
+      find.text('Den Kredit gibt es nicht – beim Budget zählt sie weiter unter „Kreditraten“, '
+          'bei den Krediten fehlt sie. ${euro(250)} am 01.02.2026.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, _knopf('Löschen'));
+    expect(find.text('Zahlung löschen?'), findsOneWidget);
+    expect(
+      find.text('1 Zahlung auf „Altkredit“ über ${euro(250)} wird gelöscht. '
+          'Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('Zahlung löschen?'), findsNothing);
+    expect(await aufAltkredit(), 1);
+    expect(find.text('1 Zahlung auf den Kredit „Altkredit“'), findsOneWidget);
+
+    await _tippe(tester, _knopf('Löschen'));
+    await _tippe(tester, _knopf('Löschen').last);
+
+    expect(find.text('1 Zahlung gelöscht.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(await aufAltkredit(), 0);
+
+    // Der Unterdialog nennt bei einer Zahlung die Einzahl.
+    await tester.runAsync(() => _zahlung(db, 'Dauerauftrag', 'Miete', _tag(4, 1), 12.5));
+    await _tippe(tester, _knopf('Erneut prüfen'));
+    expect(find.text('1 Zahlung mit der unbekannten Zahlungsart „Dauerauftrag“'), findsOneWidget);
+    await _tippe(tester, _knopf('Zuordnen …'));
+    expect(find.text('Zahlung zuordnen'), findsOneWidget);
+    expect(
+      find.text('1 Zahlung über ${euro(12.5)} trägt die unbekannte Zahlungsart „Dauerauftrag“.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Die Zahlung wandert zu dem gewählten Vertrag oder Kredit.'),
+      findsOneWidget,
+    );
+    await _waehle(tester, 'Kredit: Autokredit');
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+
+    expect(find.text('1 Zahlung dem Kredit „Autokredit“ zugeordnet.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    final zahlung = (await tester.runAsync(
+      () => (db.select(db.zahlungen)..where((z) => z.betrag.equals(12.5))).getSingle(),
+    ))!;
+    expect((zahlung.zahlungsart, zahlung.zuordnung), (zahlungsartKreditrate, 'Autokredit'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('verschwindet das Ziel vor dem Zuordnen, bleibt alles, wie es war', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _vertrag(db, 'Stadtwerke');
+      await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
+    });
+
+    await _oeffne(tester);
+    await _tippe(tester, _knopf('Zuordnen …'));
+    await _waehle(tester, 'Vertrag: Stadtwerke');
+    // An der App vorbei gelöscht: Das Auswahlfeld erfährt davon nichts.
+    await tester.runAsync(
+      () => db.customStatement("DELETE FROM vertraege WHERE name = 'Stadtwerke'"),
+    );
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+
+    expect(
+      find.text('Den Vertrag „Stadtwerke“ gibt es nicht mehr. Es wurde nichts zugeordnet.'),
+      findsOneWidget,
+    );
+    expect(find.text('1 Zahlung auf den Vertrag „Strom alt“'), findsOneWidget);
+    expect(tester.widget<TextButton>(_knopf('Zuordnen …')).onPressed, isNotNull);
+    final zahlung = (await tester.runAsync(() => db.select(db.zahlungen).getSingle()))!;
+    expect(zahlung.zuordnung, 'Strom alt');
+    await beendeApp(tester);
+  });
+
+  group('eine Kategorie, die nicht mehr in der Liste steht,', () {
+    Future<void> haustier(AppDatenbank db) async {
+      await _vertrag(db, 'Hundeversicherung', kategorie: 'Haustier');
+      await _buchung(db, 'Tierarzt', 'Haustier');
+      await db.into(db.budgets).insert(BudgetsCompanion.insert(kategorie: 'Haustier', betrag: 80));
+    }
+
+    const titel = 'Kategorie „Haustier“ steht nicht in der Liste der Ausgaben';
+
+    testWidgets('lässt sich wieder anlegen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: haustier);
+
+      await _oeffne(tester);
+
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      expect(find.text(titel), findsOneWidget);
+      expect(
+        find.text('Verwendet von 1 Vertrag, 1 Buchung und 1 Budget. Die Einträge behalten den '
+            'Namen, auswählen lässt er sich nicht mehr.'),
+        findsOneWidget,
+      );
+
+      await _tippe(tester, _knopf('Wieder anlegen'));
+
+      expect(find.text('Kategorie „Haustier“ wieder angelegt.'), findsOneWidget);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(
+        await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben)),
+        contains('Haustier'),
+      );
+      expect(
+        await tester.runAsync(() => db.listenwerteVon(Listen.kategorienEinnahmen)),
+        isNot(contains('Haustier')),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('lässt sich durch eine andere ersetzen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: haustier);
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Ersetzen …'));
+
+      expect(find.text('Kategorie ersetzen'), findsOneWidget);
+      expect(
+        find.text('„Haustier“ steht nicht in der Liste der Ausgaben. 3 Einträge tragen sie noch.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Alle Einträge bekommen die neue Kategorie. Das Budget für „Haustier“ geht '
+            'auf sie über; hat sie schon eines, entfällt es.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Ersetzen'));
+      expect(find.text('Pflichtfeld'), findsOneWidget);
+
+      await _waehle(tester, 'Freizeit & Urlaub');
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Ersetzen'));
+
+      expect(find.text('Kategorie ersetzen'), findsNothing);
+      expect(find.text('„Haustier“ durch „Freizeit & Urlaub“ ersetzt.'), findsOneWidget);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      final (vertrag, buchung, budgets, liste) = (await tester.runAsync(() async => (
+            await db.select(db.vertraege).getSingle(),
+            await db.select(db.buchungen).getSingle(),
+            await db.select(db.budgets).get(),
+            await db.listenwerteVon(Listen.kategorienAusgaben),
+          )))!;
+      expect(vertrag.kategorie, 'Freizeit & Urlaub');
+      expect(buchung.kategorie, 'Freizeit & Urlaub');
+      expect(budgets.map((b) => (b.kategorie, b.betrag)), [('Freizeit & Urlaub', 80.0)]);
+      expect(liste, isNot(contains('Haustier')));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Einträge ganz ohne Kategorie bekommen eine – anlegen lässt sich keine',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) => _buchung(db, 'Tierarzt', ''));
+
+      await _oeffne(tester);
+
+      expect(find.text('Einträge ohne Kategorie bei den Ausgaben'), findsOneWidget);
+      expect(find.text('Bei 1 Buchung fehlt die Kategorie.'), findsOneWidget);
+      expect(_knopf('Wieder anlegen'), findsNothing);
+
+      await _tippe(tester, _knopf('Ersetzen …'));
+      expect(find.text('1 Eintrag der Ausgaben hat keine Kategorie.'), findsOneWidget);
+      expect(find.text('Der Eintrag bekommt die neue Kategorie.'), findsOneWidget);
+      await _waehle(tester, 'Gesundheit & Pflege');
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Ersetzen'));
+
+      expect(find.text('Kategorie „Gesundheit & Pflege“ eingetragen.'), findsOneWidget);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      final buchung = (await tester.runAsync(() => db.select(db.buchungen).getSingle()))!;
+      expect(buchung.kategorie, 'Gesundheit & Pflege');
+      await beendeApp(tester);
+    });
+  });
+
+  testWidgets('fehlt eine feste Kategorie, lässt sie sich wieder anlegen; doppelte Namen '
+      'meldet der Dialog nur', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _vertrag(db, 'Strom');
+      await _vertrag(db, 'Strom');
+      await (db.delete(db.listenwerte)
+            ..where((l) => l.liste.equals(Listen.kategorienEinnahmen) & l.wert.equals('Rente')))
+          .go();
+    });
+
+    await _oeffne(tester);
+
+    expect(find.text('3 Auffälligkeiten gefunden'), findsOneWidget);
+    expect(find.text('Kategorie „Rente“ steht nicht in der Liste der Einnahmen'), findsOneWidget);
+    expect(
+      find.text('Verwendet von 1 Stichwort. Der Eintrag behält den Namen, auswählen lässt er '
+          'sich nicht mehr.'),
+      findsOneWidget,
+    );
+    expect(find.text('Zwei Verträge heißen „Strom“'), findsOneWidget);
+    expect(
+      find.text('Ihre Zahlungen lassen sich nicht auseinanderhalten. Beim Umbenennen oder '
+          'Löschen eines der beiden gehen alle Zahlungen mit.'),
+      findsOneWidget,
+    );
+    expect(find.text('Kategorie „Rente“ fehlt in der Liste der Einnahmen'), findsOneWidget);
+    expect(find.text('Szenarien, Zuschüsse und Steuer erkennen sie am Namen.'), findsOneWidget);
+    // Die verwendete Kategorie lässt sich anlegen oder ersetzen, die feste nur anlegen.
+    expect(_knopf('Wieder anlegen'), findsNWidgets(2));
+    expect(_knopf('Ersetzen …'), findsOneWidget);
+
+    await _tippe(tester, _knopf('Wieder anlegen').last);
+
+    expect(find.text('Kategorie „Rente“ wieder angelegt.'), findsOneWidget);
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    expect(find.text('Zwei Verträge heißen „Strom“'), findsOneWidget);
+    expect(_knopf('Wieder anlegen'), findsNothing);
+    expect(_knopf('Ersetzen …'), findsNothing);
+    expect(_knopf('Zuordnen …'), findsNothing);
+    expect(_knopf('Löschen'), findsNothing);
+    expect(
+      await tester.runAsync(() => db.listenwerteVon(Listen.kategorienEinnahmen)),
+      contains('Rente'),
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Handwahl ohne Ziel lässt sich verwerfen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _handwahl);
+
+    await _oeffne(tester);
+
+    expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsOneWidget);
+    expect(
+      find.text('Den Vertrag gibt es nicht; beim Übernehmen schlägt die App selbst etwas vor.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, _knopf('Handwahl verwerfen'));
+
+    expect(find.text('Handwahl verworfen.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    final zeile = (await tester.runAsync(() => db.select(db.importzeilen).getSingle()))!;
+    expect((zeile.zahlungsart, zeile.zuordnung), ('', ''));
+    expect((zeile.kategorieManuell, zeile.zielManuell), ('Energie', 'Zahlungen'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('scheitert eine Abhilfe, steht das rot im Dialog, bis eine gelingt',
+      (tester) async {
+    late _ScheiterndePruefung pruefung;
+    await starteApp(
+      tester,
+      vorbereiten: (db) async {
+        await _handwahl(db);
+        await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
+      },
+      ueberschreiben: [
+        datenpruefungRepositoryProvider.overrideWith(
+          (ref) => pruefung = _ScheiterndePruefung(ref.watch(datenbankProvider)),
+        ),
+      ],
+    );
+
+    await _oeffne(tester);
+    await _tippe(tester, _knopf('Handwahl verwerfen'));
+
+    expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+    expect(find.text('Datenbank gesperrt'), findsOneWidget);
+    // Die SnackBar läge unter dem abgedunkelten Hintergrund – der Fehler steht im Dialog.
+    expect(find.byType(SnackBar), findsNothing);
+    // Rot unter dem Band der Auffälligkeiten, über der Liste.
+    expect(
+      tester.getTopLeft(find.text('Das hat nicht geklappt')).dy,
+      greaterThan(tester.getTopLeft(find.text('2 Auffälligkeiten gefunden')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('Das hat nicht geklappt')).dy,
+      lessThan(tester.getTopLeft(find.text('1 Zahlung auf den Vertrag „Strom alt“')).dy),
+    );
+    expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsOneWidget);
+    expect(tester.widget<TextButton>(_knopf('Handwahl verwerfen')).onPressed, isNotNull);
+    expect(tester.widget<TextButton>(_knopf('Erneut prüfen')).onPressed, isNotNull);
+
+    // Die nächste gelungene Abhilfe nimmt das Band weg.
+    pruefung.abhilfeScheitert = false;
+    await _tippe(tester, _knopf('Handwahl verwerfen'));
+    expect(find.text('Das hat nicht geklappt'), findsNothing);
+    expect(find.text('Handwahl verworfen.'), findsOneWidget);
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Erneut prüfen“ nimmt das rote Band einer gescheiterten Abhilfe weg',
+      (tester) async {
+    await starteApp(tester, vorbereiten: _handwahl, ueberschreiben: [
+      datenpruefungRepositoryProvider.overrideWith(
+        (ref) => _ScheiterndePruefung(ref.watch(datenbankProvider)),
+      ),
+    ]);
+
+    await _oeffne(tester);
+    await _tippe(tester, _knopf('Handwahl verwerfen'));
+    expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+
+    await _tippe(tester, _knopf('Erneut prüfen'));
+
+    expect(find.text('Das hat nicht geklappt'), findsNothing);
+    expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('lässt sich der Bestand nicht lesen, sagt der Dialog das – ohne „beschädigt“',
+      (tester) async {
+    late _ScheiterndePruefung pruefung;
+    await starteApp(tester, vorbereiten: _handwahl, ueberschreiben: [
+      datenpruefungRepositoryProvider.overrideWith(
+        (ref) => pruefung = _ScheiterndePruefung(ref.watch(datenbankProvider))
+          ..nichtLesbar = 'SqliteException(5): database is locked',
+      ),
+    ]);
+
+    await _oeffne(tester);
+
+    expect(find.text('Daten werden geprüft …'), findsNothing);
+    expect(find.text('Die Daten ließen sich gerade nicht lesen'), findsOneWidget);
+    expect(
+      find.text('Die Prüfung ist nicht gelaufen – über den Zustand der Daten sagt das nichts. '
+          'Versuch es gleich noch einmal.'),
+      findsOneWidget,
+    );
+    expect(find.text('Meldung: SqliteException(5): database is locked'), findsOneWidget);
+    expect(find.textContaining('beschädigt'), findsNothing);
+    expect(find.textContaining('Auffälligkeit'), findsNothing);
+    expect(find.text('Alles in Ordnung'), findsNothing);
+    // Keine Befundliste, aber „Erneut prüfen“ bleibt.
+    expect(_knopf('Handwahl verwerfen'), findsNothing);
+    expect(tester.widget<TextButton>(_knopf('Erneut prüfen')).onPressed, isNotNull);
+
+    // Auch eine Ausnahme anderer Art heißt nur: nicht gelaufen.
+    pruefung
+      ..nichtLesbar = null
+      ..panne = const _Panne('Datei gesperrt');
+    await _tippe(tester, _knopf('Erneut prüfen'));
+    expect(find.text('Meldung: Datei gesperrt'), findsOneWidget);
+    expect(find.textContaining('beschädigt'), findsNothing);
+
+    // Gelingt das Lesen wieder, ist alles wie gewohnt.
+    pruefung.panne = null;
+    await _tippe(tester, _knopf('Erneut prüfen'));
+    expect(find.text('Die Daten ließen sich gerade nicht lesen'), findsNothing);
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('hat das Ziel sich inzwischen gefunden, ändert eine Abhilfe nichts und sagt das',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
+      await _handwahl(db);
+    });
+    await _oeffne(tester);
+    expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+
+    // Den Vertrag gibt es wieder – der Dialog zeigt noch den alten Stand.
+    await tester.runAsync(() => _vertrag(db, 'Strom alt'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 Zahlung auf den Vertrag „Strom alt“'), findsOneWidget);
+
+    await _tippe(tester, _knopf('Löschen'));
+    await _tippe(tester, _knopf('Löschen').last);
+
+    expect(
+      find.text('Nichts gelöscht – die Zahlungen zeigen nicht mehr ins Leere.'),
+      findsOneWidget,
+    );
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(await tester.runAsync(() => db.select(db.zahlungen).get()), hasLength(1));
+    final zeile = (await tester.runAsync(() => db.select(db.importzeilen).getSingle()))!;
+    expect(zeile.zuordnung, 'Strom alt');
+    await beendeApp(tester);
+  });
+
+  testWidgets('mitgegebene, veraltete Befunde: Abhilfen fassen nur noch Verwaistes an',
+      (tester) async {
+    late List<Befund> alt;
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
+      await _handwahl(db);
+      alt = await DatenpruefungRepository(db).pruefe();
+      await _vertrag(db, 'Strom alt');
+      await _vertrag(db, 'Gas');
+    });
+
+    // So öffnet ihn der Lauf nach einem Update: mit den Befunden von vorhin.
+    await _oeffne(tester, befunde: alt, nachUpdate: true);
+    expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+
+    await _tippe(tester, _knopf('Handwahl verwerfen'));
+    expect(
+      find.text('Nichts verworfen – der Vertrag oder Kredit der Handwahl ist wieder da.'),
+      findsOneWidget,
+    );
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    final zeile = (await tester.runAsync(() => db.select(db.importzeilen).getSingle()))!;
+    expect((zeile.zahlungsart, zeile.zuordnung), (zahlungsartVertrag, 'Strom alt'));
+    await beendeApp(tester);
+  });
+
+  group('solange eine Abhilfe läuft,', () {
+    Future<(AppDatenbank, Completer<void>)> starte(
+      WidgetTester tester, {
+      bool scheitert = false,
+    }) async {
+      final weiter = Completer<void>();
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _handwahl(db);
+          await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
+        },
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => _WartendeAbhilfe(ref.watch(datenbankProvider), weiter, scheitert: scheitert),
+          ),
+        ],
+      );
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Handwahl verwerfen'));
+      return (db, weiter);
+    }
+
+    testWidgets('bleibt die Liste stehen und keine zweite lässt sich anstoßen', (tester) async {
+      final (db, weiter) = await starte(tester);
+
+      expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(find.text('1 Zahlung auf den Vertrag „Strom alt“'), findsOneWidget);
+      expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsOneWidget);
+      expect(find.text('Daten werden geprüft …'), findsNothing);
+      for (final knopf in ['Zuordnen …', 'Löschen', 'Handwahl verwerfen', 'Erneut prüfen']) {
+        expect(tester.widget<TextButton>(_knopf(knopf)).onPressed, isNull, reason: knopf);
+      }
+      expect(
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Schließen')).onPressed,
+        isNotNull,
+      );
+
+      weiter.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Handwahl verworfen.'), findsOneWidget);
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsNothing);
+      for (final knopf in ['Zuordnen …', 'Löschen', 'Erneut prüfen']) {
+        expect(tester.widget<TextButton>(_knopf(knopf)).onPressed, isNotNull, reason: knopf);
+      }
+      final zeile = (await tester.runAsync(() => db.select(db.importzeilen).getSingle()))!;
+      expect(zeile.zuordnung, '');
+      await beendeApp(tester);
+    });
+
+    testWidgets('lässt sich der Dialog schließen; die Abhilfe läuft zu Ende und meldet sich',
+        (tester) async {
+      final (db, weiter) = await starte(tester);
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+
+      weiter.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Handwahl verworfen.'), findsOneWidget);
+      final zeile = (await tester.runAsync(() => db.select(db.importzeilen).getSingle()))!;
+      expect((zeile.zahlungsart, zeile.zuordnung), ('', ''));
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert sie nach dem Schließen, bleibt die Meldung als SnackBar',
+        (tester) async {
+      final (_, weiter) = await starte(tester, scheitert: true);
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      weiter.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Das hat nicht geklappt: Datenbank gesperrt'), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  testWidgets('ein Doppelklick stößt eine Abhilfe nur einmal an', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _buchung(db, 'Tierarzt', 'Haustier');
+      await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
+    });
+    await _oeffne(tester);
+
+    // Zwei Klicks, bevor das nächste Bild den Knopf sperrt.
+    void doppelt(String knopf) {
+      final druecken = tester.widget<TextButton>(_knopf(knopf)).onPressed!;
+      druecken();
+      druecken();
+    }
+
+    doppelt('Wieder anlegen');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Kategorie „Haustier“ wieder angelegt.'), findsOneWidget);
+    expect(find.textContaining('Das hat nicht geklappt'), findsNothing);
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    final liste = (await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben)))!;
+    expect(liste.where((k) => k == 'Haustier'), hasLength(1));
+
+    // Auch Unterdialog und Rückfrage öffnen sich nur einmal.
+    doppelt('Zuordnen …');
+    await tester.pumpAndSettle();
+    expect(find.text('Zahlung zuordnen'), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('Zahlung zuordnen'), findsNothing);
+
+    doppelt('Löschen');
+    await tester.pumpAndSettle();
+    expect(find.text('Zahlung löschen?'), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.text('Zahlung löschen?'), findsNothing);
+
+    // Danach lässt sich wieder eine Abhilfe anstoßen.
+    await _tippe(tester, _knopf('Löschen'));
+    await _tippe(tester, _knopf('Löschen').last);
+    expect(find.text('1 Zahlung gelöscht.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('mit einem Preisstand ohne Zähler gehen auch seine Preise', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      final gas =
+          await db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: 'Gas', medium: 'Gas'));
+      final stand = await db.into(db.preisstaende).insert(
+            PreisstaendeCompanion.insert(zaehlerId: gas, gueltigAb: _tag(1, 1)),
+          );
+      await db.into(db.preisbestandteile).insert(PreisbestandteileCompanion.insert(
+            preisstandId: stand,
+            position: 0,
+            bezeichnung: 'Arbeitspreis',
+            art: 'einheit',
+            betrag: 0.12,
+          ));
+      // An der App vorbei gelöscht – sie nähme Preisstand und Preise mit.
+      await (db.delete(db.zaehler)..where((z) => z.id.equals(gas))).go();
+    });
+
+    await _oeffne(tester);
+
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    expect(find.text('1 Preisstand ohne Zähler'), findsOneWidget);
+    expect(
+      find.text('Der Zähler wurde gelöscht; in der App ist die Zeile nicht mehr zu sehen.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, _knopf('Löschen'));
+    expect(find.text('Zeile löschen?'), findsOneWidget);
+    expect(
+      find.text('1 Preisstand ohne Zähler wird samt den zugehörigen Preisen gelöscht. '
+          'Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, _knopf('Löschen').last);
+
+    expect(find.text('1 Zeile gelöscht.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(await tester.runAsync(() => db.select(db.preisstaende).get()), isEmpty);
+    expect(await tester.runAsync(() => db.select(db.preisbestandteile).get()), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Zeilen ohne Zähler lassen sich nach Rückfrage löschen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      final strom =
+          await db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: 'Strom', medium: 'Strom'));
+      for (final (monat, stand) in [(1, 100.0), (2, 130.0)]) {
+        await db.into(db.zaehlerstaende).insert(
+              ZaehlerstaendeCompanion.insert(zaehlerId: strom, datum: _tag(monat, 1), stand: stand),
+            );
+      }
+      // An der App vorbei gelöscht – sie nähme die Stände mit.
+      await (db.delete(db.zaehler)..where((z) => z.id.equals(strom))).go();
+    });
+
+    await _oeffne(tester);
+
+    expect(find.text('2 Zählerstände ohne Zähler'), findsOneWidget);
+    expect(
+      find.text('Der Zähler wurde gelöscht; in der App sind die Zeilen nicht mehr zu sehen.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, _knopf('Löschen'));
+    expect(find.text('Zeilen löschen?'), findsOneWidget);
+    expect(
+      find.text('2 Zählerstände ohne Zähler werden gelöscht. '
+          'Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, _knopf('Löschen').last);
+
+    expect(find.text('2 Zeilen gelöscht.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(await tester.runAsync(() => db.select(db.zaehlerstaende).get()), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine beschädigte Datei steht rot über allem anderen', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
+      // Ein Wert, den die Tabelle nicht zulässt – so meldet SQLite eine Datei,
+      // an der etwas nicht stimmt.
+      await db.customStatement('PRAGMA ignore_check_constraints = ON');
+      await db.customStatement(
+        "INSERT INTO zaehler (name, medium, ist_vorrat) VALUES ('Strom', 'Strom', 7)",
+      );
+      await db.customStatement('PRAGMA ignore_check_constraints = OFF');
+    });
+
+    await _oeffne(tester);
+
+    expect(find.text('Die Datenbankdatei ist beschädigt'), findsOneWidget);
+    expect(
+      find.text('Arbeite nicht weiter und hol eine ältere Kopie zurück – unter '
+          '„Einstellungen › Sicherungen“.'),
+      findsOneWidget,
+    );
+    // Die Datei selbst zählt nicht zu den Auffälligkeiten in den Daten.
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    expect(find.text('Die Prüfung der Datei meldet 1 Fehler'), findsOneWidget);
+    expect(find.textContaining('CHECK constraint failed'), findsOneWidget);
+    expect(find.text('1 Zahlung auf den Vertrag „Strom alt“'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Die Datenbankdatei ist beschädigt')).dy,
+      lessThan(tester.getTopLeft(find.text('1 Auffälligkeit gefunden')).dy),
+    );
+    // Der Dialog warnt, sperrt aber nichts: Die Karte der Datei hat keinen
+    // Knopf, die Abhilfen der übrigen Befunde bleiben bedienbar.
+    expect(
+      find.descendant(of: find.byType(DatenpruefungDialog), matching: find.byType(TextButton)),
+      findsNWidgets(3),
+    );
+    for (final knopf in ['Zuordnen …', 'Löschen', 'Erneut prüfen']) {
+      expect(tester.widget<TextButton>(_knopf(knopf)).onPressed, isNotNull, reason: knopf);
+    }
+    await beendeApp(tester);
+  });
+
+  testWidgets('nach einem Update: eigene Einleitung, gegebene Befunde, kein Wegklicken',
+      (tester) async {
+    await starteApp(tester);
+
+    // Die Datenbank ist in Ordnung – der Dialog zeigt, was ihm mitgegeben wird.
+    final zu = await _oeffne(tester, befunde: [_doppelt('Strom')], nachUpdate: true);
+
+    expect(find.text(_einleitungNachUpdate), findsOneWidget);
+    expect(find.text(_einleitung), findsNothing);
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+    expect(find.text('Zwei Verträge heißen „Strom“'), findsOneWidget);
+
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(DatenpruefungDialog), findsOneWidget);
+    expect(zu(), isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(DatenpruefungDialog), findsOneWidget);
+    expect(zu(), isFalse);
+
+    // Ist nichts mehr gefunden, stimmt „etwas gefunden“ nicht mehr.
+    await _tippe(tester, _knopf('Erneut prüfen'));
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(find.text(_einleitung), findsOneWidget);
+    expect(find.text(_einleitungNachUpdate), findsNothing);
+
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+    expect(zu(), isTrue);
+
+    // Von Hand geöffnet schließt auch ein Klick daneben.
+    final wiederZu = await _oeffne(tester, befunde: [_doppelt('Strom')]);
+    expect(find.text(_einleitung), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(DatenpruefungDialog), findsNothing);
+    expect(wiederZu(), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('bei vielen Befunden rollt die Liste, die Knöpfe bleiben stehen', (tester) async {
+    await starteApp(tester);
+    final befunde = [for (var i = 1; i <= 14; i++) _doppelt('Vertrag ${'$i'.padLeft(2, '0')}')];
+
+    await _oeffne(tester, befunde: befunde);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('14 Auffälligkeiten gefunden'), findsOneWidget);
+    // Die Fläche des Dialogs – `Dialog` selbst füllt das Fenster.
+    final dialog = tester.getRect(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(Material)).first,
+    );
+    expect(dialog.width, 608);
+    expect(dialog.top, greaterThanOrEqualTo(0));
+    expect(dialog.bottom, lessThanOrEqualTo(960));
+    final schliessen = find.widgetWithText(FilledButton, 'Schließen');
+    expect(dialog.contains(tester.getRect(schliessen).bottomRight), isTrue);
+    expect(find.text('Zwei Verträge heißen „Vertrag 01“').hitTestable(), findsOneWidget);
+    expect(find.text('Zwei Verträge heißen „Vertrag 14“').hitTestable(), findsNothing);
+
+    await tester.scrollUntilVisible(
+      find.text('Zwei Verträge heißen „Vertrag 14“'),
+      300,
+      scrollable: find.descendant(
+        of: find.byType(DatenpruefungDialog),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Zwei Verträge heißen „Vertrag 14“').hitTestable(), findsOneWidget);
+    expect(find.text('Zwei Verträge heißen „Vertrag 01“').hitTestable(), findsNothing);
+    expect(find.text('14 Auffälligkeiten gefunden').hitTestable(), findsOneWidget);
+    await _tippe(tester, schliessen);
+    expect(find.byType(DatenpruefungDialog), findsNothing);
+    await beendeApp(tester);
+  });
+
+  group('befundText', () {
+    Befund zahlungen(Befundart art, String bezug, List<(DateTime, double)> zeilen) => Befund(
+          art: art,
+          bezug: bezug,
+          kredit: art == Befundart.zahlungsartUnbekannt ? null : art == Befundart.zahlungOhneKredit,
+          zeilen: [
+            for (final (i, (datum, betrag)) in zeilen.indexed)
+              _zeile(Prueftabelle.zahlungen, kennung: '${i + 1}', datum: datum, betrag: betrag),
+          ],
+          abhilfen: const {Abhilfe.zuordnen, Abhilfe.loeschen},
+        );
+
+    Befund kategorie(String name, List<String> tabellen, {bool einnahmen = false}) => Befund(
+          art: Befundart.kategorieFehlt,
+          bezug: name,
+          einnahmen: einnahmen,
+          zeilen: [for (final t in tabellen) _zeile(t)],
+          abhilfen: const {Abhilfe.wiederAnlegen, Abhilfe.zuordnen},
+        );
+
+    Befund unterzeilen(String tabelle, int anzahl) => Befund(
+          art: Befundart.unterzeileOhneHaupteintrag,
+          bezug: tabelle,
+          zeilen: [for (var i = 1; i <= anzahl; i++) _zeile(tabelle, kennung: '$i')],
+          abhilfen: const {Abhilfe.loeschen},
+        );
+
+    test('Zahlungen: Einzahl, Mehrzahl, ein Tag, kein Tag', () {
+      expect(
+        befundText(zahlungen(Befundart.zahlungOhneVertrag, 'Strom alt', [(_tag(1, 15), 49)])),
+        (
+          titel: '1 Zahlung auf den Vertrag „Strom alt“',
+          erklaerung: 'Den Vertrag gibt es nicht – im Budget fehlt diese Zahlung. '
+              '${euro(49)} am 15.01.2026.',
+        ),
+      );
+      expect(
+        befundText(zahlungen(
+          Befundart.zahlungOhneKredit,
+          'Altkredit',
+          [(_tag(3, 1), 250), (_tag(1, 1), 250.5)],
+        )),
+        (
+          titel: '2 Zahlungen auf den Kredit „Altkredit“',
+          erklaerung: 'Den Kredit gibt es nicht – beim Budget zählen sie weiter unter '
+              '„Kreditraten“, bei den Krediten fehlen sie. '
+              'Zusammen ${euro(500.5)}, 01.01.2026 bis 01.03.2026.',
+        ),
+      );
+      expect(
+        befundText(zahlungen(
+          Befundart.zahlungsartUnbekannt,
+          'Dauerauftrag',
+          [(_tag(4, 1), 10), (_tag(4, 1), 20)],
+        )),
+        (
+          titel: '2 Zahlungen mit der unbekannten Zahlungsart „Dauerauftrag“',
+          erklaerung: 'Sie gehören weder zu einem Vertrag noch zu einem Kredit. '
+              'Zusammen ${euro(30)}, alle am 01.04.2026.',
+        ),
+      );
+      expect(
+        befundText(zahlungen(Befundart.zahlungsartUnbekannt, '', [(_tag(4, 1), 10)])).erklaerung,
+        'Sie gehört weder zu einem Vertrag noch zu einem Kredit. ${euro(10)} am 01.04.2026.',
+      );
+    });
+
+    test('Kategorien: wer sie trägt, in der Reihenfolge der App', () {
+      expect(
+        befundText(kategorie('Hobby', [
+          Prueftabelle.stichworte,
+          Prueftabelle.importzeilen,
+          Prueftabelle.importzeilen,
+          Prueftabelle.budgets,
+          Prueftabelle.buchungen,
+          Prueftabelle.vertraege,
+          Prueftabelle.vertraege,
+          Prueftabelle.ausgaben,
+        ])),
+        (
+          titel: 'Kategorie „Hobby“ steht nicht in der Liste der Ausgaben',
+          erklaerung: 'Verwendet von 1 Ausgabe, 2 Verträgen, 1 Buchung, 1 Budget, 1 Stichwort '
+              'und 2 Zeilen der Importliste. Die Einträge behalten den Namen, auswählen lässt '
+              'er sich nicht mehr.',
+        ),
+      );
+      expect(
+        befundText(kategorie('Hobby', [Prueftabelle.einnahmen], einnahmen: true)),
+        (
+          titel: 'Kategorie „Hobby“ steht nicht in der Liste der Einnahmen',
+          erklaerung: 'Verwendet von 1 Einnahme. Der Eintrag behält den Namen, auswählen lässt '
+              'er sich nicht mehr.',
+        ),
+      );
+      expect(
+        befundText(kategorie(' ', [Prueftabelle.einnahmen, Prueftabelle.einnahmen],
+            einnahmen: true)),
+        (
+          titel: 'Einträge ohne Kategorie bei den Einnahmen',
+          erklaerung: 'Bei 2 Einnahmen fehlt die Kategorie.',
+        ),
+      );
+    });
+
+    test('feste Kategorien: wozu die App sie braucht', () {
+      Befund fest(String name, {required bool einnahmen}) => Befund(
+            art: Befundart.festeKategorieFehlt,
+            bezug: name,
+            einnahmen: einnahmen,
+            zeilen: const [],
+            abhilfen: const {Abhilfe.wiederAnlegen},
+          );
+
+      expect(
+        befundText(fest('Gehalt', einnahmen: true)),
+        (
+          titel: 'Kategorie „Gehalt“ fehlt in der Liste der Einnahmen',
+          erklaerung: 'Szenarien, Zuschüsse und Steuer erkennen sie am Namen.',
+        ),
+      );
+      expect(
+        befundText(fest('Versicherungen', einnahmen: false)),
+        (
+          titel: 'Kategorie „Versicherungen“ fehlt in der Liste der Ausgaben',
+          erklaerung: 'Der Versicherungscheck erkennt sie am Namen.',
+        ),
+      );
+    });
+
+    test('Handwahl und doppelte Namen', () {
+      Befund handwahl(int anzahl, {required bool kredit}) => Befund(
+            art: Befundart.handwahlOhneZiel,
+            bezug: 'Alt',
+            kredit: kredit,
+            zeilen: [for (var i = 1; i <= anzahl; i++) _zeile(Prueftabelle.importzeilen)],
+            abhilfen: const {Abhilfe.loeschen},
+          );
+
+      expect(
+        befundText(handwahl(1, kredit: true)),
+        (
+          titel: '1 Buchung der Importliste zeigt auf „Alt“',
+          erklaerung: 'Den Kredit gibt es nicht; beim Übernehmen schlägt die App selbst etwas vor.',
+        ),
+      );
+      expect(
+        befundText(handwahl(3, kredit: false)),
+        (
+          titel: '3 Buchungen der Importliste zeigen auf „Alt“',
+          erklaerung:
+              'Den Vertrag gibt es nicht; beim Übernehmen schlägt die App selbst etwas vor.',
+        ),
+      );
+      expect(befundText(_doppelt('Auto', kredit: true)).titel, 'Zwei Kredite heißen „Auto“');
+      expect(
+        befundText(_doppelt('Strom', anzahl: 3)),
+        (
+          titel: '3 Verträge heißen „Strom“',
+          erklaerung: 'Ihre Zahlungen lassen sich nicht auseinanderhalten. Beim Umbenennen oder '
+              'Löschen eines von ihnen gehen alle Zahlungen mit.',
+        ),
+      );
+    });
+
+    test('Zeilen ohne Haupteintrag heißen wie in der App', () {
+      expect(
+        {
+          for (final tabelle in [
+            Prueftabelle.zaehlerstaende,
+            Prueftabelle.preisstaende,
+            Prueftabelle.zaehlergutschriften,
+            Prueftabelle.lieferungen,
+            Prueftabelle.zaehlerabrechnungen,
+            Prueftabelle.preisbestandteile,
+          ])
+            befundText(unterzeilen(tabelle, 1)).titel: befundText(unterzeilen(tabelle, 2)).titel,
+        },
+        {
+          '1 Zählerstand ohne Zähler': '2 Zählerstände ohne Zähler',
+          '1 Preisstand ohne Zähler': '2 Preisstände ohne Zähler',
+          '1 Gutschrift ohne Zähler': '2 Gutschriften ohne Zähler',
+          '1 Lieferung ohne Zähler': '2 Lieferungen ohne Zähler',
+          '1 Abrechnung ohne Zähler': '2 Abrechnungen ohne Zähler',
+          '1 Preisbestandteil ohne Preisstand': '2 Preisbestandteile ohne Preisstand',
+        },
+      );
+      expect(
+        befundText(unterzeilen(Prueftabelle.preisbestandteile, 1)).erklaerung,
+        'Der Preisstand wurde gelöscht; in der App ist die Zeile nicht mehr zu sehen.',
+      );
+      // Eine Tabelle, die der Dialog nicht kennt, nennt er beim Namen.
+      expect(
+        befundText(unterzeilen('neue_tabelle', 2)),
+        (
+          titel: '2 Zeilen in „neue_tabelle“ ohne Haupteintrag',
+          erklaerung:
+              'Der Haupteintrag wurde gelöscht; in der App sind die Zeilen nicht mehr zu sehen.',
+        ),
+      );
+    });
+
+    test('beschädigte Datei: wenige, gekürzte Meldungen', () {
+      expect(
+        befundText(befundDateiBeschaedigt(['eins'])),
+        (titel: 'Die Prüfung der Datei meldet 1 Fehler', erklaerung: 'eins'),
+      );
+      final lang = 'x' * 300;
+      final text = befundText(befundDateiBeschaedigt([lang, 'zwei', 'drei', 'vier', 'fünf']));
+      expect(text.titel, 'Die Prüfung der Datei meldet 5 Fehler');
+      expect(text.erklaerung, '${'x' * 240} …\nzwei\ndrei\n… und 2 weitere');
+    });
+  });
+
+  group('nach einem Update von selbst', () {
+    /// Eine Zahlung auf den Vertrag „Strom alt“, den es nicht gibt.
+    Future<void> ohneVertrag(AppDatenbank db) async {
+      await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(11, 15), 49);
+    }
+
+    Future<String> marke(WidgetTester tester, AppDatenbank db) async =>
+        (await tester.runAsync(() => db.einstellung(Einstellung.datenGeprueftStand)))!;
+
+    ProviderContainer container(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+
+    /// Ein Start, der eine Umstellung ohne Kopie meldet – mit „Sicherungen …“.
+    Override umgestellt() {
+      const bericht = Umstellungsbericht(
+        von: 14,
+        nach: AppDatenbank.schema,
+        ohneKopie: 'Kein Platz',
+        pruefung: Pruefergebnis(dateiInOrdnung: true, verglichen: false, abweichungen: []),
+      );
+      // Wie in der App liefert jeder Start ein eigenes Ergebnis – ein const
+      // wäre nach dem Zurückholen dasselbe wie vorher.
+      return datenbankstartProvider.overrideWith(
+        // ignore: prefer_const_constructors
+        (ref) async => Startergebnis(ordner: testDatenordner, bericht: bericht),
+      );
+    }
+
+    testWidgets('öffnet sich der Dialog, wenn es Befunde gibt, und merkt sich den Stand',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ohneVertrag, datenpruefung: true);
+
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.text(_einleitungNachUpdate), findsOneWidget);
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      expect(find.text('1 Zahlung auf den Vertrag „Strom alt“'), findsOneWidget);
+      // Gemerkt ist die Prüfung schon jetzt: Wer den Dialog schließt, ohne
+      // etwas zu beheben, sieht ihn nicht wieder.
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      expect(container(tester).read(startmeldungenProvider), isTrue);
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      expect(find.text('Dashboard'), findsWidgets);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Befund bleibt die App still und merkt sich den Stand', (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe, datenpruefung: true);
+
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('beim zweiten Start kommt der Dialog nicht wieder', (tester) async {
+      var db = await starteApp(tester, vorbereiten: ohneVertrag, datenpruefung: true);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Öffnet die App die Datenbank in derselben Sitzung noch einmal …
+      container(tester).invalidate(datenbankstartProvider);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      await beendeApp(tester);
+
+      // … oder startet sie neu mit der gemerkten Prüfung: Der Befund steht
+      // noch da, gemeldet wird er nicht wieder.
+      db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await ohneVertrag(db);
+          await db.setzeEinstellung(Einstellung.datenGeprueftStand, '${AppDatenbank.schema}');
+        },
+        datenpruefung: true,
+      );
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      // Über die Einstellungen bleibt er erreichbar.
+      await _tippe(tester, find.text('Einstellungen'));
+      await _tippe(tester, find.text('Daten prüfen'));
+      expect(find.text('1 Zahlung auf den Vertrag „Strom alt“'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('lässt sich der Bestand nicht lesen, öffnet sich nichts und nichts ist gemerkt',
+        (tester) async {
+      late _ScheiterndePruefung pruefung;
+      final db = await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => pruefung = _ScheiterndePruefung(ref.watch(datenbankProvider))
+              ..nichtLesbar = 'SqliteException(5): database is locked',
+          ),
+        ],
+      );
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(await marke(tester, db), '0');
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+
+      // Eine Ausnahme anderer Art ebenso – am Start scheitert die App nicht.
+      pruefung
+        ..nichtLesbar = null
+        ..panne = const _Panne('Datei gesperrt');
+      container(tester).invalidate(datenbankstartProvider);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(await marke(tester, db), '0');
+      expect(find.text('Dashboard'), findsWidgets);
+
+      // Beim nächsten Anlauf, der lesen kann, läuft die Prüfung nach.
+      pruefung.panne = null;
+      container(tester).invalidate(datenbankstartProvider);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('nur eine Handwahl ohne Ziel: Es öffnet sich nichts, der Stand ist gemerkt',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: _handwahl, datenpruefung: true);
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Handwahl ohne Ziel neben einem anderen Befund wird mitgezeigt',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _handwahl(db);
+          await ohneVertrag(db);
+        },
+        datenpruefung: true,
+      );
+
+      expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('erst der Dialog „umgestellt“, dann die Datenprüfung', (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        ueberschreiben: [umgestellt()],
+      );
+
+      expect(find.byType(UmstellungDialog), findsOneWidget);
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(await marke(tester, db), '0');
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'OK'));
+      expect(find.byType(UmstellungDialog), findsNothing);
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.text(_einleitungNachUpdate), findsOneWidget);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      expect(find.byType(Dialog), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('der Hinweis auf ein Update wartet, bis die Datenprüfung geschlossen ist',
+        (tester) async {
+      const hinweis = 'Version 1.1.0 der App ist verfügbar.';
+      final suche = TestAktualisierung(angebot: Veroeffentlichung.ausGithub(githubAntwort())!);
+      await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        aktualisierung: suche,
+        updateablage: Speicherablage(),
+        ueberschreiben: [
+          installierteVersionProvider.overrideWithValue(const Versionsnummer(1, 0, 0)),
+        ],
+      );
+
+      // Gesucht hat die App schon – gemeldet wird erst die Datenprüfung.
+      expect(suche.suchen, 1);
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.text(hinweis), findsNothing);
+      expect(container(tester).read(startmeldungenProvider), isTrue);
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      expect(find.text(hinweis), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('holt der Nutzer im Dialog „umgestellt“ eine Sicherung zurück, prüft die App '
+        'in dieser Sitzung nicht mehr', (tester) async {
+      final lauf = _HoltZurueck();
+      final db = await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        sicherung: TestSicherung(vorhanden: [
+          Sicherung(
+            pfad: '$testDatenordner\\finanzplanung-sicherung-2026-12-02-195500.sqlite',
+            art: Dateiart.sicherung,
+            zeitpunkt: DateTime(2026, 12, 2, 19, 55),
+            groesse: 204800,
+            stand: AppDatenbank.schema,
+          ),
+        ]),
+        ueberschreiben: [
+          umgestellt(),
+          sicherungslaufProvider.overrideWith(() => lauf),
+        ],
+      );
+
+      await _tippe(tester, _knopf('Sicherungen …'));
+      await _tippe(tester, _knopf('Wiederherstellen …'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Wiederherstellen'));
+
+      expect(lauf.geholt, 1);
+      // Beide Dialoge sind zu, und an der Datenbank von vorher prüft die App
+      // nichts mehr – auch wenn dort ein Befund steht.
+      expect(find.byType(UmstellungDialog), findsNothing);
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(await marke(tester, db), '0');
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('öffnet die App die Datenbank neu, während die Prüfung läuft, zählt ihr '
+        'Ergebnis nicht', (tester) async {
+      final weiter = Completer<void>();
+      final db = await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => _WartendePruefung(ref.watch(datenbankProvider), weiter),
+          ),
+        ],
+      );
+      // Die Prüfung läuft still; die App ist schon bedienbar.
+      expect(find.byType(Dialog), findsNothing);
+      expect(container(tester).read(startmeldungenProvider), isTrue);
+
+      // So endet ein Zurückholen über Einstellungen › Sicherungen.
+      container(tester).invalidate(datenbankstartProvider);
+      await tester.pumpAndSettle();
+      weiter.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(await marke(tester, db), '0');
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Zeile in den Einstellungen öffnet den Dialog', (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _tippe(tester, find.text('Einstellungen'));
+
+      final zeilen = tester.widgetList<Detailzeile>(find.byType(Detailzeile)).toList();
+      final pruefen = zeilen.singleWhere((z) => z.titel == 'Daten prüfen');
+      expect(pruefen.beschreibung, 'Sucht nach Einträgen, die ins Leere zeigen');
+      expect(pruefen.wert, isEmpty);
+      // Sie steht als letzte hinter „Sicherungen“.
+      expect(zeilen.last, same(pruefen));
+      expect(zeilen[zeilen.length - 2].titel, 'Sicherungen');
+      expect(zeilen.where((z) => z.letzte), [pruefen]);
+
+      await _tippe(tester, find.text('Daten prüfen'));
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.text(_einleitung), findsOneWidget);
+      expect(find.text(_einleitungNachUpdate), findsNothing);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+
+      // Von Hand geöffnet schließt auch ein Klick daneben.
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('öffnet die App die Datenbank neu, während sie die Prüfung merkt, öffnet sich '
+        'nichts', (tester) async {
+      final weiter = Completer<void>();
+      final db = await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => _WartendesMerken(ref.watch(datenbankProvider), weiter),
+          ),
+        ],
+      );
+      expect(find.byType(Dialog), findsNothing);
+      expect(container(tester).read(startmeldungenProvider), isTrue);
+
+      container(tester).invalidate(datenbankstartProvider);
+      await tester.pumpAndSettle();
+      weiter.complete();
+      await tester.pumpAndSettle();
+
+      // Die Befunde gehören zum Stand von vorher – deshalb bleibt der Dialog zu.
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('hat der Nutzer unterdessen einen Dialog geöffnet, wartet die Prüfung, bis er '
+        'zu ist', (tester) async {
+      final weiter = Completer<void>();
+      final db = await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => _WartendePruefung(ref.watch(datenbankProvider), weiter),
+          ),
+        ],
+      );
+      // Die Maus geht durch, solange die Prüfung still läuft.
+      await _tippe(tester, find.text('Buchung erfassen'));
+      expect(find.byType(Dialog), findsOneWidget);
+
+      weiter.complete();
+      await tester.pumpAndSettle();
+      await tester.pump(datenpruefungWartetakt * 3);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      expect(container(tester).read(startmeldungenProvider), isTrue);
+
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await tester.pump(datenpruefungWartetakt);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.text(_einleitungNachUpdate), findsOneWidget);
+
+      // Genau einmal.
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await tester.pump(datenpruefungWartetakt * 3);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('wird die App abgebaut, während die Prüfung wartet, bleibt kein Takt offen',
+        (tester) async {
+      final weiter = Completer<void>();
+      await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => _WartendePruefung(ref.watch(datenbankProvider), weiter),
+          ),
+        ],
+      );
+      await _tippe(tester, find.text('Buchung erfassen'));
+      weiter.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+
+      // Mit der App endet das Warten: Danach ist kein Zeitgeber mehr offen –
+      // sonst scheiterte der Test.
+      await beendeApp(tester);
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+    });
+
+    /// Startet mit einer Zahlung ohne Vertrag und einer Prüfung, die erst
+    /// fertig wird, wenn der Nutzer schon „Buchung erfassen“ offen hat.
+    Future<AppDatenbank> wartetAufBuchung(WidgetTester tester) async {
+      final weiter = Completer<void>();
+      final db = await starteApp(
+        tester,
+        vorbereiten: ohneVertrag,
+        datenpruefung: true,
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => _WartendePruefung(ref.watch(datenbankProvider), weiter),
+          ),
+        ],
+      );
+      await _tippe(tester, find.text('Buchung erfassen'));
+      weiter.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(container(tester).read(startmeldungenProvider), isTrue);
+      return db;
+    }
+
+    testWidgets('ist der Befund in der Wartezeit behoben, öffnet sich danach nichts',
+        (tester) async {
+      final db = await wartetAufBuchung(tester);
+      await tester.runAsync(() => _vertrag(db, 'Strom alt'));
+
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await tester.pump(datenpruefungWartetakt * 2);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('kommt in der Wartezeit ein Befund dazu, zeigt der Dialog den neuen Stand',
+        (tester) async {
+      final db = await wartetAufBuchung(tester);
+      await tester.runAsync(
+        () => _zahlung(db, zahlungsartVertrag, 'Wasser alt', _tag(11, 20), 30),
+      );
+
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await tester.pump(datenpruefungWartetakt * 2);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(find.text('1 Zahlung auf den Vertrag „Strom alt“'), findsOneWidget);
+      expect(find.text('1 Zahlung auf den Vertrag „Wasser alt“'), findsOneWidget);
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await tester.pump(datenpruefungWartetakt * 3);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(container(tester).read(startmeldungenProvider), isFalse);
+      await beendeApp(tester);
+    });
+  });
+}

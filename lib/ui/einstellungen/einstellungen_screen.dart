@@ -2,19 +2,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
+import '../../app/benachrichtigungsdienst.dart';
+import '../../app/datendateien.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../domain/sicherung/sicherungshinweis.dart';
 import '../../domain/termine/erinnerungen.dart';
 import '../design/tokens.dart';
 import '../jahresplan/abrechnung_dialog.dart';
+import '../shell/modulkuerzel.dart';
 import '../termine/benachrichtigungen_anbieter.dart';
 import '../termine/benachrichtigungen_dialog.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/detailzeile.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/suche_und_filter.dart';
+import 'datenpruefung_dialog.dart';
 import 'einstellung_dialoge.dart';
 import 'einstellungen_anbieter.dart';
+import 'sicherungen_dialog.dart';
 import 'speicherort_dialog.dart';
 
 enum _Bereich {
@@ -156,12 +162,22 @@ class EinstellungenScreen extends ConsumerStatefulWidget {
 
 class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
   final _suche = TextEditingController();
+  final _suchfokus = FocusNode();
   _Bereich _bereich = _Bereich.allgemein;
 
   @override
   void dispose() {
     _suche.dispose();
+    _suchfokus.dispose();
     super.dispose();
+  }
+
+  /// Das Suchfeld steht bei den Steuerparametern; Flutter holt den Fokus nach,
+  /// sobald das Feld dort aufgebaut ist.
+  void _zurSuche() {
+    setState(() => _bereich = _Bereich.parameter);
+    _suchfokus.requestFocus();
+    _suche.selection = TextSelection(baseOffset: 0, extentOffset: _suche.text.length);
   }
 
   @override
@@ -171,9 +187,13 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Modulkopf(
-            titel: 'Einstellungen',
-            untertitel: 'Planjahr, Vorgaben, Personen, Auswahllisten und Steuerparameter',
+          // Kein Strg+N: Ein eindeutiges „Neu“ gibt es hier nicht.
+          Modulkuerzel(
+            onSuchen: _zurSuche,
+            child: const Modulkopf(
+              titel: 'Einstellungen',
+              untertitel: 'Planjahr, Vorgaben, Personen, Auswahllisten und Steuerparameter',
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           Wrap(
@@ -255,6 +275,10 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
     final anfangssaldo = wert(Einstellung.anfangssaldo);
     final erinnern = ref.watch(erinnerungseinstellungenProvider);
     final speicherort = ref.watch(speicherortProvider).value;
+    final sicherungen = ref.watch(sicherungslisteProvider).value;
+    final juengste = sicherungen?.where((s) => s.art == Dateiart.sicherung).firstOrNull;
+    final jetzt = ref.watch(uhrProvider)();
+    final zweitordner = ref.watch(zweitordnerstandProvider);
     return _schmaleKarte([
       zeile(_Vorgabe.planjahr),
       Detailzeile(
@@ -293,8 +317,27 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
         titel: 'Speicherort der Daten',
         beschreibung: speicherort?.ordner ?? '',
         wert: speicherort == null ? '' : speicherortquelleText(speicherort.quelle),
-        letzte: true,
         onTap: () => zeigeSpeicherortDialog(context),
+      ),
+      Detailzeile(
+        titel: 'Sicherungen',
+        beschreibung: switch ((sicherungen, juengste)) {
+          (null, _) => '',
+          (_, null) => 'Noch keine Sicherung',
+          (_, final s?) => 'Letzte Sicherung: ${zeitpunktNah(s.zeitpunkt, jetzt)}',
+        },
+        wert: switch (zweitordner) {
+          null => 'Nur Datenordner',
+          Zweitordnerstand(ueberfaellig: true) => 'Zweiter Ordner veraltet',
+          _ => 'Mit zweitem Ordner',
+        },
+        onTap: () => zeigeSicherungenDialog(context),
+      ),
+      Detailzeile(
+        titel: 'Daten prüfen',
+        beschreibung: 'Sucht nach Einträgen, die ins Leere zeigen',
+        letzte: true,
+        onTap: () => zeigeDatenpruefung(context),
       ),
     ]);
   }
@@ -359,6 +402,7 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
                   children: [
                     Suchfeld(
                       controller: _suche,
+                      focusNode: _suchfokus,
                       hinweis: 'Parameter suchen',
                       onChanged: (_) => setState(() {}),
                     ),
@@ -421,6 +465,15 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
   }
 }
 
+/// Wer eine Kategorie verwendet – rechts in der Zeile der Auswahlliste.
+String _verwendungKurz(Kategorieverwendung v) => v.gesamt == 0
+    ? 'nicht verwendet'
+    : [
+        if (v.eintraege > 0) _mitEinheit(v.eintraege, 'Eintrag', 'Einträge'),
+        if (v.stichworte > 0) _mitEinheit(v.stichworte, 'Stichwort', 'Stichwörter'),
+        if (v.importzeilen > 0) _mitEinheit(v.importzeilen, 'Importzeile', 'Importzeilen'),
+      ].join(' · ');
+
 /// Karte einer Kategorienliste aus Zeilen des Figma-Bausteins
 /// „Einstellungen/Listenzeile“.
 class _Listenkarte extends ConsumerWidget {
@@ -437,8 +490,11 @@ class _Listenkarte extends ConsumerWidget {
 
     void oeffnen([String? wert]) => showDialog<void>(
           context: context,
-          builder: (_) =>
-              KategorieDialog(liste: liste, bisher: wert, verwendung: verwendung[wert] ?? 0),
+          builder: (_) => KategorieDialog(
+            liste: liste,
+            bisher: wert,
+            verwendung: verwendung[wert] ?? const Kategorieverwendung(),
+          ),
         );
 
     return Card(
@@ -477,27 +533,33 @@ class _Listenkarte extends ConsumerWidget {
                 decoration: const BoxDecoration(
                   border: Border(top: BorderSide(color: AppFarben.rahmenStandard)),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        wert,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer),
+                child: LayoutBuilder(
+                  builder: (context, grenzen) => Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          wert,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: Mass.abstand16),
-                    Text(
-                      switch (verwendung[wert] ?? 0) {
-                        0 => 'nicht verwendet',
-                        final n => _mitEinheit(n, 'Eintrag', 'Einträge'),
-                      },
-                      style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
-                    ),
-                    const SizedBox(width: Mass.abstand16),
-                    const Icon(Icons.chevron_right, size: 20, color: AppFarben.textTertiaer),
-                  ],
+                      const SizedBox(width: Mass.abstand16),
+                      // Im schmalen Fenster kürzt auch die Verwendung – sonst
+                      // verdrängte sie den Namen ganz.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: grenzen.maxWidth * 0.6),
+                        child: Text(
+                          _verwendungKurz(verwendung[wert] ?? const Kategorieverwendung()),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+                        ),
+                      ),
+                      const SizedBox(width: Mass.abstand16),
+                      const Icon(Icons.chevron_right, size: 20, color: AppFarben.textTertiaer),
+                    ],
+                  ),
                 ),
               ),
             ),

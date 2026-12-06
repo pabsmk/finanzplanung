@@ -5,6 +5,7 @@ import '../../data/db/datenbank.dart';
 import '../../data/posten_repository.dart';
 import '../../data/steuer_repository.dart';
 import '../../domain/nebenkosten/nebenkosten.dart';
+import '../../domain/posten/monatswert.dart';
 import '../../domain/rente/rente.dart';
 import '../../domain/rente/rentenverlauf.dart';
 import '../../domain/steuer/steuerbelege.dart';
@@ -129,6 +130,7 @@ class Steueruebersicht {
     required this.rentenanpassungen,
     required this.regelaltersrente,
     required this.kapitalertraegeAusEinnahmen,
+    required this.kapitalertraegeAnteilig,
     required this.kapitalertraegeEigene,
     required this.parameterStand,
   });
@@ -152,8 +154,14 @@ class Steueruebersicht {
   /// Beginn der Regelaltersrente; `null` ohne Geburtsdatum.
   final (DateTime?, DateTime?) regelaltersrente;
 
-  /// Kapitalerträge des Jahres aus den Einnahmen der Kategorie „Kapitalerträge“.
+  /// Kapitalerträge des Jahres aus den Einnahmen der Kategorie „Kapitalerträge“ –
+  /// nur der Teil, der im Steuerjahr anfällt (siehe [betraegeImJahr]).
   final double kapitalertraegeAusEinnahmen;
+
+  /// Ob bei einer Einnahme der Kategorie „Kapitalerträge“, die im Steuerjahr
+  /// läuft, weniger oder mehr als ihr voller Jahreswert anfällt – dann erklärt
+  /// die Oberfläche den Betrag.
+  final bool kapitalertraegeAnteilig;
 
   /// Von Hand eingetragene Kapitalerträge; `null`: es zählen die Einnahmen.
   final double? kapitalertraegeEigene;
@@ -250,6 +258,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
   final anpassungen = ref.watch(rentenanpassungenProvider);
   final einstellungen = ref.watch(einstellungenProvider);
   final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
+  final intervalle = ref.watch(intervalleProvider);
   final nebenkosten = ref.watch(nebenkostenProvider);
   final parameter = ref.watch(parameterjahrProvider(jahr));
 
@@ -262,6 +271,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
     anpassungen,
     einstellungen,
     einnahmen,
+    intervalle,
     nebenkosten,
     parameter,
   ]) {
@@ -282,11 +292,31 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
   }
 
   final haushalt = steuerjahre.requireValue.where((s) => s.steuerjahr == jahr).firstOrNull;
-  final ausEinnahmen =
-      einnahmen.requireValue
-          .where((p) => p.posten.kategorie == kategorieKapitalertraege)
-          .fold<double>(0, (summe, p) => summe + p.monatlich) *
-      12;
+  // Jede Einnahme zählt mit dem Teil, der im Steuerjahr anfällt: monatliche und
+  // solche ohne Beginn je Monat, in dem sie laufen, seltenere mit ihren ganzen
+  // Zahlungen im Jahr – nach „Betrag ändern ab …“ im Rhythmus des ersten
+  // Glieds. Die Finanzmappe rechnet jede Zeile mal zwölf (Steuer!E49).
+  final kapital = [
+    for (final p in einnahmen.requireValue)
+      if (p.posten.kategorie == kategorieKapitalertraege) p,
+  ];
+  final imJahr = betraegeImJahr([
+    for (final p in kapital)
+      (
+        bezeichnung: p.posten.bezeichnung,
+        intervall: p.posten.intervall,
+        zahlungenProJahr: intervalle.requireValue[p.posten.intervall],
+        betrag: p.posten.betrag,
+        beginn: p.posten.beginn,
+        ende: p.posten.ende,
+      ),
+  ], jahr: jahr);
+  final ausEinnahmen = imJahr.fold<double>(0, (summe, betrag) => summe + betrag);
+  final anteilig = [
+    for (final (i, p) in kapital.indexed)
+      monateImJahr(beginn: p.posten.beginn, ende: p.posten.ende, jahr: jahr) > 0 &&
+          (imJahr[i] - p.monatlich * 12).abs() > 0.005,
+  ].any((abweichend) => abweichend);
   final nk = nebenkosten.requireValue;
 
   // Gespeicherte Belege kommen neueste zuerst; die automatischen reihen sich
@@ -355,6 +385,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
         rentenanpassungen: anpassungen.requireValue,
         regelaltersrente: (regelaltersrente(steuerPerson1), regelaltersrente(steuerPerson2)),
         kapitalertraegeAusEinnahmen: ausEinnahmen,
+        kapitalertraegeAnteilig: anteilig,
         kapitalertraegeEigene: haushalt?.kapitalertraege,
         parameterStand: parameter.requireValue.stand,
       ),

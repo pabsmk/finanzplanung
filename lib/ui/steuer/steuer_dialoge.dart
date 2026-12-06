@@ -2,15 +2,16 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/rente/rentenverlauf.dart';
 import '../../domain/steuer/steuerbelege.dart';
-import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'steuer_anbieter.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
@@ -137,7 +138,7 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
-    final datum = datumAusText(_datum.text)!;
+    final datum = datumAusFeld(ref, _datum.text)!;
     await ref.read(steuerRepositoryProvider).speichereBeleg(
           SteuerbelegeCompanion(
             datum: Value(datum),
@@ -156,28 +157,13 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
 
   Future<void> _loeschen() async {
     final beleg = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Beleg löschen?'),
-        content: Text(
-          '„${beleg.beschreibung}“ vom ${datumText(beleg.datum)} über ${euro(beleg.betrag)} '
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Beleg löschen?',
+      '„${beleg.beschreibung}“ vom ${datumText(beleg.datum)} über ${euro(beleg.betrag)} '
           'wird gelöscht.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(steuerRepositoryProvider).loescheBeleg(beleg.id!);
     if (mounted) Navigator.of(context).pop();
   }
@@ -469,7 +455,7 @@ class _RentenDialogState extends ConsumerState<RentenDialog> {
     final freibetrag = zahlAusText(_freibetrag.text);
     await ref.read(steuerRepositoryProvider).speichereRentenangaben(RentenangabenCompanion(
           person: Value(widget.person),
-          rentenbeginn: Value(datumAusText(_beginn.text)),
+          rentenbeginn: Value(datumAusFeld(ref, _beginn.text)),
           gesetzlicheRente: Value(_zahl(_gesetzlich)),
           betriebsrente: Value(_zahl(_betriebsrente)),
           privateRente: Value(_zahl(_privat)),
@@ -623,7 +609,7 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
 
   /// Die Monatsrenten, die ohne diese Anpassung im gewählten Monat gelten.
   Rentenbetraege? get _bisher {
-    final tag = datumAusText(_ab.text);
+    final tag = datumAusFeld(ref, _ab.text);
     return tag == null ? null : _uebrige.imMonat(tag);
   }
 
@@ -654,7 +640,7 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
     setState(() => _speichert = true);
     await ref.read(steuerRepositoryProvider).speichereRentenanpassung(
           person: widget.person,
-          gueltigAb: datumAusText(_ab.text)!,
+          gueltigAb: datumAusFeld(ref, _ab.text)!,
           gesetzlicheRente: _zahl(_gesetzlich),
           betriebsrente: _zahl(_betriebsrente),
           privateRente: _zahl(_privat),
@@ -665,28 +651,13 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
 
   Future<void> _loeschen() async {
     final bisher = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rentenanpassung löschen?'),
-        content: Text(
-          'Die Anpassung für ${widget.name} ab ${datumText(bisher.gueltigAb)} wird gelöscht. '
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Rentenanpassung löschen?',
+      'Die Anpassung für ${widget.name} ab ${datumText(bisher.gueltigAb)} wird gelöscht. '
           'Ab diesem Monat gelten dann wieder die Beträge davor.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref
         .read(steuerRepositoryProvider)
         .loescheRentenanpassung(widget.person, bisher.gueltigAb);
@@ -696,6 +667,8 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
   @override
   Widget build(BuildContext context) {
     final neu = widget.bisher == null;
+    // „bisher“ liest ein Datum ohne Jahr im Jahr des Stichtags.
+    ref.watch(stichtagProvider);
     return Dialograhmen(
       titel: 'Rentenanpassung ${widget.name}',
       formular: _formular,

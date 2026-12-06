@@ -83,6 +83,36 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('gibt es den Kredit nicht mehr, wird die Zahlung nicht erfasst', (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    final vorher = (await tester.runAsync(() => db.select(db.zahlungen).get()))!.length;
+    await _oeffneKredite(tester);
+    await tester.tap(find.text('Zahlung erfassen'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Vereinbarte Rate: 60,00'), findsOneWidget);
+
+    // Der vorbelegte Kredit verschwindet, während der Dialog offen ist – an
+    // der App vorbei, damit der Dialog davon nichts erfährt.
+    await tester.runAsync(
+      () => db.customStatement("DELETE FROM kredite WHERE name = '0%-Finanzierung Fernseher'"),
+    );
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Den Kredit „0%-Finanzierung Fernseher“ gibt es nicht mehr.'),
+      findsOneWidget,
+    );
+    // Der Dialog bleibt offen und lässt sich weiter bedienen.
+    expect(find.textContaining('Vereinbarte Rate: 60,00'), findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Speichern')).onPressed,
+      isNotNull,
+    );
+    expect(await tester.runAsync(() => db.select(db.zahlungen).get()), hasLength(vorher));
+    await beendeApp(tester);
+  });
+
   testWidgets('eine Sondertilgung senkt die Restschuld', (tester) async {
     final db = await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffneKredite(tester);

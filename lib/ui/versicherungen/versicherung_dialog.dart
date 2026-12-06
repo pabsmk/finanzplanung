@@ -5,9 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/versicherungen/versicherungscheck.dart';
-import '../design/tokens.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/rueckfrage.dart';
 import 'versicherungen_anbieter.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
@@ -75,27 +75,12 @@ class _VersicherungDialogState extends ConsumerState<VersicherungDialog> {
 
   Future<void> _loeschen() async {
     final v = widget.bisher!;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Versicherung löschen?'),
-        content: Text(
-          '„${v.bezeichnung}“ wird aus der Bedarfsliste gelöscht. Verträge bleiben unverändert.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Versicherung löschen?',
+      '„${v.bezeichnung}“ wird aus der Bedarfsliste gelöscht. Verträge bleiben unverändert.',
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(versicherungenRepositoryProvider).loesche(v.id);
     if (mounted) Navigator.of(context).pop();
   }

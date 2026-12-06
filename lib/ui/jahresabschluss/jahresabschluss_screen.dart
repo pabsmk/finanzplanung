@@ -13,6 +13,7 @@ import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/kennzahlkarte.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
@@ -79,27 +80,14 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
       );
 
   Future<void> _zuruecksetzen(int planjahr) async {
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Checkliste zurücksetzen?'),
-        content: Text(
-          'Alle Haken werden entfernt. Die Liste gilt dann für den Jahreswechsel '
+    final bestaetigt = await rueckfrage(
+      context,
+      titel: 'Checkliste zurücksetzen?',
+      text: 'Alle Haken werden entfernt. Die Liste gilt dann für den Jahreswechsel '
           '$planjahr/${planjahr + 1}.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Zurücksetzen'),
-          ),
-        ],
-      ),
+      bestaetigen: 'Zurücksetzen',
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(jahresabschlussRepositoryProvider).checklisteZuruecksetzen();
   }
 

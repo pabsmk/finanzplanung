@@ -8,6 +8,7 @@ import '../seed/listen.dart' as listen;
 import '../seed/steuerparameter_2026.dart';
 import '../seed/stichworte.dart';
 import '../seed/versicherungen.dart';
+import 'umstellungsbericht.dart';
 
 part 'datenbank.g.dart';
 
@@ -807,7 +808,25 @@ enum Einstellung {
 
   /// Zusammenveranlagung von Ehe- oder Lebenspartnern (`Zusammen`): „ja“
   /// oder „nein“.
-  zusammenveranlagung('zusammenveranlagung', 'ja');
+  zusammenveranlagung('zusammenveranlagung', 'ja'),
+
+  /// So viele Sicherungen bleiben je Ordner liegen.
+  sicherungenAnzahl('sicherungen_anzahl', '14'),
+
+  /// Zweiter Ordner für die Sicherungen; leer: keiner.
+  sicherungZweitordner('sicherung_zweitordner', ''),
+
+  /// Zeitpunkt der jüngsten Sicherung, die im zweiten Ordner liegt
+  /// (`toIso8601String`, Ortszeit); leer: noch nie.
+  sicherungZweitordnerZuletzt('sicherung_zweitordner_zuletzt', ''),
+
+  /// Bericht der letzten Umstellung als JSON, bis die App ihn gemeldet hat;
+  /// leer: nichts zu melden.
+  umstellungsbericht('umstellungsbericht', ''),
+
+  /// Schemastand, für den „Daten prüfen“ zuletzt von selbst gelaufen ist;
+  /// kleiner als der heutige heißt: seit dem Update noch nicht geprüft.
+  datenGeprueftStand('daten_geprueft_stand', '0');
 
   const Einstellung(this.schluessel, this.vorgabe);
 
@@ -815,6 +834,22 @@ enum Einstellung {
 
   /// `null` beim Planjahr: Vorgabe ist das Jahr, in dem die Datenbank entsteht.
   final String? vorgabe;
+}
+
+/// Die Datenbank stammt aus einer neueren Version der App und wird nicht
+/// geöffnet.
+class NeuereDatenbank implements Exception {
+  const NeuereDatenbank(this.stand, this.erwartet);
+
+  /// Stand des Schemas in der Datei.
+  final int stand;
+
+  /// Stand, den diese Version der App kennt.
+  final int erwartet;
+
+  @override
+  String toString() => 'Die Datenbank hat den Stand $stand; diese Version der App kennt nur '
+      'den Stand $erwartet.';
 }
 
 @DriftDatabase(tables: [
@@ -862,18 +897,30 @@ class AppDatenbank extends _$AppDatenbank {
   AppDatenbank(super.e);
 
   /// Die Datei `finanzplanung.sqlite` im Datenordner, den [ordner] beim
-  /// Öffnen nennt (siehe `Speicherortdienst`).
+  /// Öffnen nennt (siehe `Speicherortdienst`). Gefragt wird erst mit der
+  /// ersten Abfrage, und eine Absage kommt nur bei ihr an – sonst fragte
+  /// schon das Anlegen der Verbindung, und die Absage bliebe als Fehler
+  /// liegen, den niemand abwartet.
   AppDatenbank.standard({required Future<String> Function() ordner})
-      : super(driftDatabase(
-          name: 'finanzplanung',
-          native: DriftNativeOptions(databaseDirectory: ordner),
-        ));
+      : super(LazyDatabase(() async {
+          final verzeichnis = await ordner();
+          return driftDatabase(
+            name: 'finanzplanung',
+            native: DriftNativeOptions(databaseDirectory: () async => verzeichnis),
+          );
+        }));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
   static const schema = 15;
 
   @override
   int get schemaVersion => schema;
+
+  Umstellungsbericht? _umstellung;
+
+  /// Die Umstellung, die diese Verbindung beim Öffnen begonnen hat – auch eine
+  /// gescheiterte. `null`, wenn nichts umzustellen war.
+  Umstellungsbericht? get umstellung => _umstellung;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -885,10 +932,37 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 15 sind
+        // veröffentlicht und bleiben, wie sie sind):
+        // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
+        //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
+        //   von welchem Stand jemand kommt, und Sonderfälle wie `von == 8`
+        //   entfallen.
+        // - Jeder Schritt steht in `if (von < N)`. Alle laufen im einen Zug
+        //   unten, der neue Stand wird am Ende desselben Zugs geschrieben.
+        // - Daten umziehen muss wiederholbar sein: erst nachsehen, ob es schon
+        //   geschehen ist (wie in [_zaehlerAufPreisverlauf]).
+        // - Ein neuer Wert einer festen Liste ([festeListen]) oder ein neues
+        //   Intervall gehört nur in die Vorgabe; die App trägt ihn beim Öffnen
+        //   nach. Eine neue Vorgabe-Kategorie kommt als Schritt über
+        //   [listenwertAnhaengen] – beim Öffnen nie, sonst käme eine gelöschte
+        //   Kategorie bei jedem Start zurück.
+        // - Zu jedem neuen Stand gehört ein Altstand unter
+        //   `test/fixtures/schema` (siehe README).
         onUpgrade: (m, von, nach) async {
+          // drift ruft auch bei einem höheren Stand hierher. Kein Schritt
+          // griffe, und der Stand würde zurückgesetzt – die Datei hätte
+          // danach einen Aufbau, den diese Version nicht kennt.
+          if (von > nach) throw NeuereDatenbank(von, nach);
           // Erst die Kopie, dann alle Schritte in einem Zug: Bricht die
           // Umstellung ab, bleibt die Datei so, wie sie vorher war.
-          await _kopiereVorUmstellung(von);
+          final kopie = await _kopiereVorUmstellung(von);
+          final bericht = _umstellung = Umstellungsbericht(
+            von: von,
+            nach: nach,
+            kopie: kopie.name,
+            ohneKopie: kopie.grund,
+          );
           // Die Prüfung der Fremdschlüssel ist aus und muss es während der
           // Umstellung bleiben: In einer Transaktion ließe sie sich für
           // `alterTable` nicht abschalten.
@@ -953,12 +1027,19 @@ class AppDatenbank extends _$AppDatenbank {
             // Version 15: Preisverlauf, Vorräte mit Lieferungen, Gutschriften,
             // Abrechnungen und Zählerwechsel.
             if (von < 15) await _zaehlerAufPreisverlauf(m);
+            // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
+            await merkeUmstellungsbericht(bericht);
             // Der Stand gehört zum selben Zug. drift schreibt ihn erst nach
             // `beforeOpen` – endete die App dazwischen, liefe alles noch einmal.
             await customStatement('PRAGMA user_version = $nach');
           });
         },
-        beforeOpen: (_) => _einstellungenErgaenzen(),
+        // Bei jedem Öffnen, auch nach `onCreate` und nach einer Umstellung.
+        // An einer vollständigen Datenbank ändert das nichts.
+        beforeOpen: (_) => batch((b) {
+          _einstellungenErgaenzen(b);
+          _grunddatenErgaenzen(b);
+        }),
       );
 
   /// So viele Kopien entstehen höchstens an einem Tag vor derselben
@@ -980,53 +1061,190 @@ class AppDatenbank extends _$AppDatenbank {
     return null;
   }
 
-  /// Legt vor einer Umstellung eine Kopie der Datenbank im Stand [von] neben
-  /// die Datei. Eine Datenbank im Arbeitsspeicher hat keine Datei. Scheitert
-  /// die Kopie, läuft die Umstellung trotzdem: Sie geschieht in einem Zug und
-  /// lässt die Datei bei einem Abbruch unverändert.
+  /// Pfad der Datei, in der die Datenbank liegt; `null` bei einer Datenbank
+  /// im Arbeitsspeicher.
+  Future<String?> dateipfad() async {
+    final datei = (await customSelect('PRAGMA database_list').get())
+        .where((z) => z.read<String>('name') == 'main')
+        .map((z) => z.readNullable<String>('file') ?? '')
+        .firstOrNull;
+    return datei == null || datei.isEmpty ? null : datei;
+  }
+
+  /// Was SQLite an der Datei der Datenbank bemängelt, eine Meldung je Zeile
+  /// der Prüfung; leer, wenn sie in Ordnung ist. Scheitert schon die Prüfung,
+  /// geht der Fehler an den Aufrufer – ob er einen Schaden meldet oder nur,
+  /// dass die Datei gerade nicht zu lesen ist, sagt [meldetSchaden].
+  /// [gruendlich] und [datenbank] wie bei [unbeschaedigt].
+  Future<List<String>> dateifehler({bool gruendlich = true, String datenbank = 'main'}) async {
+    final pruefung = gruendlich ? 'integrity_check' : 'quick_check';
+    final zeilen = await customSelect('PRAGMA $datenbank.$pruefung').get();
+    final meldungen = [for (final z in zeilen) '${z.data.values.single}'];
+    // In Ordnung ist die Datei nur mit genau dieser einen Antwort.
+    if (meldungen.length == 1 && meldungen.single == 'ok') return const [];
+    return meldungen.isEmpty ? ['Die Prüfung hat nichts geantwortet.'] : meldungen;
+  }
+
+  /// Ob SQLite an der Datei der Datenbank nichts auszusetzen hat. [gruendlich]
+  /// sieht auch nach, ob Tabellen und ihre Suchverzeichnisse zusammenpassen;
+  /// ohne das geht es bei einer großen Datenbank schneller. [datenbank] nennt
+  /// statt der eigenen Datei eine angehängte, siehe [mitAngehaengter].
+  ///
+  /// `false` heißt: Die Datei ist beschädigt – die Prüfung hat Fehler
+  /// gemeldet, oder SQLite hat die Datei mit einem Schaden abgewiesen
+  /// ([meldetSchaden]). Lässt sich die Prüfung aus einem anderen Grund nicht
+  /// ausführen, etwa weil ein anderes Programm die Datei gerade sperrt, geht
+  /// der Fehler unverändert an den Aufrufer: Über den Zustand der Datei sagt
+  /// er nichts, und wer „beschädigt“ meldet, verleitet zum Zurückholen einer
+  /// Sicherung.
+  Future<bool> unbeschaedigt({bool gruendlich = true, String datenbank = 'main'}) async {
+    try {
+      return (await dateifehler(gruendlich: gruendlich, datenbank: datenbank)).isEmpty;
+    } catch (fehler) {
+      if (meldetSchaden(fehler)) return false;
+      rethrow;
+    }
+  }
+
+  /// Ob [fehler] die Meldung von SQLite ist, dass die Datei beschädigt
+  /// (SQLITE_CORRUPT) oder gar keine Datenbank (SQLITE_NOTADB) ist. So
+  /// scheitert schon das Öffnen, wenn eine Seite zerstört ist, die die App
+  /// beim Start liest. `false` heißt nur, dass [fehler] keinen Schaden meldet –
+  /// etwa eine gesperrte Datei; heil ist sie damit nicht erwiesen. Die
+  /// Ausnahme kann verpackt ankommen (aus der Verbindung im Hintergrund) –
+  /// geprüft wird deshalb der Code in ihrem Text.
+  static bool meldetSchaden(Object fehler) {
+    for (final treffer in RegExp(r'SqliteException\((\d+)\)').allMatches('$fehler')) {
+      // Die erweiterten Codes tragen den Grundcode in den unteren acht Bits.
+      final code = int.parse(treffer.group(1)!) & 0xff;
+      if (code == _sqliteCorrupt || code == _sqliteNotadb) return true;
+    }
+    return false;
+  }
+
+  static const _sqliteCorrupt = 11;
+  static const _sqliteNotadb = 26;
+
+  /// Hängt die Datenbankdatei [pfad] für die Dauer von [arbeit] an diese
+  /// Verbindung und nimmt sie danach wieder ab – auch wenn [arbeit] scheitert.
+  /// [arbeit] bekommt den Namen, unter dem die Tabellen der Datei zu erreichen
+  /// sind (`name.tabelle`). Nicht in einer Transaktion und nicht ineinander
+  /// aufrufen.
+  Future<T> mitAngehaengter<T>(String pfad, Future<T> Function(String name) arbeit) async {
+    const name = 'angehaengt';
+    // Eine Datei, die es nicht gibt, legte SQLite beim Anhängen leer an.
+    if (!File(pfad).existsSync()) throw FileSystemException('Die Datei gibt es nicht', pfad);
+    await customStatement("ATTACH DATABASE '${pfad.replaceAll("'", "''")}' AS $name");
+    try {
+      return await arbeit(name);
+    } finally {
+      try {
+        await customStatement('DETACH DATABASE $name');
+      } on Exception {
+        // Dann bleibt sie hängen, bis die Verbindung endet.
+      }
+    }
+  }
+
+  /// Schreibt eine vollständige Kopie der Datenbank und gibt ihren Pfad
+  /// zurück. [ziel] nennt den Pfad, den sie bekommen soll, oder `null`, wenn
+  /// keiner frei ist; im Kopf der Kopie muss der Stand [stand] stehen. Eine
+  /// vorhandene Datei wird nie ersetzt. Scheitert etwas, bleibt nichts liegen,
+  /// und der Fehler geht an den Aufrufer.
   ///
   /// Die Kopie entsteht unter einem vorläufigen Namen und bekommt ihren erst,
   /// wenn sie vollständig ist – eine angefangene sähe sonst wie eine fertige
   /// aus. Der vorläufige Name gehört diesem Prozess allein: Startet die App
   /// zweimal zugleich, kommt keiner der Kopie des anderen in die Quere.
-  Future<void> _kopiereVorUmstellung(int von) async {
-    String? teil;
+  Future<String> schreibeKopie(String? Function() ziel, {int stand = schema}) async {
+    final zuerst = ziel();
+    if (zuerst == null) throw const FileSystemException('Kein Name für die Kopie frei');
+    final teil = '$zuerst.$pid.teil';
     try {
-      final datei = (await customSelect('PRAGMA database_list').get())
-          .where((z) => z.read<String>('name') == 'main')
-          .map((z) => z.readNullable<String>('file') ?? '')
-          .firstOrNull;
-      if (datei == null || datei.isEmpty) return;
-      final ordner = File(datei).parent.path;
-      final ziel = umstellungskopie(ordner, von, DateTime.now());
-      if (ziel == null) return;
-      teil = '$ziel.$pid.teil';
       _loescheTeil(teil);
       await customStatement("VACUUM INTO '${teil.replaceAll("'", "''")}'");
-      // Hat inzwischen ein anderer Start umgestellt, ist es keine Kopie von vorher.
-      if (standImKopf(teil) != von) {
-        throw FileSystemException('Die Kopie hat nicht den Stand $von', teil);
+      // Sonst ist es nicht die Kopie, die gemeint war – etwa weil inzwischen
+      // ein anderer Start umgestellt hat.
+      if (standImKopf(teil) != stand) {
+        throw FileSystemException('Die Kopie hat nicht den Stand $stand', teil);
       }
       // Der Name von eben kann inzwischen vergeben sein, und Umbenennen
       // ersetzte die Datei, die ihn trägt.
-      final frei = umstellungskopie(ordner, von, DateTime.now());
-      if (frei == null) throw FileSystemException('Kein Name für die Kopie frei', teil);
+      final frei = ziel();
+      if (frei == null || FileSystemEntity.typeSync(frei) != FileSystemEntityType.notFound) {
+        throw FileSystemException('Kein Name für die Kopie frei', teil);
+      }
       File(teil).renameSync(frei);
-    } on Exception {
-      // Ohne Kopie weiter – siehe oben.
-      if (teil != null) _loescheTeil(teil);
+      return frei;
+    } catch (_) {
+      _loescheTeil(teil);
+      rethrow;
     }
   }
 
-  /// Stand des Schemas, wie er im Kopf der Datenbankdatei [pfad] steht.
-  static int standImKopf(String pfad) {
-    final datei = File(pfad).openSync();
+  /// Legt vor einer Umstellung eine Kopie der Datenbank im Stand [von] neben
+  /// die Datei und nennt ihren Dateinamen – oder den Grund, aus dem es keine
+  /// gibt. Eine Datenbank im Arbeitsspeicher hat keine Datei. Scheitert die
+  /// Kopie, läuft die Umstellung trotzdem: Sie geschieht in einem Zug und
+  /// lässt die Datei bei einem Abbruch unverändert.
+  Future<({String? name, String? grund})> _kopiereVorUmstellung(int von) async {
     try {
-      final kopf = datei.readSync(64);
-      if (kopf.length < 64) throw FileSystemException('Keine Datenbank', pfad);
-      return kopf[60] << 24 | kopf[61] << 16 | kopf[62] << 8 | kopf[63];
-    } finally {
-      datei.closeSync();
+      final datei = await dateipfad();
+      if (datei == null) {
+        return (name: null, grund: 'Die Datenbank liegt nicht in einer Datei.');
+      }
+      final ordner = File(datei).parent.path;
+      String? frei() => umstellungskopie(ordner, von, DateTime.now());
+      if (frei() == null) {
+        return (
+          name: null,
+          grund: 'Von heute liegen schon $kopienJeTag Kopien im Stand $von vor.',
+        );
+      }
+      final kopie = await schreibeKopie(frei, stand: von);
+      return (name: File(kopie).uri.pathSegments.last, grund: null);
+    } on Exception catch (fehler) {
+      // Ohne Kopie weiter – siehe oben.
+      return (name: null, grund: 'Die Kopie ließ sich nicht schreiben: $fehler');
+    }
+  }
+
+  /// Der Bericht der letzten Umstellung, solange die App ihn noch nicht
+  /// gemeldet hat.
+  Future<Umstellungsbericht?> umstellungsbericht() async {
+    final abfrage = select(einstellungen)
+      ..where((x) => x.schluessel.equals(Einstellung.umstellungsbericht.schluessel));
+    final zeile = await abfrage.getSingleOrNull();
+    return zeile == null ? null : Umstellungsbericht.lies(zeile.wert);
+  }
+
+  /// Hält [bericht] fest, bis die App ihn gemeldet hat; `null` nimmt ihn
+  /// zurück. Die Zeile entsteht hier, wenn es sie noch nicht gibt: Während der
+  /// Umstellung sind die Einstellungen eines älteren Stands noch nicht ergänzt.
+  Future<void> merkeUmstellungsbericht(Umstellungsbericht? bericht) =>
+      into(einstellungen).insertOnConflictUpdate(EinstellungenCompanion.insert(
+        schluessel: Einstellung.umstellungsbericht.schluessel,
+        wert: bericht?.alsText() ?? '',
+      ));
+
+  /// Stand des Schemas, wie er im Kopf der Datei [pfad] steht – gelesen, ohne
+  /// sie als Datenbank zu öffnen. `null`, wenn es die Datei nicht gibt, sie
+  /// sich nicht lesen lässt oder keine SQLite-Datenbank ist.
+  static int? standImKopf(String pfad) {
+    const kennung = 'SQLite format 3';
+    try {
+      final datei = File(pfad).openSync();
+      try {
+        final kopf = datei.readSync(100);
+        if (kopf.length < 100 || String.fromCharCodes(kopf.take(kennung.length)) != kennung) {
+          return null;
+        }
+        return kopf[60] << 24 | kopf[61] << 16 | kopf[62] << 8 | kopf[63];
+      } finally {
+        datei.closeSync();
+      }
+    } on FileSystemException {
+      return null;
     }
   }
 
@@ -1047,6 +1265,41 @@ class AppDatenbank extends _$AppDatenbank {
         for (final zeile in await customSelect('PRAGMA table_info($tabelle)').get())
           zeile.read<String>('name'),
       };
+
+  /// Legt [tabelle] in ihrer heutigen Form an – nur, wenn es sie noch nicht
+  /// gibt. Für Schritte der Umstellung: Wer von einem älteren Stand kommt,
+  /// hat die Tabelle vielleicht schon in einem früheren Schritt vollständig
+  /// bekommen.
+  Future<void> tabelleAnlegen(Migrator m, TableInfo tabelle) async {
+    final da = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+      variables: [Variable.withString(tabelle.actualTableName)],
+    ).get();
+    if (da.isEmpty) await m.createTable(tabelle);
+  }
+
+  /// Fügt [tabelle] die Spalte [spalte] hinzu – nur, wenn sie ihr noch fehlt.
+  /// Für Schritte der Umstellung, siehe [tabelleAnlegen].
+  Future<void> spalteAnlegen(Migrator m, TableInfo tabelle, GeneratedColumn spalte) async {
+    if (!(await _spalten(tabelle.actualTableName)).contains(spalte.name)) {
+      await m.addColumn(tabelle, spalte);
+    }
+  }
+
+  /// Hängt [wert] hinten an die Auswahlliste [liste] an (Position = größte
+  /// + 1, in einer leeren Liste 0) – nur, wenn die Liste ihn noch nicht
+  /// führt. Gibt an, ob er dazugekommen ist. In einem Zug, damit kein
+  /// zweiter Aufruf dazwischen dieselbe Position bekommt.
+  Future<bool> listenwertAnhaengen(String liste, String wert) async {
+    final neu = await customUpdate(
+      'INSERT OR IGNORE INTO listenwerte (liste, wert, position) '
+      'SELECT ?1, ?2, COALESCE(MAX(position), -1) + 1 FROM listenwerte WHERE liste = ?1',
+      variables: [Variable.withString(liste), Variable.withString(wert)],
+      updates: {listenwerte},
+      updateKind: UpdateKind.insert,
+    );
+    return neu > 0;
+  }
 
   /// Version 15: Arbeitspreis, Grundpreis, Abschlag und Anbieter ziehen vom
   /// Zähler in seinen ersten Preisstand um – er gilt ab dem Abrechnungsbeginn,
@@ -1117,19 +1370,60 @@ class AppDatenbank extends _$AppDatenbank {
 
   /// Legt jede Einstellung, die es noch nicht gibt, mit ihrer Vorgabe an. So
   /// lernt auch eine ältere Datenbank neue Einstellungen kennen.
-  Future<void> _einstellungenErgaenzen() => batch((b) {
-        b.insertAll(
-          einstellungen,
-          [
-            for (final e in Einstellung.values)
-              EinstellungenCompanion.insert(
-                schluessel: e.schluessel,
-                wert: e.vorgabe ?? DateTime.now().year.toString(),
-              ),
-          ],
-          mode: InsertMode.insertOrIgnore,
-        );
-      });
+  void _einstellungenErgaenzen(Batch b) => b.insertAll(
+        einstellungen,
+        [
+          for (final e in Einstellung.values)
+            EinstellungenCompanion.insert(
+              schluessel: e.schluessel,
+              wert: e.vorgabe ?? DateTime.now().year.toString(),
+            ),
+        ],
+        mode: InsertMode.insertOrIgnore,
+      );
+
+  /// Auswahllisten, die nur die App schreibt – in der App lassen sie sich
+  /// nicht bearbeiten. Ihre Werte trägt die App beim Öffnen nach.
+  static const festeListen = <String, List<String>>{
+    Listen.vertragsstatus: listen.vertragsstatus,
+    Listen.kostenarten: listen.kostenarten,
+    Listen.buchungstypen: listen.buchungstypen,
+    Listen.zahlungsarten: listen.zahlungsarten,
+    Listen.personenstatus: listen.personenstatus,
+    Listen.kreditverwendungen: listen.kreditverwendungen,
+  };
+
+  /// Die Kategorien pflegt der Nutzer; die Vorgabe gilt nur für eine neue
+  /// Datenbank.
+  static const _kategorienlisten = <String, List<String>>{
+    Listen.kategorienEinnahmen: listen.kategorienEinnahmen,
+    Listen.kategorienAusgaben: listen.kategorienAusgaben,
+  };
+
+  static List<IntervalleCompanion> get _vorgabeIntervalle => [
+        for (final e in listen.intervalle.entries)
+          IntervalleCompanion.insert(intervall: e.key, zahlungenProJahr: e.value),
+      ];
+
+  /// Die Werte von [inhalte], jeder an seiner Stelle in der Vorgabe.
+  static List<ListenwerteCompanion> _vorgabeListenwerte(Map<String, List<String>> inhalte) => [
+        for (final liste in inhalte.entries)
+          for (final (position, wert) in liste.value.indexed)
+            ListenwerteCompanion.insert(liste: liste.key, wert: wert, position: position),
+      ];
+
+  /// Trägt Intervalle und Werte der [festeListen] nach, die der Datenbank
+  /// fehlen – an der Position der Vorgabe, ohne vorhandene Zeilen anzufassen.
+  /// So bekommt auch eine ältere Datenbank einen neuen Wert, ohne eigenen
+  /// Schritt der Umstellung.
+  ///
+  /// Nie nachgetragen werden die Kategorien (eine gelöschte käme sonst bei
+  /// jedem Start zurück), Personen, Parameterwerte, Bedarfsliste und
+  /// Stichwörter: Das sind Daten oder eigene Regeln des Nutzers.
+  void _grunddatenErgaenzen(Batch b) {
+    b.insertAll(intervalle, _vorgabeIntervalle, mode: InsertMode.insertOrIgnore);
+    b.insertAll(listenwerte, _vorgabeListenwerte(festeListen), mode: InsertMode.insertOrIgnore);
+  }
 
   /// Legt die üblichen Versicherungen der Finanzmappe als Bedarfsliste an.
   Future<void> bedarfslisteAnlegen() => batch((b) {
@@ -1169,26 +1463,12 @@ class AppDatenbank extends _$AppDatenbank {
   Future<void> _grunddatenAnlegen() async {
     await bedarfslisteAnlegen();
     await stichwortlisteAnlegen();
-    const listenInhalte = {
-      Listen.kategorienEinnahmen: listen.kategorienEinnahmen,
-      Listen.kategorienAusgaben: listen.kategorienAusgaben,
-      Listen.vertragsstatus: listen.vertragsstatus,
-      Listen.kostenarten: listen.kostenarten,
-      Listen.buchungstypen: listen.buchungstypen,
-      Listen.zahlungsarten: listen.zahlungsarten,
-      Listen.personenstatus: listen.personenstatus,
-      Listen.kreditverwendungen: listen.kreditverwendungen,
-    };
     await batch((b) {
-      b.insertAll(intervalle, [
-        for (final e in listen.intervalle.entries)
-          IntervalleCompanion.insert(intervall: e.key, zahlungenProJahr: e.value),
-      ]);
-      b.insertAll(listenwerte, [
-        for (final liste in listenInhalte.entries)
-          for (final (position, wert) in liste.value.indexed)
-            ListenwerteCompanion.insert(liste: liste.key, wert: wert, position: position),
-      ]);
+      b.insertAll(intervalle, _vorgabeIntervalle);
+      b.insertAll(
+        listenwerte,
+        _vorgabeListenwerte({..._kategorienlisten, ...festeListen}),
+      );
       b.insertAll(personen, [
         PersonenCompanion.insert(person: 'Person 1', name: 'Person 1'),
         PersonenCompanion.insert(person: 'Person 2', name: 'Person 2'),

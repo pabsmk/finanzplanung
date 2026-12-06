@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../data/kontoimport_repository.dart' show ImportzeileFehlt;
 import '../../data/kredite_repository.dart';
 import '../../data/vertraege_repository.dart';
+import '../../data/zahlungsziel.dart';
 import '../../domain/kontoimport/kontoauszug.dart';
 import '../../domain/kontoimport/kontoimport.dart';
 import '../design/tokens.dart';
@@ -11,6 +13,7 @@ import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/tabellenkopf.dart';
 import 'dateiwahl.dart';
@@ -153,18 +156,34 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
 
   /// Schreibt alles, was zugeordnet ist, ins Haushaltsbuch und zu den Zahlungen.
   Future<void> _uebernehmen(Kontoimportuebersicht u) async {
+    // Ein zweiter Klick kann den Button treffen, bevor er sich sperrt – und
+    // meldete sonst, die eben übernommenen Zeilen fehlten.
+    if (_beschaeftigt) return;
     final zeilen = u.uebernehmbar;
     final zahlungen = zeilen.where((z) => z.pruefung.status == Importstatus.neuZahlungen).length;
     final buchungen = zeilen.length - zahlungen;
     setState(() => _beschaeftigt = true);
+    String? fehler;
     try {
       await ref
           .read(kontoimportRepositoryProvider)
           .uebernehmen([for (final z in zeilen) z.uebernahme]);
+    } on ZahlungszielFehlt catch (ohneZiel) {
+      // Der Vertrag oder Kredit ist verschwunden, seit die Liste ihn zugeordnet hat.
+      fehler = '$ohneZiel Es wurde nichts übernommen. Ordne die Buchung neu zu.';
+    } on ImportzeileFehlt {
+      // Eine Zeile ist schon übernommen oder entfernt; die Liste zeigt gleich
+      // wieder, was noch offen ist.
+      fehler = 'Eine der Buchungen steht nicht mehr in der Importliste. Es wurde nichts '
+          'übernommen – sieh dir die Liste noch einmal an.';
     } finally {
       if (mounted) setState(() => _beschaeftigt = false);
     }
     if (!mounted) return;
+    if (fehler != null) {
+      await _fehler('Übernahme nicht möglich', fehler);
+      return;
+    }
     _melde('${[
       if (buchungen > 0) '${_buchungen(buchungen)} ins Haushaltsbuch übernommen',
       if (zahlungen > 0) '${_anzahl(zahlungen, 'Zahlung', 'Zahlungen')} gebucht',
@@ -175,31 +194,33 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
     final was = anzahl == 1
         ? 'Die eingelesene Buchung wird'
         : 'Alle $anzahl eingelesenen Buchungen werden';
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Importliste leeren?'),
-        content: Text(
-          '$was aus der Importliste entfernt. Haushaltsbuch und Zahlungen bleiben unverändert.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Leeren'),
-          ),
-        ],
-      ),
+    final bestaetigt = await rueckfrage(
+      context,
+      titel: 'Importliste leeren?',
+      text: '$was aus der Importliste entfernt. Haushaltsbuch und Zahlungen bleiben unverändert.',
+      bestaetigen: 'Leeren',
+      kritisch: true,
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(kontoimportRepositoryProvider).listeLeeren();
   }
 
   void _oeffne(Widget dialog) => showDialog<void>(context: context, builder: (_) => dialog);
+
+  /// Öffnet den Dialog einer eingelesenen Buchung. Er schließt nur dann mit
+  /// einem Ziel, wenn dort „Trotzdem übernehmen“ gebucht hat.
+  Future<void> _oeffneBuchung(ImportierteBuchung b, List<Zahlungsziel> ziele) async {
+    final ziel = await showDialog<Importziel>(
+      context: context,
+      builder: (_) => ImportbuchungDialog(buchung: b, ziele: ziele),
+    );
+    if (ziel == null || !mounted) return;
+    _melde(
+      ziel == Importziel.zahlungen
+          ? '1 Zahlung gebucht.'
+          : '1 Buchung ins Haushaltsbuch übernommen.',
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -306,7 +327,7 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
             abstand,
             _Importliste(
               uebersicht: u,
-              onTap: (b) => _oeffne(ImportbuchungDialog(buchung: b, ziele: u.ziele)),
+              onTap: (b) => _oeffneBuchung(b, u.ziele),
               aktion: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -326,7 +347,8 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
             Text(
               'Die Datei wird nur auf diesem Rechner gelesen. Als „bereits erfasst“ gilt eine '
               'Buchung, wenn im Haushaltsbuch oder bei den Zahlungen schon ein Eintrag mit '
-              'gleichem Datum und gleichem Betrag steht.',
+              'gleichem Datum und gleichem Betrag steht. Ist es doch eine andere Buchung, öffne '
+              'die Zeile und wähle „Trotzdem übernehmen“.',
               style:
                   Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer),
             ),

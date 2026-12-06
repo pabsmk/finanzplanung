@@ -6,6 +6,7 @@ import '../../data/posten_repository.dart';
 import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
 import '../design/tokens.dart';
+import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
@@ -40,13 +41,20 @@ class PostenScreen extends ConsumerStatefulWidget {
 
 class _PostenScreenState extends ConsumerState<PostenScreen> {
   final _suche = TextEditingController();
+  final _suchfokus = FocusNode();
   Postenart _art = Postenart.einnahme;
   bool _nurAktive = false;
 
   @override
   void dispose() {
     _suche.dispose();
+    _suchfokus.dispose();
     super.dispose();
+  }
+
+  void _zurSuche() {
+    _suchfokus.requestFocus();
+    _suche.selection = TextSelection(baseOffset: 0, extentOffset: _suche.text.length);
   }
 
   void _oeffnen([Posten? posten]) {
@@ -89,18 +97,22 @@ class _PostenScreenState extends ConsumerState<PostenScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Modulkopf(
-            titel: 'Einnahmen & Ausgaben',
-            untertitel: 'Einnahmen ${euro(summeAktiv(einnahmen.requireValue))} · '
-                'laufende Ausgaben ${euro(summeAktiv(ausgaben.requireValue))} pro Monat · '
-                'aktive Posten zum Stichtag',
-            aktionen: [
-              FilledButton.icon(
-                onPressed: _oeffnen,
-                icon: const Icon(Icons.add, size: 20),
-                label: Text(neu),
-              ),
-            ],
+          Modulkuerzel(
+            onNeu: _oeffnen,
+            onSuchen: _zurSuche,
+            child: Modulkopf(
+              titel: 'Einnahmen & Ausgaben',
+              untertitel: 'Einnahmen ${euro(summeAktiv(einnahmen.requireValue))} · '
+                  'laufende Ausgaben ${euro(summeAktiv(ausgaben.requireValue))} pro Monat · '
+                  'aktive Posten zum Stichtag',
+              aktionen: [
+                FilledButton.icon(
+                  onPressed: _oeffnen,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: Text(neu),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: Mass.abstand24),
           Row(
@@ -119,6 +131,7 @@ class _PostenScreenState extends ConsumerState<PostenScreen> {
               const SizedBox(width: Mass.abstand8),
               Suchfeld(
                 controller: _suche,
+                focusNode: _suchfokus,
                 hinweis: 'Posten oder Kategorie suchen',
                 onChanged: (_) => setState(() {}),
               ),

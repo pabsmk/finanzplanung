@@ -11,6 +11,7 @@ import '../design/tokens.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/kennzahlen.dart';
+import '../widgets/rueckfrage.dart';
 import 'jahresabschluss_anbieter.dart';
 
 /// Frühestes und spätestes Jahr der Mehrjahresübersicht.
@@ -117,6 +118,8 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       formular: _formular,
       speichernText: 'Jahr abschließen',
       onSpeichern: _speichert ? null : _abschliessen,
+      // Der Abschluss legt ein Archiv an und stellt das Planjahr um.
+      enterSpeichert: false,
       kinder: [
         Dialoghinweis(
           'Die Jahreswerte gehen in die Mehrjahresübersicht, eine Archivkopie der Datenbank '
@@ -251,25 +254,12 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
 
   Future<void> _loeschen() async {
     final jahr = widget.bisher!.jahr;
-    final bestaetigt = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Jahr $jahr löschen?'),
-        content: const Text('Die Jahreswerte verschwinden aus der Mehrjahresübersicht.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Abbrechen'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Löschen'),
-          ),
-        ],
-      ),
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      'Jahr $jahr löschen?',
+      'Die Jahreswerte verschwinden aus der Mehrjahresübersicht.',
     );
-    if (bestaetigt != true) return;
+    if (!bestaetigt) return;
     await ref.read(jahresabschlussRepositoryProvider).loescheJahr(jahr);
     if (mounted) Navigator.of(context).pop();
   }
