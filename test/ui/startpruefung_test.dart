@@ -16,8 +16,10 @@ import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/app/version.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/ui/design/thema.dart';
+import 'package:finanzplanung/ui/einstellungen/parameteruebersicht_dialog.dart';
 import 'package:finanzplanung/ui/einstellungen/sicherungen_dialog.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/startkarte.dart';
@@ -735,13 +737,24 @@ void main() {
 
       await _tippe(tester, find.widgetWithText(FilledButton, 'OK'));
       expect(find.byType(UmstellungDialog), findsNothing);
+      // Danach, als letzte Meldung, die Werte der neuen Lieferung.
+      expect(find.text('Werte $neuestesParameterjahr eingetragen'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'OK'));
+      expect(find.byType(ParameteruebersichtDialog), findsNothing);
       expect(find.byType(AppShell), findsOneWidget);
       expect(await tester.runAsync(geoeffnet.last.umstellungsbericht), isNull);
+      expect(
+        await tester.runAsync(
+          () => geoeffnet.last.einstellung(Einstellung.parameterLieferungGemeldet),
+        ),
+        '${parameterlieferungen.last.nummer}',
+      );
       await beendeApp(tester);
 
       // Beim nächsten Start ist nichts mehr zu melden; die Kopie bleibt liegen.
       await starte();
       expect(find.byType(UmstellungDialog), findsNothing);
+      expect(find.byType(ParameteruebersichtDialog), findsNothing);
       expect(find.byType(AppShell), findsOneWidget);
       expect(File(kopien.single).existsSync(), isTrue);
       await beendeApp(tester);

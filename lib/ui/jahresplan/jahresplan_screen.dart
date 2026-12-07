@@ -7,13 +7,17 @@ import '../../domain/jahresplan/jahresplan.dart';
 import '../design/tokens.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
+import '../widgets/suche_und_filter.dart';
 import 'abrechnung_dialog.dart';
 import 'jahresplan_anbieter.dart';
 
-const _monate = ['Jan', 'Feb', 'Mrz', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const _monate = [
+  'Jan', 'Feb', 'Mrz', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez',
+];
 
 /// Eine Zeile der Plan- oder Ist-Tabelle.
 class _Zeile {
@@ -44,26 +48,61 @@ bool _negativ(double wert) => wert < 0;
 bool _positiv(double wert) => wert > 0;
 
 /// Modul Jahresplan nach dem gleichnamigen Figma-Screen: Kennzahlen, Plan
-/// und Ist je Monat sowie die einmaligen Abrechnungen.
-class JahresplanScreen extends ConsumerWidget {
+/// und Ist je Monat sowie die einmaligen Abrechnungen. Solange das Planjahr
+/// offen ist, zeigt er auf Wunsch die Vorschau auf das Jahr danach.
+class JahresplanScreen extends ConsumerStatefulWidget {
   const JahresplanScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<JahresplanScreen> createState() => _JahresplanScreenState();
+}
+
+class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
+  /// Das Planjahr, für das die Vorschau gewählt wurde. Rückt das Planjahr
+  /// weiter oder zurück, passt es nicht mehr, und der Screen zeigt von selbst
+  /// wieder das Planjahr – nie ein Jahr, das es als Ansicht nicht mehr gibt.
+  int? _vorschauVon;
+
+  /// Abrechnungen, die vor dem gezeigten Jahr fällig waren, sind sichtbar.
+  bool _fruehereZeigen = false;
+
+  @override
+  Widget build(BuildContext context) {
     final plan = ref.watch(jahresplanProvider);
-    final abrechnungen = ref.watch(abrechnungenProvider).value;
+    final jahreswahl = ref.watch(vorschauMoeglichProvider) == true;
+    final abrechnungen = ref.watch(abrechnungenProvider).value ?? const [];
+
+    Widget laedt() => const Center(child: CircularProgressIndicator());
+    Widget fehler(Object fehler, StackTrace _) =>
+        Center(child: Text('Der Jahresplan konnte nicht berechnet werden: $fehler'));
+
     return plan.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (fehler, _) =>
-          Center(child: Text('Der Jahresplan konnte nicht berechnet werden: $fehler')),
-      data: (plan) => _inhalt(context, plan, abrechnungen ?? const []),
+      loading: laedt,
+      error: fehler,
+      data: (plan) {
+        if (!jahreswahl || _vorschauVon != plan.jahr) {
+          return _inhalt(plan, jahreswahl: jahreswahl, abrechnungen: abrechnungen);
+        }
+        return ref.watch(folgejahrplanProvider).when(
+              loading: laedt,
+              error: fehler,
+              data: (vorschau) => _inhalt(plan,
+                  vorschau: vorschau, jahreswahl: true, abrechnungen: abrechnungen),
+            );
+      },
     );
   }
 
-  Widget _inhalt(BuildContext context, Jahresplan plan, List<AbrechnungZeile> abrechnungen) {
+  Widget _inhalt(
+    Jahresplan planjahr, {
+    Jahresplan? vorschau,
+    required bool jahreswahl,
+    required List<AbrechnungZeile> abrechnungen,
+  }) {
     void abrechnungOeffnen([AbrechnungZeile? a]) =>
         showDialog<void>(context: context, builder: (_) => AbrechnungDialog(bisher: a));
 
+    final plan = vorschau ?? planjahr;
     final einnahmen = plan.summe((m) => m.einnahmen);
     final ausgaben = plan.summe((m) => m.ausgabenGesamt);
     final saldo = plan.summe((m) => m.saldo);
@@ -75,30 +114,77 @@ class JahresplanScreen extends ConsumerWidget {
         children: [
           Modulkuerzel(
             onNeu: abrechnungOeffnen,
-            child: Modulkopf(
-              titel: 'Jahresplan ${plan.jahr}',
-              untertitel: 'Monatlicher Cashflow nach Plan, verglichen mit dem Haushaltsbuch · '
-                  'Anfangssaldo ${euro(plan.anfangssaldo)}',
-              aktionen: [
-                OutlinedButton(
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    builder: (_) =>
-                        AnfangssaldoDialog(planjahr: plan.jahr, bisher: plan.anfangssaldo),
+            child: vorschau == null
+                ? Modulkopf(
+                    titel: 'Jahresplan ${plan.jahr}',
+                    untertitel:
+                        'Monatlicher Cashflow nach Plan, verglichen mit dem Haushaltsbuch · '
+                        'Anfangssaldo ${euro(plan.anfangssaldo)}',
+                    aktionen: [
+                      OutlinedButton(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) =>
+                              AnfangssaldoDialog(planjahr: plan.jahr, bisher: plan.anfangssaldo),
+                        ),
+                        child: const Text('Anfangssaldo ändern'),
+                      ),
+                    ],
+                  )
+                // Die Vorschau beginnt mit dem Kontostand, den der Plan
+                // ergibt – ändern lässt er sich nur dort.
+                : Modulkopf(
+                    titel: 'Jahresplan ${plan.jahr} · Vorschau',
+                    untertitel: 'Mit den Beträgen von heute · Anfangssaldo '
+                        '${euro(plan.anfangssaldo)} aus dem Plan ${planjahr.jahr}',
                   ),
-                  child: const Text('Anfangssaldo ändern'),
+          ),
+          if (jahreswahl) ...[
+            const SizedBox(height: Mass.abstand16),
+            Wrap(
+              spacing: Mass.abstand8,
+              runSpacing: Mass.abstand8,
+              children: [
+                AuswahlChip(
+                  text: '${planjahr.jahr} · Planjahr',
+                  ausgewaehlt: vorschau == null,
+                  onTap: () => setState(() => _vorschauVon = null),
+                ),
+                AuswahlChip(
+                  text: '${planjahr.jahr + 1} · Vorschau',
+                  ausgewaehlt: vorschau != null,
+                  onTap: () => setState(() => _vorschauVon = planjahr.jahr),
                 ),
               ],
             ),
-          ),
+          ],
+          if (vorschau != null) ...[
+            const SizedBox(height: Mass.abstand16),
+            Hinweisband(
+              typ: StatusTyp.info,
+              text: _vorschauhinweis(planjahr: planjahr.jahr, abrechnungen: abrechnungen),
+            ),
+          ],
           const SizedBox(height: Mass.abstand24),
           Row(
             children: [
               for (final (i, (bezeichnung, wert, zusatz)) in [
-                ('Einnahmen im Jahr', euro(einnahmen), 'Plan ${plan.jahr}'),
+                (
+                  'Einnahmen im Jahr',
+                  euro(einnahmen),
+                  vorschau == null ? 'Plan ${plan.jahr}' : 'Vorschau ${plan.jahr}',
+                ),
                 ('Ausgaben im Jahr', euro(ausgaben), 'laufend, Verträge, Kredite'),
-                ('Saldo im Jahr', euro(saldo), 'Sparquote ${prozent(plan.sparquote, nachkommastellen: 1)}'),
-                ('Kontostand am 31.12.', euro(plan.kontostandJahresende), 'nach Plan'),
+                (
+                  'Saldo im Jahr',
+                  euro(saldo),
+                  'Sparquote ${prozent(plan.sparquote, nachkommastellen: 1)}',
+                ),
+                (
+                  'Kontostand am 31.12.',
+                  euro(plan.kontostandJahresende),
+                  vorschau == null ? 'nach Plan' : 'Vorschau',
+                ),
               ].indexed) ...[
                 if (i > 0) const SizedBox(width: Mass.abstand16),
                 Expanded(child: KpiKarte(bezeichnung: bezeichnung, wert: wert, zusatz: zusatz)),
@@ -107,7 +193,7 @@ class JahresplanScreen extends ConsumerWidget {
           ),
           const SizedBox(height: Mass.abstand24),
           _Monatstabelle(
-            titel: 'Plan',
+            titel: vorschau == null ? 'Plan' : 'Vorschau',
             hinweis: 'Monatswerte in Euro, gerundet',
             plan: plan,
             zeilen: [
@@ -124,24 +210,30 @@ class JahresplanScreen extends ConsumerWidget {
                   summe: true, warnenWenn: _negativ),
             ],
           ),
-          const SizedBox(height: Mass.abstand24),
-          _Monatstabelle(
-            titel: 'Ist',
-            hinweis: 'Haushaltsbuch und Zahlungen auf Verträge und Kredite',
-            plan: plan,
-            zeilen: [
-              _Zeile('Ist-Einnahmen', (m) => m.istEinnahmen, plan.summe((m) => m.istEinnahmen)),
-              _Zeile('Ist-Ausgaben', (m) => m.istAusgaben, plan.summe((m) => m.istAusgaben)),
-              _Zeile('Ist-Saldo', (m) => m.istSaldo, plan.summe((m) => m.istSaldo),
-                  summe: true, warnenWenn: _negativ),
-              // Mehr ausgegeben als geplant fällt auf – wie die rote Markierung in der Mappe.
-              _Zeile('Abweichung Ausgaben', (m) => m.abweichungAusgaben, plan.abweichungAusgaben,
-                  warnenWenn: _positiv),
-            ],
-          ),
+          // Ist-Werte des Folgejahrs zeigen Haushaltsbuch und Budget.
+          if (vorschau == null) ...[
+            const SizedBox(height: Mass.abstand24),
+            _Monatstabelle(
+              titel: 'Ist',
+              hinweis: 'Haushaltsbuch und Zahlungen auf Verträge und Kredite',
+              plan: plan,
+              zeilen: [
+                _Zeile('Ist-Einnahmen', (m) => m.istEinnahmen, plan.summe((m) => m.istEinnahmen)),
+                _Zeile('Ist-Ausgaben', (m) => m.istAusgaben, plan.summe((m) => m.istAusgaben)),
+                _Zeile('Ist-Saldo', (m) => m.istSaldo, plan.summe((m) => m.istSaldo),
+                    summe: true, warnenWenn: _negativ),
+                // Mehr ausgegeben als geplant fällt auf – wie die rote Markierung in der Mappe.
+                _Zeile('Abweichung Ausgaben', (m) => m.abweichungAusgaben, plan.abweichungAusgaben,
+                    warnenWenn: _positiv),
+              ],
+            ),
+          ],
           const SizedBox(height: Mass.abstand24),
           _Abrechnungstabelle(
+            jahr: plan.jahr,
             abrechnungen: abrechnungen,
+            fruehereZeigen: _fruehereZeigen,
+            onFruehere: () => setState(() => _fruehereZeigen = !_fruehereZeigen),
             onNeu: abrechnungOeffnen,
             onTap: abrechnungOeffnen,
           ),
@@ -149,6 +241,18 @@ class JahresplanScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Satz über der Vorschau auf das Jahr nach [planjahr]; dazu der Hinweis,
+/// wenn dort noch keine Abrechnung im Plan steht – vor der Übernahme aus dem
+/// Vorjahr fehlen sie sonst unbemerkt.
+String _vorschauhinweis({required int planjahr, required List<AbrechnungZeile> abrechnungen}) {
+  final jahr = planjahr + 1;
+  final keine = !abrechnungen.any((a) => a.beruecksichtigen && a.faelligAm?.year == jahr);
+  return 'Vorschau auf $jahr – beginnt mit dem geplanten Kontostand zum '
+      '${datumText(DateTime.utc(planjahr, 12, 31))} und rechnet mit den Beträgen von heute; '
+      'Abrechnungen zählen im Monat ihrer Fälligkeit. Ist-Werte für $jahr zeigen '
+      'Haushaltsbuch und Budget.${keine ? ' Für $jahr steht noch keine Abrechnung im Plan.' : ''}';
 }
 
 /// Tabelle mit einer Spalte je Monat nach dem Figma-Baustein
@@ -222,14 +326,24 @@ class _Monatstabelle extends StatelessWidget {
 }
 
 /// Einmalige Abrechnungen nach dem Figma-Baustein „Tabelle/Abrechnungszeile“.
+/// Abrechnungen, die vor dem gezeigten Jahr fällig waren, blendet sie aus,
+/// bis du sie zurückholst – die Liste wächst mit jedem Jahr. Ohne Fälligkeit
+/// bleibt eine Abrechnung immer sichtbar.
 class _Abrechnungstabelle extends StatelessWidget {
   const _Abrechnungstabelle({
+    required this.jahr,
     required this.abrechnungen,
+    required this.fruehereZeigen,
+    required this.onFruehere,
     required this.onNeu,
     required this.onTap,
   });
 
+  /// Das gezeigte Jahr; früher ist, was vor seinem 01.01. fällig war.
+  final int jahr;
   final List<AbrechnungZeile> abrechnungen;
+  final bool fruehereZeigen;
+  final VoidCallback onFruehere;
   final VoidCallback onNeu;
   final ValueChanged<AbrechnungZeile> onTap;
 
@@ -237,11 +351,18 @@ class _Abrechnungstabelle extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+    final grenze = DateTime.utc(jahr);
+    bool frueher(AbrechnungZeile a) => a.faelligAm?.isBefore(grenze) ?? false;
+    final anzahlFruehere = abrechnungen.where(frueher).length;
+    final zeilen =
+        fruehereZeigen ? abrechnungen : [for (final a in abrechnungen) if (!frueher(a)) a];
 
     return Datentabelle(
       rollend: false,
       zeilenhoehe: 48,
-      leerText: 'Noch keine Abrechnungen erfasst.',
+      leerText: abrechnungen.isEmpty
+          ? 'Noch keine Abrechnungen erfasst.'
+          : 'Keine Abrechnungen ab $jahr – frühere sind ausgeblendet.',
       kopf: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Mass.abstand20, vertical: Mass.abstand16),
         child: Row(
@@ -263,6 +384,15 @@ class _Abrechnungstabelle extends StatelessWidget {
               ),
             ),
             const SizedBox(width: Mass.abstand16),
+            if (anzahlFruehere > 0) ...[
+              TextButton(
+                onPressed: onFruehere,
+                child: Text(
+                  fruehereZeigen ? 'Frühere ausblenden' : 'Frühere anzeigen ($anzahlFruehere)',
+                ),
+              ),
+              const SizedBox(width: Mass.abstand8),
+            ],
             OutlinedButton.icon(
               onPressed: onNeu,
               icon: const Icon(Icons.add, size: 20),
@@ -278,10 +408,10 @@ class _Abrechnungstabelle extends StatelessWidget {
         Tabellenspalte('Quelle', breite: 300),
         Tabellenspalte('Im Plan', breite: 110),
       ],
-      zeilen: abrechnungen.length,
-      onTap: (i) => onTap(abrechnungen[i]),
+      zeilen: zeilen.length,
+      onTap: (i) => onTap(zeilen[i]),
       zellen: (context, i) {
-        final a = abrechnungen[i];
+        final a = zeilen[i];
         final faelligAm = a.faelligAm;
         return [
           Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),

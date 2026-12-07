@@ -13,6 +13,9 @@ import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:finanzplanung/data/seed/parameter_seed.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -880,6 +883,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
     expect(await db.select(db.steuerbelege).get(), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('vorläufige Werte des Steuerjahres stehen in der Zusatzzeile', (tester) async {
+    final jahr = neuestesParameterjahr;
+    // Eine Lieferung, in der genau zwei Werte vorläufig sind.
+    final werte = parameterlieferungen.last.jahre[jahr]!;
+    final eigene = [
+      ...parameterlieferungen.take(parameterlieferungen.length - 1),
+      Parameterlieferung(nummer: parameterlieferungen.last.nummer, jahre: {
+        jahr: [
+          for (final (i, w) in werte.indexed)
+            GelieferterWert(w.schluessel, w.wert, w.hinweis, vorlaeufig: i < 2),
+        ],
+      }),
+    ];
+    await starteApp(
+      tester,
+      vorbereiten: (db) => db.setzeEinstellung(Einstellung.steuerjahr, '$jahr'),
+      ueberschreiben: [parameterlieferungenProvider.overrideWithValue(eigene)],
+    );
+    await _oeffne(tester);
+    expect(_hinweis(tester).zusatz, 'Parameter Stand $jahr, 2 vorläufig');
     await beendeApp(tester);
   });
 }

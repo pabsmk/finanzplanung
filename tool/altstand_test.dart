@@ -3,13 +3,15 @@
 // unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
 // Aufruf aus dem Projektordner:
 //
-//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v17.sqlite"
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v18.sqlite"
 //   flutter test tool\altstand_test.dart
 import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../test/ui/mappe_daten.dart';
@@ -196,4 +198,44 @@ Future<void> _ergaenze(AppDatenbank db) async {
         betriebsrente: const Value(85.5),
         privateRente: const Value(40),
       ));
+
+  // 2025 wie von „Jahr abschließen“ archiviert – mit Plan, Ist, Kontostand,
+  // Werten zum Jahresende und vorläufiger Steuer; die Summen der Zeile
+  // bleiben. Die älteren Jahre sind nachgetragen und haben nichts davon.
+  await (db.update(db.jahre)..where((j) => j.jahr.equals(2025))).write(JahreCompanion(
+    planEinnahmen: const Value(81200),
+    planAusgaben: const Value(66900),
+    planAbrechnungen: const Value(-180),
+    istEinnahmen: const Value(81655.4),
+    istAusgaben: const Value(67012.85),
+    istMonate: const Value(12),
+    quelle: Value(Archivquelle.istPlusPlan.schluessel),
+    istMaske: const Value(511),
+    werteVonHand: const Value(true),
+    tilgung: const Value(4820.5),
+    versicherungsbeitraege: const Value(2140),
+    liquide: const Value(17250),
+    sparzieleAngespart: const Value(5800),
+    anfangssaldo: const Value(2100),
+    kontostandPlan: const Value(2350),
+    kontostandIst: const Value(2315.87),
+    standZum: Value(tag(2025, 12, 31)),
+    abgeschlossenAm: Value(tag(2026, 2, 14)),
+    steuerSchaetzung: const Value(820),
+    steuerVorlaeufig: const Value(true),
+    nebenkostenSchaetzung: const Value(-150),
+    nebenkostenVorlaeufig: const Value(false),
+  ));
+  // Der Merkwert dieses Abschlusses, so wie die App ihn schreibt.
+  await db.setzeEinstellung(
+    Einstellung.abschlussVorher,
+    Abschlussvorher(
+      jahr: 2025,
+      planjahr: '2025',
+      anfangssaldo: '2100.0',
+      steuerjahr: '',
+      checklisteJahr: '',
+      abgeschlossenAm: tag(2026, 2, 14),
+    ).alsJson(),
+  );
 }

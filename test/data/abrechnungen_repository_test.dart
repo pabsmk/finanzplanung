@@ -54,6 +54,70 @@ void main() {
     expect(liste.single.name, 'Nebenkosten');
   });
 
+  group('uebernehmen', () {
+    test('trägt alle ein, nennt ihre Zahl und lässt die alten unverändert', () async {
+      await repo.speichern(abrechnung('Nebenkosten 2025', DateTime.utc(2026, 11, 14), -242.25));
+      await repo.speichern(AbrechnungenCompanion(
+        name: const Value('Kfz-Steuer'),
+        faelligAm: Value(DateTime.utc(2026, 10, 15)),
+        betrag: const Value(-35),
+        quelle: const Value('Bescheid'),
+        beruecksichtigen: const Value(false),
+      ));
+      final vorher = await repo.beobachteAbrechnungen().first;
+
+      final anzahl = await repo.uebernehmen([
+        abrechnung('Nebenkosten 2026', DateTime.utc(2027, 11, 14), -242.25),
+        AbrechnungenCompanion(
+          name: const Value('Kfz-Steuer'),
+          faelligAm: Value(DateTime.utc(2027, 10, 15)),
+          betrag: const Value(-40),
+          quelle: const Value('Bescheid'),
+          beruecksichtigen: const Value(false),
+        ),
+      ]);
+
+      expect(anzahl, 2);
+      final nachher = await repo.beobachteAbrechnungen().first;
+      expect(nachher, hasLength(4));
+      for (final alt in vorher) {
+        expect(nachher.firstWhere((a) => a.id == alt.id), alt);
+      }
+      final neu = nachher.where((a) => !vorher.any((v) => v.id == a.id)).toList();
+      expect(
+        neu.map((a) => (a.name, a.faelligAm, a.betrag, a.quelle, a.beruecksichtigen)),
+        [
+          ('Kfz-Steuer', DateTime.utc(2027, 10, 15), -40, 'Bescheid', false),
+          ('Nebenkosten 2026', DateTime.utc(2027, 11, 14), -242.25, '', true),
+        ],
+      );
+    });
+
+    test('ohne Zeilen trägt es nichts ein', () async {
+      expect(await repo.uebernehmen([]), 0);
+      expect(await repo.beobachteAbrechnungen().first, isEmpty);
+    });
+
+    test('scheitert eine Zeile, entsteht keine', () async {
+      await repo.speichern(abrechnung('Strom', DateTime.utc(2026, 3, 15), -86));
+
+      await expectLater(
+        repo.uebernehmen([
+          abrechnung('Strom', DateTime.utc(2027, 3, 15), -86),
+          // Ohne Namen lässt sich keine Abrechnung anlegen.
+          AbrechnungenCompanion(
+            faelligAm: Value(DateTime.utc(2027, 9, 15)),
+            betrag: const Value(-1),
+          ),
+        ]),
+        throwsA(anything),
+      );
+
+      final liste = await repo.beobachteAbrechnungen().first;
+      expect(liste.map((a) => (a.name, a.faelligAm)), [('Strom', DateTime.utc(2026, 3, 15))]);
+    });
+  });
+
   test('eine Einstellung lässt sich ändern, ohne die anderen zu berühren', () async {
     await db.setzeEinstellung(Einstellung.anfangssaldo, '2500.0');
 

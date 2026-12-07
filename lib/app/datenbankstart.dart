@@ -155,3 +155,11 @@ final datenbankstartProvider = FutureProvider<Startergebnis>(
   },
   retry: (_, _) => null,
 );
+
+/// Ob [start] noch die Datenbank beschreibt, mit der die App arbeitet. Holt
+/// der Nutzer während der Meldungen nach dem Start eine Sicherung zurück, ist
+/// die bisherige geschlossen, und der Start läuft neu.
+bool startGilt(WidgetRef ref, Startergebnis start) {
+  final jetzt = ref.read(datenbankstartProvider);
+  return !jetzt.isLoading && !jetzt.hasError && identical(jetzt.value, start);
+}

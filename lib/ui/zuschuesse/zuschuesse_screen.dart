@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/seed/wohngeldtabellen.dart' show wohngeldtabellenStand;
 import '../../domain/zuschuesse/wohngeld.dart';
+import '../../domain/zuschuesse/wohngeldstand.dart';
 import '../../domain/zuschuesse/zuschuesse.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellungen_anbieter.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
@@ -487,11 +489,20 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
       Hinweisband(
         typ: hinweisTyp,
         text: hinweisText,
-        zusatz: u.parameterStand == u.jahr
-            ? 'Parameter Stand ${u.parameterStand} · Wohngeld $wohngeldtabellenStand'
-            : 'Parameter Stand ${u.parameterStand} – für ${u.jahr} prüfen',
+        // Der Stand der Wohngeldtabellen nur, wenn die Parameter selbst passen.
+        zusatz: parameterZusatz(u.jahr, u.parameter) +
+            (u.parameter.ohneStand == 0 ? ' · Wohngeld $wohngeldtabellenStand' : ''),
       ),
       abstand,
+      if (_bereich != _Bereich.einkommen && !wohngeldtabellenGelten(u.jahr)) ...[
+        Hinweisband(
+          typ: StatusTyp.info,
+          text: 'Die Wohngeldtabellen der App haben den Stand $wohngeldtabellenStand. Für '
+              '${u.jahr} rechnet sie damit weiter – das Wohngeld ist hier nur eine grobe '
+              'Orientierung. Genau rechnet der Wohngeldrechner des Bundesbauministeriums.',
+        ),
+        abstand,
+      ],
       Wrap(
         spacing: Mass.abstand8,
         runSpacing: Mass.abstand8,

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -27,10 +28,31 @@ void main() {
       expect(kategorien, hasLength(11));
     });
 
-    test('enthält alle Steuerparameter mit Stand 2026', () async {
+    test('enthält alle Steuerparameter mit Stand 2026 und den gelieferten Stand 2027', () async {
       final zeilen = await db.select(db.parameterwerte).get();
-      expect(zeilen, hasLength(steuerparameter2026.length));
+      final zweite = parameterlieferungen[1];
+      final geliefert = [for (final werte in zweite.jahre.values) ...werte];
+      expect(zeilen, hasLength(steuerparameter2026.length + geliefert.length));
+      expect(
+        {
+          for (final z in zeilen)
+            if (z.gueltigAbJahr == 2026) (z.schluessel, z.wert, z.bezeichnung, z.hinweis),
+        },
+        {for (final p in steuerparameter2026) (p.schluessel, p.wert, p.bezeichnung, p.hinweis)},
+      );
+      for (final MapEntry(key: jahr, value: werte) in zweite.jahre.entries) {
+        expect(
+          {
+            for (final z in zeilen)
+              if (z.gueltigAbJahr == jahr) (z.schluessel, z.wert, z.hinweis),
+          },
+          {for (final w in werte) (w.schluessel, w.wert, w.hinweis)},
+        );
+      }
       expect((await db.parametersatz(2026)).wert('P_GFB'), 12348);
+      // Eine neue Datenbank hat nichts nachzumelden.
+      expect(await db.einstellung(Einstellung.parameterLieferung), '${zweite.nummer}');
+      expect(await db.einstellung(Einstellung.parameterLieferungGemeldet), '${zweite.nummer}');
     });
 
     test('startet mit den Vorgaben aus dem Blatt Einstellungen', () async {
@@ -62,14 +84,17 @@ void main() {
   });
 
   test('ein neuer Parameterstand gilt erst ab seinem Jahr', () async {
+    final jahr = neuestesParameterjahr + 1;
     await db.into(db.parameterwerte).insert(ParameterwerteCompanion.insert(
           schluessel: 'P_GFB',
-          gueltigAbJahr: 2028,
+          gueltigAbJahr: jahr,
           wert: 13000,
           bezeichnung: 'Grundfreibetrag',
         ));
-    expect((await db.parametersatz(2027)).wert('P_GFB'), 12348);
-    expect((await db.parametersatz(2028)).wert('P_GFB'), 13000);
+    final geliefert = parameterlieferungen.last.jahre[neuestesParameterjahr]!
+        .singleWhere((w) => w.schluessel == 'P_GFB');
+    expect((await db.parametersatz(jahr - 1)).wert('P_GFB'), geliefert.wert);
+    expect((await db.parametersatz(jahr)).wert('P_GFB'), 13000);
   });
 
   test('Kalendertage bleiben beim Speichern unverändert', () async {

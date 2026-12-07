@@ -9,6 +9,7 @@ import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -393,6 +394,17 @@ void main() {
     expect(_kennzahlen(tester)[3].$2, euro(0));
     expect(find.text('${euro(2000)} von ${euro(2000)}'), findsNWidgets(2));
     expect(find.text(prozent(1)), findsNWidgets(2));
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein Jahr nach der jüngsten Lieferung: Stand prüfen', (tester) async {
+    final jahr = neuestesParameterjahr + 1;
+    await starteApp(
+      tester,
+      vorbereiten: (db) => db.setzeEinstellung(Einstellung.planjahr, '$jahr'),
+    );
+    await _oeffne(tester);
+    expect(_hinweis(tester).zusatz, 'Parameter Stand ${jahr - 1} – für $jahr prüfen');
     await beendeApp(tester);
   });
 }

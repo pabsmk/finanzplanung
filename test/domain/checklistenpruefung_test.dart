@@ -1,0 +1,416 @@
+import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/domain/jahresabschluss/abrechnungsvorschlaege.dart';
+import 'package:finanzplanung/domain/jahresabschluss/checklistenpruefung.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _gas = (id: 1, name: 'Gas', istVorrat: false, abrechnungsbeginn: null);
+const _wasser = (id: 2, name: 'Wasser', istVorrat: false, abrechnungsbeginn: null);
+const _heizoel = (id: 3, name: 'Heizöl', istVorrat: true, abrechnungsbeginn: null);
+
+ChecklistenZaehler _zaehler(int id, String name, {bool vorrat = false, DateTime? beginn}) =>
+    (id: id, name: name, istVorrat: vorrat, abrechnungsbeginn: beginn);
+
+AbrechnungVorlage _abrechnung(int id, String name, DateTime faellig, {bool imPlan = true}) => (
+      id: id,
+      name: name,
+      faelligAm: faellig,
+      betrag: -100,
+      quelle: '',
+      beruecksichtigen: imPlan,
+    );
+
+/// Wechsel 2026/2027: standardmäßig nach dem Abschluss am 05.01.2027, ohne
+/// Zähler, Kredite und Vermögen – also ohne jeden Befund außer „buchungen“.
+Checklistenpruefung _pruefe({
+  int jahr = 2026,
+  int planjahr = 2027,
+  DateTime? stichtag,
+  List<ChecklistenZaehler> zaehler = const [],
+  List<({int zaehlerId, DateTime datum})> ablesungen = const [],
+  bool etwasFestzuhalten = false,
+  bool hatKredite = false,
+  ({DateTime? automatischAm})? dezemberstand,
+  DateTime? letzteBuchungImDezember,
+  double? anfangssaldo,
+  double? kontostandIst,
+  List<AbrechnungVorlage> abrechnungen = const [],
+  ({int anzahl, int vorlaeufig})? parameterFolgejahr,
+}) =>
+    pruefeCheckliste(
+      jahr: jahr,
+      planjahr: planjahr,
+      stichtag: stichtag ?? DateTime.utc(2027, 1, 5),
+      zaehler: zaehler,
+      ablesungen: ablesungen,
+      etwasFestzuhalten: etwasFestzuhalten,
+      hatKredite: hatKredite,
+      dezemberstand: dezemberstand,
+      letzteBuchungImDezember: letzteBuchungImDezember,
+      anfangssaldo: anfangssaldo,
+      kontostandIst: kontostandIst,
+      abrechnungen: abrechnungen,
+      parameterFolgejahr: parameterFolgejahr,
+    );
+
+({bool erkannt, String text})? _befund(Checklistenpruefung p, String schluessel) {
+  final b = p.befunde[schluessel];
+  return b == null ? null : (erkannt: b.erkannt, text: b.text);
+}
+
+void main() {
+  test('leer hat keinen Befund und blendet nichts aus', () {
+    expect(Checklistenpruefung.leer.befunde, isEmpty);
+    expect(Checklistenpruefung.leer.ausgeblendet, isEmpty);
+  });
+
+  test('nie erkannt und nie ausgeblendet: Zahlungen, Belege, Freistellung, Plan und Ist, '
+      'Posten, Sparziele, Budgets, Plausibilität', () {
+    final p = _pruefe(
+      zaehler: [_gas],
+      etwasFestzuhalten: true,
+      hatKredite: true,
+      dezemberstand: (automatischAm: null),
+    );
+    for (final s in [
+      'zahlungen', 'steuerbelege', 'freistellungsauftrag', 'plan_ist', 'posten', 'sparziele',
+      'budgets', 'plausibilitaet', 'kredite',
+    ]) {
+      expect(p.befunde.containsKey(s), isFalse, reason: s);
+      expect(p.ausgeblendet.containsKey(s), isFalse, reason: s);
+    }
+  });
+
+  group('buchungen', () {
+    test('ab dem neuen Jahr mit der letzten Buchung im Dezember', () {
+      final p = _pruefe(letzteBuchungImDezember: DateTime.utc(2026, 12, 15));
+      expect(_befund(p, 'buchungen'),
+          (erkannt: false, text: 'Letzte Buchung im Dezember: 15.12.2026'));
+    });
+
+    test('ohne Buchung im Dezember', () {
+      final p = _pruefe(stichtag: DateTime.utc(2027, 1, 1));
+      expect(_befund(p, 'buchungen'),
+          (erkannt: false, text: 'Noch keine Buchung im Dezember 2026'));
+    });
+
+    test('vor dem neuen Jahr kein Befund, auch vor dem Abschluss nicht', () {
+      final p = _pruefe(
+        planjahr: 2026,
+        stichtag: DateTime.utc(2026, 12, 31),
+        letzteBuchungImDezember: DateTime.utc(2026, 12, 15),
+      );
+      expect(p.befunde.containsKey('buchungen'), isFalse);
+    });
+  });
+
+  group('zaehlerstaende', () {
+    test('erkannt, wenn jeder Zähler – auch ein Vorrat – im Fenster abgelesen ist', () {
+      final p = _pruefe(
+        zaehler: [_gas, _wasser, _heizoel],
+        ablesungen: [
+          (zaehlerId: 1, datum: DateTime.utc(2026, 12, 24)),
+          (zaehlerId: 2, datum: DateTime.utc(2027, 1, 7)),
+          (zaehlerId: 3, datum: DateTime.utc(2026, 12, 31)),
+        ],
+      );
+      expect(_befund(p, 'zaehlerstaende'),
+          (erkannt: true, text: 'Ablesung zum Jahresende bei allen 3 Zählern'));
+    });
+
+    test('mit einem Zähler in der Einzahl', () {
+      final p = _pruefe(
+        zaehler: [_gas],
+        ablesungen: [(zaehlerId: 1, datum: DateTime.utc(2026, 12, 30))],
+      );
+      expect(_befund(p, 'zaehlerstaende'),
+          (erkannt: true, text: 'Ablesung zum Jahresende beim Zähler'));
+    });
+
+    test('Ablesungen am 23.12. und 08.01. liegen außerhalb des Fensters', () {
+      final p = _pruefe(
+        zaehler: [_gas, _wasser],
+        ablesungen: [
+          (zaehlerId: 1, datum: DateTime.utc(2026, 12, 23)),
+          (zaehlerId: 2, datum: DateTime.utc(2027, 1, 8)),
+        ],
+        stichtag: DateTime.utc(2027, 1, 10),
+      );
+      expect(_befund(p, 'zaehlerstaende'), (erkannt: false, text: 'Fehlt noch: Gas, Wasser'));
+    });
+
+    test('der Befund kommt erst ab dem 24.12.', () {
+      final vorher = _pruefe(
+        planjahr: 2026,
+        zaehler: [_gas],
+        stichtag: DateTime.utc(2026, 12, 23),
+      );
+      expect(vorher.befunde.containsKey('zaehlerstaende'), isFalse);
+
+      final am24 = _pruefe(
+        planjahr: 2026,
+        zaehler: [_gas],
+        stichtag: DateTime.utc(2026, 12, 24),
+      );
+      expect(_befund(am24, 'zaehlerstaende'), (erkannt: false, text: 'Fehlt noch: Gas'));
+    });
+
+    test('nennt bis zu drei fehlende Zähler alphabetisch, sonst die Zahl', () {
+      final drei = _pruefe(zaehler: [
+        _zaehler(1, 'Wasser'),
+        _zaehler(2, 'gas'),
+        _zaehler(3, 'Strom'),
+      ]);
+      expect(_befund(drei, 'zaehlerstaende')!.text, 'Fehlt noch: gas, Strom, Wasser');
+
+      final sechs = _pruefe(
+        zaehler: [for (var i = 1; i <= 6; i++) _zaehler(i, 'Zähler $i')],
+        ablesungen: [
+          (zaehlerId: 1, datum: DateTime.utc(2026, 12, 31)),
+          (zaehlerId: 2, datum: DateTime.utc(2026, 12, 31)),
+        ],
+      );
+      expect(_befund(sechs, 'zaehlerstaende')!.text, 'Fehlt noch bei 4 von 6 Zählern');
+    });
+
+    test('ein Zähler, der erst nach dem Fenster angelegt wurde, fehlt', () {
+      final p = _pruefe(
+        zaehler: [_gas, _zaehler(9, 'Strom')],
+        ablesungen: [
+          (zaehlerId: 1, datum: DateTime.utc(2026, 12, 31)),
+          (zaehlerId: 9, datum: DateTime.utc(2027, 1, 20)),
+        ],
+        stichtag: DateTime.utc(2027, 1, 20),
+      );
+      expect(_befund(p, 'zaehlerstaende')!.text, 'Fehlt noch: Strom');
+    });
+
+    test('ohne Zähler ausgeblendet', () {
+      expect(_pruefe().ausgeblendet['zaehlerstaende'], 'keine Zähler');
+    });
+  });
+
+  group('vermoegensstaende', () {
+    test('erkannt mit einem geprüften Stand zum 31.12.', () {
+      final p = _pruefe(etwasFestzuhalten: true, dezemberstand: (automatischAm: null));
+      expect(_befund(p, 'vermoegensstaende'),
+          (erkannt: true, text: 'Stand zum 31.12.2026 festgehalten'));
+    });
+
+    test('ein automatischer Stand ist noch zu prüfen', () {
+      final p = _pruefe(
+        etwasFestzuhalten: true,
+        dezemberstand: (automatischAm: DateTime.utc(2027, 1, 2)),
+      );
+      expect(_befund(p, 'vermoegensstaende'),
+          (erkannt: false, text: 'Von der App am 02.01.2027 festgehalten – noch prüfen'));
+    });
+
+    test('ohne Stand: vor dem 31.12. kein Befund, ab dem 31.12. der Hinweis', () {
+      final vorher = _pruefe(
+        planjahr: 2026,
+        etwasFestzuhalten: true,
+        stichtag: DateTime.utc(2026, 12, 30),
+      );
+      expect(vorher.befunde.containsKey('vermoegensstaende'), isFalse);
+
+      final am31 = _pruefe(
+        planjahr: 2026,
+        etwasFestzuhalten: true,
+        stichtag: DateTime.utc(2026, 12, 31),
+      );
+      expect(_befund(am31, 'vermoegensstaende'),
+          (erkannt: false, text: 'Noch kein Stand zum 31.12.2026'));
+    });
+
+    test('auch vor dem 31.12. erkannt, wenn der Stand schon da ist', () {
+      final p = _pruefe(
+        planjahr: 2026,
+        etwasFestzuhalten: true,
+        dezemberstand: (automatischAm: null),
+        stichtag: DateTime.utc(2026, 12, 3),
+      );
+      expect(_befund(p, 'vermoegensstaende')!.erkannt, isTrue);
+    });
+
+    test('ohne etwas im Vermögen ausgeblendet', () {
+      final p = _pruefe(dezemberstand: (automatischAm: null));
+      expect(p.ausgeblendet['vermoegensstaende'], 'nichts im Vermögen');
+      expect(p.befunde.containsKey('vermoegensstaende'), isFalse);
+    });
+  });
+
+  group('anfangssaldo', () {
+    test('erkannt, wenn er dem Kontostand laut Auszug gleicht (Toleranz 0,005)', () {
+      final p = _pruefe(anfangssaldo: 13250.004, kontostandIst: 13250);
+      expect(_befund(p, 'anfangssaldo'),
+          (erkannt: true, text: 'Gleich dem Kontostand laut Auszug vom 31.12.2026'));
+    });
+
+    test('abweichend mit dem Kontostand laut Auszug', () {
+      final p = _pruefe(anfangssaldo: 13250.01, kontostandIst: 2480.3);
+      expect(_befund(p, 'anfangssaldo'),
+          (erkannt: false, text: 'Weicht vom Kontostand laut Auszug ab (${euro(2480.3)})'));
+    });
+
+    test('ohne Zeile oder ohne Kontostand laut Auszug kein Befund', () {
+      expect(_pruefe(anfangssaldo: 2000).befunde.containsKey('anfangssaldo'), isFalse);
+    });
+  });
+
+  group('abrechnungen', () {
+    final vorlagen = [
+      _abrechnung(1, 'Strom', DateTime.utc(2026, 3, 15)),
+      _abrechnung(2, 'Einkommensteuer 2025', DateTime.utc(2026, 6, 30)),
+      _abrechnung(3, 'Kfz', DateTime.utc(2026, 10, 15), imPlan: false),
+      _abrechnung(4, 'Nebenkosten', DateTime.utc(2026, 11, 14)),
+    ];
+
+    test('offen mit der Zahl der fehlenden, die im Plan zählen', () {
+      final p = _pruefe(abrechnungen: [
+        ...vorlagen,
+        _abrechnung(5, 'strom', DateTime.utc(2027, 3, 15)),
+      ]);
+      expect(_befund(p, 'abrechnungen'),
+          (erkannt: false, text: '2 aus 2026 noch nicht für 2027 eingetragen'));
+    });
+
+    test('erkannt, wenn alle aus dem Plan im Folgejahr stehen', () {
+      final p = _pruefe(abrechnungen: [
+        ...vorlagen,
+        _abrechnung(5, 'Strom', DateTime.utc(2027, 3, 15)),
+        _abrechnung(6, 'Einkommensteuer 2026', DateTime.utc(2027, 6, 30)),
+        _abrechnung(7, 'Nebenkosten', DateTime.utc(2027, 11, 20)),
+      ]);
+      expect(_befund(p, 'abrechnungen'),
+          (erkannt: true, text: 'Alle 3 Abrechnungen aus 2026 für 2027 eingetragen'));
+    });
+
+    test('mit einer einzigen in der Einzahl', () {
+      final p = _pruefe(abrechnungen: [
+        _abrechnung(1, 'Strom', DateTime.utc(2026, 3, 15)),
+        _abrechnung(2, 'Strom', DateTime.utc(2027, 3, 15)),
+      ]);
+      expect(_befund(p, 'abrechnungen'),
+          (erkannt: true, text: 'Abrechnung aus 2026 für 2027 eingetragen'));
+    });
+
+    test('ohne Vorlage im Plan weder erkannt noch Befund', () {
+      final p = _pruefe(
+        abrechnungen: [_abrechnung(3, 'Kfz', DateTime.utc(2026, 10, 15), imPlan: false)],
+      );
+      expect(p.befunde.containsKey('abrechnungen'), isFalse);
+      expect(_pruefe().befunde.containsKey('abrechnungen'), isFalse);
+    });
+  });
+
+  group('zaehler', () {
+    test('erkannt, wenn jedes Abrechnungsjahr noch läuft; ein Vorrat zählt nicht', () {
+      final p = _pruefe(zaehler: [
+        _zaehler(1, 'Gas', beginn: DateTime.utc(2026, 1, 6)),
+        _zaehler(2, 'Strom', beginn: DateTime.utc(2026, 10, 1)),
+        _heizoel,
+      ]);
+      expect(_befund(p, 'zaehler'),
+          (erkannt: true, text: 'Abrechnungsjahr bei allen Zählern aktuell'));
+    });
+
+    test('abgelaufen oder ohne Beginn fehlt die Abrechnung', () {
+      final p = _pruefe(zaehler: [
+        _zaehler(1, 'Strom', beginn: DateTime.utc(2026, 1, 5)),
+        _zaehler(2, 'Gas'),
+        _zaehler(3, 'Wasser', beginn: DateTime.utc(2026, 10, 1)),
+      ]);
+      expect(_befund(p, 'zaehler'), (erkannt: false, text: 'Abrechnung fehlt: Gas, Strom'));
+    });
+
+    test('mehr als drei fehlende: die Zahl', () {
+      final p = _pruefe(zaehler: [for (var i = 1; i <= 4; i++) _zaehler(i, 'Z$i')]);
+      expect(_befund(p, 'zaehler')!.text, 'Abrechnung fehlt bei 4 von 4 Zählern');
+    });
+
+    test('nur ein Vorrat: weder erkannt noch Befund', () {
+      expect(_pruefe(zaehler: [_heizoel]).befunde.containsKey('zaehler'), isFalse);
+    });
+
+    test('ohne Zähler ausgeblendet', () {
+      expect(_pruefe().ausgeblendet['zaehler'], 'keine Zähler');
+    });
+  });
+
+  group('parameter', () {
+    test('ohne bekannten Stand kein Befund', () {
+      expect(_pruefe().befunde.containsKey('parameter'), isFalse);
+    });
+
+    test('ohne Werte für das Folgejahr', () {
+      final p = _pruefe(parameterFolgejahr: (anzahl: 0, vorlaeufig: 0));
+      expect(_befund(p, 'parameter'),
+          (erkannt: false, text: 'Für 2027 sind noch keine Werte eingetragen'));
+    });
+
+    test('mit vorläufigen Werten, auch in der Einzahl', () {
+      expect(_befund(_pruefe(parameterFolgejahr: (anzahl: 67, vorlaeufig: 2)), 'parameter'),
+          (erkannt: false, text: 'Für 2027 sind 2 Werte vorläufig'));
+      expect(_befund(_pruefe(parameterFolgejahr: (anzahl: 67, vorlaeufig: 1)), 'parameter'),
+          (erkannt: false, text: 'Für 2027 ist 1 Wert vorläufig'));
+    });
+
+    test('erkannt, wenn Werte da sind und keiner vorläufig ist', () {
+      final p = _pruefe(parameterFolgejahr: (anzahl: 67, vorlaeufig: 0));
+      expect(_befund(p, 'parameter'),
+          (erkannt: true, text: 'Werte für 2027 eingetragen, keiner vorläufig'));
+    });
+  });
+
+  group('Sperre nach dem Abschluss', () {
+    Checklistenpruefung allesDa({required int planjahr, required DateTime stichtag}) => _pruefe(
+          planjahr: planjahr,
+          stichtag: stichtag,
+          zaehler: [_zaehler(1, 'Gas', beginn: DateTime.utc(2026, 10, 1))],
+          anfangssaldo: 2000,
+          kontostandIst: 2000,
+          abrechnungen: [_abrechnung(1, 'Strom', DateTime.utc(2026, 3, 15))],
+          parameterFolgejahr: (anzahl: 67, vorlaeufig: 0),
+        );
+    const nachAbschluss = ['anfangssaldo', 'abrechnungen', 'zaehler', 'parameter'];
+
+    test('vor dem Abschluss (Planjahr = J) keine Befunde danach – auch im Januar', () {
+      final p = allesDa(planjahr: 2026, stichtag: DateTime.utc(2027, 1, 5));
+      for (final s in nachAbschluss) {
+        expect(p.befunde.containsKey(s), isFalse, reason: s);
+      }
+    });
+
+    test('Abschluss im Dezember: bis zum 31.12. keine Befunde danach', () {
+      for (final tag in [DateTime.utc(2026, 12, 3), DateTime.utc(2026, 12, 31)]) {
+        final p = allesDa(planjahr: 2027, stichtag: tag);
+        for (final s in nachAbschluss) {
+          expect(p.befunde.containsKey(s), isFalse, reason: '$s am $tag');
+        }
+      }
+    });
+
+    test('ab dem 01.01. des neuen Jahres nach dem Abschluss normal', () {
+      final p = allesDa(planjahr: 2027, stichtag: DateTime.utc(2027, 1, 2));
+      expect(p.befunde['anfangssaldo']!.erkannt, isTrue);
+      expect(p.befunde['abrechnungen'], isNotNull);
+      expect(p.befunde['zaehler']!.erkannt, isTrue);
+      expect(p.befunde['parameter']!.erkannt, isTrue);
+    });
+  });
+
+  test('ausgeblendet in fester Reihenfolge der Gründe', () {
+    final p = _pruefe(dezemberstand: (automatischAm: null));
+    expect(p.ausgeblendet.values.toList(),
+        ['keine Zähler', 'keine Zähler', 'keine Kredite', 'nichts im Vermögen']);
+    expect(p.ausgeblendet.keys.toList(),
+        ['zaehlerstaende', 'zaehler', 'kredite', 'vermoegensstaende']);
+    expect(p.ausgeblendet.values.toSet().toList(),
+        ['keine Zähler', 'keine Kredite', 'nichts im Vermögen']);
+  });
+
+  test('mit Kredit, Zähler und Vermögen wird nichts ausgeblendet', () {
+    final p = _pruefe(zaehler: [_gas], hatKredite: true, etwasFestzuhalten: true);
+    expect(p.ausgeblendet, isEmpty);
+  });
+}

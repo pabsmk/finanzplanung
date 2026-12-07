@@ -116,7 +116,7 @@ const checkliste = [
   Checklistenaufgabe(
     'parameter',
     'Steuer- und Sozialparameter für das neue Jahr prüfen',
-    'Grundfreibetrag, Tarif, Pauschalen, Kindergeld, Beitragssätze',
+    'Die Werte kommen mit dem Update – vorläufige und eigene Werte prüfen',
     modul: Modul.einstellungen,
     nachAbschluss: true,
   ),

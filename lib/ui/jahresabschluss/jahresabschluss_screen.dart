@@ -4,8 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
+import '../../data/seed/parameterlieferungen.dart';
+import '../../domain/jahresabschluss/abrechnungsvorschlaege.dart';
+import '../../domain/jahresabschluss/checklistenpruefung.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellungen_anbieter.dart';
+import '../einstellungen/parameteruebersicht_dialog.dart';
+import '../jahresplan/jahresplan_anbieter.dart';
 import '../shell/modul.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/fortschrittsbalken.dart';
@@ -17,13 +23,15 @@ import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
+import 'abrechnungen_uebernehmen_dialog.dart';
 import 'checkliste.dart';
 import 'jahre_diagramme.dart';
 import 'jahresabschluss_anbieter.dart';
 import 'jahresabschluss_dialoge.dart';
+import 'jahresblatt_dialog.dart';
 
-const _untertitel =
-    'Plan und Ist des Planjahres, Vermögen zum Jahresende, Checkliste und Entwicklung über die Jahre';
+const _untertitel = 'Plan und Ist des Planjahres, Vermögen zum Jahresende, Checkliste und '
+    'Entwicklung über die Jahre';
 
 const _strich = '–';
 
@@ -40,6 +48,20 @@ String _anteil(double anteil, {int stellen = 1}) => prozent(anteil, nachkommaste
 
 /// Guthaben mit Plus, Nachzahlung mit Minus; ohne Wert der Ersatztext.
 String _ergebnis(double? betrag, String ohne) => betrag == null ? ohne : euroMitVorzeichen(betrag);
+
+AbrechnungVorlage _vorlage(AbrechnungZeile a) => (
+      id: a.id,
+      name: a.name,
+      faelligAm: a.faelligAm,
+      betrag: a.betrag,
+      quelle: a.quelle,
+      beruecksichtigen: a.beruecksichtigen,
+    );
+
+/// Unter dieser Breite stehen die beiden Karten des Bereichs „Abschluss“
+/// untereinander – nebeneinander fände ein langer Wert wie „offen – noch keine
+/// Angaben im Modul Steuer“ keinen Platz.
+const _kartenNebeneinander = 760.0;
 
 /// Modul Jahresabschluss nach den Figma-Screens „Jahresabschluss · …“: Plan und
 /// Ist des Planjahres, Checkliste zum Jahreswechsel und Mehrjahresübersicht.
@@ -64,20 +86,90 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
     if (ergebnis == null || !mounted) return;
     // Nach dem Wechsel stehen die Aufgaben „Nach dem Abschluss“ an.
     setState(() => _bereich = _Bereich.checkliste);
+    final jahr = ergebnis.jahr;
     final archiv = ergebnis.archivdatei;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      duration: const Duration(seconds: 8),
-      content: Text(
-        'Jahr ${ergebnis.jahr} abgeschlossen – das Planjahr ist jetzt ${ergebnis.neuesPlanjahr}.'
-        '${archiv == null ? '' : ' Archivkopie: $archiv'}',
-      ),
-    ));
+    final melder = ScaffoldMessenger.of(context);
+    void melden() => melder.showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text(
+            'Jahr $jahr abgeschlossen – das Planjahr ist jetzt ${ergebnis.neuesPlanjahr}. '
+            'Zurücknehmen kannst du den Abschluss im Jahresblatt $jahr.'
+            '${archiv == null ? '' : ' Archivkopie: $archiv'}',
+          ),
+        ));
+    // Nur, wenn es etwas anzukreuzen gibt. Lädt die Liste noch, bleibt der Weg
+    // über die Checkliste.
+    final abrechnungen = ref.read(abrechnungenProvider).value;
+    final offen = abrechnungen != null &&
+        abrechnungsvorschlaege([for (final a in abrechnungen) _vorlage(a)], jahr)
+            .any((v) => v.vorausgewaehlt);
+    if (!offen) {
+      melden();
+      return;
+    }
+    // Die Meldung liefe sonst ungelesen hinter dem Dialog ab.
+    await zeigeAbrechnungenUebernehmen(context, jahr);
+    melden();
   }
 
   void _jahrBearbeiten([JahrZeile? bisher]) => showDialog<void>(
         context: context,
         builder: (_) => JahrDialog(bisher: bisher),
       );
+
+  /// Öffnet das Jahresblatt und danach, was dort gewählt wurde – mit dem
+  /// Kontext des Bildschirms, denn das Blatt ist dann schon zu.
+  Future<void> _jahresblatt(int jahr) async {
+    final aktion = await zeigeJahresblatt(context, jahr);
+    if (aktion == null || !mounted) return;
+    if (aktion == Jahresblattaktion.zuruecknehmen) {
+      await abschlussZuruecknehmen(context, ref);
+      return;
+    }
+    final zeile = ref.read(archivjahreProvider).value?.where((z) => z.jahr == jahr).firstOrNull;
+    if (zeile == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => switch (aktion) {
+        Jahresblattaktion.neuBerechnen => JahrNeuBerechnenDialog(zeile: zeile),
+        _ => JahrDialog(bisher: zeile),
+      },
+    );
+  }
+
+  /// Der Knopf rechts in der Zeile einer Aufgabe; `null` ohne Knopf.
+  (String, VoidCallback)? _aufgabenknopf(
+    Checklistenaufgabe aufgabe,
+    Checklistenstand liste,
+    List<AbrechnungZeile>? abrechnungen,
+  ) {
+    final jahr = liste.jahr;
+    if (aufgabe.schluessel == 'abrechnungen' &&
+        (abrechnungen?.any((a) => a.faelligAm?.year == jahr) ?? false)) {
+      return ('Übernehmen …', () => zeigeAbrechnungenUebernehmen(context, jahr));
+    }
+    final modul = aufgabe.modul;
+    if (modul == null) return null;
+    // Bringt die App Werte für das neue Jahr mit, zeigt die Übersicht, was sie
+    // eingetragen hat. Für ein Jahr ohne Lieferung bliebe sie zu – dann wie
+    // bisher die Einstellungen.
+    if (aufgabe.schluessel == 'parameter' && jahr + 1 <= neuestesParameterjahr) {
+      return (
+        modul.titel,
+        () {
+          final geliefert = ref
+              .read(parameterlieferungenProvider)
+              .any((l) => l.jahre.containsKey(jahr + 1));
+          if (geliefert) {
+            zeigeParameteruebersicht(context, jahr + 1);
+          } else {
+            widget.onModulOeffnen(modul);
+          }
+        },
+      );
+    }
+    return (modul.titel, () => widget.onModulOeffnen(modul));
+  }
 
   Future<void> _zuruecksetzen(int planjahr) async {
     final bestaetigt = await rueckfrage(
@@ -97,6 +189,9 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
     final mehrjahre = ref.watch(mehrjahresuebersichtProvider);
     final archiv = ref.watch(archivjahreProvider);
     final liste = ref.watch(checklistenstandProvider);
+    // Die Rücknahme aus dem Jahresblatt liest ihn erst nach dessen Schließen;
+    // beobachtet bleibt er geladen.
+    ref.watch(zuruecknehmbaresJahrProvider);
 
     for (final quelle in <AsyncValue<Object?>>[abschluss, mehrjahre, archiv]) {
       if (quelle.hasError) {
@@ -105,7 +200,12 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
         );
       }
     }
-    if (!abschluss.hasValue || !mehrjahre.hasValue || !archiv.hasValue || liste == null) {
+    // Auf die Erkennung warten, damit die Zahlen der Checkliste nicht springen.
+    if (!abschluss.hasValue ||
+        !mehrjahre.hasValue ||
+        !archiv.hasValue ||
+        liste == null ||
+        !liste.pruefungGeladen) {
       return const Center(child: CircularProgressIndicator());
     }
 
@@ -130,9 +230,10 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
     Checklistenstand liste,
   ) {
     final saldo = a.zeile(PlanIstArt.saldo);
-    final quelle = a.istVollstaendig ? 'das Ist' : 'der Plan';
+    final quelle = a.istVollstaendig ? 'Ist' : 'Plan';
     final vorjahr = archiv.where((z) => z.jahr < a.jahr).lastOrNull;
     final archiviert = archiv.any((z) => z.jahr == a.jahr);
+    final abrechnungen = ref.watch(abrechnungenProvider).value;
 
     return [
       Modulkopf(
@@ -149,7 +250,7 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
             (
               'Monate mit Ist-Daten',
               '${a.istMonate} von $istMonateVollstaendig',
-              'Ins Archiv geht $quelle',
+              'Vorgeschlagen: $quelle',
             ),
             (
               'Saldo laut Plan',
@@ -161,8 +262,9 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
               euro(a.nettovermoegen),
               vorjahr == null
                   ? 'Vermögen abzüglich Schulden'
-                  : '${euroMitVorzeichen(a.nettovermoegen - jahreswerteAus(vorjahr).nettovermoegen)} '
-                      'gegenüber ${vorjahr.jahr}',
+                  : '${euroMitVorzeichen(
+                      a.nettovermoegen - jahreswerteAus(vorjahr).nettovermoegen,
+                    )} gegenüber ${vorjahr.jahr}',
             ),
             (
               'Checkliste',
@@ -185,16 +287,17 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
       else if (a.istVollstaendig)
         const Hinweisband(
           typ: StatusTyp.positiv,
-          text: 'Alle zwölf Monate haben Ist-Daten – ins Archiv geht das Ist.',
+          text: 'Alle zwölf Monate haben Ist-Daten – vorgeschlagen ist das Ist.',
         )
       else
         Hinweisband(
           typ: StatusTyp.info,
           text: a.istMonate == 0
-              ? 'Noch kein Monat hat Ist-Daten – ins Archiv geht deshalb der Plan.'
-              : 'Erst ${a.istMonate} von $istMonateVollstaendig Monaten haben Ist-Daten – ins '
-                  'Archiv geht deshalb der Plan.',
-          zusatz: 'Ab zwölf Monaten zählt das Ist',
+              ? 'Noch kein Monat hat Ist-Daten – vorgeschlagen ist deshalb der Plan.'
+              : 'Erst ${a.istMonate} von $istMonateVollstaendig Monaten '
+                  '${a.istMonate == 1 ? 'hat' : 'haben'} Ist-Daten – vorgeschlagen ist deshalb '
+                  'der Plan.',
+          zusatz: 'Ab zwölf Monaten ist das Ist vorgeschlagen',
         ),
       const SizedBox(height: Mass.abstand24),
       Wrap(
@@ -213,57 +316,66 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
         _Bereich.abschluss => [
             _PlanIstTabelle(a),
             const SizedBox(height: Mass.abstand24),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Kennzahlkarte(
-                    titel: 'Vermögen und Schulden zum Jahresende',
-                    zeilen: [
-                      ('Gesamtvermögen', euro(a.gesamtvermoegen)),
-                      ('davon liquide', euro(a.liquide)),
-                      ('Schulden (Restschuld Kredite)', euro(a.schulden)),
-                      ('Nettovermögen', euro(a.nettovermoegen)),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: Mass.abstand16),
-                Expanded(
-                  child: Kennzahlkarte(
-                    titel: 'Weitere Jahreswerte',
-                    zeilen: [
-                      ('Zinskosten Kredite im Planjahr', euro(a.zinskosten)),
-                      ('Tilgung Kredite im Planjahr', euro(a.tilgung)),
-                      (
-                        'Steuer: Erstattung (+) / Nachzahlung (–)',
-                        _ergebnis(a.steuerErgebnis, 'offen – noch keine Angaben im Modul Steuer'),
-                      ),
-                      (
-                        'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
-                        _ergebnis(a.nebenkostenErgebnis, 'keine Abrechnung erfasst'),
-                      ),
-                      (
-                        'Versicherungsbeiträge',
-                        a.versicherungsbeitraege == null
-                            ? 'wird berechnet'
-                            : euro(a.versicherungsbeitraege!),
-                      ),
-                      ('Auf Sparziele angespart', euro(a.sparzieleAngespart)),
-                    ],
-                  ),
-                ),
-              ],
+            LayoutBuilder(
+              builder: (context, platz) {
+                final vermoegen = Kennzahlkarte(
+                  titel: 'Vermögen und Schulden heute',
+                  zeilen: [
+                    ('Gesamtvermögen', euro(a.gesamtvermoegen)),
+                    ('davon liquide', euro(a.liquide)),
+                    ('Schulden (Restschuld Kredite)', euro(a.schulden)),
+                    ('Nettovermögen', euro(a.nettovermoegen)),
+                  ],
+                );
+                final weitere = Kennzahlkarte(
+                  titel: 'Weitere Jahreswerte',
+                  zeilen: [
+                    ('Zinskosten Kredite im Planjahr', euro(a.zinskosten)),
+                    ('Tilgung Kredite im Planjahr', euro(a.tilgung)),
+                    (
+                      'Steuer: Erstattung (+) / Nachzahlung (–)',
+                      _ergebnis(a.steuerErgebnis, 'offen – noch keine Angaben im Modul Steuer'),
+                    ),
+                    (
+                      'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
+                      _ergebnis(a.nebenkostenErgebnis, 'keine Abrechnung erfasst'),
+                    ),
+                    (
+                      'Versicherungsbeiträge',
+                      a.versicherungsbeitraege == null
+                          ? 'wird berechnet'
+                          : euro(a.versicherungsbeitraege!),
+                    ),
+                    ('Auf Sparziele angespart', euro(a.sparzieleAngespart)),
+                  ],
+                );
+                if (platz.maxWidth < _kartenNebeneinander) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [vermoegen, const SizedBox(height: Mass.abstand16), weitere],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: vermoegen),
+                    const SizedBox(width: Mass.abstand16),
+                    Expanded(child: weitere),
+                  ],
+                );
+              },
             ),
           ],
         _Bereich.checkliste => [
             _Checklistenkarte(
               stand: liste,
-              onModulOeffnen: widget.onModulOeffnen,
+              knopf: (aufgabe) => _aufgabenknopf(aufgabe, liste, abrechnungen),
               onUmschalten: (aufgabe, erledigt) => ref
                   .read(jahresabschlussRepositoryProvider)
                   .setzeErledigt(aufgabe.schluessel, erledigt),
-              // Auch eine leere Liste eines früheren Jahres lässt sich neu beginnen.
-              onZuruecksetzen: liste.anzahlErledigt == 0 && liste.jahr == a.jahr
+              // Auch eine leere Liste eines früheren Jahres lässt sich neu beginnen. Erkannte
+              // Aufgaben haben keinen Haken, den das Zurücksetzen entfernen könnte.
+              onZuruecksetzen: liste.anzahlVonHand == 0 && liste.jahr == a.jahr
                   ? null
                   : () => _zuruecksetzen(a.jahr),
             ),
@@ -310,7 +422,7 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
               uebersicht: m,
               archiv: archiv,
               onNachtragen: _jahrBearbeiten,
-              onBearbeiten: _jahrBearbeiten,
+              onJahresblatt: _jahresblatt,
               onLaufendesJahr: () => setState(() => _bereich = _Bereich.abschluss),
             ),
             const SizedBox(height: Mass.abstand24),
@@ -432,19 +544,23 @@ class _PlanIstTabelle extends StatelessWidget {
 class _Checklistenkarte extends StatelessWidget {
   const _Checklistenkarte({
     required this.stand,
-    required this.onModulOeffnen,
+    required this.knopf,
     required this.onUmschalten,
     required this.onZuruecksetzen,
   });
 
   final Checklistenstand stand;
-  final ValueChanged<Modul> onModulOeffnen;
+
+  /// Text und Ziel des Knopfs rechts in der Zeile einer Aufgabe.
+  final (String, VoidCallback)? Function(Checklistenaufgabe aufgabe) knopf;
   final void Function(Checklistenaufgabe aufgabe, bool erledigt) onUmschalten;
   final VoidCallback? onZuruecksetzen;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final ausgeblendet = stand.pruefung.ausgeblendet;
+    final sichtbar = stand.sichtbar;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(Mass.abstand20),
@@ -475,13 +591,23 @@ class _Checklistenkarte extends StatelessWidget {
             ]) ...[
               const SizedBox(height: Mass.abstand20),
               Text(titel, style: text.labelMedium?.copyWith(color: AppFarben.textSekundaer)),
-              for (final aufgabe in checkliste.where((a) => a.nachAbschluss == nachAbschluss))
+              for (final aufgabe in sichtbar.where((a) => a.nachAbschluss == nachAbschluss))
                 _Aufgabenzeile(
                   aufgabe: aufgabe,
-                  erledigt: stand.erledigt.contains(aufgabe.schluessel),
+                  vonHand: stand.vonHand(aufgabe),
+                  befund: stand.pruefung.befunde[aufgabe.schluessel],
+                  knopf: knopf(aufgabe),
                   onUmschalten: (erledigt) => onUmschalten(aufgabe, erledigt),
-                  onModulOeffnen: onModulOeffnen,
                 ),
+            ],
+            if (ausgeblendet.isNotEmpty) ...[
+              const SizedBox(height: Mass.abstand12),
+              Text(
+                // Gleiche Gründe nur einmal: „keine Zähler“ gilt für zwei Aufgaben.
+                '${ausgeblendet.length == 1 ? '1 Aufgabe' : '${ausgeblendet.length} Aufgaben'} '
+                'ausgeblendet: ${ausgeblendet.values.toSet().join(', ')}',
+                style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+              ),
             ],
           ],
         ),
@@ -490,27 +616,33 @@ class _Checklistenkarte extends StatelessWidget {
   }
 }
 
-/// Figma-Baustein „Checkliste/Aufgabe“: Kästchen, Aufgabe mit Hinweis und
-/// rechts das Modul, in dem sie erledigt wird.
+/// Figma-Baustein „Checkliste/Aufgabe“: Kästchen, Aufgabe mit Hinweis oder
+/// Befund und rechts das Modul, in dem sie erledigt wird.
+///
+/// Das Kästchen zeigt nur den Haken von Hand. Was die App selbst erkennt,
+/// trägt die Marke „erkannt“; ein Klick ändert daran nichts.
 class _Aufgabenzeile extends StatelessWidget {
   const _Aufgabenzeile({
     required this.aufgabe,
-    required this.erledigt,
+    required this.vonHand,
+    required this.befund,
+    required this.knopf,
     required this.onUmschalten,
-    required this.onModulOeffnen,
   });
 
   final Checklistenaufgabe aufgabe;
-  final bool erledigt;
+  final bool vonHand;
+  final Aufgabenbefund? befund;
+  final (String, VoidCallback)? knopf;
   final ValueChanged<bool> onUmschalten;
-  final ValueChanged<Modul> onModulOeffnen;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final modul = aufgabe.modul;
+    final erkannt = befund?.erkannt ?? false;
+    final knopf = this.knopf;
     return InkWell(
-      onTap: () => onUmschalten(!erledigt),
+      onTap: () => onUmschalten(!vonHand),
       child: Container(
         height: 56,
         decoration: const BoxDecoration(
@@ -522,7 +654,7 @@ class _Aufgabenzeile extends StatelessWidget {
               width: 20,
               height: 20,
               child: Checkbox(
-                value: erledigt,
+                value: vonHand,
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 onChanged: (wert) => onUmschalten(wert ?? false),
               ),
@@ -538,12 +670,12 @@ class _Aufgabenzeile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: text.bodyMedium?.copyWith(
-                      color: erledigt ? AppFarben.textSekundaer : AppFarben.textPrimaer,
-                      decoration: erledigt ? TextDecoration.lineThrough : null,
+                      color: vonHand || erkannt ? AppFarben.textSekundaer : AppFarben.textPrimaer,
+                      decoration: vonHand ? TextDecoration.lineThrough : null,
                     ),
                   ),
                   Text(
-                    aufgabe.hinweis,
+                    befund?.text ?? aufgabe.hinweis,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
@@ -551,10 +683,15 @@ class _Aufgabenzeile extends StatelessWidget {
                 ],
               ),
             ),
-            if (modul != null)
+            if (erkannt) ...[
+              const SizedBox(width: Mass.abstand8),
+              const StatusChip(typ: StatusTyp.positiv, text: 'erkannt'),
+              const SizedBox(width: Mass.abstand8),
+            ],
+            if (knopf != null)
               TextButton(
-                onPressed: () => onModulOeffnen(modul),
-                child: Text(modul.titel),
+                onPressed: knopf.$2,
+                child: Text(knopf.$1),
               ),
           ],
         ),
@@ -636,14 +773,16 @@ class _Jahrestabelle extends StatelessWidget {
     required this.uebersicht,
     required this.archiv,
     required this.onNachtragen,
-    required this.onBearbeiten,
+    required this.onJahresblatt,
     required this.onLaufendesJahr,
   });
 
   final Mehrjahresuebersicht uebersicht;
   final List<JahrZeile> archiv;
   final VoidCallback onNachtragen;
-  final ValueChanged<JahrZeile> onBearbeiten;
+
+  /// Öffnet das Jahresblatt eines archivierten Jahres.
+  final ValueChanged<int> onJahresblatt;
   final VoidCallback onLaufendesJahr;
 
   @override
@@ -652,6 +791,7 @@ class _Jahrestabelle extends StatelessWidget {
     final primaer = text.bodyMedium?.copyWith(color: AppFarben.textPrimaer);
     final sekundaer = text.bodyMedium?.copyWith(color: AppFarben.textSekundaer);
     final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+    final warnung = text.bodyMedium?.copyWith(color: AppFarben.statusWarnung);
     final jahre = uebersicht.jahre;
     final mitLaufendem = jahre.any((j) => j.werte.laufend);
 
@@ -694,12 +834,20 @@ class _Jahrestabelle extends StatelessWidget {
       onTap: (i) {
         final j = jahre[i].werte;
         if (j.laufend) return onLaufendesJahr();
-        onBearbeiten(archiv.firstWhere((z) => z.jahr == j.jahr));
+        onJahresblatt(j.jahr);
       },
       zellen: (context, i) {
         final j = jahre[i].werte;
         final delta = jahre[i].deltaNettovermoegen;
         String ganz(double? betrag) => betrag == null ? _strich : euroGanz(betrag);
+        // Ein vorläufiges Ergebnis in Warnfarbe; fehlt es noch, steht dort „offen“.
+        Widget ergebnis(double? betrag, bool vorlaeufig) => vorlaeufig
+            ? zahl(betrag == null ? 'offen' : euroGanz(betrag), warnung)
+            : zahl(ganz(betrag), primaer);
+        final vorlaeufig = [
+          if (j.steuerVorlaeufig) 'Steuer: Bescheid fehlt noch',
+          if (j.nebenkostenVorlaeufig) 'Nebenkosten: Abrechnung fehlt noch',
+        ];
         return [
           // Jahr und Marke bleiben auch in einem schmalen Fenster in ihrer Spalte.
           FittedBox(
@@ -712,6 +860,12 @@ class _Jahrestabelle extends StatelessWidget {
                 if (j.laufend) ...[
                   const SizedBox(width: Mass.abstand8),
                   const StatusChip(typ: StatusTyp.info, text: 'laufend'),
+                ] else if (vorlaeufig.isNotEmpty) ...[
+                  const SizedBox(width: Mass.abstand8),
+                  Tooltip(
+                    message: vorlaeufig.join(' · '),
+                    child: const StatusChip(typ: StatusTyp.warnung, text: 'vorläufig'),
+                  ),
                 ],
               ],
             ),
@@ -727,8 +881,8 @@ class _Jahrestabelle extends StatelessWidget {
             delta == null ? _strich : '${delta > 0 ? '+' : ''}${euroGanz(delta)}',
             sekundaer,
           ),
-          zahl(ganz(j.steuerErgebnis), primaer),
-          zahl(ganz(j.nebenkostenErgebnis), primaer),
+          ergebnis(j.steuerErgebnis, j.steuerVorlaeufig),
+          ergebnis(j.nebenkostenErgebnis, j.nebenkostenVorlaeufig),
           zahl(euroGanz(j.zinskosten), primaer),
         ];
       },

@@ -11077,6 +11077,251 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _planEinnahmenMeta = const VerificationMeta(
+    'planEinnahmen',
+  );
+  @override
+  late final GeneratedColumn<double> planEinnahmen = GeneratedColumn<double>(
+    'plan_einnahmen',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _planAusgabenMeta = const VerificationMeta(
+    'planAusgaben',
+  );
+  @override
+  late final GeneratedColumn<double> planAusgaben = GeneratedColumn<double>(
+    'plan_ausgaben',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _planAbrechnungenMeta = const VerificationMeta(
+    'planAbrechnungen',
+  );
+  @override
+  late final GeneratedColumn<double> planAbrechnungen = GeneratedColumn<double>(
+    'plan_abrechnungen',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _istEinnahmenMeta = const VerificationMeta(
+    'istEinnahmen',
+  );
+  @override
+  late final GeneratedColumn<double> istEinnahmen = GeneratedColumn<double>(
+    'ist_einnahmen',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _istAusgabenMeta = const VerificationMeta(
+    'istAusgaben',
+  );
+  @override
+  late final GeneratedColumn<double> istAusgaben = GeneratedColumn<double>(
+    'ist_ausgaben',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _istMonateMeta = const VerificationMeta(
+    'istMonate',
+  );
+  @override
+  late final GeneratedColumn<int> istMonate = GeneratedColumn<int>(
+    'ist_monate',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _quelleMeta = const VerificationMeta('quelle');
+  @override
+  late final GeneratedColumn<String> quelle = GeneratedColumn<String>(
+    'quelle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _istMaskeMeta = const VerificationMeta(
+    'istMaske',
+  );
+  @override
+  late final GeneratedColumn<int> istMaske = GeneratedColumn<int>(
+    'ist_maske',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _werteVonHandMeta = const VerificationMeta(
+    'werteVonHand',
+  );
+  @override
+  late final GeneratedColumn<bool> werteVonHand = GeneratedColumn<bool>(
+    'werte_von_hand',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("werte_von_hand" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _tilgungMeta = const VerificationMeta(
+    'tilgung',
+  );
+  @override
+  late final GeneratedColumn<double> tilgung = GeneratedColumn<double>(
+    'tilgung',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _versicherungsbeitraegeMeta =
+      const VerificationMeta('versicherungsbeitraege');
+  @override
+  late final GeneratedColumn<double> versicherungsbeitraege =
+      GeneratedColumn<double>(
+        'versicherungsbeitraege',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _liquideMeta = const VerificationMeta(
+    'liquide',
+  );
+  @override
+  late final GeneratedColumn<double> liquide = GeneratedColumn<double>(
+    'liquide',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sparzieleAngespartMeta =
+      const VerificationMeta('sparzieleAngespart');
+  @override
+  late final GeneratedColumn<double> sparzieleAngespart =
+      GeneratedColumn<double>(
+        'sparziele_angespart',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _anfangssaldoMeta = const VerificationMeta(
+    'anfangssaldo',
+  );
+  @override
+  late final GeneratedColumn<double> anfangssaldo = GeneratedColumn<double>(
+    'anfangssaldo',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kontostandPlanMeta = const VerificationMeta(
+    'kontostandPlan',
+  );
+  @override
+  late final GeneratedColumn<double> kontostandPlan = GeneratedColumn<double>(
+    'kontostand_plan',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kontostandIstMeta = const VerificationMeta(
+    'kontostandIst',
+  );
+  @override
+  late final GeneratedColumn<double> kontostandIst = GeneratedColumn<double>(
+    'kontostand_ist',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> standZum =
+      GeneratedColumn<String>(
+        'stand_zum',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($JahreTable.$converterstandZumn);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  abgeschlossenAm = GeneratedColumn<String>(
+    'abgeschlossen_am',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<DateTime?>($JahreTable.$converterabgeschlossenAmn);
+  static const VerificationMeta _steuerSchaetzungMeta = const VerificationMeta(
+    'steuerSchaetzung',
+  );
+  @override
+  late final GeneratedColumn<double> steuerSchaetzung = GeneratedColumn<double>(
+    'steuer_schaetzung',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _steuerVorlaeufigMeta = const VerificationMeta(
+    'steuerVorlaeufig',
+  );
+  @override
+  late final GeneratedColumn<bool> steuerVorlaeufig = GeneratedColumn<bool>(
+    'steuer_vorlaeufig',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("steuer_vorlaeufig" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _nebenkostenSchaetzungMeta =
+      const VerificationMeta('nebenkostenSchaetzung');
+  @override
+  late final GeneratedColumn<double> nebenkostenSchaetzung =
+      GeneratedColumn<double>(
+        'nebenkosten_schaetzung',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _nebenkostenVorlaeufigMeta =
+      const VerificationMeta('nebenkostenVorlaeufig');
+  @override
+  late final GeneratedColumn<bool> nebenkostenVorlaeufig =
+      GeneratedColumn<bool>(
+        'nebenkosten_vorlaeufig',
+        aliasedName,
+        true,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("nebenkosten_vorlaeufig" IN (0, 1))',
+        ),
+      );
   @override
   List<GeneratedColumn> get $columns => [
     jahr,
@@ -11088,6 +11333,28 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
     nebenkostenErgebnis,
     zinskosten,
     notiz,
+    planEinnahmen,
+    planAusgaben,
+    planAbrechnungen,
+    istEinnahmen,
+    istAusgaben,
+    istMonate,
+    quelle,
+    istMaske,
+    werteVonHand,
+    tilgung,
+    versicherungsbeitraege,
+    liquide,
+    sparzieleAngespart,
+    anfangssaldo,
+    kontostandPlan,
+    kontostandIst,
+    standZum,
+    abgeschlossenAm,
+    steuerSchaetzung,
+    steuerVorlaeufig,
+    nebenkostenSchaetzung,
+    nebenkostenVorlaeufig,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -11172,6 +11439,171 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('plan_einnahmen')) {
+      context.handle(
+        _planEinnahmenMeta,
+        planEinnahmen.isAcceptableOrUnknown(
+          data['plan_einnahmen']!,
+          _planEinnahmenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('plan_ausgaben')) {
+      context.handle(
+        _planAusgabenMeta,
+        planAusgaben.isAcceptableOrUnknown(
+          data['plan_ausgaben']!,
+          _planAusgabenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('plan_abrechnungen')) {
+      context.handle(
+        _planAbrechnungenMeta,
+        planAbrechnungen.isAcceptableOrUnknown(
+          data['plan_abrechnungen']!,
+          _planAbrechnungenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ist_einnahmen')) {
+      context.handle(
+        _istEinnahmenMeta,
+        istEinnahmen.isAcceptableOrUnknown(
+          data['ist_einnahmen']!,
+          _istEinnahmenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ist_ausgaben')) {
+      context.handle(
+        _istAusgabenMeta,
+        istAusgaben.isAcceptableOrUnknown(
+          data['ist_ausgaben']!,
+          _istAusgabenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ist_monate')) {
+      context.handle(
+        _istMonateMeta,
+        istMonate.isAcceptableOrUnknown(data['ist_monate']!, _istMonateMeta),
+      );
+    }
+    if (data.containsKey('quelle')) {
+      context.handle(
+        _quelleMeta,
+        quelle.isAcceptableOrUnknown(data['quelle']!, _quelleMeta),
+      );
+    }
+    if (data.containsKey('ist_maske')) {
+      context.handle(
+        _istMaskeMeta,
+        istMaske.isAcceptableOrUnknown(data['ist_maske']!, _istMaskeMeta),
+      );
+    }
+    if (data.containsKey('werte_von_hand')) {
+      context.handle(
+        _werteVonHandMeta,
+        werteVonHand.isAcceptableOrUnknown(
+          data['werte_von_hand']!,
+          _werteVonHandMeta,
+        ),
+      );
+    }
+    if (data.containsKey('tilgung')) {
+      context.handle(
+        _tilgungMeta,
+        tilgung.isAcceptableOrUnknown(data['tilgung']!, _tilgungMeta),
+      );
+    }
+    if (data.containsKey('versicherungsbeitraege')) {
+      context.handle(
+        _versicherungsbeitraegeMeta,
+        versicherungsbeitraege.isAcceptableOrUnknown(
+          data['versicherungsbeitraege']!,
+          _versicherungsbeitraegeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('liquide')) {
+      context.handle(
+        _liquideMeta,
+        liquide.isAcceptableOrUnknown(data['liquide']!, _liquideMeta),
+      );
+    }
+    if (data.containsKey('sparziele_angespart')) {
+      context.handle(
+        _sparzieleAngespartMeta,
+        sparzieleAngespart.isAcceptableOrUnknown(
+          data['sparziele_angespart']!,
+          _sparzieleAngespartMeta,
+        ),
+      );
+    }
+    if (data.containsKey('anfangssaldo')) {
+      context.handle(
+        _anfangssaldoMeta,
+        anfangssaldo.isAcceptableOrUnknown(
+          data['anfangssaldo']!,
+          _anfangssaldoMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kontostand_plan')) {
+      context.handle(
+        _kontostandPlanMeta,
+        kontostandPlan.isAcceptableOrUnknown(
+          data['kontostand_plan']!,
+          _kontostandPlanMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kontostand_ist')) {
+      context.handle(
+        _kontostandIstMeta,
+        kontostandIst.isAcceptableOrUnknown(
+          data['kontostand_ist']!,
+          _kontostandIstMeta,
+        ),
+      );
+    }
+    if (data.containsKey('steuer_schaetzung')) {
+      context.handle(
+        _steuerSchaetzungMeta,
+        steuerSchaetzung.isAcceptableOrUnknown(
+          data['steuer_schaetzung']!,
+          _steuerSchaetzungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('steuer_vorlaeufig')) {
+      context.handle(
+        _steuerVorlaeufigMeta,
+        steuerVorlaeufig.isAcceptableOrUnknown(
+          data['steuer_vorlaeufig']!,
+          _steuerVorlaeufigMeta,
+        ),
+      );
+    }
+    if (data.containsKey('nebenkosten_schaetzung')) {
+      context.handle(
+        _nebenkostenSchaetzungMeta,
+        nebenkostenSchaetzung.isAcceptableOrUnknown(
+          data['nebenkosten_schaetzung']!,
+          _nebenkostenSchaetzungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('nebenkosten_vorlaeufig')) {
+      context.handle(
+        _nebenkostenVorlaeufigMeta,
+        nebenkostenVorlaeufig.isAcceptableOrUnknown(
+          data['nebenkosten_vorlaeufig']!,
+          _nebenkostenVorlaeufigMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -11217,6 +11649,98 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      planEinnahmen: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}plan_einnahmen'],
+      ),
+      planAusgaben: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}plan_ausgaben'],
+      ),
+      planAbrechnungen: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}plan_abrechnungen'],
+      ),
+      istEinnahmen: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}ist_einnahmen'],
+      ),
+      istAusgaben: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}ist_ausgaben'],
+      ),
+      istMonate: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ist_monate'],
+      ),
+      quelle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}quelle'],
+      ),
+      istMaske: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ist_maske'],
+      ),
+      werteVonHand: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}werte_von_hand'],
+      ),
+      tilgung: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}tilgung'],
+      ),
+      versicherungsbeitraege: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}versicherungsbeitraege'],
+      ),
+      liquide: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}liquide'],
+      ),
+      sparzieleAngespart: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}sparziele_angespart'],
+      ),
+      anfangssaldo: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}anfangssaldo'],
+      ),
+      kontostandPlan: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kontostand_plan'],
+      ),
+      kontostandIst: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kontostand_ist'],
+      ),
+      standZum: $JahreTable.$converterstandZumn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}stand_zum'],
+        ),
+      ),
+      abgeschlossenAm: $JahreTable.$converterabgeschlossenAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}abgeschlossen_am'],
+        ),
+      ),
+      steuerSchaetzung: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}steuer_schaetzung'],
+      ),
+      steuerVorlaeufig: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}steuer_vorlaeufig'],
+      ),
+      nebenkostenSchaetzung: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}nebenkosten_schaetzung'],
+      ),
+      nebenkostenVorlaeufig: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}nebenkosten_vorlaeufig'],
+      ),
     );
   }
 
@@ -11224,6 +11748,15 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
   $JahreTable createAlias(String alias) {
     return $JahreTable(attachedDatabase, alias);
   }
+
+  static TypeConverter<DateTime, String> $converterstandZum =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterstandZumn =
+      NullAwareTypeConverter.wrap($converterstandZum);
+  static TypeConverter<DateTime, String> $converterabgeschlossenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterabgeschlossenAmn =
+      NullAwareTypeConverter.wrap($converterabgeschlossenAm);
 }
 
 class JahrZeile extends DataClass implements Insertable<JahrZeile> {
@@ -11240,6 +11773,77 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
   final double? nebenkostenErgebnis;
   final double zinskosten;
   final String notiz;
+
+  /// Plan-Einnahmen des Jahres ohne Abrechnungen.
+  final double? planEinnahmen;
+
+  /// Plan-Ausgaben: laufende Ausgaben, Verträge und Kreditraten.
+  final double? planAusgaben;
+
+  /// Summe der berücksichtigten Abrechnungen laut Plan (Guthaben +,
+  /// Nachzahlung –).
+  final double? planAbrechnungen;
+
+  /// Ist-Einnahmen aller zwölf Monate; leer auch, wenn kein Monat Ist-Daten hat.
+  final double? istEinnahmen;
+
+  /// Ist-Ausgaben (Buchungen und Zahlungen) aller zwölf Monate.
+  final double? istAusgaben;
+
+  /// Monate mit Ist-Daten (Ist-Einnahmen + Ist-Ausgaben > 0), 0 bis 12.
+  final int? istMonate;
+
+  /// Woraus Einnahmen und Ausgaben stammen: `plan`, `ist` oder
+  /// `ist_plus_plan`. Text statt Enum, damit ein unbekannter Wert beim Lesen
+  /// leer wird, statt zu werfen.
+  final String? quelle;
+
+  /// Monate, deren Werte aus dem Ist kommen: Bit 0 = Januar … Bit 11 =
+  /// Dezember.
+  final int? istMaske;
+
+  /// Einnahmen oder Ausgaben weichen von der gewählten Quelle ab.
+  final bool? werteVonHand;
+
+  /// Tilgung der Kredite im Jahr laut Plan.
+  final double? tilgung;
+
+  /// Jahresbeiträge laut Versicherungscheck am Tag des Abschlusses.
+  final double? versicherungsbeitraege;
+
+  /// Davon liquide Mittel zum Tag [standZum].
+  final double? liquide;
+
+  /// Angespart für Sparziele zum Tag [standZum].
+  final double? sparzieleAngespart;
+
+  /// Anfangssaldo des Girokontos am 1. Januar des Jahres.
+  final double? anfangssaldo;
+
+  /// Kontostand am 31.12. laut Plan.
+  final double? kontostandPlan;
+
+  /// Kontostand am 31.12. laut Auszug.
+  final double? kontostandIst;
+
+  /// Tag, zu dem Gesamtvermögen, liquide Mittel und Sparziele gelten: der
+  /// 31.12. (Stand zum Jahresende) oder der Tag des Abschlusses.
+  final DateTime? standZum;
+
+  /// Tag des Abschlusses; leer bei einem nachgetragenen Jahr.
+  final DateTime? abgeschlossenAm;
+
+  /// Steuerergebnis beim Abschluss, wenn es dort vorläufig war.
+  final double? steuerSchaetzung;
+
+  /// Der Steuerbescheid steht aus.
+  final bool? steuerVorlaeufig;
+
+  /// Nebenkostenergebnis beim Abschluss, wenn es dort vorläufig war.
+  final double? nebenkostenSchaetzung;
+
+  /// Die Nebenkostenabrechnung steht aus.
+  final bool? nebenkostenVorlaeufig;
   const JahrZeile({
     required this.jahr,
     required this.einnahmen,
@@ -11250,6 +11854,28 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     this.nebenkostenErgebnis,
     required this.zinskosten,
     required this.notiz,
+    this.planEinnahmen,
+    this.planAusgaben,
+    this.planAbrechnungen,
+    this.istEinnahmen,
+    this.istAusgaben,
+    this.istMonate,
+    this.quelle,
+    this.istMaske,
+    this.werteVonHand,
+    this.tilgung,
+    this.versicherungsbeitraege,
+    this.liquide,
+    this.sparzieleAngespart,
+    this.anfangssaldo,
+    this.kontostandPlan,
+    this.kontostandIst,
+    this.standZum,
+    this.abgeschlossenAm,
+    this.steuerSchaetzung,
+    this.steuerVorlaeufig,
+    this.nebenkostenSchaetzung,
+    this.nebenkostenVorlaeufig,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -11267,6 +11893,76 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     }
     map['zinskosten'] = Variable<double>(zinskosten);
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || planEinnahmen != null) {
+      map['plan_einnahmen'] = Variable<double>(planEinnahmen);
+    }
+    if (!nullToAbsent || planAusgaben != null) {
+      map['plan_ausgaben'] = Variable<double>(planAusgaben);
+    }
+    if (!nullToAbsent || planAbrechnungen != null) {
+      map['plan_abrechnungen'] = Variable<double>(planAbrechnungen);
+    }
+    if (!nullToAbsent || istEinnahmen != null) {
+      map['ist_einnahmen'] = Variable<double>(istEinnahmen);
+    }
+    if (!nullToAbsent || istAusgaben != null) {
+      map['ist_ausgaben'] = Variable<double>(istAusgaben);
+    }
+    if (!nullToAbsent || istMonate != null) {
+      map['ist_monate'] = Variable<int>(istMonate);
+    }
+    if (!nullToAbsent || quelle != null) {
+      map['quelle'] = Variable<String>(quelle);
+    }
+    if (!nullToAbsent || istMaske != null) {
+      map['ist_maske'] = Variable<int>(istMaske);
+    }
+    if (!nullToAbsent || werteVonHand != null) {
+      map['werte_von_hand'] = Variable<bool>(werteVonHand);
+    }
+    if (!nullToAbsent || tilgung != null) {
+      map['tilgung'] = Variable<double>(tilgung);
+    }
+    if (!nullToAbsent || versicherungsbeitraege != null) {
+      map['versicherungsbeitraege'] = Variable<double>(versicherungsbeitraege);
+    }
+    if (!nullToAbsent || liquide != null) {
+      map['liquide'] = Variable<double>(liquide);
+    }
+    if (!nullToAbsent || sparzieleAngespart != null) {
+      map['sparziele_angespart'] = Variable<double>(sparzieleAngespart);
+    }
+    if (!nullToAbsent || anfangssaldo != null) {
+      map['anfangssaldo'] = Variable<double>(anfangssaldo);
+    }
+    if (!nullToAbsent || kontostandPlan != null) {
+      map['kontostand_plan'] = Variable<double>(kontostandPlan);
+    }
+    if (!nullToAbsent || kontostandIst != null) {
+      map['kontostand_ist'] = Variable<double>(kontostandIst);
+    }
+    if (!nullToAbsent || standZum != null) {
+      map['stand_zum'] = Variable<String>(
+        $JahreTable.$converterstandZumn.toSql(standZum),
+      );
+    }
+    if (!nullToAbsent || abgeschlossenAm != null) {
+      map['abgeschlossen_am'] = Variable<String>(
+        $JahreTable.$converterabgeschlossenAmn.toSql(abgeschlossenAm),
+      );
+    }
+    if (!nullToAbsent || steuerSchaetzung != null) {
+      map['steuer_schaetzung'] = Variable<double>(steuerSchaetzung);
+    }
+    if (!nullToAbsent || steuerVorlaeufig != null) {
+      map['steuer_vorlaeufig'] = Variable<bool>(steuerVorlaeufig);
+    }
+    if (!nullToAbsent || nebenkostenSchaetzung != null) {
+      map['nebenkosten_schaetzung'] = Variable<double>(nebenkostenSchaetzung);
+    }
+    if (!nullToAbsent || nebenkostenVorlaeufig != null) {
+      map['nebenkosten_vorlaeufig'] = Variable<bool>(nebenkostenVorlaeufig);
+    }
     return map;
   }
 
@@ -11285,6 +11981,72 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
           : Value(nebenkostenErgebnis),
       zinskosten: Value(zinskosten),
       notiz: Value(notiz),
+      planEinnahmen: planEinnahmen == null && nullToAbsent
+          ? const Value.absent()
+          : Value(planEinnahmen),
+      planAusgaben: planAusgaben == null && nullToAbsent
+          ? const Value.absent()
+          : Value(planAusgaben),
+      planAbrechnungen: planAbrechnungen == null && nullToAbsent
+          ? const Value.absent()
+          : Value(planAbrechnungen),
+      istEinnahmen: istEinnahmen == null && nullToAbsent
+          ? const Value.absent()
+          : Value(istEinnahmen),
+      istAusgaben: istAusgaben == null && nullToAbsent
+          ? const Value.absent()
+          : Value(istAusgaben),
+      istMonate: istMonate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(istMonate),
+      quelle: quelle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(quelle),
+      istMaske: istMaske == null && nullToAbsent
+          ? const Value.absent()
+          : Value(istMaske),
+      werteVonHand: werteVonHand == null && nullToAbsent
+          ? const Value.absent()
+          : Value(werteVonHand),
+      tilgung: tilgung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(tilgung),
+      versicherungsbeitraege: versicherungsbeitraege == null && nullToAbsent
+          ? const Value.absent()
+          : Value(versicherungsbeitraege),
+      liquide: liquide == null && nullToAbsent
+          ? const Value.absent()
+          : Value(liquide),
+      sparzieleAngespart: sparzieleAngespart == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sparzieleAngespart),
+      anfangssaldo: anfangssaldo == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anfangssaldo),
+      kontostandPlan: kontostandPlan == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontostandPlan),
+      kontostandIst: kontostandIst == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontostandIst),
+      standZum: standZum == null && nullToAbsent
+          ? const Value.absent()
+          : Value(standZum),
+      abgeschlossenAm: abgeschlossenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abgeschlossenAm),
+      steuerSchaetzung: steuerSchaetzung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(steuerSchaetzung),
+      steuerVorlaeufig: steuerVorlaeufig == null && nullToAbsent
+          ? const Value.absent()
+          : Value(steuerVorlaeufig),
+      nebenkostenSchaetzung: nebenkostenSchaetzung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nebenkostenSchaetzung),
+      nebenkostenVorlaeufig: nebenkostenVorlaeufig == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nebenkostenVorlaeufig),
     );
   }
 
@@ -11305,6 +12067,36 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
       ),
       zinskosten: serializer.fromJson<double>(json['zinskosten']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      planEinnahmen: serializer.fromJson<double?>(json['planEinnahmen']),
+      planAusgaben: serializer.fromJson<double?>(json['planAusgaben']),
+      planAbrechnungen: serializer.fromJson<double?>(json['planAbrechnungen']),
+      istEinnahmen: serializer.fromJson<double?>(json['istEinnahmen']),
+      istAusgaben: serializer.fromJson<double?>(json['istAusgaben']),
+      istMonate: serializer.fromJson<int?>(json['istMonate']),
+      quelle: serializer.fromJson<String?>(json['quelle']),
+      istMaske: serializer.fromJson<int?>(json['istMaske']),
+      werteVonHand: serializer.fromJson<bool?>(json['werteVonHand']),
+      tilgung: serializer.fromJson<double?>(json['tilgung']),
+      versicherungsbeitraege: serializer.fromJson<double?>(
+        json['versicherungsbeitraege'],
+      ),
+      liquide: serializer.fromJson<double?>(json['liquide']),
+      sparzieleAngespart: serializer.fromJson<double?>(
+        json['sparzieleAngespart'],
+      ),
+      anfangssaldo: serializer.fromJson<double?>(json['anfangssaldo']),
+      kontostandPlan: serializer.fromJson<double?>(json['kontostandPlan']),
+      kontostandIst: serializer.fromJson<double?>(json['kontostandIst']),
+      standZum: serializer.fromJson<DateTime?>(json['standZum']),
+      abgeschlossenAm: serializer.fromJson<DateTime?>(json['abgeschlossenAm']),
+      steuerSchaetzung: serializer.fromJson<double?>(json['steuerSchaetzung']),
+      steuerVorlaeufig: serializer.fromJson<bool?>(json['steuerVorlaeufig']),
+      nebenkostenSchaetzung: serializer.fromJson<double?>(
+        json['nebenkostenSchaetzung'],
+      ),
+      nebenkostenVorlaeufig: serializer.fromJson<bool?>(
+        json['nebenkostenVorlaeufig'],
+      ),
     );
   }
   @override
@@ -11320,6 +12112,32 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
       'nebenkostenErgebnis': serializer.toJson<double?>(nebenkostenErgebnis),
       'zinskosten': serializer.toJson<double>(zinskosten),
       'notiz': serializer.toJson<String>(notiz),
+      'planEinnahmen': serializer.toJson<double?>(planEinnahmen),
+      'planAusgaben': serializer.toJson<double?>(planAusgaben),
+      'planAbrechnungen': serializer.toJson<double?>(planAbrechnungen),
+      'istEinnahmen': serializer.toJson<double?>(istEinnahmen),
+      'istAusgaben': serializer.toJson<double?>(istAusgaben),
+      'istMonate': serializer.toJson<int?>(istMonate),
+      'quelle': serializer.toJson<String?>(quelle),
+      'istMaske': serializer.toJson<int?>(istMaske),
+      'werteVonHand': serializer.toJson<bool?>(werteVonHand),
+      'tilgung': serializer.toJson<double?>(tilgung),
+      'versicherungsbeitraege': serializer.toJson<double?>(
+        versicherungsbeitraege,
+      ),
+      'liquide': serializer.toJson<double?>(liquide),
+      'sparzieleAngespart': serializer.toJson<double?>(sparzieleAngespart),
+      'anfangssaldo': serializer.toJson<double?>(anfangssaldo),
+      'kontostandPlan': serializer.toJson<double?>(kontostandPlan),
+      'kontostandIst': serializer.toJson<double?>(kontostandIst),
+      'standZum': serializer.toJson<DateTime?>(standZum),
+      'abgeschlossenAm': serializer.toJson<DateTime?>(abgeschlossenAm),
+      'steuerSchaetzung': serializer.toJson<double?>(steuerSchaetzung),
+      'steuerVorlaeufig': serializer.toJson<bool?>(steuerVorlaeufig),
+      'nebenkostenSchaetzung': serializer.toJson<double?>(
+        nebenkostenSchaetzung,
+      ),
+      'nebenkostenVorlaeufig': serializer.toJson<bool?>(nebenkostenVorlaeufig),
     };
   }
 
@@ -11333,6 +12151,28 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     Value<double?> nebenkostenErgebnis = const Value.absent(),
     double? zinskosten,
     String? notiz,
+    Value<double?> planEinnahmen = const Value.absent(),
+    Value<double?> planAusgaben = const Value.absent(),
+    Value<double?> planAbrechnungen = const Value.absent(),
+    Value<double?> istEinnahmen = const Value.absent(),
+    Value<double?> istAusgaben = const Value.absent(),
+    Value<int?> istMonate = const Value.absent(),
+    Value<String?> quelle = const Value.absent(),
+    Value<int?> istMaske = const Value.absent(),
+    Value<bool?> werteVonHand = const Value.absent(),
+    Value<double?> tilgung = const Value.absent(),
+    Value<double?> versicherungsbeitraege = const Value.absent(),
+    Value<double?> liquide = const Value.absent(),
+    Value<double?> sparzieleAngespart = const Value.absent(),
+    Value<double?> anfangssaldo = const Value.absent(),
+    Value<double?> kontostandPlan = const Value.absent(),
+    Value<double?> kontostandIst = const Value.absent(),
+    Value<DateTime?> standZum = const Value.absent(),
+    Value<DateTime?> abgeschlossenAm = const Value.absent(),
+    Value<double?> steuerSchaetzung = const Value.absent(),
+    Value<bool?> steuerVorlaeufig = const Value.absent(),
+    Value<double?> nebenkostenSchaetzung = const Value.absent(),
+    Value<bool?> nebenkostenVorlaeufig = const Value.absent(),
   }) => JahrZeile(
     jahr: jahr ?? this.jahr,
     einnahmen: einnahmen ?? this.einnahmen,
@@ -11347,6 +12187,50 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
         : this.nebenkostenErgebnis,
     zinskosten: zinskosten ?? this.zinskosten,
     notiz: notiz ?? this.notiz,
+    planEinnahmen: planEinnahmen.present
+        ? planEinnahmen.value
+        : this.planEinnahmen,
+    planAusgaben: planAusgaben.present ? planAusgaben.value : this.planAusgaben,
+    planAbrechnungen: planAbrechnungen.present
+        ? planAbrechnungen.value
+        : this.planAbrechnungen,
+    istEinnahmen: istEinnahmen.present ? istEinnahmen.value : this.istEinnahmen,
+    istAusgaben: istAusgaben.present ? istAusgaben.value : this.istAusgaben,
+    istMonate: istMonate.present ? istMonate.value : this.istMonate,
+    quelle: quelle.present ? quelle.value : this.quelle,
+    istMaske: istMaske.present ? istMaske.value : this.istMaske,
+    werteVonHand: werteVonHand.present ? werteVonHand.value : this.werteVonHand,
+    tilgung: tilgung.present ? tilgung.value : this.tilgung,
+    versicherungsbeitraege: versicherungsbeitraege.present
+        ? versicherungsbeitraege.value
+        : this.versicherungsbeitraege,
+    liquide: liquide.present ? liquide.value : this.liquide,
+    sparzieleAngespart: sparzieleAngespart.present
+        ? sparzieleAngespart.value
+        : this.sparzieleAngespart,
+    anfangssaldo: anfangssaldo.present ? anfangssaldo.value : this.anfangssaldo,
+    kontostandPlan: kontostandPlan.present
+        ? kontostandPlan.value
+        : this.kontostandPlan,
+    kontostandIst: kontostandIst.present
+        ? kontostandIst.value
+        : this.kontostandIst,
+    standZum: standZum.present ? standZum.value : this.standZum,
+    abgeschlossenAm: abgeschlossenAm.present
+        ? abgeschlossenAm.value
+        : this.abgeschlossenAm,
+    steuerSchaetzung: steuerSchaetzung.present
+        ? steuerSchaetzung.value
+        : this.steuerSchaetzung,
+    steuerVorlaeufig: steuerVorlaeufig.present
+        ? steuerVorlaeufig.value
+        : this.steuerVorlaeufig,
+    nebenkostenSchaetzung: nebenkostenSchaetzung.present
+        ? nebenkostenSchaetzung.value
+        : this.nebenkostenSchaetzung,
+    nebenkostenVorlaeufig: nebenkostenVorlaeufig.present
+        ? nebenkostenVorlaeufig.value
+        : this.nebenkostenVorlaeufig,
   );
   JahrZeile copyWithCompanion(JahreCompanion data) {
     return JahrZeile(
@@ -11367,6 +12251,60 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
           ? data.zinskosten.value
           : this.zinskosten,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      planEinnahmen: data.planEinnahmen.present
+          ? data.planEinnahmen.value
+          : this.planEinnahmen,
+      planAusgaben: data.planAusgaben.present
+          ? data.planAusgaben.value
+          : this.planAusgaben,
+      planAbrechnungen: data.planAbrechnungen.present
+          ? data.planAbrechnungen.value
+          : this.planAbrechnungen,
+      istEinnahmen: data.istEinnahmen.present
+          ? data.istEinnahmen.value
+          : this.istEinnahmen,
+      istAusgaben: data.istAusgaben.present
+          ? data.istAusgaben.value
+          : this.istAusgaben,
+      istMonate: data.istMonate.present ? data.istMonate.value : this.istMonate,
+      quelle: data.quelle.present ? data.quelle.value : this.quelle,
+      istMaske: data.istMaske.present ? data.istMaske.value : this.istMaske,
+      werteVonHand: data.werteVonHand.present
+          ? data.werteVonHand.value
+          : this.werteVonHand,
+      tilgung: data.tilgung.present ? data.tilgung.value : this.tilgung,
+      versicherungsbeitraege: data.versicherungsbeitraege.present
+          ? data.versicherungsbeitraege.value
+          : this.versicherungsbeitraege,
+      liquide: data.liquide.present ? data.liquide.value : this.liquide,
+      sparzieleAngespart: data.sparzieleAngespart.present
+          ? data.sparzieleAngespart.value
+          : this.sparzieleAngespart,
+      anfangssaldo: data.anfangssaldo.present
+          ? data.anfangssaldo.value
+          : this.anfangssaldo,
+      kontostandPlan: data.kontostandPlan.present
+          ? data.kontostandPlan.value
+          : this.kontostandPlan,
+      kontostandIst: data.kontostandIst.present
+          ? data.kontostandIst.value
+          : this.kontostandIst,
+      standZum: data.standZum.present ? data.standZum.value : this.standZum,
+      abgeschlossenAm: data.abgeschlossenAm.present
+          ? data.abgeschlossenAm.value
+          : this.abgeschlossenAm,
+      steuerSchaetzung: data.steuerSchaetzung.present
+          ? data.steuerSchaetzung.value
+          : this.steuerSchaetzung,
+      steuerVorlaeufig: data.steuerVorlaeufig.present
+          ? data.steuerVorlaeufig.value
+          : this.steuerVorlaeufig,
+      nebenkostenSchaetzung: data.nebenkostenSchaetzung.present
+          ? data.nebenkostenSchaetzung.value
+          : this.nebenkostenSchaetzung,
+      nebenkostenVorlaeufig: data.nebenkostenVorlaeufig.present
+          ? data.nebenkostenVorlaeufig.value
+          : this.nebenkostenVorlaeufig,
     );
   }
 
@@ -11381,13 +12319,35 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
           ..write('steuerErgebnis: $steuerErgebnis, ')
           ..write('nebenkostenErgebnis: $nebenkostenErgebnis, ')
           ..write('zinskosten: $zinskosten, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('planEinnahmen: $planEinnahmen, ')
+          ..write('planAusgaben: $planAusgaben, ')
+          ..write('planAbrechnungen: $planAbrechnungen, ')
+          ..write('istEinnahmen: $istEinnahmen, ')
+          ..write('istAusgaben: $istAusgaben, ')
+          ..write('istMonate: $istMonate, ')
+          ..write('quelle: $quelle, ')
+          ..write('istMaske: $istMaske, ')
+          ..write('werteVonHand: $werteVonHand, ')
+          ..write('tilgung: $tilgung, ')
+          ..write('versicherungsbeitraege: $versicherungsbeitraege, ')
+          ..write('liquide: $liquide, ')
+          ..write('sparzieleAngespart: $sparzieleAngespart, ')
+          ..write('anfangssaldo: $anfangssaldo, ')
+          ..write('kontostandPlan: $kontostandPlan, ')
+          ..write('kontostandIst: $kontostandIst, ')
+          ..write('standZum: $standZum, ')
+          ..write('abgeschlossenAm: $abgeschlossenAm, ')
+          ..write('steuerSchaetzung: $steuerSchaetzung, ')
+          ..write('steuerVorlaeufig: $steuerVorlaeufig, ')
+          ..write('nebenkostenSchaetzung: $nebenkostenSchaetzung, ')
+          ..write('nebenkostenVorlaeufig: $nebenkostenVorlaeufig')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     jahr,
     einnahmen,
     ausgaben,
@@ -11397,7 +12357,29 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     nebenkostenErgebnis,
     zinskosten,
     notiz,
-  );
+    planEinnahmen,
+    planAusgaben,
+    planAbrechnungen,
+    istEinnahmen,
+    istAusgaben,
+    istMonate,
+    quelle,
+    istMaske,
+    werteVonHand,
+    tilgung,
+    versicherungsbeitraege,
+    liquide,
+    sparzieleAngespart,
+    anfangssaldo,
+    kontostandPlan,
+    kontostandIst,
+    standZum,
+    abgeschlossenAm,
+    steuerSchaetzung,
+    steuerVorlaeufig,
+    nebenkostenSchaetzung,
+    nebenkostenVorlaeufig,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -11410,7 +12392,29 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
           other.steuerErgebnis == this.steuerErgebnis &&
           other.nebenkostenErgebnis == this.nebenkostenErgebnis &&
           other.zinskosten == this.zinskosten &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.planEinnahmen == this.planEinnahmen &&
+          other.planAusgaben == this.planAusgaben &&
+          other.planAbrechnungen == this.planAbrechnungen &&
+          other.istEinnahmen == this.istEinnahmen &&
+          other.istAusgaben == this.istAusgaben &&
+          other.istMonate == this.istMonate &&
+          other.quelle == this.quelle &&
+          other.istMaske == this.istMaske &&
+          other.werteVonHand == this.werteVonHand &&
+          other.tilgung == this.tilgung &&
+          other.versicherungsbeitraege == this.versicherungsbeitraege &&
+          other.liquide == this.liquide &&
+          other.sparzieleAngespart == this.sparzieleAngespart &&
+          other.anfangssaldo == this.anfangssaldo &&
+          other.kontostandPlan == this.kontostandPlan &&
+          other.kontostandIst == this.kontostandIst &&
+          other.standZum == this.standZum &&
+          other.abgeschlossenAm == this.abgeschlossenAm &&
+          other.steuerSchaetzung == this.steuerSchaetzung &&
+          other.steuerVorlaeufig == this.steuerVorlaeufig &&
+          other.nebenkostenSchaetzung == this.nebenkostenSchaetzung &&
+          other.nebenkostenVorlaeufig == this.nebenkostenVorlaeufig);
 }
 
 class JahreCompanion extends UpdateCompanion<JahrZeile> {
@@ -11423,6 +12427,28 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
   final Value<double?> nebenkostenErgebnis;
   final Value<double> zinskosten;
   final Value<String> notiz;
+  final Value<double?> planEinnahmen;
+  final Value<double?> planAusgaben;
+  final Value<double?> planAbrechnungen;
+  final Value<double?> istEinnahmen;
+  final Value<double?> istAusgaben;
+  final Value<int?> istMonate;
+  final Value<String?> quelle;
+  final Value<int?> istMaske;
+  final Value<bool?> werteVonHand;
+  final Value<double?> tilgung;
+  final Value<double?> versicherungsbeitraege;
+  final Value<double?> liquide;
+  final Value<double?> sparzieleAngespart;
+  final Value<double?> anfangssaldo;
+  final Value<double?> kontostandPlan;
+  final Value<double?> kontostandIst;
+  final Value<DateTime?> standZum;
+  final Value<DateTime?> abgeschlossenAm;
+  final Value<double?> steuerSchaetzung;
+  final Value<bool?> steuerVorlaeufig;
+  final Value<double?> nebenkostenSchaetzung;
+  final Value<bool?> nebenkostenVorlaeufig;
   const JahreCompanion({
     this.jahr = const Value.absent(),
     this.einnahmen = const Value.absent(),
@@ -11433,6 +12459,28 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     this.nebenkostenErgebnis = const Value.absent(),
     this.zinskosten = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.planEinnahmen = const Value.absent(),
+    this.planAusgaben = const Value.absent(),
+    this.planAbrechnungen = const Value.absent(),
+    this.istEinnahmen = const Value.absent(),
+    this.istAusgaben = const Value.absent(),
+    this.istMonate = const Value.absent(),
+    this.quelle = const Value.absent(),
+    this.istMaske = const Value.absent(),
+    this.werteVonHand = const Value.absent(),
+    this.tilgung = const Value.absent(),
+    this.versicherungsbeitraege = const Value.absent(),
+    this.liquide = const Value.absent(),
+    this.sparzieleAngespart = const Value.absent(),
+    this.anfangssaldo = const Value.absent(),
+    this.kontostandPlan = const Value.absent(),
+    this.kontostandIst = const Value.absent(),
+    this.standZum = const Value.absent(),
+    this.abgeschlossenAm = const Value.absent(),
+    this.steuerSchaetzung = const Value.absent(),
+    this.steuerVorlaeufig = const Value.absent(),
+    this.nebenkostenSchaetzung = const Value.absent(),
+    this.nebenkostenVorlaeufig = const Value.absent(),
   });
   JahreCompanion.insert({
     this.jahr = const Value.absent(),
@@ -11444,6 +12492,28 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     this.nebenkostenErgebnis = const Value.absent(),
     this.zinskosten = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.planEinnahmen = const Value.absent(),
+    this.planAusgaben = const Value.absent(),
+    this.planAbrechnungen = const Value.absent(),
+    this.istEinnahmen = const Value.absent(),
+    this.istAusgaben = const Value.absent(),
+    this.istMonate = const Value.absent(),
+    this.quelle = const Value.absent(),
+    this.istMaske = const Value.absent(),
+    this.werteVonHand = const Value.absent(),
+    this.tilgung = const Value.absent(),
+    this.versicherungsbeitraege = const Value.absent(),
+    this.liquide = const Value.absent(),
+    this.sparzieleAngespart = const Value.absent(),
+    this.anfangssaldo = const Value.absent(),
+    this.kontostandPlan = const Value.absent(),
+    this.kontostandIst = const Value.absent(),
+    this.standZum = const Value.absent(),
+    this.abgeschlossenAm = const Value.absent(),
+    this.steuerSchaetzung = const Value.absent(),
+    this.steuerVorlaeufig = const Value.absent(),
+    this.nebenkostenSchaetzung = const Value.absent(),
+    this.nebenkostenVorlaeufig = const Value.absent(),
   }) : einnahmen = Value(einnahmen),
        ausgaben = Value(ausgaben),
        gesamtvermoegen = Value(gesamtvermoegen),
@@ -11458,6 +12528,28 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     Expression<double>? nebenkostenErgebnis,
     Expression<double>? zinskosten,
     Expression<String>? notiz,
+    Expression<double>? planEinnahmen,
+    Expression<double>? planAusgaben,
+    Expression<double>? planAbrechnungen,
+    Expression<double>? istEinnahmen,
+    Expression<double>? istAusgaben,
+    Expression<int>? istMonate,
+    Expression<String>? quelle,
+    Expression<int>? istMaske,
+    Expression<bool>? werteVonHand,
+    Expression<double>? tilgung,
+    Expression<double>? versicherungsbeitraege,
+    Expression<double>? liquide,
+    Expression<double>? sparzieleAngespart,
+    Expression<double>? anfangssaldo,
+    Expression<double>? kontostandPlan,
+    Expression<double>? kontostandIst,
+    Expression<String>? standZum,
+    Expression<String>? abgeschlossenAm,
+    Expression<double>? steuerSchaetzung,
+    Expression<bool>? steuerVorlaeufig,
+    Expression<double>? nebenkostenSchaetzung,
+    Expression<bool>? nebenkostenVorlaeufig,
   }) {
     return RawValuesInsertable({
       if (jahr != null) 'jahr': jahr,
@@ -11470,6 +12562,31 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
         'nebenkosten_ergebnis': nebenkostenErgebnis,
       if (zinskosten != null) 'zinskosten': zinskosten,
       if (notiz != null) 'notiz': notiz,
+      if (planEinnahmen != null) 'plan_einnahmen': planEinnahmen,
+      if (planAusgaben != null) 'plan_ausgaben': planAusgaben,
+      if (planAbrechnungen != null) 'plan_abrechnungen': planAbrechnungen,
+      if (istEinnahmen != null) 'ist_einnahmen': istEinnahmen,
+      if (istAusgaben != null) 'ist_ausgaben': istAusgaben,
+      if (istMonate != null) 'ist_monate': istMonate,
+      if (quelle != null) 'quelle': quelle,
+      if (istMaske != null) 'ist_maske': istMaske,
+      if (werteVonHand != null) 'werte_von_hand': werteVonHand,
+      if (tilgung != null) 'tilgung': tilgung,
+      if (versicherungsbeitraege != null)
+        'versicherungsbeitraege': versicherungsbeitraege,
+      if (liquide != null) 'liquide': liquide,
+      if (sparzieleAngespart != null) 'sparziele_angespart': sparzieleAngespart,
+      if (anfangssaldo != null) 'anfangssaldo': anfangssaldo,
+      if (kontostandPlan != null) 'kontostand_plan': kontostandPlan,
+      if (kontostandIst != null) 'kontostand_ist': kontostandIst,
+      if (standZum != null) 'stand_zum': standZum,
+      if (abgeschlossenAm != null) 'abgeschlossen_am': abgeschlossenAm,
+      if (steuerSchaetzung != null) 'steuer_schaetzung': steuerSchaetzung,
+      if (steuerVorlaeufig != null) 'steuer_vorlaeufig': steuerVorlaeufig,
+      if (nebenkostenSchaetzung != null)
+        'nebenkosten_schaetzung': nebenkostenSchaetzung,
+      if (nebenkostenVorlaeufig != null)
+        'nebenkosten_vorlaeufig': nebenkostenVorlaeufig,
     });
   }
 
@@ -11483,6 +12600,28 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     Value<double?>? nebenkostenErgebnis,
     Value<double>? zinskosten,
     Value<String>? notiz,
+    Value<double?>? planEinnahmen,
+    Value<double?>? planAusgaben,
+    Value<double?>? planAbrechnungen,
+    Value<double?>? istEinnahmen,
+    Value<double?>? istAusgaben,
+    Value<int?>? istMonate,
+    Value<String?>? quelle,
+    Value<int?>? istMaske,
+    Value<bool?>? werteVonHand,
+    Value<double?>? tilgung,
+    Value<double?>? versicherungsbeitraege,
+    Value<double?>? liquide,
+    Value<double?>? sparzieleAngespart,
+    Value<double?>? anfangssaldo,
+    Value<double?>? kontostandPlan,
+    Value<double?>? kontostandIst,
+    Value<DateTime?>? standZum,
+    Value<DateTime?>? abgeschlossenAm,
+    Value<double?>? steuerSchaetzung,
+    Value<bool?>? steuerVorlaeufig,
+    Value<double?>? nebenkostenSchaetzung,
+    Value<bool?>? nebenkostenVorlaeufig,
   }) {
     return JahreCompanion(
       jahr: jahr ?? this.jahr,
@@ -11494,6 +12633,31 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
       nebenkostenErgebnis: nebenkostenErgebnis ?? this.nebenkostenErgebnis,
       zinskosten: zinskosten ?? this.zinskosten,
       notiz: notiz ?? this.notiz,
+      planEinnahmen: planEinnahmen ?? this.planEinnahmen,
+      planAusgaben: planAusgaben ?? this.planAusgaben,
+      planAbrechnungen: planAbrechnungen ?? this.planAbrechnungen,
+      istEinnahmen: istEinnahmen ?? this.istEinnahmen,
+      istAusgaben: istAusgaben ?? this.istAusgaben,
+      istMonate: istMonate ?? this.istMonate,
+      quelle: quelle ?? this.quelle,
+      istMaske: istMaske ?? this.istMaske,
+      werteVonHand: werteVonHand ?? this.werteVonHand,
+      tilgung: tilgung ?? this.tilgung,
+      versicherungsbeitraege:
+          versicherungsbeitraege ?? this.versicherungsbeitraege,
+      liquide: liquide ?? this.liquide,
+      sparzieleAngespart: sparzieleAngespart ?? this.sparzieleAngespart,
+      anfangssaldo: anfangssaldo ?? this.anfangssaldo,
+      kontostandPlan: kontostandPlan ?? this.kontostandPlan,
+      kontostandIst: kontostandIst ?? this.kontostandIst,
+      standZum: standZum ?? this.standZum,
+      abgeschlossenAm: abgeschlossenAm ?? this.abgeschlossenAm,
+      steuerSchaetzung: steuerSchaetzung ?? this.steuerSchaetzung,
+      steuerVorlaeufig: steuerVorlaeufig ?? this.steuerVorlaeufig,
+      nebenkostenSchaetzung:
+          nebenkostenSchaetzung ?? this.nebenkostenSchaetzung,
+      nebenkostenVorlaeufig:
+          nebenkostenVorlaeufig ?? this.nebenkostenVorlaeufig,
     );
   }
 
@@ -11527,6 +12691,82 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (planEinnahmen.present) {
+      map['plan_einnahmen'] = Variable<double>(planEinnahmen.value);
+    }
+    if (planAusgaben.present) {
+      map['plan_ausgaben'] = Variable<double>(planAusgaben.value);
+    }
+    if (planAbrechnungen.present) {
+      map['plan_abrechnungen'] = Variable<double>(planAbrechnungen.value);
+    }
+    if (istEinnahmen.present) {
+      map['ist_einnahmen'] = Variable<double>(istEinnahmen.value);
+    }
+    if (istAusgaben.present) {
+      map['ist_ausgaben'] = Variable<double>(istAusgaben.value);
+    }
+    if (istMonate.present) {
+      map['ist_monate'] = Variable<int>(istMonate.value);
+    }
+    if (quelle.present) {
+      map['quelle'] = Variable<String>(quelle.value);
+    }
+    if (istMaske.present) {
+      map['ist_maske'] = Variable<int>(istMaske.value);
+    }
+    if (werteVonHand.present) {
+      map['werte_von_hand'] = Variable<bool>(werteVonHand.value);
+    }
+    if (tilgung.present) {
+      map['tilgung'] = Variable<double>(tilgung.value);
+    }
+    if (versicherungsbeitraege.present) {
+      map['versicherungsbeitraege'] = Variable<double>(
+        versicherungsbeitraege.value,
+      );
+    }
+    if (liquide.present) {
+      map['liquide'] = Variable<double>(liquide.value);
+    }
+    if (sparzieleAngespart.present) {
+      map['sparziele_angespart'] = Variable<double>(sparzieleAngespart.value);
+    }
+    if (anfangssaldo.present) {
+      map['anfangssaldo'] = Variable<double>(anfangssaldo.value);
+    }
+    if (kontostandPlan.present) {
+      map['kontostand_plan'] = Variable<double>(kontostandPlan.value);
+    }
+    if (kontostandIst.present) {
+      map['kontostand_ist'] = Variable<double>(kontostandIst.value);
+    }
+    if (standZum.present) {
+      map['stand_zum'] = Variable<String>(
+        $JahreTable.$converterstandZumn.toSql(standZum.value),
+      );
+    }
+    if (abgeschlossenAm.present) {
+      map['abgeschlossen_am'] = Variable<String>(
+        $JahreTable.$converterabgeschlossenAmn.toSql(abgeschlossenAm.value),
+      );
+    }
+    if (steuerSchaetzung.present) {
+      map['steuer_schaetzung'] = Variable<double>(steuerSchaetzung.value);
+    }
+    if (steuerVorlaeufig.present) {
+      map['steuer_vorlaeufig'] = Variable<bool>(steuerVorlaeufig.value);
+    }
+    if (nebenkostenSchaetzung.present) {
+      map['nebenkosten_schaetzung'] = Variable<double>(
+        nebenkostenSchaetzung.value,
+      );
+    }
+    if (nebenkostenVorlaeufig.present) {
+      map['nebenkosten_vorlaeufig'] = Variable<bool>(
+        nebenkostenVorlaeufig.value,
+      );
+    }
     return map;
   }
 
@@ -11541,7 +12781,29 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
           ..write('steuerErgebnis: $steuerErgebnis, ')
           ..write('nebenkostenErgebnis: $nebenkostenErgebnis, ')
           ..write('zinskosten: $zinskosten, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('planEinnahmen: $planEinnahmen, ')
+          ..write('planAusgaben: $planAusgaben, ')
+          ..write('planAbrechnungen: $planAbrechnungen, ')
+          ..write('istEinnahmen: $istEinnahmen, ')
+          ..write('istAusgaben: $istAusgaben, ')
+          ..write('istMonate: $istMonate, ')
+          ..write('quelle: $quelle, ')
+          ..write('istMaske: $istMaske, ')
+          ..write('werteVonHand: $werteVonHand, ')
+          ..write('tilgung: $tilgung, ')
+          ..write('versicherungsbeitraege: $versicherungsbeitraege, ')
+          ..write('liquide: $liquide, ')
+          ..write('sparzieleAngespart: $sparzieleAngespart, ')
+          ..write('anfangssaldo: $anfangssaldo, ')
+          ..write('kontostandPlan: $kontostandPlan, ')
+          ..write('kontostandIst: $kontostandIst, ')
+          ..write('standZum: $standZum, ')
+          ..write('abgeschlossenAm: $abgeschlossenAm, ')
+          ..write('steuerSchaetzung: $steuerSchaetzung, ')
+          ..write('steuerVorlaeufig: $steuerVorlaeufig, ')
+          ..write('nebenkostenSchaetzung: $nebenkostenSchaetzung, ')
+          ..write('nebenkostenVorlaeufig: $nebenkostenVorlaeufig')
           ..write(')'))
         .toString();
   }
@@ -26477,6 +27739,28 @@ typedef $$JahreTableCreateCompanionBuilder = JahreCompanion Function({
   Value<double?> nebenkostenErgebnis,
   Value<double> zinskosten,
   Value<String> notiz,
+  Value<double?> planEinnahmen,
+  Value<double?> planAusgaben,
+  Value<double?> planAbrechnungen,
+  Value<double?> istEinnahmen,
+  Value<double?> istAusgaben,
+  Value<int?> istMonate,
+  Value<String?> quelle,
+  Value<int?> istMaske,
+  Value<bool?> werteVonHand,
+  Value<double?> tilgung,
+  Value<double?> versicherungsbeitraege,
+  Value<double?> liquide,
+  Value<double?> sparzieleAngespart,
+  Value<double?> anfangssaldo,
+  Value<double?> kontostandPlan,
+  Value<double?> kontostandIst,
+  Value<DateTime?> standZum,
+  Value<DateTime?> abgeschlossenAm,
+  Value<double?> steuerSchaetzung,
+  Value<bool?> steuerVorlaeufig,
+  Value<double?> nebenkostenSchaetzung,
+  Value<bool?> nebenkostenVorlaeufig,
 });
 typedef $$JahreTableUpdateCompanionBuilder = JahreCompanion Function({
   Value<int> jahr,
@@ -26488,6 +27772,28 @@ typedef $$JahreTableUpdateCompanionBuilder = JahreCompanion Function({
   Value<double?> nebenkostenErgebnis,
   Value<double> zinskosten,
   Value<String> notiz,
+  Value<double?> planEinnahmen,
+  Value<double?> planAusgaben,
+  Value<double?> planAbrechnungen,
+  Value<double?> istEinnahmen,
+  Value<double?> istAusgaben,
+  Value<int?> istMonate,
+  Value<String?> quelle,
+  Value<int?> istMaske,
+  Value<bool?> werteVonHand,
+  Value<double?> tilgung,
+  Value<double?> versicherungsbeitraege,
+  Value<double?> liquide,
+  Value<double?> sparzieleAngespart,
+  Value<double?> anfangssaldo,
+  Value<double?> kontostandPlan,
+  Value<double?> kontostandIst,
+  Value<DateTime?> standZum,
+  Value<DateTime?> abgeschlossenAm,
+  Value<double?> steuerSchaetzung,
+  Value<bool?> steuerVorlaeufig,
+  Value<double?> nebenkostenSchaetzung,
+  Value<bool?> nebenkostenVorlaeufig,
 });
 
 class $$JahreTableFilterComposer extends Composer<_$AppDatenbank, $JahreTable> {
@@ -26540,6 +27846,118 @@ class $$JahreTableFilterComposer extends Composer<_$AppDatenbank, $JahreTable> {
 
   ColumnFilters<String> get notiz => $composableBuilder(
     column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get planEinnahmen => $composableBuilder(
+    column: $table.planEinnahmen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get planAusgaben => $composableBuilder(
+    column: $table.planAusgaben,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get planAbrechnungen => $composableBuilder(
+    column: $table.planAbrechnungen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get istEinnahmen => $composableBuilder(
+    column: $table.istEinnahmen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get istAusgaben => $composableBuilder(
+    column: $table.istAusgaben,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get istMonate => $composableBuilder(
+    column: $table.istMonate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get quelle => $composableBuilder(
+    column: $table.quelle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get istMaske => $composableBuilder(
+    column: $table.istMaske,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get werteVonHand => $composableBuilder(
+    column: $table.werteVonHand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get tilgung => $composableBuilder(
+    column: $table.tilgung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get versicherungsbeitraege => $composableBuilder(
+    column: $table.versicherungsbeitraege,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get liquide => $composableBuilder(
+    column: $table.liquide,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get sparzieleAngespart => $composableBuilder(
+    column: $table.sparzieleAngespart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get anfangssaldo => $composableBuilder(
+    column: $table.anfangssaldo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get kontostandPlan => $composableBuilder(
+    column: $table.kontostandPlan,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get kontostandIst => $composableBuilder(
+    column: $table.kontostandIst,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get standZum =>
+      $composableBuilder(
+        column: $table.standZum,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get abgeschlossenAm => $composableBuilder(
+    column: $table.abgeschlossenAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<double> get steuerSchaetzung => $composableBuilder(
+    column: $table.steuerSchaetzung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get steuerVorlaeufig => $composableBuilder(
+    column: $table.steuerVorlaeufig,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get nebenkostenSchaetzung => $composableBuilder(
+    column: $table.nebenkostenSchaetzung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get nebenkostenVorlaeufig => $composableBuilder(
+    column: $table.nebenkostenVorlaeufig,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -26597,6 +28015,116 @@ class $$JahreTableOrderingComposer
     column: $table.notiz,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<double> get planEinnahmen => $composableBuilder(
+    column: $table.planEinnahmen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get planAusgaben => $composableBuilder(
+    column: $table.planAusgaben,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get planAbrechnungen => $composableBuilder(
+    column: $table.planAbrechnungen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get istEinnahmen => $composableBuilder(
+    column: $table.istEinnahmen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get istAusgaben => $composableBuilder(
+    column: $table.istAusgaben,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get istMonate => $composableBuilder(
+    column: $table.istMonate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get quelle => $composableBuilder(
+    column: $table.quelle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get istMaske => $composableBuilder(
+    column: $table.istMaske,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get werteVonHand => $composableBuilder(
+    column: $table.werteVonHand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get tilgung => $composableBuilder(
+    column: $table.tilgung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get versicherungsbeitraege => $composableBuilder(
+    column: $table.versicherungsbeitraege,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get liquide => $composableBuilder(
+    column: $table.liquide,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get sparzieleAngespart => $composableBuilder(
+    column: $table.sparzieleAngespart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get anfangssaldo => $composableBuilder(
+    column: $table.anfangssaldo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kontostandPlan => $composableBuilder(
+    column: $table.kontostandPlan,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kontostandIst => $composableBuilder(
+    column: $table.kontostandIst,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get standZum => $composableBuilder(
+    column: $table.standZum,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get abgeschlossenAm => $composableBuilder(
+    column: $table.abgeschlossenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get steuerSchaetzung => $composableBuilder(
+    column: $table.steuerSchaetzung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get steuerVorlaeufig => $composableBuilder(
+    column: $table.steuerVorlaeufig,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get nebenkostenSchaetzung => $composableBuilder(
+    column: $table.nebenkostenSchaetzung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get nebenkostenVorlaeufig => $composableBuilder(
+    column: $table.nebenkostenVorlaeufig,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$JahreTableAnnotationComposer
@@ -26642,6 +28170,105 @@ class $$JahreTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<double> get planEinnahmen => $composableBuilder(
+    column: $table.planEinnahmen,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get planAusgaben => $composableBuilder(
+    column: $table.planAusgaben,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get planAbrechnungen => $composableBuilder(
+    column: $table.planAbrechnungen,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get istEinnahmen => $composableBuilder(
+    column: $table.istEinnahmen,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get istAusgaben => $composableBuilder(
+    column: $table.istAusgaben,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get istMonate =>
+      $composableBuilder(column: $table.istMonate, builder: (column) => column);
+
+  GeneratedColumn<String> get quelle =>
+      $composableBuilder(column: $table.quelle, builder: (column) => column);
+
+  GeneratedColumn<int> get istMaske =>
+      $composableBuilder(column: $table.istMaske, builder: (column) => column);
+
+  GeneratedColumn<bool> get werteVonHand => $composableBuilder(
+    column: $table.werteVonHand,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get tilgung =>
+      $composableBuilder(column: $table.tilgung, builder: (column) => column);
+
+  GeneratedColumn<double> get versicherungsbeitraege => $composableBuilder(
+    column: $table.versicherungsbeitraege,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get liquide =>
+      $composableBuilder(column: $table.liquide, builder: (column) => column);
+
+  GeneratedColumn<double> get sparzieleAngespart => $composableBuilder(
+    column: $table.sparzieleAngespart,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get anfangssaldo => $composableBuilder(
+    column: $table.anfangssaldo,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get kontostandPlan => $composableBuilder(
+    column: $table.kontostandPlan,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get kontostandIst => $composableBuilder(
+    column: $table.kontostandIst,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get standZum =>
+      $composableBuilder(column: $table.standZum, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get abgeschlossenAm =>
+      $composableBuilder(
+        column: $table.abgeschlossenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<double> get steuerSchaetzung => $composableBuilder(
+    column: $table.steuerSchaetzung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get steuerVorlaeufig => $composableBuilder(
+    column: $table.steuerVorlaeufig,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get nebenkostenSchaetzung => $composableBuilder(
+    column: $table.nebenkostenSchaetzung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get nebenkostenVorlaeufig => $composableBuilder(
+    column: $table.nebenkostenVorlaeufig,
+    builder: (column) => column,
+  );
 }
 
 class $$JahreTableTableManager
@@ -26681,6 +28308,28 @@ class $$JahreTableTableManager
                 Value<double?> nebenkostenErgebnis = const Value.absent(),
                 Value<double> zinskosten = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<double?> planEinnahmen = const Value.absent(),
+                Value<double?> planAusgaben = const Value.absent(),
+                Value<double?> planAbrechnungen = const Value.absent(),
+                Value<double?> istEinnahmen = const Value.absent(),
+                Value<double?> istAusgaben = const Value.absent(),
+                Value<int?> istMonate = const Value.absent(),
+                Value<String?> quelle = const Value.absent(),
+                Value<int?> istMaske = const Value.absent(),
+                Value<bool?> werteVonHand = const Value.absent(),
+                Value<double?> tilgung = const Value.absent(),
+                Value<double?> versicherungsbeitraege = const Value.absent(),
+                Value<double?> liquide = const Value.absent(),
+                Value<double?> sparzieleAngespart = const Value.absent(),
+                Value<double?> anfangssaldo = const Value.absent(),
+                Value<double?> kontostandPlan = const Value.absent(),
+                Value<double?> kontostandIst = const Value.absent(),
+                Value<DateTime?> standZum = const Value.absent(),
+                Value<DateTime?> abgeschlossenAm = const Value.absent(),
+                Value<double?> steuerSchaetzung = const Value.absent(),
+                Value<bool?> steuerVorlaeufig = const Value.absent(),
+                Value<double?> nebenkostenSchaetzung = const Value.absent(),
+                Value<bool?> nebenkostenVorlaeufig = const Value.absent(),
               }) => JahreCompanion(
                 jahr: jahr,
                 einnahmen: einnahmen,
@@ -26691,6 +28340,28 @@ class $$JahreTableTableManager
                 nebenkostenErgebnis: nebenkostenErgebnis,
                 zinskosten: zinskosten,
                 notiz: notiz,
+                planEinnahmen: planEinnahmen,
+                planAusgaben: planAusgaben,
+                planAbrechnungen: planAbrechnungen,
+                istEinnahmen: istEinnahmen,
+                istAusgaben: istAusgaben,
+                istMonate: istMonate,
+                quelle: quelle,
+                istMaske: istMaske,
+                werteVonHand: werteVonHand,
+                tilgung: tilgung,
+                versicherungsbeitraege: versicherungsbeitraege,
+                liquide: liquide,
+                sparzieleAngespart: sparzieleAngespart,
+                anfangssaldo: anfangssaldo,
+                kontostandPlan: kontostandPlan,
+                kontostandIst: kontostandIst,
+                standZum: standZum,
+                abgeschlossenAm: abgeschlossenAm,
+                steuerSchaetzung: steuerSchaetzung,
+                steuerVorlaeufig: steuerVorlaeufig,
+                nebenkostenSchaetzung: nebenkostenSchaetzung,
+                nebenkostenVorlaeufig: nebenkostenVorlaeufig,
               ),
           createCompanionCallback:
               ({
@@ -26703,6 +28374,28 @@ class $$JahreTableTableManager
                 Value<double?> nebenkostenErgebnis = const Value.absent(),
                 Value<double> zinskosten = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<double?> planEinnahmen = const Value.absent(),
+                Value<double?> planAusgaben = const Value.absent(),
+                Value<double?> planAbrechnungen = const Value.absent(),
+                Value<double?> istEinnahmen = const Value.absent(),
+                Value<double?> istAusgaben = const Value.absent(),
+                Value<int?> istMonate = const Value.absent(),
+                Value<String?> quelle = const Value.absent(),
+                Value<int?> istMaske = const Value.absent(),
+                Value<bool?> werteVonHand = const Value.absent(),
+                Value<double?> tilgung = const Value.absent(),
+                Value<double?> versicherungsbeitraege = const Value.absent(),
+                Value<double?> liquide = const Value.absent(),
+                Value<double?> sparzieleAngespart = const Value.absent(),
+                Value<double?> anfangssaldo = const Value.absent(),
+                Value<double?> kontostandPlan = const Value.absent(),
+                Value<double?> kontostandIst = const Value.absent(),
+                Value<DateTime?> standZum = const Value.absent(),
+                Value<DateTime?> abgeschlossenAm = const Value.absent(),
+                Value<double?> steuerSchaetzung = const Value.absent(),
+                Value<bool?> steuerVorlaeufig = const Value.absent(),
+                Value<double?> nebenkostenSchaetzung = const Value.absent(),
+                Value<bool?> nebenkostenVorlaeufig = const Value.absent(),
               }) => JahreCompanion.insert(
                 jahr: jahr,
                 einnahmen: einnahmen,
@@ -26713,6 +28406,28 @@ class $$JahreTableTableManager
                 nebenkostenErgebnis: nebenkostenErgebnis,
                 zinskosten: zinskosten,
                 notiz: notiz,
+                planEinnahmen: planEinnahmen,
+                planAusgaben: planAusgaben,
+                planAbrechnungen: planAbrechnungen,
+                istEinnahmen: istEinnahmen,
+                istAusgaben: istAusgaben,
+                istMonate: istMonate,
+                quelle: quelle,
+                istMaske: istMaske,
+                werteVonHand: werteVonHand,
+                tilgung: tilgung,
+                versicherungsbeitraege: versicherungsbeitraege,
+                liquide: liquide,
+                sparzieleAngespart: sparzieleAngespart,
+                anfangssaldo: anfangssaldo,
+                kontostandPlan: kontostandPlan,
+                kontostandIst: kontostandIst,
+                standZum: standZum,
+                abgeschlossenAm: abgeschlossenAm,
+                steuerSchaetzung: steuerSchaetzung,
+                steuerVorlaeufig: steuerVorlaeufig,
+                nebenkostenSchaetzung: nebenkostenSchaetzung,
+                nebenkostenVorlaeufig: nebenkostenVorlaeufig,
               ),
           withReferenceMapper: (p0) => p0
               .map(

@@ -1,0 +1,539 @@
+// Anbieter des Jahresabschlusses: Vorlage des Dialogs, die Zeile, die der
+// Abschluss schreibt, das Ist eines Jahres und die Rücknahme.
+import 'dart:async';
+
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:drift/native.dart';
+import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/data/nebenkosten_repository.dart';
+import 'package:finanzplanung/data/vermoegen_repository.dart';
+import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
+import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
+import 'package:finanzplanung/domain/jahresabschluss/jahresabschluss.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late AppDatenbank db;
+  late VermoegenRepository vermoegen;
+  late JahresabschlussRepository jahre;
+  ProviderContainer? container;
+
+  setUp(() async {
+    db = AppDatenbank(NativeDatabase.memory());
+    vermoegen = VermoegenRepository(db);
+    jahre = JahresabschlussRepository(db);
+    await db.setzeEinstellung(Einstellung.planjahr, '2026');
+  });
+  tearDown(() async {
+    container?.dispose();
+    container = null;
+    await db.close();
+  });
+
+  /// Die Anbieter mit festem [stichtag].
+  ProviderContainer anbieter(DateTime stichtag, {List<Override> dazu = const []}) =>
+      container = ProviderContainer(overrides: [
+        datenbankProvider.overrideWithValue(db),
+        stichtagProvider.overrideWithValue(stichtag),
+        ...dazu,
+      ]);
+
+  /// Der Wert von [anbieter], sobald er [passt] – alles kommt als Strom aus
+  /// der Datenbank und damit erst nach dem Schreiben an.
+  Future<T> sobald<T>(ProviderListenable<T> anbieter, bool Function(T wert) passt) {
+    final fertig = Completer<T>();
+    final abo = container!.listen<T>(anbieter, (_, neu) {
+      if (passt(neu) && !fertig.isCompleted) fertig.complete(neu);
+    }, fireImmediately: true);
+    return fertig.future.timeout(const Duration(seconds: 10)).whenComplete(abo.close);
+  }
+
+  Future<Abschlussvorlage> vorlage() async =>
+      (await sobald(abschlussvorlageProvider, (v) => v.hasValue && !v.value!.laedtNeu))
+          .requireValue;
+
+  Future<void> position(double stand) => vermoegen.speicherePosition(
+        VermoegenspositionenCompanion.insert(
+          bezeichnung: 'Tagesgeld',
+          art: 'Tagesgeld',
+          stand: stand,
+          liquide: const Value(true),
+        ),
+      );
+
+  Future<void> standZumJahresende() => vermoegen.speichereStand(
+        monat: DateTime.utc(2026, 12, 31),
+        vermoegen: 71900,
+        schulden: 11320.15,
+        liquide: 18900,
+        kontostand: 2480.30,
+        sparziele: 6550,
+      );
+
+  Future<void> nebenkosten({required DateTime von, required DateTime bis}) async {
+    final repo = NebenkostenRepository(db);
+    await repo.speichereEckdaten(NebenkosteneckdatenCompanion(
+      von: Value(von),
+      bis: Value(bis),
+      vorauszahlungMonat: const Value(50),
+    ));
+    await repo.speicherePosition(NebenkostenpositionenCompanion.insert(
+      kostenart: 'Grundsteuer',
+      schluessel: 'Direkt / Verbrauch',
+      kostenHaus: const Value(480),
+    ));
+  }
+
+  group('Vorlage des Abschlussdialogs', () {
+    test('mit geprüftem Stand zum 31.12.: seine Werte, keine Warnung', () async {
+      await position(19310);
+      await standZumJahresende();
+      anbieter(DateTime.utc(2027, 2, 14));
+
+      final v = await vorlage();
+      expect(v.abschluss.jahr, 2026);
+      expect(v.jahresende.herkunft, Jahresendherkunft.stand);
+      expect(v.jahresende.standZum, DateTime.utc(2026, 12, 31));
+      expect(
+        (v.jahresende.vermoegen, v.jahresende.schulden, v.jahresende.kontostandIst),
+        (71900.0, 11320.15, 2480.30),
+      );
+      expect(v.dezemberstand?.monat, DateTime.utc(2026, 12, 31));
+      expect(v.warnungen, isEmpty);
+      expect(v.vorhandeneZeile, isNull);
+      // Ohne Buchungen ist kein Monat mit Ist-Daten da: vorgeschlagen ist der Plan.
+      expect(v.monate, List.filled(12, Monatsdaten.keine));
+      expect(v.vorgabe, Archivquelle.plan);
+      expect(v.stichtag, DateTime.utc(2027, 2, 14));
+    });
+
+    test('mit automatischem Stand: Warnung „ungeprüft“', () async {
+      await position(19310);
+      await vermoegen.halteJahresendstandFest(
+        jahr: 2026,
+        vermoegen: 71900,
+        schulden: 0,
+        kontostand: 2480.30,
+        am: DateTime.utc(2027, 1, 2),
+      );
+      anbieter(DateTime.utc(2027, 1, 5));
+
+      final v = await vorlage();
+      expect(v.jahresende.herkunft, Jahresendherkunft.standAutomatisch);
+      expect(v.jahresende.automatischAm, DateTime.utc(2027, 1, 2));
+      expect(v.warnungen, [Abschlusswarnung.standUngeprueft]);
+    });
+
+    test('ohne Stand: Werte von heute und die Warnung „kein Stand“', () async {
+      await position(19310);
+      anbieter(DateTime.utc(2027, 2, 14));
+
+      final v = await vorlage();
+      expect(v.jahresende.herkunft, Jahresendherkunft.heute);
+      expect(v.jahresende.standZum, DateTime.utc(2027, 2, 14));
+      expect(v.jahresende.vermoegen, container!.read(aktuelleStandwerteProvider).value!.vermoegen);
+      expect(v.jahresende.kontostandIst, isNull);
+      expect(v.dezemberstand, isNull);
+      expect(v.warnungen, [Abschlusswarnung.keinStand]);
+    });
+
+    test('eine leere Datenbank hat nichts festzuhalten: keine Warnung', () async {
+      anbieter(DateTime.utc(2027, 2, 14));
+      expect((await vorlage()).warnungen, isEmpty);
+    });
+
+    test('vor dem Jahresende und mit vorhandener Zeile', () async {
+      await jahre.speichereJahr(JahreCompanion.insert(
+        jahr: const Value(2026),
+        einnahmen: 1,
+        ausgaben: 2,
+        gesamtvermoegen: 3,
+        schulden: 4,
+      ));
+      anbieter(DateTime.utc(2026, 12, 20));
+
+      final v = await vorlage();
+      expect(v.vorhandeneZeile?.einnahmen, 1);
+      expect(v.warnungen, [Abschlusswarnung.vorJahresende, Abschlusswarnung.zeileVorhanden]);
+    });
+
+    test('Nebenkosten: die Abrechnung des Vorjahrs bleibt draußen', () async {
+      await nebenkosten(von: DateTime.utc(2025), bis: DateTime.utc(2025, 12, 31));
+      anbieter(DateTime.utc(2027, 2, 14));
+
+      final nk = (await vorlage()).nebenkosten;
+      expect((nk.betrag, nk.stand), (null, Ergebnisstand.vorlaeufig));
+      expect(nk.hilfe, contains('01.01.2025–31.12.2025'));
+    });
+
+    test('Nebenkosten: die Abrechnung des Jahres ist das Ergebnis', () async {
+      await nebenkosten(von: DateTime.utc(2026), bis: DateTime.utc(2026, 12, 31));
+      anbieter(DateTime.utc(2027, 2, 14));
+
+      final nk = (await vorlage()).nebenkosten;
+      expect(nk.stand, Ergebnisstand.endgueltig);
+      expect(nk.betrag, container!.read(nebenkostenProvider).value!.ergebnis.ergebnis);
+      expect(nk.betrag, isNotNull);
+      expect(nk.hilfe, 'Abrechnung 01.01.2026–31.12.2026 aus „Nebenkosten“');
+    });
+
+    test('lädt, solange die Steuerschätzung lädt; ihr Fehler sperrt nichts', () async {
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        steueruebersichtFuerProvider(2026).overrideWithValue(const AsyncLoading()),
+      ]);
+      // Alle anderen Quellen sind längst da.
+      await sobald(jahresabschlussProvider, (a) => a.hasValue);
+      await sobald(archivjahreProvider, (a) => a.hasValue);
+      expect(container!.read(abschlussvorlageProvider).isLoading, isTrue);
+      expect(container!.read(abschlussvorlageProvider).hasValue, isFalse);
+
+      container!.dispose();
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        steueruebersichtFuerProvider(2026)
+            .overrideWithValue(AsyncError(StateError('kaputt'), StackTrace.empty)),
+      ]);
+      expect((await vorlage()).abschluss.jahr, 2026);
+    });
+
+    test('der Fehler einer anderen Quelle ist ein Fehler der Vorlage', () async {
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        vermoegensstaendeProvider.overrideWith((ref) => Stream.error(StateError('kaputt'))),
+      ]);
+      final v = await sobald(abschlussvorlageProvider, (v) => v.hasError);
+      expect(v.error, isA<StateError>());
+    });
+
+    test('lädt ein Strom neu, behält die Vorlage ihre Werte und meldet laedtNeu', () async {
+      final buchungen = StreamController<List<BuchungZeile>>.broadcast();
+      addTearDown(buchungen.close);
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        buchungenProvider.overrideWith((ref) => buchungen.stream),
+      ]);
+      // Wie der offene Dialog: Wer die Vorlage beobachtet, hält ihre Quellen wach.
+      container!.listen(abschlussvorlageProvider, (_, _) {});
+      // Erst ohne Buchungen: Die Vorlage wartet.
+      await sobald(archivjahreProvider, (a) => a.hasValue);
+      expect(container!.read(abschlussvorlageProvider).hasValue, isFalse);
+
+      final fertig = sobald(abschlussvorlageProvider, (v) => v.hasValue);
+      buchungen.add(const []);
+      expect((await fertig).requireValue.laedtNeu, isFalse);
+
+      container!.invalidate(buchungenProvider);
+      final neu = await sobald(abschlussvorlageProvider, (v) => v.value?.laedtNeu ?? false);
+      expect(neu.requireValue.abschluss.jahr, 2026);
+
+      final wieder = sobald(abschlussvorlageProvider, (v) => v.value?.laedtNeu == false);
+      buchungen.add(const []);
+      await wieder;
+    });
+
+    test('scheitern die Einstellungen nach dem ersten Wert, ist das ein Fehler der Vorlage',
+        () async {
+      final einstellungen = StreamController<Map<String, String>>.broadcast();
+      addTearDown(einstellungen.close);
+      final werte = {
+        for (final z in await db.select(db.einstellungen).get()) z.schluessel: z.wert,
+      };
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        einstellungenProvider.overrideWith((ref) => einstellungen.stream),
+      ]);
+      container!.listen(abschlussvorlageProvider, (_, _) {});
+      await Future<void>.delayed(Duration.zero);
+
+      final fertig = sobald(abschlussvorlageProvider, (v) => v.hasValue && !v.value!.laedtNeu);
+      einstellungen.add(werte);
+      await fertig;
+
+      // Das Planjahr liest die Einstellungen ohne Blick auf den Fehler und
+      // behält den alten Wert – der Fehler kommt trotzdem an, über die
+      // Quellen, die aus den Einstellungen rechnen. Der Dialog zeigt ihn dann.
+      final gescheitert = sobald(abschlussvorlageProvider, (v) => v.hasError);
+      einstellungen.addError(StateError('kaputt'));
+      final v = await gescheitert;
+      expect(v.error, isA<StateError>());
+      expect(v.hasValue, isFalse);
+      expect(container!.read(planjahrProvider), 2026);
+    });
+  });
+
+  group('Zeile des Abschlusses', () {
+    Future<Abschlussvorlage> mitStand() async {
+      await position(19310);
+      await standZumJahresende();
+      anbieter(DateTime.utc(2027, 2, 14, 9, 30));
+      return vorlage();
+    }
+
+    test('schreibt jede Spalte ausdrücklich', () async {
+      final v = await mitStand();
+      final z = abschlusszeile(
+        v,
+        const Abschlusseingabe(
+          quelle: Archivquelle.plan,
+          einnahmen: 0,
+          ausgaben: 0,
+          kontostandIst: 2480.30,
+          steuer: 612,
+          steuerStand: Ergebnisstand.vorlaeufig,
+          nebenkosten: -84.2,
+          nebenkostenStand: Ergebnisstand.endgueltig,
+          notiz: 'Umzug',
+        ),
+      );
+
+      // Keine Spalte fehlt – sonst bliebe beim Ersetzen ein alter Wert stehen.
+      expect(z.toColumns(false).keys.toSet(), db.jahre.$columns.map((c) => c.name).toSet());
+      expect(z.jahr.value, 2026);
+      expect((z.einnahmen.value, z.ausgaben.value), (0.0, 0.0));
+      expect((z.gesamtvermoegen.value, z.schulden.value), (71900.0, 11320.15));
+      expect((z.liquide.value, z.sparzieleAngespart.value), (18900.0, 6550.0));
+      expect(z.standZum.value, DateTime.utc(2026, 12, 31));
+      expect((z.steuerErgebnis.value, z.steuerSchaetzung.value, z.steuerVorlaeufig.value),
+          (612.0, 612.0, true));
+      expect(
+        (
+          z.nebenkostenErgebnis.value,
+          z.nebenkostenSchaetzung.value,
+          z.nebenkostenVorlaeufig.value,
+        ),
+        (-84.2, null, false),
+      );
+      expect((z.zinskosten.value, z.tilgung.value, z.versicherungsbeitraege.value),
+          (v.abschluss.zinskosten, v.abschluss.tilgung, v.abschluss.versicherungsbeitraege));
+      expect(z.notiz.value, 'Umzug');
+      expect(z.planEinnahmen.value, v.abschluss.zeile(PlanIstArt.einnahmen).plan);
+      // Ohne Monat mit Ist-Daten bleibt das Ist leer.
+      expect((z.istEinnahmen.value, z.istAusgaben.value, z.istMonate.value), (null, null, 0));
+      expect((z.quelle.value, z.istMaske.value, z.werteVonHand.value), ('plan', 0, false));
+      expect(z.kontostandPlan.value, v.plan.kontostandJahresende);
+      expect(z.kontostandIst.value, 2480.30);
+      // Den Anfangssaldo setzt das Repository aus den Einstellungen.
+      expect(z.anfangssaldo, const Value<double?>(null));
+      expect(z.abgeschlossenAm.value, DateTime.utc(2027, 2, 14));
+    });
+
+    test('„von Hand“ ab einer Abweichung von 0,005 €', () async {
+      final v = await mitStand();
+      bool vonHand(double einnahmen, double ausgaben) => abschlusszeile(
+            v,
+            Abschlusseingabe(
+              quelle: Archivquelle.ist,
+              einnahmen: einnahmen,
+              ausgaben: ausgaben,
+              steuerStand: Ergebnisstand.entfaellt,
+              nebenkostenStand: Ergebnisstand.entfaellt,
+            ),
+          ).werteVonHand.value!;
+
+      expect(vonHand(0, 0), isFalse);
+      expect(vonHand(0.004, -0.004), isFalse);
+      expect(vonHand(0.005, 0), isTrue);
+      expect(vonHand(0, -0.005), isTrue);
+    });
+
+    test('ohne Ergebnis und ohne Kontostand bleiben die Spalten leer', () async {
+      final v = await mitStand();
+      final z = abschlusszeile(
+        v,
+        const Abschlusseingabe(
+          quelle: Archivquelle.ist,
+          einnahmen: 0,
+          ausgaben: 0,
+          steuer: 99,
+          steuerStand: Ergebnisstand.entfaellt,
+          nebenkostenStand: Ergebnisstand.vorlaeufig,
+        ),
+      );
+      expect(
+        (z.steuerErgebnis.value, z.steuerSchaetzung.value, z.steuerVorlaeufig.value),
+        (null, null, false),
+      );
+      expect((z.nebenkostenErgebnis.value, z.nebenkostenVorlaeufig.value), (null, true));
+      expect(z.kontostandIst, const Value<double?>(null));
+      expect((z.quelle.value, z.istMaske.value), ('ist', 4095));
+    });
+  });
+
+  group('Ist eines Jahres', () {
+    test('aus Buchungen und Zahlungen', () async {
+      final buchungen = BuchungenRepository(db);
+      await buchungen.speichern(BuchungenCompanion.insert(
+        datum: DateTime.utc(2025, 3, 5),
+        typ: buchungstypEinnahme,
+        betrag: 2000,
+        kategorie: 'Gehalt',
+        beschreibung: 'Lohn',
+      ));
+      await buchungen.speichern(BuchungenCompanion.insert(
+        datum: DateTime.utc(2026, 3, 5),
+        typ: 'Ausgabe',
+        betrag: 99,
+        kategorie: 'Lebensmittel',
+        beschreibung: 'Markt',
+      ));
+      anbieter(DateTime.utc(2027, 2, 14));
+
+      final ist = (await sobald(istjahrProvider(2025), (i) => i.hasValue)).requireValue;
+      expect((ist.jahr, ist.einnahmen, ist.ausgaben, ist.istMonate), (2025, 2000.0, 0.0, 1));
+      expect(ist.monate[2], Monatsdaten.buchungen);
+    });
+  });
+
+  group('Rücknahme', () {
+    /// Schließt 2026 am 10.01.2027 ab; das Planjahr steht danach auf 2027.
+    Future<void> abschliessen() async {
+      await db.setzeEinstellung(Einstellung.anfangssaldo, '1500');
+      await jahre.jahrAbschliessen(
+        werte: JahreCompanion(
+          jahr: const Value(2026),
+          einnahmen: const Value(1),
+          ausgaben: const Value(2),
+          gesamtvermoegen: const Value(3),
+          schulden: const Value(4),
+          abgeschlossenAm: Value(DateTime.utc(2027, 1, 10)),
+        ),
+        anfangssaldo: 2480.30,
+      );
+    }
+
+    Future<Ruecknahme?> ruecknahme() async {
+      // Erst wenn alle Ströme da sind, ist `null` eine Antwort.
+      await sobald(sparzieluebersichtProvider, (s) => s.hasValue);
+      await sobald(einstellungenProvider, (e) => e.hasValue);
+      await sobald(archivjahreProvider, (a) => a.hasValue);
+      await sobald(vermoegensstaendeProvider, (a) => a.hasValue);
+      return container!.read(ruecknahmeProvider);
+    }
+
+    test('ohne Merkwert nichts', () async {
+      anbieter(DateTime.utc(2027, 1, 10));
+      expect(await ruecknahme(), isNull);
+      expect(container!.read(zuruecknehmbaresJahrProvider), isNull);
+    });
+
+    test('nach dem Abschluss: das Jahr, der Anfangssaldo von jetzt', () async {
+      await abschliessen();
+      anbieter(DateTime.utc(2027, 1, 10));
+
+      final r = await sobald(ruecknahmeProvider, (r) => r != null);
+      expect(r!.vorher.jahr, 2026);
+      expect(r.vorher.anfangssaldo, '1500');
+      expect(r.anfangssaldoJetzt, 2480.30);
+      // Nichts festzuhalten: Es folgt kein Stand.
+      expect(r.standFolgt, isFalse);
+      expect(container!.read(zuruecknehmbaresJahrProvider), 2026);
+    });
+
+    test('nicht mit dem Planjahr des Abschlusses und nicht ohne seine Zeile', () async {
+      await abschliessen();
+      await db.setzeEinstellung(Einstellung.planjahr, '2026');
+      anbieter(DateTime.utc(2027, 1, 10));
+      expect(await ruecknahme(), isNull);
+
+      container!.dispose();
+      await db.setzeEinstellung(Einstellung.planjahr, '2027');
+      await jahre.loescheJahr(2026);
+      anbieter(DateTime.utc(2027, 1, 10));
+      expect(await ruecknahme(), isNull);
+      expect(container!.read(zuruecknehmbaresJahrProvider), isNull);
+    });
+
+    test('ein unlesbarer Merkwert heißt: nichts zurückzunehmen', () async {
+      await abschliessen();
+      await db.setzeEinstellung(Einstellung.abschlussVorher, '{kaputt');
+      anbieter(DateTime.utc(2027, 1, 10));
+      expect(await ruecknahme(), isNull);
+    });
+
+    test('der Stand folgt im Januar danach, wenn etwas festzuhalten ist', () async {
+      await abschliessen();
+      await position(19310);
+      anbieter(DateTime.utc(2027, 1, 10));
+      expect((await sobald(ruecknahmeProvider, (r) => r != null))!.standFolgt, isTrue);
+    });
+
+    test('der Stand folgt nicht, wenn es ihn gibt, das Jahr gemerkt ist oder später', () async {
+      await abschliessen();
+      await position(19310);
+
+      await standZumJahresende();
+      anbieter(DateTime.utc(2027, 1, 10));
+      expect((await sobald(ruecknahmeProvider, (r) => r != null))!.standFolgt, isFalse);
+      container!.dispose();
+
+      await vermoegen.loescheStand(DateTime.utc(2026, 12, 31));
+      await db.setzeEinstellung(Einstellung.jahresendstandJahr, '2026');
+      anbieter(DateTime.utc(2027, 1, 10));
+      expect((await sobald(ruecknahmeProvider, (r) => r != null))!.standFolgt, isFalse);
+      container!.dispose();
+
+      await db.setzeEinstellung(Einstellung.jahresendstandJahr, '');
+      anbieter(DateTime.utc(2028, 1, 10));
+      expect((await sobald(ruecknahmeProvider, (r) => r != null))!.standFolgt, isFalse);
+    });
+
+    test('der Stand folgt nicht, wenn eine Zeile wiederkommt', () async {
+      await jahre.speichereJahr(JahreCompanion.insert(
+        jahr: const Value(2026),
+        einnahmen: 1,
+        ausgaben: 2,
+        gesamtvermoegen: 3,
+        schulden: 4,
+      ));
+      await abschliessen();
+      await position(19310);
+      anbieter(DateTime.utc(2027, 1, 10));
+
+      final r = await sobald(ruecknahmeProvider, (r) => r != null);
+      expect(r!.vorher.zeileBisher?.einnahmen, 1);
+      expect(r.standFolgt, isFalse);
+    });
+
+    test('null, solange eine Quelle lädt, neu lädt oder einen Fehler hat', () async {
+      await abschliessen();
+      final strom = StreamController<List<JahrZeile>>.broadcast();
+      addTearDown(strom.close);
+      anbieter(DateTime.utc(2027, 1, 10), dazu: [
+        archivjahreProvider.overrideWith((ref) => strom.stream),
+      ]);
+      // Wie das Jahresblatt: Wer den Anbieter beobachtet, hält seine Quellen wach.
+      container!.listen(ruecknahmeProvider, (_, _) {});
+      final zeilen = await jahre.beobachteJahre().first;
+
+      // Lädt noch.
+      await sobald(einstellungenProvider, (e) => e.hasValue);
+      await sobald(vermoegensstaendeProvider, (e) => e.hasValue);
+      await sobald(sparzieluebersichtProvider, (e) => e.hasValue);
+      expect(container!.read(ruecknahmeProvider), isNull);
+
+      var da = sobald(zuruecknehmbaresJahrProvider, (j) => j != null);
+      strom.add(zeilen);
+      expect(await da, 2026);
+
+      // Lädt neu: Der alte Wert ist noch da, zählt aber nicht.
+      container!.invalidate(archivjahreProvider);
+      expect(await sobald(zuruecknehmbaresJahrProvider, (j) => j == null), isNull);
+      expect(container!.read(archivjahreProvider).hasValue, isTrue);
+
+      da = sobald(zuruecknehmbaresJahrProvider, (j) => j != null);
+      strom.add(zeilen);
+      expect(await da, 2026);
+
+      // Fehler.
+      strom.addError(StateError('kaputt'));
+      expect(await sobald(ruecknahmeProvider, (r) => r == null), isNull);
+      expect(container!.read(archivjahreProvider).hasError, isTrue);
+    });
+  });
+}

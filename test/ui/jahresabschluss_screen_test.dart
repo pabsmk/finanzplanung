@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' hide isNull;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_screen.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahre_diagramme.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_screen.dart';
@@ -15,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../fixtures/finanzmappe.dart';
 import 'mappe_daten.dart';
+import 'stand_daten.dart';
 import 'test_app.dart';
 
 Finder _feld(String bezeichnung) => find.widgetWithText(TextFormField, bezeichnung);
@@ -77,7 +79,7 @@ void main() {
     final vorjahr = mappe.zeilen('tblJahre')[3];
     expect(vorjahr['Jahr'], 2025);
     expect(_kennzahlen(tester), [
-      ('Monate mit Ist-Daten', '5 von 12', 'Ins Archiv geht der Plan'),
+      ('Monate mit Ist-Daten', '5 von 12', 'Vorgeschlagen: Plan'),
       (
         'Saldo laut Plan',
         euro(wert('saldo', 'plan')),
@@ -98,8 +100,10 @@ void main() {
     expect(hinweis.typ, StatusTyp.info);
     expect(
       hinweis.text,
-      'Erst 5 von 12 Monaten haben Ist-Daten – ins Archiv geht deshalb der Plan.',
+      'Erst 5 von 12 Monaten haben Ist-Daten – vorgeschlagen ist deshalb der Plan.',
     );
+    expect(hinweis.zusatz, 'Ab zwölf Monaten ist das Ist vorgeschlagen');
+    expect(find.text('Vermögen und Schulden heute'), findsOneWidget);
 
     // Plan, Ist, Abweichung und Archivwert wie in den Zeilen 6–11 des Blatts.
     expect(find.text('Plan und Ist 2026'), findsOneWidget);
@@ -137,7 +141,8 @@ void main() {
       'Tilgung Kredite im Planjahr': euro(zahl(weitere['tilgung'])),
       // Die Erstattung aus dem Modul Steuer (Testfall 6), die Beiträge aus dem Versicherungscheck.
       'Steuer: Erstattung (+) / Nachzahlung (–)': euroMitVorzeichen(zahl(weitere['steuer'])),
-      'Nebenkosten: Guthaben (+) / Nachzahlung (–)': euroMitVorzeichen(zahl(weitere['nebenkosten'])),
+      'Nebenkosten: Guthaben (+) / Nachzahlung (–)':
+          euroMitVorzeichen(zahl(weitere['nebenkosten'])),
       'Versicherungsbeiträge': euro(zahl(weitere['versicherungen'])),
       'Auf Sparziele angespart': euro(zahl(weitere['sparziele'])),
     });
@@ -259,8 +264,12 @@ void main() {
     await _tippe(tester, find.text('Speichern'));
     expect(find.text('2 archivierte Jahre und das laufende Planjahr'), findsOneWidget);
 
-    // Ändern: Der Dialog kennt die gespeicherten Werte.
+    // Ändern: Ein Klick öffnet das Jahresblatt, „Bearbeiten …“ den Dialog mit den
+    // gespeicherten Werten.
     await _tippe(tester, _inTabelle('2025'));
+    expect(find.text('Jahresblatt 2025'), findsOneWidget);
+    await _tippe(tester, find.text('Bearbeiten …'));
+    expect(find.text('Jahresblatt 2025'), findsNothing);
     expect(find.text('Jahr bearbeiten'), findsOneWidget);
     expect(tester.widget<TextFormField>(_feld('Nebenkosten: Guthaben (+)')).controller!.text,
         '-180,50');
@@ -272,6 +281,8 @@ void main() {
 
     // Löschen fragt nach.
     await _tippe(tester, _inTabelle('2024'));
+    expect(find.text('Jahresblatt 2024'), findsOneWidget);
+    await _tippe(tester, find.text('Bearbeiten …'));
     await _tippe(tester, find.text('Löschen'));
     expect(find.text('Jahr 2024 löschen?'), findsOneWidget);
     await _tippe(tester, find.text('Löschen').last);
@@ -286,10 +297,15 @@ void main() {
     await _oeffne(tester, 'Checkliste');
 
     expect(find.text('Checkliste Jahreswechsel 2026/2027'), findsOneWidget);
-    expect(find.text('0 von 16 erledigt'), findsOneWidget);
+    // Ohne Zähler, Kredite und Vermögen blendet die Liste vier Aufgaben aus.
+    expect(find.text('0 von 12 erledigt'), findsOneWidget);
     expect(find.text('Vor dem Abschluss'), findsOneWidget);
     expect(find.text('Nach dem Abschluss'), findsOneWidget);
-    expect(find.byType(Checkbox), findsNWidgets(16));
+    expect(find.byType(Checkbox), findsNWidgets(12));
+    expect(
+      find.text('4 Aufgaben ausgeblendet: keine Zähler, keine Kredite, nichts im Vermögen'),
+      findsOneWidget,
+    );
     // Erledigte Abrechnungen gehören zum alten Jahr – die Checkliste rät
     // nicht, sie zu löschen.
     expect(find.text('Abrechnungen: erwartete fürs neue Jahr eintragen'), findsOneWidget);
@@ -298,19 +314,13 @@ void main() {
           'gehören zum alten Jahr'),
       findsOneWidget,
     );
-    expect(find.text('Vermögensstände zum 31.12. eintragen'), findsOneWidget);
-    expect(
-      find.text('Kontoauszüge und Depotauszug zum Jahresende – danach unter „Vermögen & '
-          'Sparziele“ den Stand zum 31.12. festhalten'),
-      findsOneWidget,
-    );
     final zuruecksetzen = find.widgetWithText(TextButton, 'Zurücksetzen');
     expect(tester.widget<TextButton>(zuruecksetzen).onPressed, isNull);
 
     await _tippe(tester, find.text('Freistellungsauftrag prüfen'));
     await _tippe(tester, find.text('Budgets für das neue Jahr festlegen'));
-    expect(find.text('2 von 16 erledigt'), findsOneWidget);
-    expect(_kennzahlen(tester).last, ('Checkliste', prozent(2 / 16), '2 von 16 Aufgaben erledigt'));
+    expect(find.text('2 von 12 erledigt'), findsOneWidget);
+    expect(_kennzahlen(tester).last, ('Checkliste', prozent(2 / 12), '2 von 12 Aufgaben erledigt'));
     expect(
       tester.widgetList<Checkbox>(find.byType(Checkbox)).where((c) => c.value == true),
       hasLength(2),
@@ -318,22 +328,38 @@ void main() {
 
     // Ein zweiter Klick nimmt den Haken wieder weg.
     await _tippe(tester, find.text('Budgets für das neue Jahr festlegen'));
-    expect(find.text('1 von 16 erledigt'), findsOneWidget);
+    expect(find.text('1 von 12 erledigt'), findsOneWidget);
 
     // Der Name des Moduls führt dorthin; die Haken bleiben.
     await _tippe(tester, find.widgetWithText(TextButton, 'Haushaltsbuch'));
     expect(find.byType(HaushaltsbuchScreen), findsOneWidget);
     expect(find.byType(JahresabschlussScreen), findsNothing);
     await _oeffne(tester, 'Checkliste');
-    expect(find.text('1 von 16 erledigt'), findsOneWidget);
+    expect(find.text('1 von 12 erledigt'), findsOneWidget);
 
     await _tippe(tester, zuruecksetzen);
     expect(find.text('Checkliste zurücksetzen?'), findsOneWidget);
     await _tippe(tester, find.text('Abbrechen'));
-    expect(find.text('1 von 16 erledigt'), findsOneWidget);
+    expect(find.text('1 von 12 erledigt'), findsOneWidget);
     await _tippe(tester, zuruecksetzen);
     await _tippe(tester, find.text('Zurücksetzen').last);
-    expect(find.text('0 von 16 erledigt'), findsOneWidget);
+    expect(find.text('0 von 12 erledigt'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Abrechnung zum Übernehmen kommt die Meldung gleich nach dem Abschluss',
+      (tester) async {
+    await starteApp(tester);
+    await _oeffne(tester);
+    await _tippe(tester, find.text('Jahr abschließen'));
+    await _tippe(tester, find.text('Jahr abschließen').last);
+
+    expect(find.byType(Dialog), findsNothing);
+    expect(
+      find.text('Jahr 2026 abgeschlossen – das Planjahr ist jetzt 2027. Zurücknehmen kannst du '
+          'den Abschluss im Jahresblatt 2026.'),
+      findsOneWidget,
+    );
     await beendeApp(tester);
   });
 
@@ -345,10 +371,19 @@ void main() {
     await _tippe(tester, find.text('Jahr abschließen'));
     expect(find.text('Jahr 2026 abschließen'), findsOneWidget);
     expect(find.textContaining('Es werden keine Daten gelöscht.'), findsOneWidget);
+    // Am 03.12.2026 gibt es noch keinen Stand zum 31.12.
     expect(
       find.text(
-        'Das Jahr 2026 ist noch nicht zu Ende. Erst 5 von 12 Monaten haben Ist-Daten – ins '
-        'Archiv geht deshalb der Plan.',
+        'Das Jahr 2026 ist noch nicht zu Ende. Schließt du jetzt ab, gehen Vermögen und '
+        'Schulden von heute ins Archiv, und die App hält den Stand zum 31.12. nicht mehr von '
+        'selbst fest.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Einnahmen und Ausgaben laut Plan, Abrechnungen eingerechnet. Vorgeschlagen: Plan – '
+        'erst 5 von 12 Monaten haben Ist-Daten.',
       ),
       findsOneWidget,
     );
@@ -356,11 +391,19 @@ void main() {
     final laufend = mappe.zeilen('tblJahre').last;
     final dialog = find.byType(Dialog);
     Finder imDialog(String text) => find.descendant(of: dialog, matching: find.text(text));
-    expect(imDialog('Einnahmen (Plan)'), findsOneWidget);
-    expect(imDialog(euro(zahl(laufend['Einnahmen']))), findsOneWidget);
-    expect(imDialog(euro(zahl(laufend['Ausgaben']))), findsOneWidget);
+    String feldText(String bezeichnung) =>
+        tester.widget<TextFormField>(_feld(bezeichnung)).controller!.text;
+    expect(feldText('Einnahmen'), zahlText(zahl(laufend['Einnahmen'])));
+    expect(feldText('Ausgaben'), zahlText(zahl(laufend['Ausgaben'])));
     expect(imDialog(euro(zahl(laufend['Schulden']))), findsOneWidget);
-    expect(imDialog(euroMitVorzeichen(zahl(weitere['nebenkosten']))), findsOneWidget);
+    // Die Abrechnung der Mappe gilt für 2025 und ist nicht das Ergebnis 2026 – anders als in
+    // der Mappe bleibt das Feld leer.
+    expect(feldText('Nebenkosten: Guthaben (+)'), isEmpty);
+    expect(
+      imDialog('Die erfasste Abrechnung gilt für 01.01.2025–31.12.2025 – das Ergebnis für '
+          '2026 trägst du später im Jahresblatt ein.'),
+      findsOneWidget,
+    );
 
     // Vorbelegt ist der Kontostand zum Jahresende laut Plan.
     final anfangssaldo = _feld('Anfangssaldo Girokonto 2027');
@@ -378,9 +421,27 @@ void main() {
     await tester.enterText(_feld('Notiz'), 'Erster Abschluss');
     await _tippe(tester, find.text('Jahr abschließen').last);
 
+    // Danach schlägt die App die Abrechnungen 2026 für 2027 vor: die Nebenkostenabrechnung
+    // angekreuzt, die Kfz-Steuer-Nachforderung nicht – sie zählt nicht im Plan.
+    expect(find.text('Jahr 2026 abschließen'), findsNothing);
+    expect(find.text('Abrechnungen ins Jahr 2027 übernehmen'), findsOneWidget);
+    Checkbox kaestchen(String name) => tester.widget<Checkbox>(find.descendant(
+          of: find.ancestor(of: find.text(name), matching: find.byType(Row)).first,
+          matching: find.byType(Checkbox),
+        ));
+    expect(kaestchen('Nebenkostenabrechnung').value, isTrue);
+    expect(kaestchen('Kfz-Steuer-Nachforderung (Beispiel)').value, isFalse);
+    expect(find.textContaining('14.11.2026 → 14.11.2027'), findsOneWidget);
+    // Die Meldung zum Abschluss wartet, bis dieser Dialog geschlossen ist – sonst liefe sie
+    // ungelesen hinter ihm ab.
+    expect(find.textContaining('Jahr 2026 abgeschlossen'), findsNothing);
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+    await _tippe(tester, find.text('Abbrechen'));
     expect(find.byType(Dialog), findsNothing);
     expect(
-      find.text('Jahr 2026 abgeschlossen – das Planjahr ist jetzt 2027.'),
+      find.text('Jahr 2026 abgeschlossen – das Planjahr ist jetzt 2027. Zurücknehmen kannst du '
+          'den Abschluss im Jahresblatt 2026.'),
       findsOneWidget,
     );
     expect(find.text('Jahresabschluss 2027'), findsOneWidget);
@@ -399,7 +460,9 @@ void main() {
     expect(zeile.gesamtvermoegen, zahl(laufend['Gesamtvermögen']));
     expect(zeile.schulden, zahl(laufend['Schulden']));
     expect(zeile.zinskosten, closeTo(zahl(laufend['Zinskosten']), 1e-6));
-    expect(zeile.nebenkostenErgebnis, closeTo(zahl(laufend['Nebenkosten-Ergebnis']), 1e-6));
+    // Bewusst anders als die Mappe: Die Abrechnung 2025 ist nicht das Ergebnis 2026, es steht
+    // noch aus.
+    expect((zeile.nebenkostenErgebnis, zeile.nebenkostenVorlaeufig), (null, true));
     expect((zeile.steuerErgebnis, zeile.notiz), (4621.25, 'Erster Abschluss'));
     expect((planjahr, double.parse(saldo)), ('2027', 30000));
     // Nichts wurde gelöscht.
@@ -412,10 +475,40 @@ void main() {
     final summeSteuer = _zeilen(tester)['Summe Steuer: Erstattung (+) / Nachzahlung (–)'];
     expect(summeSteuer, euro(zahl(mehrjahre['summeSteuer'])));
 
+    // 2026 wartet auf Bescheid und Nebenkostenabrechnung: Marke mit Hinweis, beide Ergebnisse
+    // in Warnfarbe, das fehlende als „offen“.
+    final marke = find.widgetWithText(StatusChip, 'vorläufig');
+    expect(marke, findsOneWidget);
+    expect(
+      tester.widget<Tooltip>(find.ancestor(of: marke, matching: find.byType(Tooltip))).message,
+      'Steuer: Bescheid fehlt noch · Nebenkosten: Abrechnung fehlt noch',
+    );
+    Color? farbe(String text) => tester.widget<Text>(_inTabelle(text)).style?.color;
+    expect(farbe('offen'), AppFarben.statusWarnung);
+    expect(farbe(euroGanz(4621.25)), AppFarben.statusWarnung);
+
     // Jahresplan und Dashboard rechnen für das neue Jahr.
     await _tippe(tester, find.text('Dashboard'));
     expect(find.text('Stichtag 03.12.2026 · Planjahr 2027'), findsOneWidget);
     expect(find.text('Jahreswechsel 2026/2027: Checkliste erledigt'), findsOneWidget);
+
+    // Ein Klick auf die Zeile öffnet das Jahresblatt; von dort geht es weiter.
+    await _oeffne(tester, 'Mehrjahresübersicht');
+    await _tippe(tester, _inTabelle('2026'));
+    expect(find.text('Jahresblatt 2026'), findsOneWidget);
+    await _tippe(tester, find.text('Aus dem Ist neu berechnen'));
+    expect(find.text('Jahresblatt 2026'), findsNothing);
+    expect(find.text('2026 aus dem Ist neu berechnen'), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen'));
+    expect(find.byType(Dialog), findsNothing);
+
+    await _tippe(tester, _inTabelle('2026'));
+    await _tippe(tester, find.text('Abschluss zurücknehmen'));
+    expect(find.text('Abschluss 2026 zurücknehmen?'), findsOneWidget);
+    await _tippe(tester, find.text('Zurücknehmen'));
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Jahresabschluss 2026'), findsOneWidget);
+    expect(await tester.runAsync(() => db.einstellung(Einstellung.planjahr)), '2026');
     await beendeApp(tester);
   });
 
@@ -484,12 +577,87 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Jahr 2026 abschließen'), findsOneWidget);
-    final (jahre, planjahr) = (await tester.runAsync(() async => (
+    final (jahre, planjahr, vorher) = (await tester.runAsync(() async => (
           await (db.select(db.jahre)..where((j) => j.jahr.equals(2026))).get(),
           await db.einstellung(Einstellung.planjahr),
+          await db.einstellung(Einstellung.abschlussVorher),
         )))!;
     expect(jahre, isEmpty);
     expect(planjahr, '2026');
+    // Nichts zum Zurücknehmen gemerkt.
+    expect(vorher, '');
+    await beendeApp(tester);
+  });
+
+  for (final (monate, vorschlag, typ, band) in [
+    (
+      0,
+      'Plan',
+      StatusTyp.info,
+      'Noch kein Monat hat Ist-Daten – vorgeschlagen ist deshalb der Plan.',
+    ),
+    (
+      1,
+      'Plan',
+      StatusTyp.info,
+      'Erst 1 von 12 Monaten hat Ist-Daten – vorgeschlagen ist deshalb der Plan.',
+    ),
+    (
+      12,
+      'Ist',
+      StatusTyp.positiv,
+      'Alle zwölf Monate haben Ist-Daten – vorgeschlagen ist das Ist.',
+    ),
+  ]) {
+    testWidgets('mit $monate Monaten Ist-Daten sagt das Band, was vorgeschlagen ist',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+                bezeichnung: 'Gehalt',
+                kategorie: 'Gehalt',
+                betrag: 3000,
+                intervall: 'monatlich',
+              ));
+          for (var m = 1; m <= monate; m++) {
+            await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+                  datum: DateTime.utc(2026, m, 5),
+                  beschreibung: 'Gehalt',
+                  kategorie: 'Gehalt',
+                  typ: 'Einnahme',
+                  betrag: 3000,
+                ));
+          }
+        },
+      );
+      await _oeffne(tester);
+
+      expect(
+        _kennzahlen(tester).first,
+        ('Monate mit Ist-Daten', '$monate von 12', 'Vorgeschlagen: $vorschlag'),
+      );
+      final hinweis = _hinweis(tester);
+      expect((hinweis.typ, hinweis.text), (typ, band));
+      await beendeApp(tester);
+    });
+  }
+
+  testWidgets('ohne Steuerangaben passen die Karten des Abschlusses in ein schmales Fenster',
+      (tester) async {
+    await starteApp(tester, vorbereiten: legeStandDatenAn);
+    await _oeffne(tester);
+    expect(find.text('offen – noch keine Angaben im Modul Steuer'), findsOneWidget);
+
+    // Ein Überlauf einer Kennzahlzeile ließe den Test scheitern.
+    for (final breite in [1424.0, 1200.0, 1024.0, 1000.0]) {
+      tester.view.physicalSize = Size(breite, 921);
+      await tester.pumpAndSettle();
+      final vermoegen = tester.getTopLeft(find.text('Vermögen und Schulden heute'));
+      final weitere = tester.getTopLeft(find.text('Weitere Jahreswerte'));
+      // Schmal stehen die Karten untereinander, sonst nebeneinander.
+      expect(weitere.dy > vermoegen.dy, breite < 1100, reason: '$breite');
+    }
     await beendeApp(tester);
   });
 }

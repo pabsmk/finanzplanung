@@ -7,7 +7,8 @@ import '../../data/db/datenbank.dart';
 import '../../data/einstellungen_repository.dart';
 import '../../data/posten_repository.dart';
 import '../../data/seed/parameter_seed.dart';
-import '../../data/seed/steuerparameter_2026.dart';
+import '../../data/seed/parameterlieferungen.dart';
+import '../../domain/parameter/parameterlieferung.dart';
 import '../../domain/parameter/parametersatz.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
 import '../haushaltsbuch/kontoimport_anbieter.dart';
@@ -15,7 +16,10 @@ import '../posten/posten_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 
 final einstellungenRepositoryProvider = Provider<EinstellungenRepository>(
-  (ref) => EinstellungenRepository(ref.watch(datenbankProvider)),
+  (ref) => EinstellungenRepository(
+    ref.watch(datenbankProvider),
+    lieferungen: ref.watch(parameterlieferungenProvider),
+  ),
 );
 
 /// Wer eine Kategorie verwendet.
@@ -104,21 +108,44 @@ final kategorieverwendungProvider =
   };
 });
 
-/// Ein Steuer- oder Sozialparameter mit dem Stand, der im Planjahr gilt.
-class ParameterStand {
-  const ParameterStand({required this.gueltig, required this.staende, required this.einheit});
+/// Die Parameterlieferungen, die die App kennt – Tests geben eigene vor.
+final parameterlieferungenProvider = Provider<List<Parameterlieferung>>(
+  (_) => parameterlieferungen,
+);
 
-  /// Der Stand für das Planjahr. Gibt es noch keinen, der früheste spätere.
+/// Ob nach dem Start die Übersicht einer neuen Lieferung erscheinen darf –
+/// Tests schalten sie ab.
+final parameterlieferungBeimStartProvider = Provider<bool>((_) => true);
+
+/// Ein Steuer- oder Sozialparameter mit dem Stand, der in einem Jahr gilt.
+class ParameterStand {
+  const ParameterStand({
+    required this.gueltig,
+    required this.staende,
+    required this.einheit,
+    required this.jahr,
+    required this.herkunft,
+    this.geliefert,
+  });
+
+  /// Der Stand für [jahr]. Gibt es noch keinen, der früheste spätere.
   final ParameterwertZeile gueltig;
 
   /// Alle Stände des Parameters, älteste zuerst.
   final List<ParameterwertZeile> staende;
   final Parametereinheit einheit;
 
+  /// Das Jahr, für das [gueltig] gewählt ist.
+  final int jahr;
+
+  /// Woher der Wert von [gueltig] kommt.
+  final Parameterherkunft herkunft;
+
+  /// Der jüngste gelieferte Wert für [jahr], falls es einen gibt.
+  final GelieferterWert? geliefert;
+
   String get wertText => parameterText(gueltig.wert, einheit);
 }
-
-final _einheiten = {for (final p in steuerparameter2026) p.schluessel: p.einheit};
 
 /// Wert eines Parameters mit seiner Einheit: `12.348 €`, `0,38 €`, `14,6 %`.
 String parameterText(double wert, Parametereinheit einheit) => switch (einheit) {
@@ -131,42 +158,75 @@ String parameterText(double wert, Parametereinheit einheit) => switch (einheit) 
 String parameterZahl(double wert, Parametereinheit einheit) =>
     zahlGenau(einheit == Parametereinheit.prozent ? wert * 100 : wert);
 
-/// Alle Parameter nach Bezeichnung mit ihrem Stand für das Planjahr.
-final parameteruebersichtProvider = Provider<AsyncValue<List<ParameterStand>>>((ref) {
+/// Alle Parameter nach Bezeichnung mit ihrem Stand für [jahr].
+final parameteruebersichtFuerProvider =
+    Provider.family<AsyncValue<List<ParameterStand>>, int>((ref, jahr) {
   final zeilen = ref.watch(_parameterzeilenProvider);
-  final planjahr = ref.watch(planjahrProvider);
+  final lieferungen = ref.watch(parameterlieferungenProvider);
   if (zeilen.hasError) return AsyncError(zeilen.error!, zeilen.stackTrace!);
-  if (!zeilen.hasValue || planjahr == null) return const AsyncLoading();
+  if (!zeilen.hasValue) return const AsyncLoading();
 
   final jeSchluessel = <String, List<ParameterwertZeile>>{};
   for (final z in zeilen.requireValue) {
     jeSchluessel.putIfAbsent(z.schluessel, () => []).add(z);
   }
+  final gueltig = staendeFuerJahr(
+    jahr,
+    zeilen.requireValue,
+    schluessel: (z) => z.schluessel,
+    ab: (z) => z.gueltigAbJahr,
+  );
   return AsyncData([
-    for (final staende in jeSchluessel.values)
-      () {
-        staende.sort((a, b) => a.gueltigAbJahr.compareTo(b.gueltigAbJahr));
-        return ParameterStand(
-          gueltig: staende.lastWhere(
-            (s) => s.gueltigAbJahr <= planjahr,
-            orElse: () => staende.first,
-          ),
-          staende: staende,
-          einheit: _einheiten[staende.first.schluessel] ?? Parametereinheit.zahl,
-        );
-      }(),
+    for (final MapEntry(key: schluessel, value: staende) in jeSchluessel.entries)
+      ParameterStand(
+        gueltig: gueltig[schluessel]!,
+        staende: staende..sort((a, b) => a.gueltigAbJahr.compareTo(b.gueltigAbJahr)),
+        einheit: parameterkatalog[schluessel]?.einheit ?? Parametereinheit.zahl,
+        jahr: jahr,
+        herkunft: herkunft(
+          schluessel: schluessel,
+          jahr: gueltig[schluessel]!.gueltigAbJahr,
+          wert: gueltig[schluessel]!.wert,
+          lieferungen: lieferungen,
+        ),
+        geliefert: gelieferterWert(schluessel, jahr, lieferungen),
+      ),
   ]);
+});
+
+/// Alle Parameter nach Bezeichnung mit ihrem Stand für das Planjahr.
+final parameteruebersichtProvider = Provider<AsyncValue<List<ParameterStand>>>((ref) {
+  final planjahr = ref.watch(planjahrProvider);
+  return planjahr == null
+      ? const AsyncLoading()
+      : ref.watch(parameteruebersichtFuerProvider(planjahr));
 });
 
 /// Die Parameter, mit denen ein Jahr gerechnet wird.
 class Parameterjahr {
-  const Parameterjahr({required this.satz, required this.stand});
+  const Parameterjahr({
+    required this.satz,
+    required this.stand,
+    required this.anzahl,
+    required this.ohneStand,
+    required this.vorlaeufig,
+  });
 
   final Parametersatz satz;
 
-  /// Das jüngste Jahr, ab dem einer der verwendeten Werte gilt – weicht es
-  /// vom gerechneten Jahr ab, sind die Parameter für dieses Jahr zu prüfen.
+  /// Das jüngste Jahr, ab dem einer der verwendeten Werte gilt.
   final int stand;
+
+  /// Zahl der Parameter, die nicht vom Haushalt abhängen. Ein persönlicher
+  /// Wert, der weiter gilt, hat absichtlich keinen Stand im neuen Jahr – er
+  /// zählt deshalb hier und bei [ohneStand] nicht mit.
+  final int anzahl;
+
+  /// Wie viele davon keinen eigenen Stand für das gerechnete Jahr haben.
+  final int ohneStand;
+
+  /// Wie viele Stände des gerechneten Jahres noch vorläufig sind.
+  final int vorlaeufig;
 }
 
 /// Die Parameter für ein beliebiges Jahr. Je Parameter gilt der jüngste
@@ -174,22 +234,85 @@ class Parameterjahr {
 /// spätere – so lässt sich auch ein Jahr vor dem ersten Stand rechnen.
 final parameterjahrProvider = Provider.family<AsyncValue<Parameterjahr>, int>((ref, jahr) {
   final zeilen = ref.watch(_parameterzeilenProvider);
+  final lieferungen = ref.watch(parameterlieferungenProvider);
   if (zeilen.hasError) return AsyncError(zeilen.error!, zeilen.stackTrace!);
   if (!zeilen.hasValue) return const AsyncLoading();
 
-  final gewaehlt = <String, ParameterwertZeile>{};
-  for (final z in zeilen.requireValue) {
-    final bisher = gewaehlt[z.schluessel];
-    final gilt = z.gueltigAbJahr <= jahr;
-    final besser = bisher == null ||
-        (gilt
-            ? bisher.gueltigAbJahr > jahr || z.gueltigAbJahr > bisher.gueltigAbJahr
-            : bisher.gueltigAbJahr > jahr && z.gueltigAbJahr < bisher.gueltigAbJahr);
-    if (besser) gewaehlt[z.schluessel] = z;
-  }
+  final gewaehlt = staendeFuerJahr(
+    jahr,
+    zeilen.requireValue,
+    schluessel: (z) => z.schluessel,
+    ab: (z) => z.gueltigAbJahr,
+  );
+  final sachlich = {
+    for (final k in gewaehlt.keys)
+      if (!persoenlicheParameter.contains(k)) k,
+  };
+  final imJahr = [
+    for (final z in zeilen.requireValue)
+      if (z.gueltigAbJahr == jahr) z,
+  ];
   return AsyncData(Parameterjahr(
     satz: Parametersatz(jahr, {for (final e in gewaehlt.entries) e.key: e.value.wert}),
     stand: gewaehlt.values.fold(0, (stand, z) => z.gueltigAbJahr > stand ? z.gueltigAbJahr : stand),
+    anzahl: sachlich.length,
+    ohneStand: sachlich.difference({for (final z in imJahr) z.schluessel}).length,
+    vorlaeufig: _vorlaeufig(imJahr, lieferungen),
+  ));
+});
+
+int _vorlaeufig(List<ParameterwertZeile> zeilen, List<Parameterlieferung> lieferungen) => zeilen
+    .where((z) =>
+        herkunft(
+          schluessel: z.schluessel,
+          jahr: z.gueltigAbJahr,
+          wert: z.wert,
+          lieferungen: lieferungen,
+        ) ==
+        Parameterherkunft.vorlaeufig)
+    .length;
+
+/// Die Zusatzzeile „Parameter Stand …“ in Steuer, Rente und Zuschüsse für
+/// das gerechnete [jahr].
+String parameterZusatz(int jahr, Parameterjahr p) => switch (p) {
+      _ when p.ohneStand == 0 && p.vorlaeufig == 0 => 'Parameter Stand $jahr',
+      _ when p.ohneStand == 0 => 'Parameter Stand $jahr, ${p.vorlaeufig} vorläufig',
+      _ when p.ohneStand >= p.anzahl => 'Parameter Stand ${p.stand} – für $jahr prüfen',
+      _ => '${p.ohneStand} Parameter ohne Stand $jahr – prüfen',
+    };
+
+/// Wie viele Parameterwerte ab [jahr] gelten (`anzahl`) und wie viele davon
+/// vorläufig sind; `null`, solange die Werte laden, neu laden oder nicht zu
+/// lesen sind – für Leser außerhalb der Einstellungen „kein Befund“.
+final parameterjahresstandProvider =
+    Provider.family<({int anzahl, int vorlaeufig})?, int>((ref, jahr) {
+  final zeilen = ref.watch(_parameterzeilenProvider);
+  final lieferungen = ref.watch(parameterlieferungenProvider);
+  // Ein Strom behält beim Neuladen den alten Wert – der gehörte womöglich zu
+  // einer anderen Datenbank.
+  if (zeilen.isLoading || zeilen.hasError || !zeilen.hasValue) return null;
+  final imJahr = [
+    for (final z in zeilen.requireValue)
+      if (z.gueltigAbJahr == jahr) z,
+  ];
+  return (anzahl: imJahr.length, vorlaeufig: _vorlaeufig(imJahr, lieferungen));
+});
+
+/// Die Parameter von [jahr] im Vergleich mit dem Vorjahr. Lädt auch, solange
+/// die Werte neu geladen werden.
+final parameterjahresuebersichtProvider =
+    Provider.family<AsyncValue<Parameterjahresuebersicht>, int>((ref, jahr) {
+  final zeilen = ref.watch(_parameterzeilenProvider);
+  final lieferungen = ref.watch(parameterlieferungenProvider);
+  if (zeilen.hasError) return AsyncError(zeilen.error!, zeilen.stackTrace!);
+  if (zeilen.isLoading || !zeilen.hasValue) return const AsyncLoading();
+  return AsyncData(berechneJahresuebersicht(
+    jahr: jahr,
+    bestand: [
+      for (final z in zeilen.requireValue)
+        (schluessel: z.schluessel, jahr: z.gueltigAbJahr, wert: z.wert, hinweis: z.hinweis),
+    ],
+    lieferungen: lieferungen,
   ));
 });
 

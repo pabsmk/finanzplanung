@@ -58,7 +58,7 @@ Future<void> meldeDatenpruefung(
   WidgetRef ref,
   Startergebnis start,
 ) async {
-  if (!ref.read(datenpruefungBeimStartProvider) || !_startGilt(ref, start)) return;
+  if (!ref.read(datenpruefungBeimStartProvider) || !startGilt(ref, start)) return;
   final repo = ref.read(datenpruefungRepositoryProvider);
   List<Befund> befunde;
   try {
@@ -66,7 +66,7 @@ Future<void> meldeDatenpruefung(
     befunde = await repo.pruefe();
     // Wurde unterdessen ein anderer Stand zurückgeholt, gehört das Ergebnis
     // zu einer Datenbank, die schon geschlossen ist.
-    if (!_startGilt(ref, start)) return;
+    if (!startGilt(ref, start)) return;
     await repo.merkeGeprueft();
   } catch (_) {
     // Auch [DatenNichtLesbar]: Die Prüfung ist nicht gelaufen. Dann bleibt die
@@ -83,14 +83,14 @@ Future<void> meldeDatenpruefung(
     // App abgebaut oder gilt ein anderer Start, endet das Warten.
     var gewartet = false;
     while (context.mounted &&
-        _startGilt(ref, start) &&
+        startGilt(ref, start) &&
         !(ModalRoute.isCurrentOf(context) ?? true)) {
       gewartet = true;
       await Future<void>.delayed(datenpruefungWartetakt);
     }
     // Auch während des Merkens kann ein anderer Stand gekommen sein: Die
     // Abhilfen des Dialogs träfen sonst Zeilen der neuen Datenbank.
-    if (!context.mounted || !_startGilt(ref, start)) return;
+    if (!context.mounted || !startGilt(ref, start)) return;
     if (!gewartet) {
       await zeigeDatenpruefung(context, befunde: befunde, nachUpdate: true);
       return;
@@ -105,21 +105,13 @@ Future<void> meldeDatenpruefung(
       // Wie oben: Am Start scheitert die App an der Prüfung nie.
       return;
     }
-    if (!context.mounted || !_startGilt(ref, start)) return;
+    if (!context.mounted || !startGilt(ref, start)) return;
   }
 }
 
 /// In diesem Abstand sieht die Datenprüfung nach einem Update nach, ob der
 /// Dialog, den der Nutzer inzwischen geöffnet hat, wieder zu ist.
 const datenpruefungWartetakt = Duration(milliseconds: 200);
-
-/// Ob [start] noch die Datenbank beschreibt, mit der die App arbeitet. Holt
-/// der Nutzer im Dialog „Die Datenbank wurde umgestellt“ eine Sicherung
-/// zurück, ist die bisherige geschlossen, und der Start läuft neu.
-bool _startGilt(WidgetRef ref, Startergebnis start) {
-  final jetzt = ref.read(datenbankstartProvider);
-  return !jetzt.isLoading && !jetzt.hasError && identical(jetzt.value, start);
-}
 
 /// Wie die Einträge einer Tabelle heißen, die eine Kategorie tragen – im
 /// Dativ, wie er nach „von“ und „bei“ steht.

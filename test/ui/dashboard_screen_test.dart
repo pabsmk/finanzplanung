@@ -1,11 +1,14 @@
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../fixtures/finanzmappe.dart';
 import 'mappe_daten.dart';
+import 'stand_daten.dart';
 import 'test_app.dart';
 
 Future<void> _tippe(WidgetTester tester, Finder ziel) async {
@@ -124,7 +127,9 @@ void main() {
       // Nebenkosten 2025: 4.080 € vorausgezahlt, 4.322,25 € abrechenbar.
       'Nachzahlung ${euro(242.25)}',
       // Steuer 2026: Ergebnis der Schätzung aus dem Blatt Steuer.
-      'Erstattung ${euro((mappe.bereich('steuer')['zeilen']['erstattung']['haushalt'] as num).toDouble())}',
+      'Erstattung ${euro(
+        (mappe.bereich('steuer')['zeilen']['erstattung']['haushalt'] as num).toDouble(),
+      )}',
       // Rentenlücke des Haushalts aus dem Blatt Rente (Dashboard!G80): 533,97 €.
       euro((mappe.bereich('rente')['zeilen']['luecke']['haushalt'] as num).toDouble()),
       // Zusätzlich mögliche Zuschüsse aus dem Blatt Zuschüsse (Dashboard!G81): 62,61 €.
@@ -229,7 +234,10 @@ void main() {
     final kennzahlen = _kennzahlen(tester);
     expect(kennzahlen[0].$2, euro(3000));
     expect(kennzahlen[1].$2, euro(1200));
-    expect(kennzahlen[2], ('Frei verfügbar pro Monat', euro(1800), 'nach Ausgaben und Kreditraten'));
+    expect(
+      kennzahlen[2],
+      ('Frei verfügbar pro Monat', euro(1800), 'nach Ausgaben und Kreditraten'),
+    );
     expect(kennzahlen[3].$2, prozent(0.6, nachkommastellen: 1));
 
     // Kein geteilter Kredit: Die Zeile zum Ausgleich entfällt.
@@ -248,4 +256,108 @@ void main() {
     expect(find.text(prozent(1)), findsOneWidget);
     await beendeApp(tester);
   });
+
+  group('vorläufige Ergebnisse abgeschlossener Jahre', () {
+    JahreCompanion jahr(int j, {bool? steuer, bool? nebenkosten}) => JahreCompanion.insert(
+          jahr: Value(j),
+          einnahmen: 60000,
+          ausgaben: 45000,
+          gesamtvermoegen: 30000,
+          schulden: 0,
+          steuerVorlaeufig: Value(steuer),
+          nebenkostenVorlaeufig: Value(nebenkosten),
+        );
+
+    for (final (jahre, text, status) in [
+      ([jahr(2026, steuer: true)], 'Jahr 2026: Steuer noch vorläufig', 'Bescheid fehlt'),
+      (
+        [jahr(2026, nebenkosten: true)],
+        'Jahr 2026: Nebenkosten noch vorläufig',
+        'Abrechnung fehlt',
+      ),
+      (
+        [jahr(2026, steuer: true, nebenkosten: true)],
+        'Jahr 2026: Steuer und Nebenkosten noch vorläufig',
+        '2 offen',
+      ),
+      (
+        [jahr(2024, nebenkosten: true), jahr(2025), jahr(2026, steuer: true, nebenkosten: false)],
+        'Vorläufige Ergebnisse: 2024, 2026',
+        '2 offen',
+      ),
+    ]) {
+      testWidgets('„$text“ führt in den Jahresabschluss', (tester) async {
+        await starteApp(
+          tester,
+          vorbereiten: (db) async {
+            await legeStandDatenAn(db, planjahr: 2027);
+            for (final j in jahre) {
+              await db.into(db.jahre).insert(j);
+            }
+          },
+        );
+
+        final zeile = find.text(text);
+        expect(zeile, findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.ancestor(of: zeile, matching: find.byType(InkWell)).first,
+            matching: find.widgetWithText(StatusChip, status),
+          ),
+          findsOneWidget,
+        );
+        await _tippe(tester, zeile);
+        expect(find.text('Jahresabschluss 2027'), findsOneWidget);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ohne vorläufiges Ergebnis keine Zeile', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await legeStandDatenAn(db, planjahr: 2027);
+          await db.into(db.jahre).insert(jahr(2026, steuer: false));
+        },
+      );
+      expect(find.textContaining('vorläufig'), findsNothing);
+      expect(find.textContaining('Vorläufige'), findsNothing);
+      await beendeApp(tester);
+    });
+  });
+
+  for (final vorlaeufig in [false, true]) {
+    testWidgets('alle Karten passen in ein schmales Fenster '
+        '(${vorlaeufig ? 'mit' : 'ohne'} Zeile „vorläufig“)', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await legeStandDatenAn(db);
+          await db.into(db.jahre).insert(JahreCompanion.insert(
+                jahr: const Value(2025),
+                einnahmen: 60000,
+                ausgaben: 45000,
+                gesamtvermoegen: 30000,
+                schulden: 0,
+                steuerVorlaeufig: Value(vorlaeufig),
+              ));
+        },
+      );
+      // Ein Überlauf ließe den Test scheitern.
+      for (final breite in [1424.0, 1200.0, 1024.0, 1000.0]) {
+        tester.view.physicalSize = Size(breite, 921);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Jahr 2025: Steuer noch vorläufig'),
+          vorlaeufig ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('Checkliste erledigt'), findsOneWidget);
+        final cashflow = tester.getTopLeft(find.text('Cashflow 2026 – Plan'));
+        final bestand = tester.getTopLeft(find.byType(Kennzahlzeile).first);
+        // Schmal rückt der Bestand unter den Cashflow.
+        expect(bestand.dy > cashflow.dy + 200, breite < 1150, reason: '$breite');
+      }
+      await beendeApp(tester);
+    });
+  }
 }

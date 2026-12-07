@@ -62,6 +62,8 @@ class Jahreswerte {
     this.nebenkostenErgebnis,
     this.zinskosten = 0,
     this.notiz = '',
+    this.steuerVorlaeufig = false,
+    this.nebenkostenVorlaeufig = false,
   });
 
   final int jahr;
@@ -81,6 +83,14 @@ class Jahreswerte {
   final double? nebenkostenErgebnis;
   final double zinskosten;
   final String notiz;
+
+  /// Das Steuerergebnis ist eine Schätzung oder fehlt noch – der Bescheid
+  /// steht aus.
+  final bool steuerVorlaeufig;
+
+  /// Das Nebenkostenergebnis ist eine Schätzung oder fehlt noch – die
+  /// Abrechnung steht aus.
+  final bool nebenkostenVorlaeufig;
 
   double get saldo => einnahmen - ausgaben;
 

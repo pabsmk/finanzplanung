@@ -4,10 +4,81 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/seed/listen.dart' as listen;
+import 'package:finanzplanung/data/seed/parameter_seed.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/umstellungspruefung.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 typedef _Zeilen = List<Map<String, Object?>>;
+
+typedef _Parameterzeile = (String schluessel, int jahr, double wert, String bez, String hinweis);
+
+/// Gleich bis auf Rundung – Prozente kommen als Eingabe / 100 in die Datenbank.
+bool _gleicherWert(double a, double b) =>
+    (a - b).abs() <= 1e-9 * [1.0, a.abs(), b.abs()].reduce((x, y) => x > y ? x : y);
+
+/// Die Parameterwerte, die das Öffnen an [bestand] anhängen soll: die Werte
+/// aller Lieferungen nach der Marke [marke], je Schlüssel und Jahr der jüngste –
+/// ohne die, die der Bestand schon hat, und ohne persönliche Werte, deren
+/// Vorjahreswert der Nutzer geändert hat.
+Set<_Parameterzeile> _erwarteteParameterzeilen(_Zeilen bestand, int marke) {
+  final geliefert = <(String, int), GelieferterWert>{};
+  final alleGeliefert = <(String, int), List<double>>{};
+  for (final lieferung in parameterlieferungen) {
+    for (final MapEntry(key: jahr, value: werte) in lieferung.jahre.entries) {
+      for (final w in werte) {
+        (alleGeliefert[(w.schluessel, jahr)] ??= []).add(w.wert);
+        if (lieferung.nummer > marke) geliefert[(w.schluessel, jahr)] = w;
+      }
+    }
+  }
+  final vorhanden = {
+    for (final z in bestand)
+      (z['schluessel'] as String, z['gueltig_ab_jahr'] as int): (z['wert'] as num).toDouble(),
+  };
+  bool eigenerVorjahreswert(String schluessel, int jahr) {
+    if (!persoenlicheParameter.contains(schluessel)) return false;
+    final frueher = [
+      for (final (k, j) in vorhanden.keys)
+        if (k == schluessel && j < jahr) j,
+    ];
+    if (frueher.isEmpty) return false;
+    final vorjahr = frueher.reduce((a, b) => a > b ? a : b);
+    final wert = vorhanden[(schluessel, vorjahr)]!;
+    return !(alleGeliefert[(schluessel, vorjahr)] ?? const []).any((g) => _gleicherWert(g, wert));
+  }
+
+  return {
+    for (final MapEntry(key: (schluessel, jahr), value: w) in geliefert.entries)
+      if (!vorhanden.containsKey((schluessel, jahr)) && !eigenerVorjahreswert(schluessel, jahr))
+        (
+          schluessel,
+          jahr,
+          w.wert,
+          w.bezeichnung ?? parameterkatalog[schluessel]!.bezeichnung,
+          w.hinweis,
+        ),
+  };
+}
+
+/// Marke der eingespielten Parameterlieferung in den Einstellungen [zeilen];
+/// ohne Marke 1 – den Stand 2026 hat jede Datenbank seit dem Anlegen.
+int _marke(_Zeilen zeilen) {
+  for (final z in zeilen) {
+    if (z['schluessel'] == Einstellung.parameterLieferung.schluessel) {
+      return int.tryParse('${z['wert']}') ?? 1;
+    }
+  }
+  return 1;
+}
+
+_Parameterzeile _parameterzeile(Map<String, Object?> z) => (
+      z['schluessel'] as String,
+      z['gueltig_ab_jahr'] as int,
+      (z['wert'] as num).toDouble(),
+      z['bezeichnung'] as String,
+      z['hinweis'] as String,
+    );
 
 /// Die Tabellen der Datenbank – ohne die von SQLite.
 const _tabellen =
@@ -330,7 +401,7 @@ void main() {
     });
 
     test('am Altstand 15, wie Version 1.1.0 ihn hinterlässt, ergänzt das erste Öffnen nur '
-        'Einstellungen und leere neue Spalten', () async {
+        'Einstellungen, die Parameterwerte der Lieferung und leere neue Spalten', () async {
       File('test/fixtures/schema/finanzplanung-v15.sqlite').copySync(datei.path);
       late Map<String, _Zeilen> vorher;
 
@@ -338,7 +409,8 @@ void main() {
 
       final nachher = await _inhalt(db);
       expect(nachher.keys, unorderedEquals(vorher.keys));
-      for (final tabelle in vorher.keys.where((t) => t != 'einstellungen')) {
+      for (final tabelle
+          in vorher.keys.where((t) => t != 'einstellungen' && t != 'parameterwerte')) {
         // Spalten, die eine spätere Umstellung angehängt hat, stehen leer.
         final alt = vorher[tabelle]!;
         expect(nachher[tabelle], hasLength(alt.length), reason: tabelle);
@@ -351,6 +423,15 @@ void main() {
           );
         }
       }
+      // Die vorhandenen Parameterwerte stehen unverändert vorn, dahinter genau
+      // die Werte der Lieferungen, die der Altstand noch nicht hatte.
+      final parameterAlt = vorher['parameterwerte']!;
+      final parameter = nachher['parameterwerte']!;
+      expect(parameter.take(parameterAlt.length), parameterAlt);
+      expect(
+        {for (final z in parameter.skip(parameterAlt.length)) _parameterzeile(z)},
+        _erwarteteParameterzeilen(parameterAlt, _marke(vorher['einstellungen']!)),
+      );
       // Die vorhandenen Einstellungen stehen unverändert vorn.
       final einstellungen = nachher['einstellungen']!;
       expect(einstellungen.length, greaterThan(vorher['einstellungen']!.length));

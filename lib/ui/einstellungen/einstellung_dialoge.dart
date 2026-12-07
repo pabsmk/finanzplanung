@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,11 +9,14 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/einstellungen_repository.dart';
 import '../../data/seed/parameter_seed.dart';
+import '../../data/seed/parameterlieferungen.dart';
+import '../../domain/parameter/parameterlieferung.dart';
 import '../design/tokens.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/rueckfrage.dart';
+import '../widgets/status_chip.dart';
 import 'einstellungen_anbieter.dart';
 
 /// Ändert eine einzelne Zahl der Vorgaben, z. B. Planjahr oder Warnfrist.
@@ -457,13 +462,24 @@ class _ErsatzkategorieDialogState extends State<ErsatzkategorieDialog> {
   }
 }
 
+/// Chip für die Herkunft eines Parameterstands: „mitgeliefert“, „vorläufig“
+/// oder „eigener Wert“.
+(String, StatusTyp) parameterherkunftChip(Parameterherkunft herkunft) => switch (herkunft) {
+      Parameterherkunft.geliefert => ('mitgeliefert', StatusTyp.neutral),
+      Parameterherkunft.vorlaeufig => ('vorläufig', StatusTyp.warnung),
+      Parameterherkunft.eigen ||
+      Parameterherkunft.ohneLieferung =>
+        ('eigener Wert', StatusTyp.info),
+    };
+
 /// Dialog für einen neuen oder geänderten Stand eines Steuerparameters
-/// (Figma: „Dialog · Parameter ändern“).
+/// (Figma: „Dialog · Parameter ändern“). Gewählt ist anfangs der Stand, der
+/// für [jahr] gilt; der Verlauf wählt einen anderen.
 class ParameterDialog extends ConsumerStatefulWidget {
-  const ParameterDialog({super.key, required this.parameter, required this.planjahr});
+  const ParameterDialog({super.key, required this.parameter, required this.jahr});
 
   final ParameterStand parameter;
-  final int planjahr;
+  final int jahr;
 
   @override
   ConsumerState<ParameterDialog> createState() => _ParameterDialogState();
@@ -471,15 +487,53 @@ class ParameterDialog extends ConsumerStatefulWidget {
 
 class _ParameterDialogState extends ConsumerState<ParameterDialog> {
   final _formular = GlobalKey<FormState>();
-  late final _gueltig = widget.parameter.gueltig;
-  late final _wert = TextEditingController(
-    text: parameterZahl(_gueltig.wert, widget.parameter.einheit),
-  );
-  // Ein Wert für das Planjahr: den Stand dieses Jahres ändern oder ihn anlegen.
+  late ParameterwertZeile _gewaehlt = widget.parameter.gueltig;
+  late final _wert = TextEditingController(text: _zahl(_gewaehlt.wert))..addListener(_neu);
+  // Ein Wert für das Jahr: den Stand dieses Jahres ändern oder ihn anlegen.
   late final _jahr = TextEditingController(
-    text: '${_gueltig.gueltigAbJahr > widget.planjahr ? _gueltig.gueltigAbJahr : widget.planjahr}',
-  );
+    text: '${_gewaehlt.gueltigAbJahr > widget.jahr ? _gewaehlt.gueltigAbJahr : widget.jahr}',
+  )..addListener(_neu);
+  bool _auchFuer = true;
   bool _speichert = false;
+
+  Parametereinheit get _einheit => widget.parameter.einheit;
+  String get _schluessel => widget.parameter.gueltig.schluessel;
+  List<ParameterwertZeile> get _staende => widget.parameter.staende;
+
+  void _neu() => setState(() {});
+
+  String _zahl(double wert) => parameterZahl(wert, _einheit);
+
+  /// Der Wert im Feld, wie er gespeichert würde; `null` ohne Zahl.
+  double? get _feldwert {
+    final eingabe = zahlAusText(_wert.text);
+    if (eingabe == null) return null;
+    return _einheit == Parametereinheit.prozent ? eingabe / 100 : eingabe;
+  }
+
+  int? get _feldjahr => int.tryParse(_jahr.text.trim());
+
+  Parameterherkunft _herkunft(ParameterwertZeile s) => herkunft(
+        schluessel: s.schluessel,
+        jahr: s.gueltigAbJahr,
+        wert: s.wert,
+        lieferungen: ref.read(parameterlieferungenProvider),
+      );
+
+  /// Andere Stände, in denen noch der mitgelieferte Wert steht – für einen
+  /// persönlichen Wert, den der Nutzer auch dort haben will.
+  List<int> get _mitgelieferteJahre {
+    if (!persoenlicheParameter.contains(_schluessel)) return const [];
+    return [
+      for (final s in _staende)
+        if (s.gueltigAbJahr != _feldjahr &&
+            switch (_herkunft(s)) {
+              Parameterherkunft.geliefert || Parameterherkunft.vorlaeufig => true,
+              _ => false,
+            })
+          s.gueltigAbJahr,
+    ];
+  }
 
   @override
   void dispose() {
@@ -488,14 +542,21 @@ class _ParameterDialogState extends ConsumerState<ParameterDialog> {
     super.dispose();
   }
 
+  void _waehle(ParameterwertZeile stand) {
+    _wert.text = _zahl(stand.wert);
+    _jahr.text = '${stand.gueltigAbJahr}';
+    setState(() => _gewaehlt = stand);
+  }
+
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     setState(() => _speichert = true);
-    final eingabe = zahlAusText(_wert.text)!;
+    final auchFuer = _auchFuer ? _mitgelieferteJahre.toSet() : const <int>{};
     await ref.read(einstellungenRepositoryProvider).speichereParameter(
-          schluessel: _gueltig.schluessel,
-          gueltigAbJahr: int.parse(_jahr.text.trim()),
-          wert: widget.parameter.einheit == Parametereinheit.prozent ? eingabe / 100 : eingabe,
+          schluessel: _schluessel,
+          gueltigAbJahr: _feldjahr!,
+          wert: _feldwert!,
+          auchFuer: auchFuer,
         );
     if (mounted) Navigator.of(context).pop();
   }
@@ -503,27 +564,56 @@ class _ParameterDialogState extends ConsumerState<ParameterDialog> {
   Future<void> _loeschen() async {
     await ref
         .read(einstellungenRepositoryProvider)
-        .loescheParameter(_gueltig.schluessel, _gueltig.gueltigAbJahr);
+        .loescheParameter(_gewaehlt.schluessel, _gewaehlt.gueltigAbJahr);
     if (mounted) Navigator.of(context).pop();
   }
 
+  String _herkunftText(Parameterherkunft h) => switch (h) {
+        Parameterherkunft.geliefert => 'mitgeliefert',
+        Parameterherkunft.vorlaeufig => 'vorläufig',
+        Parameterherkunft.eigen => switch (gelieferterWert(
+            _schluessel,
+            _gewaehlt.gueltigAbJahr,
+            ref.read(parameterlieferungenProvider),
+          )) {
+            final g? => 'eigener Wert, mitgeliefert ${parameterText(g.wert, _einheit)}',
+            null => 'eigener Wert',
+          },
+        Parameterherkunft.ohneLieferung => 'eigener Wert',
+      };
+
   @override
   Widget build(BuildContext context) {
-    final p = widget.parameter;
+    final lieferungen = ref.watch(parameterlieferungenProvider);
     // Der früheste Stand – auch der einzige – bleibt erhalten: Ohne ihn hätten
     // die Jahre davor keinen eigenen Wert mehr.
-    final fruehester = _gueltig.gueltigAbJahr <= p.staende.first.gueltigAbJahr;
+    final fruehester = _gewaehlt.gueltigAbJahr <= _staende.first.gueltigAbJahr;
+    final feldjahr = _feldjahr;
+    final geliefert =
+        feldjahr == null ? null : gelieferterWert(_schluessel, feldjahr, lieferungen);
+    final feldwert = _feldwert;
+    final einsetzen = geliefert != null &&
+        (feldwert == null || !gleicherParameterwert(feldwert, geliefert.wert));
+    final auchJahre = _mitgelieferteJahre;
+    final verlauf = _staende.length > 1 || geliefert != null;
+    final stil = Theme.of(context).textTheme;
+
     return Dialograhmen(
-      titel: _gueltig.bezeichnung,
+      titel: _gewaehlt.bezeichnung,
       formular: _formular,
+      // Mit Löschen und der Nebenaktion bräche die Knopfzeile bei 480 um.
+      breite: 520,
       onSpeichern: _speichert ? null : _speichern,
       onLoeschen: fruehester || _speichert ? null : _loeschen,
-      loeschenText: 'Stand ${_gueltig.gueltigAbJahr} löschen',
+      loeschenText: 'Stand ${_gewaehlt.gueltigAbJahr} löschen',
+      nebenaktionText: einsetzen ? 'Mitgelieferten Wert einsetzen' : null,
+      onNebenaktion: einsetzen ? () => _wert.text = _zahl(geliefert.wert) : null,
       kinder: [
         Dialoghinweis([
-          if (_gueltig.hinweis.isNotEmpty) _gueltig.hinweis,
-          'bisher ${p.wertText} seit ${_gueltig.gueltigAbJahr}',
-          if (fruehester && p.staende.length > 1) 'frühester Stand – bleibt erhalten',
+          if (_gewaehlt.hinweis.isNotEmpty) _gewaehlt.hinweis,
+          'bisher ${parameterText(_gewaehlt.wert, _einheit)} seit ${_gewaehlt.gueltigAbJahr}',
+          _herkunftText(_herkunft(_gewaehlt)),
+          if (fruehester && _staende.length > 1) 'frühester Stand – bleibt erhalten',
         ].join(' · ')),
         Formularzeile(felder: [
           TextFormField(
@@ -532,7 +622,7 @@ class _ParameterDialogState extends ConsumerState<ParameterDialog> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: InputDecoration(
               labelText: 'Wert',
-              suffixText: switch (p.einheit) {
+              suffixText: switch (_einheit) {
                 Parametereinheit.euro => '€',
                 Parametereinheit.prozent => '%',
                 Parametereinheit.zahl => null,
@@ -550,7 +640,129 @@ class _ParameterDialogState extends ConsumerState<ParameterDialog> {
             },
           ),
         ]),
+        if (auchJahre.isNotEmpty) ...[
+          const SizedBox(height: Mass.abstand12),
+          CheckboxListTile(
+            value: _auchFuer,
+            onChanged: (v) => setState(() => _auchFuer = v ?? false),
+            title: Text('Auch für ${aufzaehlung([for (final j in auchJahre) '$j'])} verwenden'),
+            subtitle: Text(
+              'Dort steht noch der mitgelieferte Wert.',
+              style: stil.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+            ),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+          ),
+        ],
+        if (verlauf) ...[
+          const SizedBox(height: Mass.abstand16),
+          Text('Verlauf', style: stil.labelLarge?.copyWith(color: AppFarben.textPrimaer)),
+          const SizedBox(height: Mass.abstand8),
+          _Verlauf(
+            staende: _staende,
+            gewaehlt: _gewaehlt,
+            einheit: _einheit,
+            herkunft: _herkunft,
+            onWaehlen: _speichert ? null : _waehle,
+          ),
+        ],
       ],
+    );
+  }
+}
+
+/// Die Stände eines Parameters, der gewählte hervorgehoben; mehr als fünf
+/// rollen, und der gewählte steht anfangs im Bild.
+class _Verlauf extends StatefulWidget {
+  const _Verlauf({
+    required this.staende,
+    required this.gewaehlt,
+    required this.einheit,
+    required this.herkunft,
+    required this.onWaehlen,
+  });
+
+  final List<ParameterwertZeile> staende;
+  final ParameterwertZeile gewaehlt;
+  final Parametereinheit einheit;
+  final Parameterherkunft Function(ParameterwertZeile) herkunft;
+  final void Function(ParameterwertZeile)? onWaehlen;
+
+  static const _zeilenhoehe = 36.0;
+  static const _hoechstens = 5;
+
+  @override
+  State<_Verlauf> createState() => _VerlaufState();
+}
+
+class _VerlaufState extends State<_Verlauf> {
+  late final _rollen = ScrollController(
+    initialScrollOffset: math.max(
+      0,
+      (widget.staende.indexWhere((s) => s.gueltigAbJahr == widget.gewaehlt.gueltigAbJahr) -
+              _Verlauf._hoechstens +
+              1) *
+          _Verlauf._zeilenhoehe,
+    ),
+  );
+
+  @override
+  void dispose() {
+    _rollen.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stil = Theme.of(context).textTheme;
+    final onWaehlen = widget.onWaehlen;
+    Widget zeile(ParameterwertZeile s) {
+      final (chip, typ) = parameterherkunftChip(widget.herkunft(s));
+      final ist = s.gueltigAbJahr == widget.gewaehlt.gueltigAbJahr;
+      return Material(
+        color: ist ? AppFarben.sekundaerContainer : Colors.transparent,
+        borderRadius: BorderRadius.circular(Mass.radiusKlein),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Mass.radiusKlein),
+          onTap: onWaehlen == null ? null : () => onWaehlen(s),
+          child: SizedBox(
+            height: _Verlauf._zeilenhoehe,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Mass.abstand8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 64,
+                    child: Text(
+                      'ab ${s.gueltigAbJahr}',
+                      style: stil.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+                    ),
+                  ),
+                  const SizedBox(width: Mass.abstand12),
+                  Expanded(
+                    child: Text(
+                      parameterText(s.wert, widget.einheit),
+                      style: stil.labelLarge?.copyWith(color: AppFarben.textPrimaer),
+                    ),
+                  ),
+                  StatusChip(typ: typ, text: chip),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final liste = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [for (final s in widget.staende) zeile(s)],
+    );
+    if (widget.staende.length <= _Verlauf._hoechstens) return liste;
+    return SizedBox(
+      height: 180,
+      child: SingleChildScrollView(controller: _rollen, child: liste),
     );
   }
 }

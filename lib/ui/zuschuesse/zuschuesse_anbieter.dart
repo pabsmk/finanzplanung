@@ -58,7 +58,7 @@ class Zuschussuebersicht {
     required this.pruefung,
     required this.namen,
     required this.stichtag,
-    required this.parameterStand,
+    required this.parameter,
   });
 
   final Zuschusspruefung pruefung;
@@ -67,8 +67,8 @@ class Zuschussuebersicht {
   final (String, String) namen;
   final DateTime stichtag;
 
-  /// Jüngstes Jahr, ab dem einer der Parameter gilt.
-  final int parameterStand;
+  /// Die Parameter des gerechneten Jahres samt ihrem Stand.
+  final Parameterjahr parameter;
 
   /// Jahr, dessen Einkommen und Parameter die Prüfung ansetzt: das Planjahr.
   int get jahr => pruefung.parameter.jahr;
@@ -160,7 +160,7 @@ final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref
         ),
         namen: ref.watch(personennamenProvider),
         stichtag: stichtag,
-        parameterStand: parameter.requireValue.stand,
+        parameter: parameter.requireValue,
       ),
     );
   } on StateError catch (fehler, spur) {

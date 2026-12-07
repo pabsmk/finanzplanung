@@ -28,3 +28,44 @@ class ParameterSeed {
   final String hinweis;
   final Parametereinheit einheit;
 }
+
+/// Ein Wert, wie ihn eine Lieferung für ein Jahr bringt.
+class GelieferterWert {
+  const GelieferterWert(
+    this.schluessel,
+    this.wert,
+    this.hinweis, {
+    this.vorlaeufig = false,
+    this.bezeichnung,
+    this.einheit,
+  });
+
+  final String schluessel;
+
+  /// Prozente als Bruchteil, wie in der Datenbank.
+  final double wert;
+
+  /// Rechtsgrundlage oder Erläuterung – nie „vorläufig“: Der Text bliebe
+  /// stehen, wenn der Nutzer den Wert ändert.
+  final String hinweis;
+
+  /// Der Wert war bei Redaktionsschluss noch nicht beschlossen.
+  final bool vorlaeufig;
+
+  /// Nur für einen Schlüssel, den keine frühere Lieferung kennt.
+  final String? bezeichnung;
+
+  /// Wie [bezeichnung].
+  final Parametereinheit? einheit;
+}
+
+/// Eine Lieferung: einmal ausgeliefert, bleibt sie, wie sie ist.
+class Parameterlieferung {
+  const Parameterlieferung({required this.nummer, required this.jahre});
+
+  /// 1, 2, 3 … lückenlos.
+  final int nummer;
+
+  /// Jahr → Werte, die ab diesem Jahr gelten.
+  final Map<int, List<GelieferterWert>> jahre;
+}

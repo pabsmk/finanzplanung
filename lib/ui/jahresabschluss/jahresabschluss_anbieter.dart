@@ -1,16 +1,27 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
+import '../../core/excel/datum.dart';
+import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
+import '../../domain/jahresabschluss/abschlusswerte.dart';
+import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/jahresplan/jahresplan.dart';
+import '../../domain/vermoegen/jahresendstand.dart';
+import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../steuer/steuer_anbieter.dart';
 import '../versicherungen/versicherungen_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../zaehler/nebenkosten_anbieter.dart';
-import 'checkliste.dart';
+
+// Die Checkliste steht in einer eigenen Datei; wer diese hier importiert,
+// bekommt sie weiter mit.
+export 'checkliste_anbieter.dart';
 
 final jahresabschlussRepositoryProvider = Provider<JahresabschlussRepository>(
   (ref) => JahresabschlussRepository(ref.watch(datenbankProvider)),
@@ -19,10 +30,6 @@ final jahresabschlussRepositoryProvider = Provider<JahresabschlussRepository>(
 /// Die archivierten Jahre der Mehrjahresübersicht, ältestes zuerst.
 final archivjahreProvider = StreamProvider<List<JahrZeile>>(
   (ref) => ref.watch(jahresabschlussRepositoryProvider).beobachteJahre(),
-);
-
-final _erledigtProvider = StreamProvider<Set<String>>(
-  (ref) => ref.watch(jahresabschlussRepositoryProvider).beobachteErledigt(),
 );
 
 /// Plan und Ist des Planjahres mit Vermögen und den weiteren Jahreswerten.
@@ -71,7 +78,308 @@ Jahreswerte jahreswerteAus(JahrZeile z) => Jahreswerte(
       nebenkostenErgebnis: z.nebenkostenErgebnis,
       zinskosten: z.zinskosten,
       notiz: z.notiz,
+      steuerVorlaeufig: z.steuerVorlaeufig ?? false,
+      nebenkostenVorlaeufig: z.nebenkostenVorlaeufig ?? false,
     );
+
+/// Alles, was der Dialog „Jahr abschließen“ zeigt und festhält.
+class Abschlussvorlage {
+  const Abschlussvorlage({
+    required this.abschluss,
+    required this.plan,
+    required this.monate,
+    required this.vorgabe,
+    required this.jahresende,
+    required this.dezemberstand,
+    required this.vorhandeneZeile,
+    required this.nebenkosten,
+    required this.warnungen,
+    required this.stichtag,
+    required this.laedtNeu,
+  });
+
+  /// Plan und Ist des Planjahrs, live gerechnet.
+  final Jahresabschluss abschluss;
+  final Jahresplan plan;
+
+  /// Je Monat, Januar zuerst, was er an Ist-Daten hat.
+  final List<Monatsdaten> monate;
+
+  /// Die Quelle, die der Dialog vorschlägt.
+  final Archivquelle vorgabe;
+  final Jahresendwerte jahresende;
+
+  /// Der Stand zum 31.12. des Planjahrs; `null`, wenn es keinen gibt.
+  final VermoegensstandZeile? dezemberstand;
+
+  /// Die Zeile des Planjahrs in der Mehrjahresübersicht, falls es sie schon gibt.
+  final JahrZeile? vorhandeneZeile;
+  final NebenkostenVorbelegung nebenkosten;
+  final List<Abschlusswarnung> warnungen;
+  final DateTime stichtag;
+
+  /// Eine Quelle lädt neu (Riverpod 3 lässt ihr dabei den alten Wert): Der
+  /// Hauptknopf ist so lange gesperrt.
+  final bool laedtNeu;
+}
+
+/// Was im Dialog „Jahr abschließen“ eingetragen oder gewählt ist.
+class Abschlusseingabe {
+  const Abschlusseingabe({
+    required this.quelle,
+    required this.einnahmen,
+    required this.ausgaben,
+    this.kontostandIst,
+    this.steuer,
+    required this.steuerStand,
+    this.nebenkosten,
+    required this.nebenkostenStand,
+    this.notiz = '',
+  });
+
+  final Archivquelle quelle;
+  final double einnahmen;
+  final double ausgaben;
+
+  /// Kontostand am 31.12. laut Auszug; `null`, wenn leer.
+  final double? kontostandIst;
+  final double? steuer;
+  final Ergebnisstand steuerStand;
+  final double? nebenkosten;
+  final Ergebnisstand nebenkostenStand;
+  final String notiz;
+}
+
+/// Die Vorlage des Abschlussdialogs für das Planjahr. Sie wartet, bis jede
+/// Quelle einen Wert hat – auch Steuer und Versicherungen, die der
+/// Jahresabschluss sonst ohne sie rechnet: Öffnet der Dialog vorher, fehlte
+/// sonst still ein Wert. Scheitern diese beiden, bleibt ihr Wert leer; scheitert
+/// eine andere Quelle, die ganze Vorlage.
+final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
+  final stichtag = ref.watch(stichtagProvider);
+  final planjahr = ref.watch(planjahrProvider);
+  if (planjahr == null) return const AsyncLoading();
+  final abschluss = ref.watch(jahresabschlussProvider);
+  final plan = ref.watch(jahresplanProvider);
+  final staende = ref.watch(vermoegensstaendeProvider);
+  final heute = ref.watch(aktuelleStandwerteProvider);
+  final schulden =
+      ref.watch(restschuldZumTagProvider(schuldentag(jahresende(planjahr), stichtag)));
+  final nebenkosten = ref.watch(nebenkostenProvider);
+  final archiv = ref.watch(archivjahreProvider);
+  final positionen = ref.watch(vermoegenspositionenProvider);
+  final sparziele = ref.watch(sparzieluebersichtProvider);
+  final kredite = ref.watch(kredituebersichtProvider);
+  final steuer = ref.watch(steueruebersichtFuerProvider(planjahr));
+  final versicherungen = ref.watch(versicherungsuebersichtProvider);
+
+  final pflicht = <AsyncValue<Object?>>[
+    abschluss, plan, staende, heute, schulden, nebenkosten, archiv, positionen, sparziele,
+    kredite,
+  ];
+  for (final quelle in pflicht) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (!quelle.hasValue) return const AsyncLoading();
+  }
+  for (final quelle in [steuer, versicherungen]) {
+    if (!quelle.hasValue && !quelle.hasError) return const AsyncLoading();
+  }
+
+  final a = abschluss.requireValue;
+  final p = plan.requireValue;
+  final ende = jahresende(planjahr);
+  final dezember = staende.requireValue.where((s) => s.monat == ende).firstOrNull;
+  final jahresendwerteJetzt = jahresendwerte(
+    jahr: planjahr,
+    stichtag: stichtag,
+    dezember: dezember == null
+        ? null
+        : (
+            vermoegen: dezember.vermoegen,
+            schulden: dezember.schulden,
+            liquide: dezember.liquide,
+            kontostand: dezember.kontostand,
+            sparziele: dezember.sparziele,
+            automatischAm: dezember.automatischAm,
+          ),
+    heute: heute.requireValue,
+    schuldenZumJahresende: schulden.requireValue,
+  );
+  final zeile = archiv.requireValue.where((z) => z.jahr == planjahr).firstOrNull;
+  final nk = nebenkosten.requireValue;
+  final monate = monatsdatenAus(p);
+  final etwasFestzuhalten = positionen.requireValue.isNotEmpty ||
+      sparziele.requireValue.ziele.isNotEmpty ||
+      kredite.requireValue.isNotEmpty;
+
+  // Die Ströme selbst: Lädt einer neu, rechnen die Anbieter darüber noch mit
+  // seinem alten Wert weiter.
+  final neuLaden = <AsyncValue<Object?>>[
+    ref.watch(einstellungenProvider),
+    staende,
+    archiv,
+    positionen,
+    ref.watch(buchungenProvider),
+    ref.watch(alleZahlungenProvider),
+    ref.watch(abrechnungenProvider),
+    steuer,
+    versicherungen,
+  ];
+
+  return AsyncData(Abschlussvorlage(
+    abschluss: a,
+    plan: p,
+    monate: monate,
+    vorgabe: vorgabequelle(a.istMonate),
+    jahresende: jahresendwerteJetzt,
+    dezemberstand: dezember,
+    vorhandeneZeile: zeile,
+    nebenkosten: nebenkostenVorbelegung(
+      jahr: planjahr,
+      von: nk.eckdaten?.von,
+      bis: nk.eckdaten?.bis,
+      hatPositionen: nk.positionen.isNotEmpty,
+      ergebnis: nk.positionen.isEmpty ? null : nk.ergebnis.ergebnis,
+    ),
+    warnungen: abschlusswarnungen(
+      jahr: planjahr,
+      stichtag: stichtag,
+      herkunft: jahresendwerteJetzt.herkunft,
+      etwasFestzuhalten: etwasFestzuhalten,
+      zeileVorhanden: zeile != null,
+      monate: monate,
+    ),
+    stichtag: stichtag,
+    laedtNeu: ref.watch(kreditdatenLadenProvider) || neuLaden.any((q) => q.isLoading),
+  ));
+});
+
+/// Die Zeile, die der Abschluss in die Mehrjahresübersicht schreibt – jede
+/// Spalte ausdrücklich, damit von einer früheren Zeile nichts übrig bleibt.
+/// Den Anfangssaldo des Jahres setzt das Repository.
+JahreCompanion abschlusszeile(Abschlussvorlage v, Abschlusseingabe e) {
+  final a = v.abschluss;
+  final quelle = werteNachQuelle(e.quelle, v.plan);
+  final steuer = ergebniswerte(e.steuerStand, e.steuer);
+  final nebenkosten = ergebniswerte(e.nebenkostenStand, e.nebenkosten);
+  bool weicht(double feld, double wert) => (feld - wert).abs() >= 0.005;
+  return JahreCompanion(
+    jahr: Value(a.jahr),
+    einnahmen: Value(e.einnahmen),
+    ausgaben: Value(e.ausgaben),
+    gesamtvermoegen: Value(v.jahresende.vermoegen),
+    schulden: Value(v.jahresende.schulden),
+    steuerErgebnis: Value(steuer.ergebnis),
+    nebenkostenErgebnis: Value(nebenkosten.ergebnis),
+    zinskosten: Value(a.zinskosten),
+    notiz: Value(e.notiz),
+    planEinnahmen: Value(a.zeile(PlanIstArt.einnahmen).plan),
+    planAusgaben: Value(a.zeile(PlanIstArt.ausgaben).plan),
+    planAbrechnungen: Value(a.zeile(PlanIstArt.abrechnungen).plan),
+    istEinnahmen: Value(a.zeile(PlanIstArt.einnahmen).ist),
+    istAusgaben: Value(a.zeile(PlanIstArt.ausgaben).ist),
+    istMonate: Value(a.istMonate),
+    quelle: Value(e.quelle.schluessel),
+    istMaske: Value(quelle.istMaske),
+    werteVonHand:
+        Value(weicht(e.einnahmen, quelle.einnahmen) || weicht(e.ausgaben, quelle.ausgaben)),
+    tilgung: Value(a.tilgung),
+    versicherungsbeitraege: Value(a.versicherungsbeitraege),
+    liquide: Value(v.jahresende.liquide),
+    sparzieleAngespart: Value(v.jahresende.sparziele),
+    anfangssaldo: const Value(null),
+    kontostandPlan: Value(v.plan.kontostandJahresende),
+    kontostandIst: Value(e.kontostandIst),
+    standZum: Value(v.jahresende.standZum),
+    abgeschlossenAm: Value(nurDatum(v.stichtag)),
+    steuerSchaetzung: Value(steuer.schaetzung),
+    steuerVorlaeufig: Value(steuer.vorlaeufig),
+    nebenkostenSchaetzung: Value(nebenkosten.schaetzung),
+    nebenkostenVorlaeufig: Value(nebenkosten.vorlaeufig),
+  );
+}
+
+/// Das Ist des Jahres aus Buchungen und Zahlungen.
+final istjahrProvider = Provider.family<AsyncValue<Istjahr>, int>((ref, jahr) {
+  final buchungen = ref.watch(buchungenProvider);
+  final zahlungen = ref.watch(alleZahlungenProvider);
+  for (final quelle in <AsyncValue<Object?>>[buchungen, zahlungen]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (!quelle.hasValue) return const AsyncLoading();
+  }
+  return AsyncData(istjahr(
+    jahr,
+    buchungen: [
+      for (final b in buchungen.requireValue)
+        (datum: b.datum, einnahme: b.typ == buchungstypEinnahme, betrag: b.betrag),
+    ],
+    zahlungen: [for (final z in zahlungen.requireValue) (datum: z.datum, betrag: z.betrag)],
+  ));
+});
+
+/// Der letzte Abschluss, wie er sich zurücknehmen lässt.
+typedef Ruecknahme = ({
+  Abschlussvorher vorher,
+
+  /// Der Anfangssaldo, der jetzt eingetragen ist – der des neuen Jahres.
+  double? anfangssaldoJetzt,
+
+  /// Nach der Rücknahme hält die App den Stand zum 31.12. von selbst fest.
+  bool standFolgt,
+});
+
+/// Der letzte Abschluss, wenn er sich zurücknehmen lässt; `null`, wenn nicht
+/// – und solange eine Quelle lädt, neu lädt oder nicht zu lesen ist: Nach dem
+/// Neuöffnen der Datenbank trügen die Ströme sonst noch die alten Werte. Ob die
+/// Rücknahme wirklich geht, prüft das Repository erst beim Schreiben.
+final ruecknahmeProvider = Provider<Ruecknahme?>((ref) {
+  final einstellungen = ref.watch(einstellungenProvider);
+  final archiv = ref.watch(archivjahreProvider);
+  final staende = ref.watch(vermoegensstaendeProvider);
+  final positionen = ref.watch(vermoegenspositionenProvider);
+  final sparziele = ref.watch(sparzieluebersichtProvider);
+  final kredite = ref.watch(kredituebersichtProvider);
+  final stichtag = ref.watch(stichtagProvider);
+  final planjahr = ref.watch(planjahrProvider);
+  if (ref.watch(kreditdatenLadenProvider)) return null;
+  for (final quelle in <AsyncValue<Object?>>[
+    einstellungen, archiv, staende, positionen, sparziele, kredite,
+  ]) {
+    if (quelle.isLoading || quelle.hasError || !quelle.hasValue) return null;
+  }
+
+  final werte = einstellungen.requireValue;
+  final vorher = Abschlussvorher.ausJson(werte[Einstellung.abschlussVorher.schluessel] ?? '');
+  if (vorher == null) return null;
+  final jahr = vorher.jahr;
+  final moeglich = ruecknehmbar(
+    jahr: jahr,
+    abgeschlossenAm: vorher.abgeschlossenAm,
+    planjahr: planjahr,
+    archivjahre: {for (final z in archiv.requireValue) z.jahr: z.abgeschlossenAm},
+  );
+  if (!moeglich) return null;
+
+  final ende = jahresende(jahr);
+  final etwasFestzuhalten = positionen.requireValue.isNotEmpty ||
+      sparziele.requireValue.ziele.isNotEmpty ||
+      kredite.requireValue.isNotEmpty;
+  return (
+    vorher: vorher,
+    anfangssaldoJetzt: double.tryParse(werte[Einstellung.anfangssaldo.schluessel] ?? ''),
+    // Wie der Wächter zum Jahresende: Danach ist das Jahr wieder offen.
+    standFolgt: vorher.zeileBisher == null &&
+        stichtag.year == jahr + 1 &&
+        gemerktesJahrAus(werte[Einstellung.jahresendstandJahr.schluessel]) != jahr &&
+        staende.requireValue.every((s) => s.monat != ende) &&
+        etwasFestzuhalten,
+  );
+});
+
+/// Das Jahr, dessen Abschluss sich zurücknehmen lässt; `null`, wenn keines
+/// es zulässt oder etwas noch lädt.
+final zuruecknehmbaresJahrProvider =
+    Provider<int?>((ref) => ref.watch(ruecknahmeProvider)?.vorher.jahr);
 
 /// Archivierte Jahre und das laufende Planjahr mit ihren Kennzahlen.
 final mehrjahresuebersichtProvider = Provider<AsyncValue<Mehrjahresuebersicht>>((ref) {
@@ -92,34 +400,4 @@ final mehrjahresuebersichtProvider = Provider<AsyncValue<Mehrjahresuebersicht>>(
     laufend: abschluss.requireValue.jahreswerte,
     inflation: prozent / 100,
   ));
-});
-
-/// Stand der Checkliste zum Jahreswechsel.
-class Checklistenstand {
-  const Checklistenstand({required this.jahr, required this.erledigt});
-
-  /// Die Liste gehört zum Wechsel von [jahr] auf das Jahr danach.
-  final int jahr;
-
-  /// Schlüssel der abgehakten Aufgaben, siehe [checkliste].
-  final Set<String> erledigt;
-
-  int get gesamt => checkliste.length;
-
-  int get anzahlErledigt => checkliste.where((a) => erledigt.contains(a.schluessel)).length;
-
-  double get fortschritt =>
-      checklistenFortschritt(checkliste.map((a) => erledigt.contains(a.schluessel)));
-}
-
-/// Die Checkliste; `null`, solange Einstellungen und Haken laden.
-final checklistenstandProvider = Provider<Checklistenstand?>((ref) {
-  final erledigt = ref.watch(_erledigtProvider).value;
-  final einstellungen = ref.watch(einstellungenProvider).value;
-  final planjahr = ref.watch(planjahrProvider);
-  if (erledigt == null || einstellungen == null || planjahr == null) return null;
-  return Checklistenstand(
-    jahr: int.tryParse(einstellungen[Einstellung.checklisteJahr.schluessel] ?? '') ?? planjahr,
-    erledigt: erledigt,
-  );
 });

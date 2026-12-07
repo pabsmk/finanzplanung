@@ -25,6 +25,16 @@ class AbrechnungenRepository {
     }
   }
 
+  /// Trägt [neue] in einem Zug ein; gelöscht oder geändert wird nichts.
+  /// Scheitert eine Zeile, entsteht keine. Gibt die Zahl der eingetragenen
+  /// Abrechnungen zurück.
+  Future<int> uebernehmen(List<AbrechnungenCompanion> neue) => _db.transaction(() async {
+        for (final abrechnung in neue) {
+          await _db.into(_db.abrechnungen).insert(abrechnung);
+        }
+        return neue.length;
+      });
+
   Future<void> loeschen(int id) =>
       (_db.delete(_db.abrechnungen)..where((a) => a.id.equals(id))).go();
 }

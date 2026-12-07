@@ -10,6 +10,7 @@ import '../../domain/rente/rentenverlauf.dart';
 import '../../domain/steuer/steuerbelege.dart';
 import '../../domain/steuer/steuerschaetzung.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellungen_anbieter.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
@@ -779,9 +780,7 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
                     '${datumText(s.abgabefrist)} abzugeben.'
                 : 'Freiwillige Abgabe: Für die Steuererklärung $jahr ist bis zum '
                     '${datumText(s.abgabefrist)} Zeit.',
-        zusatz: u.parameterStand == jahr
-            ? 'Parameter Stand $jahr'
-            : 'Parameter Stand ${u.parameterStand} – für $jahr prüfen',
+        zusatz: parameterZusatz(jahr, u.parameter),
       ),
       abstand,
       Wrap(

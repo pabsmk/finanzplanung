@@ -4,7 +4,9 @@ import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
 import '../../domain/parameter/parametersatz.dart';
+import '../parameterlieferung_einspielen.dart';
 import '../seed/listen.dart' as listen;
+import '../seed/parameterlieferungen.dart';
 import '../seed/steuerparameter_2026.dart';
 import '../seed/stichworte.dart';
 import '../seed/versicherungen.dart';
@@ -442,6 +444,81 @@ class Jahre extends Table {
   RealColumn get zinskosten => real().withDefault(const Constant(0))();
   TextColumn get notiz => text().withDefault(const Constant(''))();
 
+  // Die Spalten ab hier kamen später dazu: `NULL` heißt „nicht festgehalten“ –
+  // das Jahr wurde nachgetragen oder vor dieser Version abgeschlossen. Bei den
+  // Kennzeichen heißt `NULL` „nein“.
+
+  /// Plan-Einnahmen des Jahres ohne Abrechnungen.
+  RealColumn get planEinnahmen => real().nullable()();
+
+  /// Plan-Ausgaben: laufende Ausgaben, Verträge und Kreditraten.
+  RealColumn get planAusgaben => real().nullable()();
+
+  /// Summe der berücksichtigten Abrechnungen laut Plan (Guthaben +,
+  /// Nachzahlung –).
+  RealColumn get planAbrechnungen => real().nullable()();
+
+  /// Ist-Einnahmen aller zwölf Monate; leer auch, wenn kein Monat Ist-Daten hat.
+  RealColumn get istEinnahmen => real().nullable()();
+
+  /// Ist-Ausgaben (Buchungen und Zahlungen) aller zwölf Monate.
+  RealColumn get istAusgaben => real().nullable()();
+
+  /// Monate mit Ist-Daten (Ist-Einnahmen + Ist-Ausgaben > 0), 0 bis 12.
+  IntColumn get istMonate => integer().nullable()();
+
+  /// Woraus Einnahmen und Ausgaben stammen: `plan`, `ist` oder
+  /// `ist_plus_plan`. Text statt Enum, damit ein unbekannter Wert beim Lesen
+  /// leer wird, statt zu werfen.
+  TextColumn get quelle => text().nullable()();
+
+  /// Monate, deren Werte aus dem Ist kommen: Bit 0 = Januar … Bit 11 =
+  /// Dezember.
+  IntColumn get istMaske => integer().nullable()();
+
+  /// Einnahmen oder Ausgaben weichen von der gewählten Quelle ab.
+  BoolColumn get werteVonHand => boolean().nullable()();
+
+  /// Tilgung der Kredite im Jahr laut Plan.
+  RealColumn get tilgung => real().nullable()();
+
+  /// Jahresbeiträge laut Versicherungscheck am Tag des Abschlusses.
+  RealColumn get versicherungsbeitraege => real().nullable()();
+
+  /// Davon liquide Mittel zum Tag [standZum].
+  RealColumn get liquide => real().nullable()();
+
+  /// Angespart für Sparziele zum Tag [standZum].
+  RealColumn get sparzieleAngespart => real().nullable()();
+
+  /// Anfangssaldo des Girokontos am 1. Januar des Jahres.
+  RealColumn get anfangssaldo => real().nullable()();
+
+  /// Kontostand am 31.12. laut Plan.
+  RealColumn get kontostandPlan => real().nullable()();
+
+  /// Kontostand am 31.12. laut Auszug.
+  RealColumn get kontostandIst => real().nullable()();
+
+  /// Tag, zu dem Gesamtvermögen, liquide Mittel und Sparziele gelten: der
+  /// 31.12. (Stand zum Jahresende) oder der Tag des Abschlusses.
+  TextColumn get standZum => text().map(const DatumConverter()).nullable()();
+
+  /// Tag des Abschlusses; leer bei einem nachgetragenen Jahr.
+  TextColumn get abgeschlossenAm => text().map(const DatumConverter()).nullable()();
+
+  /// Steuerergebnis beim Abschluss, wenn es dort vorläufig war.
+  RealColumn get steuerSchaetzung => real().nullable()();
+
+  /// Der Steuerbescheid steht aus.
+  BoolColumn get steuerVorlaeufig => boolean().nullable()();
+
+  /// Nebenkostenergebnis beim Abschluss, wenn es dort vorläufig war.
+  RealColumn get nebenkostenSchaetzung => real().nullable()();
+
+  /// Die Nebenkostenabrechnung steht aus.
+  BoolColumn get nebenkostenVorlaeufig => boolean().nullable()();
+
   @override
   Set<Column> get primaryKey => {jahr};
 }
@@ -847,7 +924,19 @@ enum Einstellung {
   /// Jahr, dessen Stand zum 31.12. die App schon von selbst festgehalten oder
   /// vorgefunden hat; leer: noch keines. So kommt ein Stand, den jemand danach
   /// gelöscht hat, nicht beim nächsten Start wieder.
-  jahresendstandJahr('jahresendstand_jahr', '');
+  jahresendstandJahr('jahresendstand_jahr', ''),
+
+  /// Der Stand vor dem letzten Jahresabschluss als JSON, damit er sich
+  /// zurücknehmen lässt; leer: nichts zurückzunehmen.
+  abschlussVorher('abschluss_vorher', ''),
+
+  /// Höchste Nummer der Parameterlieferung, die eingespielt ist. Was eine
+  /// Lieferung bis zu dieser Nummer brachte, kommt nie wieder – auch nicht,
+  /// wenn der Nutzer es gelöscht hat. 1: der Stand 2026 aus dem Anlegen.
+  parameterLieferung('parameter_lieferung', '1'),
+
+  /// Höchste Parameterlieferung, deren Übersicht der Nutzer gesehen hat.
+  parameterLieferungGemeldet('parameter_lieferung_gemeldet', '1');
 
   const Einstellung(this.schluessel, this.vorgabe);
 
@@ -932,7 +1021,7 @@ class AppDatenbank extends _$AppDatenbank {
         }));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 16;
+  static const schema = 17;
 
   @override
   int get schemaVersion => schema;
@@ -953,7 +1042,7 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
-        // Regeln für jeden neuen Schritt (die Schritte bis Stand 16 sind
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 17 sind
         // veröffentlicht und bleiben, wie sie sind):
         // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
         //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
@@ -968,6 +1057,8 @@ class AppDatenbank extends _$AppDatenbank {
         //   nach. Eine neue Vorgabe-Kategorie kommt als Schritt über
         //   [listenwertAnhaengen] – beim Öffnen nie, sonst käme eine gelöschte
         //   Kategorie bei jedem Start zurück.
+        // - Neue Werte von Steuer- und Sozialparametern sind kein Schritt: Sie
+        //   kommen als neue Lieferung in `lib/data/seed/parameterlieferungen.dart`.
         // - Zu jedem neuen Stand gehört ein Altstand unter
         //   `test/fixtures/schema` (siehe README).
         onUpgrade: (m, von, nach) async {
@@ -1057,6 +1148,33 @@ class AppDatenbank extends _$AppDatenbank {
               await spalteAnlegen(m, t, t.sparziele);
               await spalteAnlegen(m, t, t.automatischAm);
             }
+            // Version 17: Jahresblatt – Plan, Ist und Quelle, Kontostand, Stand zum
+            // 31.12. und vorläufige Ergebnisse je abgeschlossenem Jahr.
+            if (von < 17) {
+              final t = jahre;
+              await spalteAnlegen(m, t, t.planEinnahmen);
+              await spalteAnlegen(m, t, t.planAusgaben);
+              await spalteAnlegen(m, t, t.planAbrechnungen);
+              await spalteAnlegen(m, t, t.istEinnahmen);
+              await spalteAnlegen(m, t, t.istAusgaben);
+              await spalteAnlegen(m, t, t.istMonate);
+              await spalteAnlegen(m, t, t.quelle);
+              await spalteAnlegen(m, t, t.istMaske);
+              await spalteAnlegen(m, t, t.werteVonHand);
+              await spalteAnlegen(m, t, t.tilgung);
+              await spalteAnlegen(m, t, t.versicherungsbeitraege);
+              await spalteAnlegen(m, t, t.liquide);
+              await spalteAnlegen(m, t, t.sparzieleAngespart);
+              await spalteAnlegen(m, t, t.anfangssaldo);
+              await spalteAnlegen(m, t, t.kontostandPlan);
+              await spalteAnlegen(m, t, t.kontostandIst);
+              await spalteAnlegen(m, t, t.standZum);
+              await spalteAnlegen(m, t, t.abgeschlossenAm);
+              await spalteAnlegen(m, t, t.steuerSchaetzung);
+              await spalteAnlegen(m, t, t.steuerVorlaeufig);
+              await spalteAnlegen(m, t, t.nebenkostenSchaetzung);
+              await spalteAnlegen(m, t, t.nebenkostenVorlaeufig);
+            }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);
             // Der Stand gehört zum selben Zug. drift schreibt ihn erst nach
@@ -1064,12 +1182,16 @@ class AppDatenbank extends _$AppDatenbank {
             await customStatement('PRAGMA user_version = $nach');
           });
         },
-        // Bei jedem Öffnen, auch nach `onCreate` und nach einer Umstellung.
-        // An einer vollständigen Datenbank ändert das nichts.
-        beforeOpen: (_) => batch((b) {
-          _einstellungenErgaenzen(b);
-          _grunddatenErgaenzen(b);
-        }),
+        // Bei jedem Öffnen, auch nach `onCreate` und nach einer Umstellung. An
+        // einer vollständigen Datenbank ändert das nichts. Die Parameter zuletzt:
+        // Sie lesen die Marke, die `_einstellungenErgaenzen` erst anlegt.
+        beforeOpen: (details) async {
+          await batch((b) {
+            _einstellungenErgaenzen(b);
+            _grunddatenErgaenzen(b);
+          });
+          await spieleParameterlieferungenEin(this, neu: details.wasCreated);
+        },
       );
 
   /// So viele Kopien entstehen höchstens an einem Tag vor derselben
@@ -1448,8 +1570,9 @@ class AppDatenbank extends _$AppDatenbank {
   /// Schritt der Umstellung.
   ///
   /// Nie nachgetragen werden die Kategorien (eine gelöschte käme sonst bei
-  /// jedem Start zurück), Personen, Parameterwerte, Bedarfsliste und
-  /// Stichwörter: Das sind Daten oder eigene Regeln des Nutzers.
+  /// jedem Start zurück), Personen, Bedarfsliste und Stichwörter: Das sind
+  /// Daten oder eigene Regeln des Nutzers. Parameterwerte kommen nur über die
+  /// Lieferungen ([spieleParameterlieferungenEin]), jede genau einmal.
   void _grunddatenErgaenzen(Batch b) {
     b.insertAll(intervalle, _vorgabeIntervalle, mode: InsertMode.insertOrIgnore);
     b.insertAll(listenwerte, _vorgabeListenwerte(festeListen), mode: InsertMode.insertOrIgnore);
@@ -1503,6 +1626,16 @@ class AppDatenbank extends _$AppDatenbank {
         PersonenCompanion.insert(person: 'Person 1', name: 'Person 1'),
         PersonenCompanion.insert(person: 'Person 2', name: 'Person 2'),
       ]);
+      // Wer die Datenbank anlegt, hat keinen Stand davor, der sich vergleichen
+      // ließe – auch nicht, wenn das erste Einspielen scheitert und erst ein
+      // späterer Start es nachholt.
+      b.insert(
+        einstellungen,
+        EinstellungenCompanion.insert(
+          schluessel: Einstellung.parameterLieferungGemeldet.schluessel,
+          wert: '${parameterlieferungen.fold(1, (h, l) => l.nummer > h ? l.nummer : h)}',
+        ),
+      );
       b.insertAll(parameterwerte, [
         for (final p in steuerparameter2026)
           ParameterwerteCompanion.insert(

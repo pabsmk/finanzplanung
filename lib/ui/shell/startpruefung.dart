@@ -9,6 +9,7 @@ import '../../app/system.dart';
 import '../../app/version.dart';
 import '../design/tokens.dart';
 import '../einstellungen/datenpruefung_dialog.dart';
+import '../einstellungen/parameteruebersicht_dialog.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/pfadfeld.dart';
 import '../widgets/status_chip.dart';
@@ -53,8 +54,14 @@ class Startpruefung extends ConsumerStatefulWidget {
 
   /// Die Meldungen der App in ihrer Reihenfolge. Eine weitere kommt ans Ende
   /// dieser Liste. Die Datenprüfung kommt nach dem Dialog zur Umstellung: Erst
-  /// wenn der Nutzer weiß, dass umgestellt wurde, ergibt ihr Befund Sinn.
-  static const alleMeldungen = <Startmeldung>[meldeUmstellung, meldeDatenpruefung];
+  /// wenn der Nutzer weiß, dass umgestellt wurde, ergibt ihr Befund Sinn. Die
+  /// Übersicht neuer Parameter kommt zuletzt – sie meldet keine Gefahr,
+  /// sondern zeigt Inhalt.
+  static const alleMeldungen = <Startmeldung>[
+    meldeUmstellung,
+    meldeDatenpruefung,
+    meldeParameterlieferung,
+  ];
 
   @override
   ConsumerState<Startpruefung> createState() => _StartpruefungState();

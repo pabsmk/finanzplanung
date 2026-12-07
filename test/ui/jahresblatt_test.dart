@@ -1,0 +1,663 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresblatt_dialog.dart';
+import 'package:finanzplanung/ui/shell/app_shell.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'test_app.dart';
+
+/// Das Jahr 2026 aus dem Entwurf: abgeschlossen am 14.02.2027, Quelle Ist mit
+/// zwölf Monaten, Stand zum 31.12. genutzt, Steuer vorläufig, Nebenkosten fehlt
+/// noch.
+JahreCompanion _abgeschlossen({
+  int jahr = 2026,
+  String? quelle = 'ist',
+  int? istMonate = 12,
+  int? istMaske = 4095,
+  bool? werteVonHand,
+  DateTime? standZum,
+  double? liquide = 18900,
+  double? steuerErgebnis = 820,
+  bool? steuerVorlaeufig = true,
+}) =>
+    JahreCompanion(
+      jahr: Value(jahr),
+      einnahmen: const Value(61200),
+      ausgaben: const Value(49500),
+      gesamtvermoegen: const Value(84500),
+      schulden: const Value(11320.15),
+      steuerErgebnis: Value(steuerErgebnis),
+      nebenkostenErgebnis: const Value(null),
+      zinskosten: const Value(1240),
+      notiz: const Value('Neues Auto im Mai, Urlaub teurer als geplant.'),
+      planEinnahmen: const Value(60000),
+      planAusgaben: const Value(48000),
+      planAbrechnungen: const Value(-300),
+      istEinnahmen: const Value(61200),
+      istAusgaben: const Value(49500),
+      istMonate: Value(istMonate),
+      quelle: Value(quelle),
+      istMaske: Value(istMaske),
+      werteVonHand: Value(werteVonHand),
+      tilgung: const Value(4820.5),
+      versicherungsbeitraege: const Value(2140),
+      liquide: Value(liquide),
+      sparzieleAngespart: const Value(6550),
+      anfangssaldo: const Value(2000),
+      kontostandPlan: const Value(13700),
+      kontostandIst: const Value(13250),
+      standZum: Value(standZum ?? DateTime.utc(jahr, 12, 31)),
+      abgeschlossenAm: Value(DateTime.utc(jahr + 1, 2, 14)),
+      steuerSchaetzung: Value(steuerErgebnis),
+      steuerVorlaeufig: Value(steuerVorlaeufig),
+      nebenkostenSchaetzung: const Value(null),
+      nebenkostenVorlaeufig: const Value(true),
+    );
+
+/// Eine nachgetragene Zeile: nur die Summen.
+JahreCompanion _nachgetragen({double? kontostandIst}) => JahreCompanion(
+      jahr: const Value(2025),
+      einnahmen: const Value(59100),
+      ausgaben: const Value(48700),
+      gesamtvermoegen: const Value(77900),
+      schulden: const Value(13600),
+      steuerErgebnis: const Value(1020),
+      nebenkostenErgebnis: const Value(140),
+      zinskosten: const Value(1330),
+      kontostandIst: Value(kontostandIst),
+    );
+
+/// Stand zum 31.12.2026 wie beim Abschluss – oder mit anderen Werten.
+VermoegensstaendeCompanion _stand({
+  double vermoegen = 84500,
+  double schulden = 11320.15,
+  double? liquide = 18900,
+  DateTime? automatischAm,
+}) =>
+    VermoegensstaendeCompanion(
+      monat: Value(DateTime.utc(2026, 12, 31)),
+      vermoegen: Value(vermoegen),
+      schulden: Value(schulden),
+      liquide: Value(liquide),
+      automatischAm: Value(automatischAm),
+    );
+
+/// [zuruecknehmbar] ersetzt immer den Anbieter des Jahres, das sich zurücknehmen
+/// lässt – `null` heißt: keines. So hängt kein Fall davon ab, was der Anbieter
+/// in der App gerade rechnet.
+Future<AppDatenbank> _starte(
+  WidgetTester tester, {
+  List<JahreCompanion> jahre = const [],
+  VermoegensstaendeCompanion? stand,
+  int? zuruecknehmbar,
+}) =>
+    starteApp(
+      tester,
+      vorbereiten: (db) async {
+        for (final j in jahre) {
+          await db.into(db.jahre).insert(j);
+        }
+        if (stand != null) await db.into(db.vermoegensstaende).insert(stand);
+      },
+      ueberschreiben: [zuruecknehmbaresJahrProvider.overrideWith((ref) => zuruecknehmbar)],
+    );
+
+/// Öffnet das Blatt direkt über der App, wie es später der Bildschirm tut.
+Future<Future<Jahresblattaktion?>> _oeffnen(WidgetTester tester, [int jahr = 2026]) async {
+  final aktion = zeigeJahresblatt(tester.element(find.byType(AppShell)), jahr);
+  await tester.pumpAndSettle();
+  return aktion;
+}
+
+Future<void> _tippe(WidgetTester tester, String text) async {
+  await tester.ensureVisible(find.text(text));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(text));
+  await tester.pumpAndSettle();
+}
+
+/// Der Wert rechts neben [bezeichnung] in einer Zeile des Blatts.
+Finder _wert(String bezeichnung, String wert) => find.descendant(
+      of: find.ancestor(of: find.text(bezeichnung), matching: find.byType(Row)).first,
+      matching: find.text(wert),
+    );
+
+Future<JahrZeile> _zeile(WidgetTester tester, AppDatenbank db, int jahr) async =>
+    (await tester.runAsync(
+      () => (db.select(db.jahre)..where((j) => j.jahr.equals(jahr))).getSingle(),
+    ))!;
+
+void main() {
+  testWidgets('ein abgeschlossenes Jahr zeigt alle Abschnitte im Wortlaut des Entwurfs',
+      (tester) async {
+    await _starte(tester, jahre: [_abgeschlossen()], stand: _stand(), zuruecknehmbar: 2026);
+    await _oeffnen(tester);
+
+    expect(find.text('Jahresblatt 2026'), findsOneWidget);
+    expect(
+      find.text('Abgeschlossen am 14.02.2027 · Quelle: Ist – alle zwölf Monate mit Ist-Daten'),
+      findsOneWidget,
+    );
+    expect(find.byType(Hinweisband), findsNothing);
+    // Keine Monatsleiste im Jahresblatt.
+    expect(
+      find.byWidgetPredicate((w) => w.runtimeType.toString() == 'Monatsleiste'),
+      findsNothing,
+    );
+
+    for (final titel in [
+      'Plan und Ist',
+      'Werte in der Mehrjahresübersicht',
+      'Kontostand Girokonto',
+      'Vermögen zum 31.12.2026',
+      'Kredite und Versicherungen',
+      'Steuer und Nebenkosten',
+      'Notiz',
+      'Abschluss',
+    ]) {
+      expect(find.text(titel), findsOneWidget, reason: titel);
+    }
+
+    // Plan und Ist
+    for (final kopf in ['Position', 'Plan', 'Ist', 'Abweichung']) {
+      expect(find.text(kopf), findsWidgets, reason: kopf);
+    }
+    expect(_wert('Abrechnungen', euro(-300)), findsOneWidget);
+    expect(find.text('+${euro(1200)}'), findsOneWidget);
+    expect(find.text('+${euro(1500)}'), findsOneWidget);
+    expect(find.text(euro(60000)), findsOneWidget);
+    expect(find.text(euro(48000)), findsOneWidget);
+    expect(find.text(euro(11700)), findsNWidgets(3));
+    expect(find.text(euro(0)), findsOneWidget);
+    expect(find.text('Abweichung erst bei zwölf Monaten mit Ist-Daten'), findsNothing);
+
+    // Werte, Kontostand, Vermögen, Kredite
+    expect(_wert('Sparquote', prozent(11700 / 61200, nachkommastellen: 1)), findsOneWidget);
+    expect(_wert('Anfangssaldo 01.01.2026', euro(2000)), findsOneWidget);
+    expect(_wert('Kontostand 31.12.2026 laut Plan', euro(13700)), findsOneWidget);
+    expect(_wert('Kontostand 31.12.2026 laut Auszug', euro(13250)), findsOneWidget);
+    expect(find.text(euro(-450)), findsOneWidget);
+    expect(_wert('Gesamtvermögen', euro(84500)), findsOneWidget);
+    expect(_wert('davon liquide', euro(18900)), findsOneWidget);
+    expect(_wert('Schulden (Restschuld Kredite)', euro(11320.15)), findsOneWidget);
+    expect(_wert('Nettovermögen', euro(73179.85)), findsOneWidget);
+    expect(_wert('Auf Sparziele angespart', euro(6550)), findsOneWidget);
+    expect(_wert('Zinskosten Kredite (laut Plan)', euro(1240)), findsOneWidget);
+    expect(_wert('Tilgung Kredite (laut Plan)', euro(4820.5)), findsOneWidget);
+    expect(
+      _wert('Versicherungsbeiträge pro Jahr (Stand 14.02.2027)', euro(2140)),
+      findsOneWidget,
+    );
+    expect(find.textContaining('nach dem Abschluss geändert'), findsNothing);
+    expect(find.textContaining('noch nicht geprüft'), findsNothing);
+
+    // Steuer und Nebenkosten
+    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '+${euro(820)}'), findsOneWidget);
+    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', 'vorläufig'), findsOneWidget);
+    expect(_wert('Nebenkosten: Guthaben (+) / Nachzahlung (–)', 'offen'), findsOneWidget);
+    expect(_wert('Nebenkosten: Guthaben (+) / Nachzahlung (–)', 'fehlt noch'), findsOneWidget);
+    expect(find.textContaining('Schätzung'), findsNothing);
+    expect(find.text('Steuer: Ergebnis laut Bescheid eintragen …'), findsOneWidget);
+    expect(find.text('Nebenkosten: Ergebnis laut Abrechnung eintragen …'), findsOneWidget);
+
+    expect(find.text('Neues Auto im Mai, Urlaub teurer als geplant.'), findsOneWidget);
+    expect(find.text('Aus dem Ist neu berechnen'), findsOneWidget);
+    expect(
+      find.text('Einnahmen und Ausgaben aus Haushaltsbuch und Zahlungen von 2026 neu '
+          'zusammenzählen'),
+      findsOneWidget,
+    );
+    expect(find.text('Abschluss zurücknehmen'), findsOneWidget);
+    expect(
+      find.text('Planjahr und Anfangssaldo wie vor dem Abschluss – die Archivkopie bleibt'),
+      findsOneWidget,
+    );
+    expect(find.text('Bearbeiten …'), findsOneWidget);
+    expect(find.text('Schließen'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine nachgetragene Zeile zeigt nur die Summen', (tester) async {
+    await _starte(tester, jahre: [_nachgetragen()]);
+    await _oeffnen(tester, 2025);
+
+    expect(find.text('Jahresblatt 2025'), findsOneWidget);
+    expect(
+      find.text('Für 2025 sind nur die Summen der Mehrjahresübersicht festgehalten – das Jahr '
+          'wurde nachgetragen oder mit einer früheren Version abgeschlossen.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Abgeschlossen am'), findsNothing);
+    expect(find.text('Plan und Ist'), findsNothing);
+    expect(find.text('Kontostand Girokonto'), findsNothing);
+    expect(find.text('Vermögen'), findsOneWidget);
+    expect(find.text('davon liquide'), findsNothing);
+    expect(find.text('Auf Sparziele angespart'), findsNothing);
+    expect(find.text('Tilgung Kredite (laut Plan)'), findsNothing);
+    expect(find.textContaining('Versicherungsbeiträge'), findsNothing);
+    expect(_wert('Sparquote', prozent(10400 / 59100, nachkommastellen: 1)), findsOneWidget);
+    expect(_wert('Nettovermögen', euro(64300)), findsOneWidget);
+    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '+${euro(1020)}'), findsOneWidget);
+    expect(_wert('Nebenkosten: Guthaben (+) / Nachzahlung (–)', '+${euro(140)}'), findsOneWidget);
+    expect(find.byType(StatusChip), findsNothing);
+    expect(find.textContaining('Ergebnis laut'), findsNothing);
+    expect(find.text('Notiz'), findsNothing);
+    expect(find.text('Aus dem Ist neu berechnen'), findsOneWidget);
+    expect(find.text('Abschluss zurücknehmen'), findsNothing);
+    expect(find.text('Bearbeiten …'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine nachgetragene Zeile mit Kontostand laut Auszug zeigt den Kontostand',
+      (tester) async {
+    await _starte(tester, jahre: [_nachgetragen(kontostandIst: 3100)]);
+    await _oeffnen(tester, 2025);
+
+    expect(find.text('Kontostand Girokonto'), findsOneWidget);
+    expect(_wert('Kontostand 31.12.2025 laut Auszug', euro(3100)), findsOneWidget);
+    expect(_wert('Anfangssaldo 01.01.2025', 'nicht festgehalten'), findsOneWidget);
+    expect(_wert('Kontostand 31.12.2025 laut Plan', 'nicht festgehalten'), findsOneWidget);
+    expect(find.text('Abweichung'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Vermögen nach und vor dem Jahresende: Titel und Satz', (tester) async {
+    await _starte(tester, jahre: [
+      _abgeschlossen(standZum: DateTime.utc(2027, 2, 14)),
+      _abgeschlossen(jahr: 2025, standZum: DateTime.utc(2025, 12, 20), liquide: null),
+    ]);
+    await _oeffnen(tester);
+
+    expect(find.text('Vermögen am 14.02.2027'), findsOneWidget);
+    expect(
+      find.text('Beim Abschluss war kein Stand zum 31.12.2026 festgehalten – Vermögen, liquide '
+          'Mittel und Sparziele sind vom 14.02.2027, die Schulden zum 31.12.2026 gerechnet.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, 'Schließen');
+
+    await _oeffnen(tester, 2025);
+    expect(find.text('Vermögen am 20.12.2025'), findsOneWidget);
+    expect(
+      find.text('Das Jahr wurde vor seinem Ende abgeschlossen – alle Werte sind vom '
+          '20.12.2025.'),
+      findsOneWidget,
+    );
+    // Abgeschlossen, aber ohne liquide Mittel festgehalten.
+    expect(_wert('davon liquide', 'nicht festgehalten'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein automatischer Stand zum 31.12. ist noch nicht geprüft', (tester) async {
+    await _starte(
+      tester,
+      jahre: [_abgeschlossen()],
+      stand: _stand(automatischAm: DateTime.utc(2027, 1, 2)),
+    );
+    await _oeffnen(tester);
+
+    expect(
+      find.text('Den Stand zum 31.12.2026 hat die App am 02.01.2027 selbst festgehalten – er '
+          'ist noch nicht geprüft.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('nach dem Abschluss geändert'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein später geänderter Stand verweist auf „Bearbeiten …“ – nur bei Vermögen oder '
+      'Schulden', (tester) async {
+    const satz = 'Der Stand zum 31.12.2026 wurde nach dem Abschluss geändert – Gesamtvermögen '
+        'und Schulden passt du mit „Bearbeiten …“ an.';
+    final db = await _starte(tester, jahre: [_abgeschlossen()], stand: _stand(liquide: 1));
+    await _oeffnen(tester);
+    expect(find.text(satz), findsNothing);
+
+    await tester.runAsync(() => db.into(db.vermoegensstaende).insertOnConflictUpdate(
+          _stand(schulden: 11320.16),
+        ));
+    await tester.pumpAndSettle();
+    expect(find.text(satz), findsOneWidget);
+
+    await tester.runAsync(() => db.into(db.vermoegensstaende).insertOnConflictUpdate(
+          _stand(vermoegen: 84500.004),
+        ));
+    await tester.pumpAndSettle();
+    expect(find.text(satz), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Quelle in allen Varianten und „von Hand geändert“', (tester) async {
+    await _starte(tester, jahre: [
+      _abgeschlossen(jahr: 2021, quelle: 'plan', istMonate: 1, istMaske: 0),
+      _abgeschlossen(jahr: 2022, istMonate: 9),
+      _abgeschlossen(jahr: 2023, quelle: 'plan', istMonate: 7, istMaske: 0),
+      _abgeschlossen(jahr: 2024, quelle: 'ist_plus_plan', istMaske: 511, werteVonHand: true),
+      _abgeschlossen(jahr: 2025, quelle: 'gemischt'),
+    ]);
+    for (final (jahr, unterzeile) in [
+      (2021, 'Abgeschlossen am 14.02.2022 · Quelle: Plan – 1 von 12 Monaten hatte Ist-Daten'),
+      (
+        2022,
+        'Abgeschlossen am 14.02.2023 · Quelle: Ist – 9 von 12 Monaten mit Ist-Daten, die '
+            'übrigen zählen mit 0 €',
+      ),
+      (2023, 'Abgeschlossen am 14.02.2024 · Quelle: Plan – 7 von 12 Monaten hatten Ist-Daten'),
+      (
+        2024,
+        'Abgeschlossen am 14.02.2025 · Quelle: Ist + Plan – 9 Monate aus dem Ist, 3 aus dem '
+            'Plan · Einnahmen oder Ausgaben von Hand geändert',
+      ),
+      (2025, 'Abgeschlossen am 14.02.2026'),
+    ]) {
+      await _oeffnen(tester, jahr);
+      expect(find.text(unterzeile), findsOneWidget, reason: '$jahr');
+      if (jahr == 2022) {
+        // Weniger als zwölf Ist-Monate: keine Abweichung.
+        expect(find.text('Abweichung erst bei zwölf Monaten mit Ist-Daten'), findsOneWidget);
+        expect(find.text('+${euro(1200)}'), findsNothing);
+      }
+      await _tippe(tester, 'Schließen');
+    }
+    await beendeApp(tester);
+  });
+
+  testWidgets('Ergebnis laut Bescheid: der Chip verschwindet, die Abweichung erscheint',
+      (tester) async {
+    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+    await _oeffnen(tester);
+
+    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
+    expect(find.text('Steuer 2026: Ergebnis laut Bescheid'), findsOneWidget);
+    expect(
+      find.text('Bisher vorläufig: +${euro(820)}. Trag das Ergebnis laut Bescheid ein. Die '
+          'Schätzung bleibt zum Vergleich stehen.'),
+      findsOneWidget,
+    );
+    expect(find.text('Keine Steuererklärung für 2026'), findsOneWidget);
+    expect(find.text('Abweichung zur Schätzung: ${euro(0)}'), findsOneWidget);
+
+    final feld = find.widgetWithText(TextFormField, 'Erstattung (+)');
+    await tester.enterText(feld, 'viel');
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
+
+    await tester.enterText(feld, '1.045,30');
+    await tester.pump();
+    expect(find.text('Abweichung zur Schätzung: +${euro(225.3)}'), findsOneWidget);
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Steuer 2026: Ergebnis laut Bescheid'), findsNothing);
+    expect(find.text('Jahresblatt 2026'), findsOneWidget);
+    final zeile = await _zeile(tester, db, 2026);
+    expect((zeile.steuerErgebnis, zeile.steuerVorlaeufig, zeile.steuerSchaetzung),
+        (1045.3, false, 820));
+    await tester.pumpAndSettle();
+    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '+${euro(1045.3)}'), findsOneWidget);
+    expect(find.text('vorläufig'), findsNothing);
+    expect(find.text('Schätzung +${euro(820)} · Abweichung +${euro(225.3)}'), findsOneWidget);
+
+    // Ein zweites Öffnen nennt das eingetragene Ergebnis.
+    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
+    expect(
+      find.text('Eingetragen ist +${euro(1045.3)} laut Bescheid. Trag das Ergebnis laut '
+          'Bescheid ein. Die Schätzung bleibt zum Vergleich stehen.'),
+      findsOneWidget,
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Keine Steuererklärung“ leert das Feld und trägt kein Ergebnis ein',
+      (tester) async {
+    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+    await _oeffnen(tester);
+
+    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
+    await tester.tap(find.text('Keine Steuererklärung für 2026'));
+    await tester.pump();
+    final feld = tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Erstattung (+)'));
+    expect(feld.enabled, isFalse);
+    expect(feld.controller!.text, isEmpty);
+    expect(find.textContaining('Abweichung zur Schätzung'), findsNothing);
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    final zeile = await _zeile(tester, db, 2026);
+    expect((zeile.steuerErgebnis, zeile.steuerVorlaeufig, zeile.steuerSchaetzung),
+        (null, false, 820));
+    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '–'), findsOneWidget);
+    expect(find.text('vorläufig'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Ergebnis und nicht vorläufig steht „Keine Steuererklärung“ schon da',
+      (tester) async {
+    final db = await _starte(
+      tester,
+      jahre: [_abgeschlossen(steuerErgebnis: null, steuerVorlaeufig: false)],
+    );
+    await _oeffnen(tester);
+    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '–'), findsOneWidget);
+
+    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
+    expect(
+      find.text('Bisher ist kein Ergebnis eingetragen. Trag das Ergebnis laut Bescheid ein.'),
+      findsOneWidget,
+    );
+    final kaestchen = find.widgetWithText(CheckboxListTile, 'Keine Steuererklärung für 2026');
+    expect(tester.widget<CheckboxListTile>(kaestchen).value, isTrue);
+    final feld = find.widgetWithText(TextFormField, 'Erstattung (+)');
+    expect(tester.widget<TextFormField>(feld).enabled, isFalse);
+    expect(tester.widget<TextFormField>(feld).controller!.text, isEmpty);
+
+    // Kommt doch ein Bescheid, gibt das Abwählen das Feld frei.
+    await tester.tap(kaestchen);
+    await tester.pump();
+    expect(tester.widget<TextFormField>(feld).enabled, isTrue);
+    await tester.enterText(feld, '-310,5');
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    final zeile = await _zeile(tester, db, 2026);
+    expect((zeile.steuerErgebnis, zeile.steuerVorlaeufig), (-310.5, false));
+    await tester.pumpAndSettle();
+    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', euro(-310.5)), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Nebenkosten: Ergebnis laut Abrechnung – fehlt noch, Enter speichert',
+      (tester) async {
+    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+    await _oeffnen(tester);
+
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    expect(find.text('Nebenkosten 2026: Ergebnis laut Abrechnung'), findsOneWidget);
+    expect(
+      find.text('Bisher steht kein Ergebnis fest. Trag das Ergebnis laut Abrechnung ein.'),
+      findsOneWidget,
+    );
+    expect(find.text('Keine Nebenkostenabrechnung für 2026'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Guthaben (+)'), '-120,4');
+    expect(find.textContaining('Abweichung zur Schätzung'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Nebenkosten 2026: Ergebnis laut Abrechnung'), findsNothing);
+    final zeile = await _zeile(tester, db, 2026);
+    expect((zeile.nebenkostenErgebnis, zeile.nebenkostenVorlaeufig), (-120.4, false));
+    await tester.pumpAndSettle();
+    expect(
+      _wert('Nebenkosten: Guthaben (+) / Nachzahlung (–)', euro(-120.4)),
+      findsOneWidget,
+    );
+    expect(find.text('fehlt noch'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('scheitert das Speichern, bleibt der Ergebnis-Dialog mit roter Zeile offen',
+      (tester) async {
+    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+    await _oeffnen(tester);
+    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
+
+    await tester.runAsync(() => db.customStatement(
+          'CREATE TRIGGER sperre BEFORE UPDATE ON jahre '
+          "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END",
+        ));
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Steuer 2026: Ergebnis laut Bescheid'), findsOneWidget);
+    expect(find.textContaining('Das Ergebnis konnte nicht gespeichert werden. ('), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Bearbeiten …“, „Aus dem Ist neu berechnen“ und „Abschluss zurücknehmen“ '
+      'schließen das Blatt mit ihrer Aktion', (tester) async {
+    await _starte(tester, jahre: [_abgeschlossen()], zuruecknehmbar: 2026);
+
+    var aktion = await _oeffnen(tester);
+    await _tippe(tester, 'Bearbeiten …');
+    expect(find.text('Jahresblatt 2026'), findsNothing);
+    expect(await aktion, Jahresblattaktion.bearbeiten);
+
+    aktion = await _oeffnen(tester);
+    await _tippe(tester, 'Aus dem Ist neu berechnen');
+    expect(find.text('Jahresblatt 2026'), findsNothing);
+    expect(await aktion, Jahresblattaktion.neuBerechnen);
+
+    aktion = await _oeffnen(tester);
+    await _tippe(tester, 'Abschluss zurücknehmen');
+    expect(find.text('Jahresblatt 2026'), findsNothing);
+    expect(await aktion, Jahresblattaktion.zuruecknehmen);
+
+    aktion = await _oeffnen(tester);
+    await _tippe(tester, 'Schließen');
+    expect(await aktion, isNull);
+
+    aktion = await _oeffnen(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Jahresblatt 2026'), findsNothing);
+    expect(await aktion, isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Abschluss zurücknehmen“ nur beim Jahr, das sich zurücknehmen lässt',
+      (tester) async {
+    // Der Anbieter liefert `null`, solange etwas lädt oder nichts zurückzunehmen ist.
+    await _starte(tester, jahre: [_abgeschlossen()], zuruecknehmbar: null);
+    await _oeffnen(tester);
+    expect(find.text('Abschluss zurücknehmen'), findsNothing);
+    expect(find.text('Aus dem Ist neu berechnen'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Abschluss zurücknehmen“ fehlt bei einem anderen Jahr', (tester) async {
+    await _starte(tester, jahre: [_abgeschlossen()], zuruecknehmbar: 2027);
+    await _oeffnen(tester);
+    expect(find.text('Abschluss zurücknehmen'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('verschwindet die Zeile, zeigt das Blatt den Leerzustand', (tester) async {
+    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+    final aktion = await _oeffnen(tester);
+
+    await tester.runAsync(() => (db.delete(db.jahre)..where((j) => j.jahr.equals(2026))).go());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Jahresblatt 2026'), findsOneWidget);
+    expect(find.text('Das Jahr 2026 steht nicht mehr in der Mehrjahresübersicht.'), findsOneWidget);
+    expect(find.text('Bearbeiten …'), findsNothing);
+    expect(find.text('Aus dem Ist neu berechnen'), findsNothing);
+    await tester.tap(find.text('Schließen'));
+    await tester.pumpAndSettle();
+    expect(await aktion, isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('lädt die Mehrjahresübersicht noch, zeigt das Blatt den Kreis; bei einem Fehler '
+      'den Fehler', (tester) async {
+    final quelle = StreamController<List<JahrZeile>>();
+    addTearDown(quelle.close);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        zuruecknehmbaresJahrProvider.overrideWith((ref) => null),
+        archivjahreProvider.overrideWith((ref) => quelle.stream),
+      ],
+      child: const MaterialApp(home: JahresblattDialog(jahr: 2026)),
+    ));
+    await tester.pump();
+    expect(find.text('Jahresblatt 2026'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Bearbeiten …'), findsNothing);
+    expect(find.text('Schließen'), findsOneWidget);
+
+    quelle.addError('database is locked');
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Das Jahr konnte nicht gelesen werden: database is locked'), findsOneWidget);
+    expect(find.text('Bearbeiten …'), findsNothing);
+  });
+
+  testWidgets('bei 1000 Pixel Breite läuft nichts über', (tester) async {
+    await _starte(tester, jahre: [_abgeschlossen()], stand: _stand(), zuruecknehmbar: 2026);
+    tester.view.physicalSize = const Size(1000, 921);
+    await tester.pumpAndSettle();
+    await _oeffnen(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Jahresblatt 2026'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('im schmalen Dialog stehen die Knöpfe untereinander', (tester) async {
+    tester.view.physicalSize = const Size(460, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        // Sonst läse das Blatt über den echten Anbieter die Datenbank der App.
+        zuruecknehmbaresJahrProvider.overrideWith((ref) => null),
+        archivjahreProvider.overrideWith((ref) => Stream.value([
+              JahrZeile(
+                jahr: 2026,
+                einnahmen: 61200,
+                ausgaben: 49500,
+                gesamtvermoegen: 84500,
+                schulden: 11320.15,
+                steuerErgebnis: 820,
+                nebenkostenErgebnis: null,
+                zinskosten: 1240,
+                notiz: '',
+                planEinnahmen: 1234567.89,
+                planAusgaben: 48000,
+                planAbrechnungen: -300,
+                abgeschlossenAm: DateTime.utc(2027, 2, 14),
+                steuerVorlaeufig: true,
+              ),
+            ])),
+      ],
+      child: const MaterialApp(home: JahresblattDialog(jahr: 2026)),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final bearbeiten = tester.getTopLeft(find.text('Bearbeiten …'));
+    final schliessen = tester.getTopLeft(find.text('Schließen'));
+    expect(bearbeiten.dy, lessThan(schliessen.dy));
+  });
+}

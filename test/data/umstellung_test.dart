@@ -4,15 +4,23 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
+import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/data/seed/parameter_seed.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
+import 'package:finanzplanung/data/seed/steuerparameter_2027.dart';
 import 'package:finanzplanung/data/umstellungspruefung.dart';
 import 'package:finanzplanung/data/zaehler_repository.dart';
+import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Datenbanken mit Beispieldaten, wie die App sie im jeweiligen Stand des
 /// Schemas anlegt: `finanzplanung-v14.sqlite` stammt aus Version 1.0.0,
 /// `finanzplanung-v15.sqlite` aus Version 1.1.0, `finanzplanung-v16.sqlite`
-/// mit liquiden Mitteln, Kontostand und Sparzielen am Monatsstand. Mit jedem
-/// neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der Datenbank“).
+/// mit liquiden Mitteln, Kontostand und Sparzielen am Monatsstand,
+/// `finanzplanung-v17.sqlite` mit den neuen Spalten der archivierten Jahre –
+/// mit dem Jahresblatt in `Jahre` und den Werten 2027.
+/// Mit jedem neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der
+/// Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
     .listSync()
     .whereType<File>()
@@ -21,6 +29,84 @@ final _altstaende = Directory('test/fixtures/schema')
   ..sort((a, b) => a.path.compareTo(b.path));
 
 typedef _Zeilen = List<Map<String, Object?>>;
+
+/// Grunddaten, die das Öffnen hinter den Zeilen von vorher anhängt.
+const _wachsenBeimOeffnen = {'einstellungen', 'parameterwerte'};
+
+/// Einstellungen, die nach dem Öffnen nicht auf ihrer Vorgabe stehen: Die
+/// Lieferung der Parameter setzt ihre Marke.
+final _nachDemOeffnen = {
+  Einstellung.parameterLieferung.schluessel: '${parameterlieferungen.last.nummer}',
+};
+
+typedef _Parameterzeile = (String schluessel, int jahr, double wert, String bez, String hinweis);
+
+/// Gleich bis auf Rundung – Prozente kommen als Eingabe / 100 in die Datenbank.
+bool _gleicherWert(double a, double b) =>
+    (a - b).abs() <= 1e-9 * [1.0, a.abs(), b.abs()].reduce((x, y) => x > y ? x : y);
+
+/// Die Parameterwerte, die das Öffnen an [bestand] anhängen soll: die Werte
+/// aller Lieferungen nach der Marke [marke], je Schlüssel und Jahr der jüngste –
+/// ohne die, die der Bestand schon hat, und ohne persönliche Werte, deren
+/// Vorjahreswert der Nutzer geändert hat.
+Set<_Parameterzeile> _erwarteteParameterzeilen(_Zeilen bestand, int marke) {
+  final geliefert = <(String, int), GelieferterWert>{};
+  final alleGeliefert = <(String, int), List<double>>{};
+  for (final lieferung in parameterlieferungen) {
+    for (final MapEntry(key: jahr, value: werte) in lieferung.jahre.entries) {
+      for (final w in werte) {
+        (alleGeliefert[(w.schluessel, jahr)] ??= []).add(w.wert);
+        if (lieferung.nummer > marke) geliefert[(w.schluessel, jahr)] = w;
+      }
+    }
+  }
+  final vorhanden = {
+    for (final z in bestand)
+      (z['schluessel'] as String, z['gueltig_ab_jahr'] as int): (z['wert'] as num).toDouble(),
+  };
+  bool eigenerVorjahreswert(String schluessel, int jahr) {
+    if (!persoenlicheParameter.contains(schluessel)) return false;
+    final frueher = [
+      for (final (k, j) in vorhanden.keys)
+        if (k == schluessel && j < jahr) j,
+    ];
+    if (frueher.isEmpty) return false;
+    final vorjahr = frueher.reduce((a, b) => a > b ? a : b);
+    final wert = vorhanden[(schluessel, vorjahr)]!;
+    return !(alleGeliefert[(schluessel, vorjahr)] ?? const []).any((g) => _gleicherWert(g, wert));
+  }
+
+  return {
+    for (final MapEntry(key: (schluessel, jahr), value: w) in geliefert.entries)
+      if (!vorhanden.containsKey((schluessel, jahr)) && !eigenerVorjahreswert(schluessel, jahr))
+        (
+          schluessel,
+          jahr,
+          w.wert,
+          w.bezeichnung ?? parameterkatalog[schluessel]!.bezeichnung,
+          w.hinweis,
+        ),
+  };
+}
+
+/// Marke der eingespielten Parameterlieferung in den Einstellungen [zeilen];
+/// ohne Marke 1 – den Stand 2026 hat jede Datenbank seit dem Anlegen.
+int _marke(_Zeilen zeilen) {
+  for (final z in zeilen) {
+    if (z['schluessel'] == Einstellung.parameterLieferung.schluessel) {
+      return int.tryParse('${z['wert']}') ?? 1;
+    }
+  }
+  return 1;
+}
+
+_Parameterzeile _parameterzeile(Map<String, Object?> z) => (
+      z['schluessel'] as String,
+      z['gueltig_ab_jahr'] as int,
+      (z['wert'] as num).toDouble(),
+      z['bezeichnung'] as String,
+      z['hinweis'] as String,
+    );
 
 String _name(File datei) => datei.uri.pathSegments.last;
 
@@ -197,7 +283,7 @@ void main() {
       // Spalten, die es vorher und nachher gibt.
       for (final tabelle in vorher.entries) {
         final nachher = await _zeilen(db, tabelle.key);
-        if (tabelle.key == 'einstellungen') {
+        if (_wachsenBeimOeffnen.contains(tabelle.key)) {
           // Was der Altstand noch nicht kannte, trägt die App beim Öffnen
           // nach – hinter den Zeilen von vorher.
           expect(nachher.length, greaterThanOrEqualTo(tabelle.value.length));
@@ -206,6 +292,13 @@ void main() {
         }
         for (var i = 0; i < tabelle.value.length; i++) {
           final alt = tabelle.value[i];
+          // Den Bericht der Umstellung und die Marken schreibt das Öffnen
+          // selbst; um sie geht es weiter unten.
+          if (tabelle.key == 'einstellungen' &&
+              (alt['schluessel'] == Einstellung.umstellungsbericht.schluessel ||
+                  _nachDemOeffnen.containsKey(alt['schluessel']))) {
+            continue;
+          }
           final gemeinsam = alt.keys.where(nachher[i].containsKey);
           expect(gemeinsam, isNotEmpty, reason: tabelle.key);
           expect(
@@ -216,21 +309,60 @@ void main() {
         }
       }
 
+      // Hinter den Parameterwerten von vorher stehen genau die Werte der
+      // Lieferungen, die der Altstand noch nicht hatte.
+      final parameterVorher = vorher['parameterwerte']!;
+      final parameterErwartet =
+          _erwarteteParameterzeilen(parameterVorher, _marke(vorher['einstellungen']!));
+      expect(
+        {
+          for (final zeile
+              in (await _zeilen(db, 'parameterwerte')).skip(parameterVorher.length))
+            _parameterzeile(zeile),
+        },
+        parameterErwartet,
+      );
+
+      // Im heutigen Stand gibt es nichts umzustellen und keine Einstellung
+      // nachzutragen: Wachsen dürfen nur die Parameterwerte, und zwar genau um
+      // die Werte der Lieferungen, die nach dem Altstand kamen – jeder einmal.
+      if (stand == AppDatenbank.schema) {
+        for (final tabelle in vorher.entries) {
+          final dazu = tabelle.key == 'parameterwerte' ? parameterErwartet.length : 0;
+          expect(
+            await _zeilen(db, tabelle.key),
+            hasLength(tabelle.value.length + dazu),
+            reason: tabelle.key,
+          );
+        }
+      }
+
       // Dazugekommen sind genau die Einstellungen, die der Altstand noch nicht
-      // kannte – mit ihrer Vorgabe. Der Bericht der Umstellung ist kein fester
-      // Wert; um ihn geht es weiter unten.
+      // kannte – mit ihrer Vorgabe, die Marken mit dem Stand nach dem Öffnen.
+      // Der Bericht der Umstellung ist kein fester Wert; um ihn geht es weiter
+      // unten.
+      final einstellungen = await _zeilen(db, 'einstellungen');
       final bekannt = {for (final zeile in vorher['einstellungen']!) zeile['schluessel']};
       bool nachgetragen(Object? schluessel) =>
           !bekannt.contains(schluessel) && schluessel != Einstellung.umstellungsbericht.schluessel;
       expect(
         {
-          for (final zeile in await _zeilen(db, 'einstellungen'))
+          for (final zeile in einstellungen)
             if (nachgetragen(zeile['schluessel'])) zeile['schluessel']: zeile['wert'],
         },
         {
           for (final e in Einstellung.values)
-            if (nachgetragen(e.schluessel)) e.schluessel: e.vorgabe,
+            if (nachgetragen(e.schluessel))
+              e.schluessel: _nachDemOeffnen[e.schluessel] ?? e.vorgabe,
         },
+      );
+      expect(
+        {
+          for (final zeile in einstellungen)
+            if (_nachDemOeffnen.containsKey(zeile['schluessel']))
+              zeile['schluessel']: zeile['wert'],
+        },
+        _nachDemOeffnen,
       );
 
       // Der Aufbau gleicht dem einer neu angelegten Datenbank, und die Datei
@@ -357,6 +489,197 @@ void main() {
       ],
       everyElement(isNull),
     );
+  });
+
+  for (final stand in [14, 15, 16]) {
+    test('Stand $stand: Die abgeschlossenen Jahre bleiben, die neuen Spalten stehen leer',
+        () async {
+      late _Zeilen vorher;
+      final db = AppDatenbank(NativeDatabase(lege(stand), setup: (roh) {
+        vorher = [for (final z in roh.select('SELECT * FROM jahre ORDER BY jahr')) Map.of(z)];
+      }));
+      addTearDown(db.close);
+
+      final jahre = (await db.select(db.jahre).get())..sort((a, b) => a.jahr.compareTo(b.jahr));
+      expect(jahre.map((j) => j.jahr), [2022, 2023, 2024, 2025]);
+      final nachher = [
+        for (final z in await db.customSelect('SELECT * FROM jahre ORDER BY jahr').get())
+          Map.of(z.data),
+      ];
+      for (final (i, zeile) in jahre.indexed) {
+        final alt = vorher[i];
+        expect({for (final s in alt.keys) s: nachher[i][s]}, alt, reason: '${zeile.jahr}');
+        expect(nachher[i].keys.where((s) => !alt.containsKey(s)), hasLength(22));
+        expect(
+          [
+            zeile.planEinnahmen,
+            zeile.planAusgaben,
+            zeile.planAbrechnungen,
+            zeile.istEinnahmen,
+            zeile.istAusgaben,
+            zeile.istMonate,
+            zeile.quelle,
+            zeile.istMaske,
+            zeile.werteVonHand,
+            zeile.tilgung,
+            zeile.versicherungsbeitraege,
+            zeile.liquide,
+            zeile.sparzieleAngespart,
+            zeile.anfangssaldo,
+            zeile.kontostandPlan,
+            zeile.kontostandIst,
+            zeile.standZum,
+            zeile.abgeschlossenAm,
+            zeile.steuerSchaetzung,
+            zeile.steuerVorlaeufig,
+            zeile.nebenkostenSchaetzung,
+            zeile.nebenkostenVorlaeufig,
+          ],
+          everyElement(isNull),
+          reason: '${zeile.jahr}',
+        );
+        // Ohne Wert heißt das Kennzeichen „nein“.
+        expect(zeile.steuerVorlaeufig ?? false, isFalse);
+      }
+      expect(await db.einstellung(Einstellung.abschlussVorher), '');
+      expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+    });
+  }
+
+  test('Stand 17: Jahresblatt und Werte 2027 kommen zurück', () async {
+    late _Zeilen jahreVorher, parameterVorher;
+    late Map<Object?, Object?> einstellungenVorher;
+    final db = AppDatenbank(NativeDatabase(lege(17), setup: (roh) {
+      jahreVorher = [for (final z in roh.select('SELECT * FROM jahre ORDER BY jahr')) Map.of(z)];
+      parameterVorher = [
+        for (final z in roh.select('SELECT * FROM parameterwerte ORDER BY rowid')) Map.of(z),
+      ];
+      einstellungenVorher = {
+        for (final z in roh.select('SELECT schluessel, wert FROM einstellungen'))
+          z['schluessel']: z['wert'],
+      };
+    }));
+    addTearDown(db.close);
+
+    final jahre = (await db.select(db.jahre).get())..sort((a, b) => a.jahr.compareTo(b.jahr));
+    expect(jahre.map((j) => j.jahr), [2022, 2023, 2024, 2025]);
+    final nachher = [
+      for (final z in await db.customSelect('SELECT * FROM jahre ORDER BY jahr').get())
+        Map.of(z.data),
+    ];
+    // Keine Spalte hat sich beim Öffnen verändert.
+    expect(nachher, jahreVorher);
+
+    List<Object?> neueSpalten(JahrZeile z) => [
+          z.planEinnahmen,
+          z.planAusgaben,
+          z.planAbrechnungen,
+          z.istEinnahmen,
+          z.istAusgaben,
+          z.istMonate,
+          z.quelle,
+          z.istMaske,
+          z.werteVonHand,
+          z.tilgung,
+          z.versicherungsbeitraege,
+          z.liquide,
+          z.sparzieleAngespart,
+          z.anfangssaldo,
+          z.kontostandPlan,
+          z.kontostandIst,
+          z.standZum,
+          z.abgeschlossenAm,
+          z.steuerSchaetzung,
+          z.steuerVorlaeufig,
+          z.nebenkostenSchaetzung,
+          z.nebenkostenVorlaeufig,
+        ];
+    // Die nachgetragenen Jahre haben nichts vom Abschluss …
+    for (final zeile in jahre.take(3)) {
+      expect(neueSpalten(zeile), everyElement(isNull), reason: '${zeile.jahr}');
+    }
+    // … 2025 hat alles, was das Jahresblatt zeigt, neben seinen Summen.
+    final j2025 = jahre.last;
+    expect(neueSpalten(j2025), [
+      81200.0,
+      66900.0,
+      -180.0,
+      81655.4,
+      67012.85,
+      12,
+      'ist_plus_plan',
+      511,
+      true,
+      4820.5,
+      2140.0,
+      17250.0,
+      5800.0,
+      2100.0,
+      2350.0,
+      2315.87,
+      DateTime.utc(2025, 12, 31),
+      DateTime.utc(2026, 2, 14),
+      820.0,
+      true,
+      -150.0,
+      false,
+    ]);
+    expect(archivquelleAus(j2025.quelle), Archivquelle.istPlusPlan);
+    expect(monateInMaske(j2025.istMaske!), 9);
+    expect(
+      (j2025.einnahmen, j2025.ausgaben, j2025.gesamtvermoegen, j2025.schulden),
+      (80400.0, 49900.0, 63100.0, 21800.0),
+    );
+
+    // Der Merkwert gehört zum Abschluss von 2025 – so, wie die App ihn schreibt.
+    final merkwert = await db.einstellung(Einstellung.abschlussVorher);
+    expect(
+      merkwert,
+      '{"version":1,"jahr":2025,"planjahr":"2025","anfangssaldo":"2100.0",'
+      '"steuerjahr":"","checklisteJahr":"","abgeschlossenAm":"2026-02-14",'
+      '"zeileBisher":null}',
+    );
+    final abschluss = Abschlussvorher.ausJson(merkwert)!;
+    expect(abschluss.jahr, 2025);
+    expect(abschluss.abgeschlossenAm, j2025.abgeschlossenAm);
+    expect(abschluss.zeileBisher, isNull);
+
+    // Die Werte 2027 hat schon das Anlegen eingetragen: jeder Wert der
+    // Lieferung genau einmal, die Marken auf dieser Lieferung.
+    expect(einstellungenVorher[Einstellung.parameterLieferung.schluessel], '2');
+    expect(einstellungenVorher[Einstellung.parameterLieferungGemeldet.schluessel], '2');
+    final werte2027 = [
+      for (final z in parameterVorher)
+        if (z['gueltig_ab_jahr'] == 2027) (z['schluessel'], (z['wert'] as num).toDouble()),
+    ];
+    expect(werte2027, hasLength(steuerparameter2027.length));
+    final geliefert = {for (final w in steuerparameter2027) w.schluessel: w.wert};
+    for (final (schluessel, wert) in werte2027) {
+      expect(_gleicherWert(wert, geliefert[schluessel]!), isTrue, reason: '$schluessel');
+    }
+    expect({for (final (schluessel, _) in werte2027) schluessel}, geliefert.keys.toSet());
+    expect(
+      await db.einstellung(Einstellung.parameterLieferung),
+      '${parameterlieferungen.last.nummer}',
+    );
+    expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+  });
+
+  test('nach der Umstellung schreibt das nächste Öffnen nichts', () async {
+    final datei = lege(16);
+    final erstes = AppDatenbank(NativeDatabase(datei));
+    await erstes.customSelect('SELECT 1').get();
+    expect(erstes.umstellung, isNotNull);
+    await erstes.close();
+    final bytes = datei.readAsBytesSync();
+
+    final zweites = AppDatenbank(NativeDatabase(datei));
+    await zweites.customSelect('SELECT 1').get();
+    expect(zweites.umstellung, isNull);
+    await zweites.close();
+
+    expect(_stand(datei), AppDatenbank.schema);
+    expect(datei.readAsBytesSync(), bytes);
   });
 
   test('bricht die Umstellung ab, bleibt die Datenbank im alten Stand', () async {

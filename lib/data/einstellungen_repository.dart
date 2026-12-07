@@ -2,8 +2,11 @@ import 'package:drift/drift.dart';
 
 import '../domain/datenpruefung/datenpruefung.dart'
     show festeKategorienAusgaben, festeKategorienEinnahmen, stichworteOhneListeBeiEinnahmen;
+import '../domain/parameter/parameterlieferung.dart';
 import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
+import 'seed/parameter_seed.dart';
+import 'seed/parameterlieferungen.dart';
 
 /// Eine Auswahlliste enthält den Wert schon.
 class ListenwertVergeben implements Exception {
@@ -41,9 +44,11 @@ class ParameterstandFest implements Exception {
 
 /// Ändern der Vorgaben, Personen, Auswahllisten und Steuerparameter.
 class EinstellungenRepository {
-  EinstellungenRepository(this._db);
+  EinstellungenRepository(this._db, {List<Parameterlieferung>? lieferungen})
+      : _lieferungen = lieferungen ?? parameterlieferungen;
 
   final AppDatenbank _db;
+  final List<Parameterlieferung> _lieferungen;
 
   /// Listen, die sich in den Einstellungen pflegen lassen. Die übrigen Listen
   /// sind fest, weil die Rechenlogik an ihren Werten hängt.
@@ -315,32 +320,47 @@ class EinstellungenRepository {
       .watch();
 
   /// Legt für [schluessel] einen Stand ab [gueltigAbJahr] an oder ändert den
-  /// vorhandenen. Bezeichnung und Hinweis kommen vom bisherigen Stand.
+  /// vorhandenen. Ein neuer Stand bekommt die Bezeichnung aus dem Katalog und
+  /// den Hinweis des gelieferten Werts für sein Jahr – gibt es keinen, den des
+  /// nächstälteren Stands. [auchFuer]: dieselbe Zahl auch in die vorhandenen
+  /// Stände dieser Jahre; Jahre ohne Stand bleiben ohne.
   Future<void> speichereParameter({
     required String schluessel,
     required int gueltigAbJahr,
     required double wert,
-  }) async {
-    final staende = await (_db.select(_db.parameterwerte)
-          ..where((p) => p.schluessel.equals(schluessel)))
-        .get();
-    if (staende.isEmpty) {
-      throw ArgumentError.value(schluessel, 'schluessel', 'unbekannter Parameter');
-    }
-    if (staende.any((s) => s.gueltigAbJahr == gueltigAbJahr)) {
-      await (_db.update(_db.parameterwerte)
-            ..where((p) => p.schluessel.equals(schluessel) & p.gueltigAbJahr.equals(gueltigAbJahr)))
-          .write(ParameterwerteCompanion(wert: Value(wert)));
-    } else {
-      await _db.into(_db.parameterwerte).insert(ParameterwerteCompanion.insert(
-            schluessel: schluessel,
-            gueltigAbJahr: gueltigAbJahr,
-            wert: wert,
-            bezeichnung: staende.first.bezeichnung,
-            hinweis: Value(staende.first.hinweis),
-          ));
-    }
-  }
+    Set<int> auchFuer = const {},
+  }) =>
+      _db.transaction(() async {
+        final staende = await (_db.select(_db.parameterwerte)
+              ..where((p) => p.schluessel.equals(schluessel))
+              ..orderBy([(p) => OrderingTerm(expression: p.gueltigAbJahr)]))
+            .get();
+        if (staende.isEmpty) {
+          throw ArgumentError.value(schluessel, 'schluessel', 'unbekannter Parameter');
+        }
+        Future<void> setze(int jahr) => (_db.update(_db.parameterwerte)
+              ..where((p) => p.schluessel.equals(schluessel) & p.gueltigAbJahr.equals(jahr)))
+            .write(ParameterwerteCompanion(wert: Value(wert)));
+
+        if (staende.any((s) => s.gueltigAbJahr == gueltigAbJahr)) {
+          await setze(gueltigAbJahr);
+        } else {
+          final aelter = staende.where((s) => s.gueltigAbJahr < gueltigAbJahr).lastOrNull;
+          final geliefert = gelieferterWert(schluessel, gueltigAbJahr, _lieferungen);
+          await _db.into(_db.parameterwerte).insert(ParameterwerteCompanion.insert(
+                schluessel: schluessel,
+                gueltigAbJahr: gueltigAbJahr,
+                wert: wert,
+                bezeichnung: parameterkatalog[schluessel]?.bezeichnung ?? staende.first.bezeichnung,
+                hinweis: Value(geliefert?.hinweis ?? (aelter ?? staende.first).hinweis),
+              ));
+        }
+        for (final jahr in auchFuer) {
+          if (jahr != gueltigAbJahr && staende.any((s) => s.gueltigAbJahr == jahr)) {
+            await setze(jahr);
+          }
+        }
+      });
 
   /// Entfernt den Stand ab [gueltigAbJahr]; davor gilt wieder der ältere.
   /// Wirft [ParameterstandFest] beim frühesten Stand – auch beim einzigen.
@@ -360,4 +380,31 @@ class EinstellungenRepository {
               ))
             .go();
       });
+
+  /// Merkt, dass der Nutzer die Übersicht bis zur Lieferung [nummer] gesehen
+  /// hat – nie auf eine kleinere Nummer zurück.
+  Future<void> merkeParameterlieferungGemeldet(int nummer) => _db.transaction(() async {
+        final bisher = _marke(await _db.einstellung(Einstellung.parameterLieferungGemeldet));
+        if (nummer > bisher) {
+          await _db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, '$nummer');
+        }
+      });
+
+  /// Das jüngste Jahr der Lieferungen, die eingespielt, aber noch nicht
+  /// gemeldet sind – sonst `null`.
+  Future<int?> offeneParameteruebersicht() async {
+    final eingespielt = _marke(await _db.einstellung(Einstellung.parameterLieferung));
+    final gemeldet = _marke(await _db.einstellung(Einstellung.parameterLieferungGemeldet));
+    int? jahr;
+    for (final l in _lieferungen) {
+      if (l.nummer <= gemeldet || l.nummer > eingespielt) continue;
+      for (final j in l.jahre.keys) {
+        if (jahr == null || j > jahr) jahr = j;
+      }
+    }
+    return jahr;
+  }
+
+  /// Eine Marke als Zahl; leer oder nicht zu lesen gilt sie als 1.
+  static int _marke(String text) => int.tryParse(text.trim()) ?? 1;
 }

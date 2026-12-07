@@ -1,9 +1,12 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/einstellungen_repository.dart';
 import 'package:finanzplanung/data/seed/listen.dart' as listen;
+import 'package:finanzplanung/data/seed/parameter_seed.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
+import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -722,51 +725,100 @@ void main() {
   });
 
   group('Steuerparameter', () {
-    test('ein neuer Stand gilt ab seinem Jahr und übernimmt Bezeichnung und Hinweis', () async {
-      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: 2027, wert: 12600);
+    // Eigene Stände liegen hinter dem jüngsten gelieferten Jahr – sonst
+    // stießen sie auf dessen Stände.
+    final n = neuestesParameterjahr;
 
-      expect((await db.parametersatz(2026)).wert('P_GFB'), 12348);
-      expect((await db.parametersatz(2027)).wert('P_GFB'), 12600);
-      final staende = (await repo.beobachteParameter().first)
-          .where((p) => p.schluessel == 'P_GFB')
-          .toList();
-      expect(staende.map((p) => p.gueltigAbJahr), [2026, 2027]);
-      expect(staende.last.bezeichnung, 'Grundfreibetrag');
-      expect(staende.last.hinweis, staende.first.hinweis);
+    Future<List<ParameterwertZeile>> staende(String schluessel) async => [
+          for (final p in await repo.beobachteParameter().first)
+            if (p.schluessel == schluessel) p,
+        ];
+
+    test('ein neuer Stand gilt ab seinem Jahr und übernimmt Bezeichnung und den Hinweis des '
+        'nächstälteren Stands', () async {
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: n + 1, wert: 13000);
+
+      final geliefert = gelieferterWert('P_GFB', n, parameterlieferungen)!;
+      expect((await db.parametersatz(n)).wert('P_GFB'), geliefert.wert);
+      expect((await db.parametersatz(n + 1)).wert('P_GFB'), 13000);
+      final p = await staende('P_GFB');
+      expect(p.map((s) => s.gueltigAbJahr), [2026, n, n + 1]);
+      expect(p.last.bezeichnung, 'Grundfreibetrag');
+      expect(p.last.hinweis, p[1].hinweis);
+    });
+
+    test('ein neuer Stand für ein geliefertes Jahr bekommt den Hinweis der Lieferung', () async {
+      await repo.loescheParameter('P_GFB', n);
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: n, wert: 12000);
+
+      final stand = (await staende('P_GFB')).singleWhere((s) => s.gueltigAbJahr == n);
+      expect(stand.wert, 12000);
+      expect(stand.hinweis, gelieferterWert('P_GFB', n, parameterlieferungen)!.hinweis);
+    });
+
+    test('der nächstältere Stand zählt nach dem Jahr, nicht nach der Reihenfolge der Anlage',
+        () async {
+      Future<void> lege(int jahr, String hinweis) =>
+          db.into(db.parameterwerte).insert(ParameterwerteCompanion.insert(
+                schluessel: 'P_GFB',
+                gueltigAbJahr: jahr,
+                wert: 13000,
+                bezeichnung: 'Grundfreibetrag',
+                hinweis: Value(hinweis),
+              ));
+      await lege(n + 3, 'drei');
+      await lege(n + 1, 'eins');
+
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: n + 4, wert: 13500);
+
+      final stand = (await staende('P_GFB')).singleWhere((s) => s.gueltigAbJahr == n + 4);
+      expect(stand.hinweis, 'drei');
     });
 
     test('ein vorhandener Stand wird geändert statt verdoppelt', () async {
       await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: 2026, wert: 12400);
 
-      final staende = (await repo.beobachteParameter().first).where((p) => p.schluessel == 'P_GFB');
-      expect(staende.single.wert, 12400);
+      final p = (await staende('P_GFB')).where((s) => s.gueltigAbJahr == 2026);
+      expect(p.single.wert, 12400);
+      expect(await staende('P_GFB'), hasLength(2));
+    });
+
+    test('„auch für“ schreibt dieselbe Zahl nur in vorhandene Stände', () async {
+      await repo.speichereParameter(
+        schluessel: 'P_KiSt',
+        gueltigAbJahr: 2026,
+        wert: 0.08,
+        auchFuer: {n, n + 1},
+      );
+
+      expect({for (final s in await staende('P_KiSt')) s.gueltigAbJahr: s.wert},
+          {2026: 0.08, n: 0.08});
     });
 
     test('nach dem Löschen gilt wieder der ältere Stand', () async {
-      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: 2027, wert: 12600);
-      await repo.loescheParameter('P_GFB', 2027);
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: n + 1, wert: 13000);
+      await repo.loescheParameter('P_GFB', n + 1);
 
-      expect((await db.parametersatz(2027)).wert('P_GFB'), 12348);
+      expect((await db.parametersatz(n + 1)).wert('P_GFB'),
+          gelieferterWert('P_GFB', n, parameterlieferungen)!.wert);
     });
 
     test('der früheste Stand lässt sich nicht löschen – spätere schon', () async {
-      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: 2027, wert: 12600);
-      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: 2028, wert: 12900);
-      Future<List<int>> jahre() async => [
-            for (final p in await repo.beobachteParameter().first)
-              if (p.schluessel == 'P_GFB') p.gueltigAbJahr,
-          ];
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: n + 1, wert: 12600);
+      await repo.speichereParameter(schluessel: 'P_GFB', gueltigAbJahr: n + 2, wert: 12900);
+      Future<List<int>> jahre() async => [for (final p in await staende('P_GFB')) p.gueltigAbJahr];
 
       await expectLater(
         repo.loescheParameter('P_GFB', 2026),
         throwsA(isA<ParameterstandFest>()
             .having((f) => (f.schluessel, f.gueltigAbJahr), 'Stand', ('P_GFB', 2026))),
       );
-      expect(await jahre(), [2026, 2027, 2028]);
+      expect(await jahre(), [2026, n, n + 1, n + 2]);
 
-      await repo.loescheParameter('P_GFB', 2027);
-      expect(await jahre(), [2026, 2028]);
-      await repo.loescheParameter('P_GFB', 2028);
+      await repo.loescheParameter('P_GFB', n + 1);
+      expect(await jahre(), [2026, n, n + 2]);
+      await repo.loescheParameter('P_GFB', n + 2);
+      await repo.loescheParameter('P_GFB', n);
       expect(await jahre(), [2026]);
 
       // Auch der einzige ist der früheste.
@@ -775,11 +827,46 @@ void main() {
       expect((await db.parametersatz(2026)).wert('P_GFB'), 12348);
     });
 
-    test('unbekannte Parameter lassen sich nicht anlegen', () {
-      expect(
-        () => repo.speichereParameter(schluessel: 'P_GIBT_ES_NICHT', gueltigAbJahr: 2027, wert: 1),
+    test('unbekannte Parameter lassen sich nicht anlegen', () async {
+      await expectLater(
+        repo.speichereParameter(schluessel: 'P_GIBT_ES_NICHT', gueltigAbJahr: n, wert: 1),
         throwsArgumentError,
       );
+    });
+  });
+
+  group('Marken der Parameterlieferung', () {
+    test('„gemeldet“ geht nie zurück', () async {
+      await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, '1');
+
+      await repo.merkeParameterlieferungGemeldet(2);
+      expect(await db.einstellung(Einstellung.parameterLieferungGemeldet), '2');
+      await repo.merkeParameterlieferungGemeldet(1);
+      expect(await db.einstellung(Einstellung.parameterLieferungGemeldet), '2');
+    });
+
+    test('offen ist das jüngste Jahr der eingespielten, noch nicht gemeldeten Lieferungen',
+        () async {
+      // Eine neue Datenbank hat nichts zu melden.
+      expect(await repo.offeneParameteruebersicht(), isNull);
+
+      await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, '1');
+      expect(await repo.offeneParameteruebersicht(), neuestesParameterjahr);
+
+      const lieferungen = [
+        Parameterlieferung(nummer: 1, jahre: {2026: []}),
+        Parameterlieferung(nummer: 2, jahre: {2027: []}),
+        Parameterlieferung(nummer: 3, jahre: {2027: [], 2028: []}),
+        Parameterlieferung(nummer: 4, jahre: {2029: []}),
+      ];
+      final eigene = EinstellungenRepository(db, lieferungen: lieferungen);
+      await db.setzeEinstellung(Einstellung.parameterLieferung, '3');
+      expect(await eigene.offeneParameteruebersicht(), 2028);
+      await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, '3');
+      expect(await eigene.offeneParameteruebersicht(), isNull);
+      // Unlesbare Marken zählen als 1.
+      await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, 'x');
+      expect(await eigene.offeneParameteruebersicht(), 2028);
     });
   });
 

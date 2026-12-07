@@ -132,7 +132,7 @@ class Steueruebersicht {
     required this.kapitalertraegeAusEinnahmen,
     required this.kapitalertraegeAnteilig,
     required this.kapitalertraegeEigene,
-    required this.parameterStand,
+    required this.parameter,
   });
 
   final Steuerschaetzung schaetzung;
@@ -166,8 +166,8 @@ class Steueruebersicht {
   /// Von Hand eingetragene Kapitalerträge; `null`: es zählen die Einnahmen.
   final double? kapitalertraegeEigene;
 
-  /// Jüngstes Jahr, ab dem einer der Steuerparameter gilt.
-  final int parameterStand;
+  /// Die Parameter des gerechneten Jahres samt ihrem Stand.
+  final Parameterjahr parameter;
 
   int get steuerjahr => schaetzung.steuerjahr;
 
@@ -387,7 +387,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
         kapitalertraegeAusEinnahmen: ausEinnahmen,
         kapitalertraegeAnteilig: anteilig,
         kapitalertraegeEigene: haushalt?.kapitalertraege,
-        parameterStand: parameter.requireValue.stand,
+        parameter: parameter.requireValue,
       ),
     );
   } on StateError catch (fehler, spur) {

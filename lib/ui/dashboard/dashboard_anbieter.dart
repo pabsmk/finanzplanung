@@ -7,6 +7,7 @@ import '../../data/posten_repository.dart';
 import '../../domain/baufinanzierung/baufinanzierung.dart';
 import '../../domain/dashboard/dashboard.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/jahresabschluss/jahresblatt.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/kredite/kreditrechner.dart';
 import '../../domain/nebenkosten/nebenkosten.dart';
@@ -58,6 +59,7 @@ class DashboardDaten {
     required this.importOhneKategorie,
     required this.checkliste,
     required this.mehrjahre,
+    required this.vorlaeufig,
     required this.leer,
   });
 
@@ -119,11 +121,15 @@ class DashboardDaten {
   final int? importOhneKategorie;
 
   /// Die Checkliste zum Jahreswechsel; `null`, solange sie nicht ansteht: vor
-  /// November ihres Jahres und ohne einen einzigen Haken.
+  /// November ihres Jahres und ohne einen einzigen Haken von Hand.
   final Checklistenstand? checkliste;
 
   /// Die Mehrjahresübersicht; `null`, solange sie nur ein Jahr kennt.
   final Mehrjahresuebersicht? mehrjahre;
+
+  /// Abgeschlossene Jahre, deren Steuer oder Nebenkosten noch vorläufig sind,
+  /// nach Jahr aufsteigend.
+  final List<VorlaeufigesJahr> vorlaeufig;
 
   /// Noch nichts erfasst: Das Dashboard hätte nur Nullen zu zeigen.
   final bool leer;
@@ -170,9 +176,12 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
   String einstellung(Einstellung e) => einstellungen.requireValue[e.schluessel] ?? e.vorgabe!;
   final alleKredite = kredite.requireValue;
   final geteilt = alleKredite.any((k) => k.zeile.anteilPerson1 > 0 && k.zeile.anteilPerson1 < 1);
-  // Der Jahreswechsel steht ab November an – oder sobald jemand damit begonnen hat.
-  final jahreswechselSteht = checkliste.anzahlErledigt > 0 ||
+  // Der Jahreswechsel steht ab November an – oder sobald jemand damit begonnen hat. Was
+  // die App selbst erkennt, zählt dafür nicht: Sonst erschiene die Zeile mitten im Jahr.
+  final jahreswechselSteht = checkliste.anzahlVonHand > 0 ||
       !stichtag.isBefore(DateTime.utc(checkliste.jahr, 11));
+  // Die Jahre liest die Mehrjahresübersicht schon; sie ist oben abgewartet.
+  final archiv = ref.watch(archivjahreProvider).value ?? const <JahrZeile>[];
 
   return AsyncData(DashboardDaten(
     plan: plan.requireValue,
@@ -243,6 +252,15 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
     importOhneKategorie: importOhneKategorie,
     checkliste: jahreswechselSteht ? checkliste : null,
     mehrjahre: mehrjahre.requireValue.vergleichbar ? mehrjahre.requireValue : null,
+    vorlaeufig: [
+      for (final z in [...archiv]..sort((a, b) => a.jahr.compareTo(b.jahr)))
+        if ((z.steuerVorlaeufig ?? false) || (z.nebenkostenVorlaeufig ?? false))
+          (
+            jahr: z.jahr,
+            steuer: z.steuerVorlaeufig ?? false,
+            nebenkosten: z.nebenkostenVorlaeufig ?? false,
+          ),
+    ],
     leer: einnahmen.requireValue.isEmpty &&
         ausgaben.requireValue.isEmpty &&
         vertraege.requireValue.isEmpty &&

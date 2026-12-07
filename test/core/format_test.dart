@@ -60,6 +60,14 @@ void main() {
       expect(zahlAusText('12,3,4'), isNull);
     });
 
+    test('nicht Endliches ergibt null, endliche Exponentschreibweise bleibt lesbar', () {
+      expect(zahlAusText('Infinity'), isNull);
+      expect(zahlAusText('-Infinity'), isNull);
+      expect(zahlAusText('NaN'), isNull);
+      expect(zahlAusText('1e999'), isNull);
+      expect(zahlAusText('1e5'), 100000);
+    });
+
     test('was zahlText schreibt, liest zahlAusText wieder', () {
       for (final wert in [0.0, 7.99, 540.0, 18000.0, 1234567.89]) {
         expect(zahlAusText(zahlText(wert)), wert);

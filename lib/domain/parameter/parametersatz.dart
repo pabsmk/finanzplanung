@@ -3,6 +3,30 @@ import '../../data/seed/parameter_seed.dart';
 /// Ein Parameterwert mit dem Jahr, ab dem er gilt.
 typedef ParameterVersion = ({String schluessel, int gueltigAbJahr, double wert});
 
+/// Je Schlüssel der Stand, der für [jahr] gilt: der jüngste nicht nach [jahr];
+/// gibt es keinen, der früheste spätere – so lässt sich auch ein Jahr vor dem
+/// ersten Stand rechnen.
+Map<String, T> staendeFuerJahr<T>(
+  int jahr,
+  Iterable<T> staende, {
+  required String Function(T) schluessel,
+  required int Function(T) ab,
+}) {
+  final gewaehlt = <String, T>{};
+  for (final s in staende) {
+    final k = schluessel(s);
+    final bisher = gewaehlt[k];
+    if (bisher == null) {
+      gewaehlt[k] = s;
+      continue;
+    }
+    final a = ab(s), b = ab(bisher);
+    final besser = a <= jahr ? b > jahr || a > b : b > jahr && a < b;
+    if (besser) gewaehlt[k] = s;
+  }
+  return gewaehlt;
+}
+
 /// Alle Steuer- und Sozialparameter, wie sie für ein bestimmtes Jahr gelten.
 ///
 /// Parameter sind versioniert: Für jedes Jahr gilt je Schlüssel der Wert mit

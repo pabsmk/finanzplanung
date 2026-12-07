@@ -19,7 +19,7 @@ class Rentenuebersicht {
     required this.planung,
     required this.namen,
     required this.gespeichert,
-    required this.parameterStand,
+    required this.parameter,
   });
 
   final Rentenplanung planung;
@@ -30,8 +30,8 @@ class Rentenuebersicht {
   /// Die gespeicherten Angaben; `null`, solange für die Person nichts erfasst ist.
   final (RentenangabenZeile?, RentenangabenZeile?) gespeichert;
 
-  /// Jüngstes Jahr, ab dem einer der Parameter gilt.
-  final int parameterStand;
+  /// Die Parameter des gerechneten Jahres samt ihrem Stand.
+  final Parameterjahr parameter;
 
   /// Jahr, dessen Beitragssätze die Planung ansetzt: das Planjahr.
   int get parameterjahr => planung.parameter.jahr;
@@ -98,7 +98,7 @@ final rentenuebersichtProvider = Provider<AsyncValue<Rentenuebersicht>>((ref) {
       ),
       namen: ref.watch(personennamenProvider),
       gespeichert: (zeile(steuerPerson1), zeile(steuerPerson2)),
-      parameterStand: parameter.requireValue.stand,
+      parameter: parameter.requireValue,
     ));
   } on StateError catch (fehler, spur) {
     // Ein Beitragssatz fehlt in den Einstellungen.

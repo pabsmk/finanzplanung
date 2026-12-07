@@ -6,6 +6,8 @@ import '../../app/benachrichtigungsdienst.dart';
 import '../../app/datendateien.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../data/seed/parameterlieferungen.dart';
+import '../../domain/parameter/parameterlieferung.dart';
 import '../../domain/sicherung/sicherungshinweis.dart';
 import '../../domain/termine/erinnerungen.dart';
 import '../design/tokens.dart';
@@ -15,11 +17,14 @@ import '../termine/benachrichtigungen_anbieter.dart';
 import '../termine/benachrichtigungen_dialog.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/detailzeile.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import 'datenpruefung_dialog.dart';
 import 'einstellung_dialoge.dart';
 import 'einstellungen_anbieter.dart';
+import 'parameteruebersicht_dialog.dart';
 import 'sicherungen_dialog.dart';
 import 'speicherort_dialog.dart';
 
@@ -380,6 +385,11 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
   Widget _parameter() {
     final planjahr = ref.watch(planjahrProvider);
     final text = Theme.of(context).textTheme;
+    final neuestes = neuestesParameterjahr;
+    final band = switch (ref.watch(parameterjahrProvider(neuestes)).value) {
+      final p? => _parameterband(neuestes, p),
+      null => null,
+    };
     return ref.watch(parameteruebersichtProvider).when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (fehler, _) =>
@@ -416,25 +426,40 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
                         style: sekundaer,
                       ),
                     ),
+                    const SizedBox(width: Mass.abstand16),
+                    TextButton(
+                      onPressed: () => zeigeParameteruebersicht(context, neuestes),
+                      child: Text('Werte $neuestes ansehen'),
+                    ),
                   ],
                 ),
+                if (band != null) ...[
+                  const SizedBox(height: Mass.abstand16),
+                  Hinweisband(
+                    typ: StatusTyp.warnung,
+                    text: band,
+                    aktion: 'Übersicht $neuestes',
+                    onAktion: () => zeigeParameteruebersicht(context, neuestes),
+                  ),
+                ],
                 const SizedBox(height: Mass.abstand24),
                 Expanded(
                   child: Datentabelle(
                     zeilenhoehe: 48,
-                    mindestbreite: 880,
+                    mindestbreite: 1020,
                     leerText: 'Kein Parameter passt zur Suche.',
                     spalten: const [
                       Tabellenspalte('Parameter'),
                       Tabellenspalte('Wert', breite: 140, rechts: true),
                       Tabellenspalte('Gültig ab', breite: 90),
+                      Tabellenspalte('Status', breite: 140),
                       Tabellenspalte('Hinweis', breite: 300),
                       Tabellenspalte('', breite: 20),
                     ],
                     zeilen: sichtbar.length,
                     onTap: (i) => showDialog<void>(
                       context: context,
-                      builder: (_) => ParameterDialog(parameter: sichtbar[i], planjahr: planjahr!),
+                      builder: (_) => ParameterDialog(parameter: sichtbar[i], jahr: planjahr!),
                     ),
                     zellen: (context, i) {
                       final p = sichtbar[i];
@@ -447,6 +472,13 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
                         ),
                         Text(p.wertText, style: betont),
                         Text('${p.gueltig.gueltigAbJahr}', style: sekundaer),
+                        switch (p.herkunft) {
+                          Parameterherkunft.geliefert => const SizedBox.shrink(),
+                          final h => StatusChip(
+                              typ: parameterherkunftChip(h).$2,
+                              text: parameterherkunftChip(h).$1,
+                            ),
+                        },
                         Text(
                           p.gueltig.hinweis,
                           maxLines: 1,
@@ -463,6 +495,21 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
           },
         );
   }
+}
+
+/// Der Satz des Bands über den Steuerparametern, wenn für [jahr] Werte
+/// vorläufig sind oder keinen Stand haben; sonst `null`.
+String? _parameterband(int jahr, Parameterjahr p) {
+  final vorlaeufig = p.vorlaeufig;
+  final ohne = p.ohneStand;
+  final sind = vorlaeufig == 1 ? 'ist 1 Wert' : 'sind $vorlaeufig Werte';
+  final haben = ohne == 1 ? '1 Wert hat' : '$ohne Werte haben';
+  return switch ((vorlaeufig > 0, ohne > 0)) {
+    (true, true) => 'Für $jahr $sind vorläufig, $haben keinen Stand.',
+    (true, false) => 'Für $jahr $sind vorläufig.',
+    (false, true) => '$haben keinen Stand für $jahr.',
+    (false, false) => null,
+  };
 }
 
 /// Wer eine Kategorie verwendet – rechts in der Zeile der Auswahlliste.

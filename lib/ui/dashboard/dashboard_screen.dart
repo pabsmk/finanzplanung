@@ -6,6 +6,7 @@ import '../../app/sicherungslauf.dart';
 import '../../core/excel/runden.dart' as excel;
 import '../../core/format.dart';
 import '../../domain/dashboard/dashboard.dart';
+import '../../domain/jahresabschluss/jahresblatt.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/sicherung/sicherungshinweis.dart';
 import '../../domain/vermoegen/jahresendstand.dart';
@@ -24,11 +25,19 @@ import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
 import 'dashboard_anbieter.dart';
 
-const _monate = ['Jan', 'Feb', 'Mrz', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const _monate = [
+  'Jan', 'Feb', 'Mrz', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez',
+];
 
 /// Höhe der Säulen im Cashflow-Diagramm; mit ihr sind beide Karten der
 /// mittleren Reihe gleich hoch.
 const double _saeulenhoehe = 180;
+
+/// Ab dieser Breite stehen die Karten der mittleren und unteren Reihe
+/// nebeneinander. Darunter fänden die zwölf Säulenpaare neben dem Bestand und
+/// die Zeilen mit Kategorie, Balken, Betrag und Anteil in einer halben Breite
+/// keinen Platz.
+const double _kartenNebeneinander = 820;
 
 /// Ein Eintrag der Karte „Hinweise“: führt in das Modul, das ihn auflöst.
 class _Hinweis {
@@ -88,6 +97,29 @@ class DashboardScreen extends ConsumerWidget {
           context: context,
           builder: (_) => BuchungDialog(vorgabeDatum: stichtag),
         );
+
+    // Die Hinweise beobachten ihre Anbieter hier im Aufbau, nicht erst im Layout ihrer Reihe.
+    final hinweise = daten.leer
+        ? null
+        : _Hinweiskarte(
+            hinweise: _hinweise(
+              daten,
+              ref.watch(personennamenProvider),
+              stichtag,
+              zweitordner: ref.watch(zweitordnerstandProvider),
+              beschaedigt: ref.watch(sicherungslaufProvider.select((s) => s.beschaedigt)),
+              jahresendstand: ref.watch(jahresendstandProvider),
+            ),
+            onTap: (h) {
+              if (h.sicherungen) {
+                zeigeSicherungenDialog(context);
+              } else if (h.kontoimport) {
+                onKontoimportOeffnen();
+              } else {
+                onModulOeffnen(h.modul);
+              }
+            },
+          );
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
@@ -152,52 +184,53 @@ class DashboardScreen extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: Mass.abstand24),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _Cashflowkarte(plan: daten.plan)),
-                const SizedBox(width: Mass.abstand16),
-                SizedBox(width: 360, child: _Bestandkarte(kennzahlen: k)),
-              ],
+            LayoutBuilder(
+              builder: (context, platz) {
+                final cashflow = _Cashflowkarte(plan: daten.plan);
+                final bestand = _Bestandkarte(kennzahlen: k);
+                if (platz.maxWidth < _kartenNebeneinander) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [cashflow, const SizedBox(height: Mass.abstand24), bestand],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: cashflow),
+                    const SizedBox(width: Mass.abstand16),
+                    SizedBox(width: 360, child: bestand),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: Mass.abstand24),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Anteilskarte(
-                    titel: 'Monatliche Ausgaben nach Kategorie',
-                    leerText: 'Noch keine laufenden Ausgaben.',
-                    zeilen: [
-                      for (final k in daten.ausgaben.kategorien)
-                        (name: k.kategorie, betrag: k.gesamt),
-                      (name: 'Kreditraten', betrag: daten.ausgaben.kreditraten),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: Mass.abstand16),
-                Expanded(
-                  child: _Hinweiskarte(
-                    hinweise: _hinweise(
-                      daten,
-                      ref.watch(personennamenProvider),
-                      stichtag,
-                      zweitordner: ref.watch(zweitordnerstandProvider),
-                      beschaedigt: ref.watch(sicherungslaufProvider.select((s) => s.beschaedigt)),
-                      jahresendstand: ref.watch(jahresendstandProvider),
-                    ),
-                    onTap: (h) {
-                      if (h.sicherungen) {
-                        zeigeSicherungenDialog(context);
-                      } else if (h.kontoimport) {
-                        onKontoimportOeffnen();
-                      } else {
-                        onModulOeffnen(h.modul);
-                      }
-                    },
-                  ),
-                ),
-              ],
+            LayoutBuilder(
+              builder: (context, platz) {
+                final anteile = Anteilskarte(
+                  titel: 'Monatliche Ausgaben nach Kategorie',
+                  leerText: 'Noch keine laufenden Ausgaben.',
+                  zeilen: [
+                    for (final k in daten.ausgaben.kategorien)
+                      (name: k.kategorie, betrag: k.gesamt),
+                    (name: 'Kreditraten', betrag: daten.ausgaben.kreditraten),
+                  ],
+                );
+                if (platz.maxWidth < _kartenNebeneinander) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [anteile, const SizedBox(height: Mass.abstand24), hinweise!],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: anteile),
+                    const SizedBox(width: Mass.abstand16),
+                    Expanded(child: hinweise!),
+                  ],
+                );
+              },
             ),
           ],
         ],
@@ -236,6 +269,7 @@ class DashboardScreen extends ConsumerWidget {
     final importOffen = daten.importOhneKategorie;
     final checkliste = daten.checkliste;
     final mehrjahre = daten.mehrjahre;
+    final vorlaeufig = vorlaeufigHinweis(daten.vorlaeufig);
     final (person1, person2) = personen;
     final planjahr = jahresendstand.planjahr;
     return [
@@ -273,7 +307,9 @@ class DashboardScreen extends ConsumerWidget {
         text: 'Kredite: fehlende Raten',
         typ: h.zahlungenKredite == 0 ? StatusTyp.positiv : StatusTyp.kritisch,
         status:
-            h.zahlungenKredite == 0 ? 'plangemäß' : _anzahl(h.zahlungenKredite, 'Kredit', 'Kredite'),
+            h.zahlungenKredite == 0
+                ? 'plangemäß'
+                : _anzahl(h.zahlungenKredite, 'Kredit', 'Kredite'),
         modul: Modul.kredite,
       ),
       _Hinweis(
@@ -319,7 +355,8 @@ class DashboardScreen extends ConsumerWidget {
         ),
       if (nebenkosten != null)
         _Hinweis(
-          text: 'Nebenkosten${nebenkosten.eckdaten.bis == null ? '' : ' ${nebenkosten.eckdaten.bis!.year}'}: '
+          text: 'Nebenkosten'
+              '${nebenkosten.eckdaten.bis == null ? '' : ' ${nebenkosten.eckdaten.bis!.year}'}: '
               'Ergebnis der Abrechnung',
           typ: nebenkosten.ergebnis < 0 ? StatusTyp.warnung : StatusTyp.positiv,
           status: '${nebenkosten.ergebnis < 0 ? 'Nachzahlung' : 'Guthaben'} '
@@ -411,6 +448,14 @@ class DashboardScreen extends ConsumerWidget {
           status: prozent(checkliste.fortschritt),
           modul: Modul.jahresabschluss,
         ),
+      // Steuer oder Nebenkosten eines abgeschlossenen Jahres warten auf Bescheid bzw. Abrechnung.
+      if (vorlaeufig != null)
+        _Hinweis(
+          text: vorlaeufig.text,
+          typ: StatusTyp.info,
+          status: vorlaeufig.status,
+          modul: Modul.jahresabschluss,
+        ),
       if (mehrjahre != null)
         _Hinweis(
           text: 'Nettovermögen: Wachstum pro Jahr ${mehrjahre.zeitraum}',
@@ -434,7 +479,12 @@ class DashboardScreen extends ConsumerWidget {
 
 /// Karte mit Titel; rechts neben dem Titel ist Platz für Legende oder Summe.
 class _Karte extends StatelessWidget {
-  const _Karte({required this.titel, this.neben = const [], required this.kinder, this.abstand = 0});
+  const _Karte({
+    required this.titel,
+    this.neben = const [],
+    required this.kinder,
+    this.abstand = 0,
+  });
 
   final String titel;
   final List<Widget> neben;

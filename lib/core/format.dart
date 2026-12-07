@@ -114,8 +114,8 @@ String prozent(double anteil, {int nachkommastellen = 0}) =>
 /// Liest eine Zahl in deutscher Schreibweise (`1.234,50`, `92,5`, `92 €`, `4,9 %`).
 ///
 /// Ein einzelner Punkt mit höchstens zwei Nachkommastellen (`92.5`) gilt als
-/// Dezimalpunkt, sonst sind Punkte Tausendertrennzeichen. Unlesbares ergibt
-/// `null`.
+/// Dezimalpunkt, sonst sind Punkte Tausendertrennzeichen. Unlesbares oder nicht
+/// Endliches („Infinity“, „NaN“, `1e999`) ergibt `null`.
 double? zahlAusText(String text) {
   var t = text.replaceAll(RegExp(r'[\s\u00A0€%]'), '');
   if (t.isEmpty) return null;
@@ -124,7 +124,8 @@ double? zahlAusText(String text) {
   } else if (!RegExp(r'^-?\d+\.\d{1,2}$').hasMatch(t)) {
     t = t.replaceAll('.', '');
   }
-  return double.tryParse(t);
+  final zahl = double.tryParse(t);
+  return zahl != null && zahl.isFinite ? zahl : null;
 }
 
 /// Wie ein Datumsfeld eine Kurzform ohne Jahr („5.12.“) versteht.

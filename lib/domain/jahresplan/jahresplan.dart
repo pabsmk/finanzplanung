@@ -155,3 +155,24 @@ Jahresplan berechneJahresplan({
   }
   return Jahresplan(jahr: planjahr, anfangssaldo: anfangssaldo, monate: monate);
 }
+
+/// Vorschau auf das Jahr nach [plan]: beginnt mit dessen geplantem Kontostand
+/// am 31.12. und rechnet nur den Plan – Buchungen und Zahlungen gehören zu
+/// einem Jahr, das noch nicht geplant wird.
+Jahresplan berechneFolgejahr({
+  required Jahresplan plan,
+  Iterable<PlanPosten> einnahmen = const [],
+  Iterable<PlanPosten> ausgaben = const [],
+  Iterable<PlanVertrag> vertraege = const [],
+  Iterable<PlanKredit> kredite = const [],
+  Iterable<Abrechnung> abrechnungen = const [],
+}) =>
+    berechneJahresplan(
+      planjahr: plan.jahr + 1,
+      anfangssaldo: plan.kontostandJahresende,
+      einnahmen: einnahmen,
+      ausgaben: ausgaben,
+      vertraege: vertraege,
+      kredite: kredite,
+      abrechnungen: abrechnungen,
+    );

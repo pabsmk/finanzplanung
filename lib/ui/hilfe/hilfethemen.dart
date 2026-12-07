@@ -42,7 +42,12 @@ const hilfethemen = [
     'Das Dashboard zeigt die Kennzahlen des Planjahres und Hinweise, die direkt in das '
         'passende Modul führen. Der Jahresplan stellt Plan und Ist für alle zwölf Monate '
         'gegenüber, samt Abrechnungen und Kontostand. Im Budget legst du je Kategorie einen '
-        'Monatsbetrag fest und siehst, wie viel davon verbraucht ist.',
+        'Monatsbetrag fest und siehst, wie viel davon verbraucht ist.\n\n'
+        'Über „… · Vorschau“ neben dem Planjahr siehst du das nächste Jahr, bevor du das '
+        'laufende abschließt – mit den Beträgen von heute und den Abrechnungen, die dann '
+        'fällig sind. Gespeichert '
+        'wird dabei nichts. Abrechnungen, die vor dem gezeigten Jahr fällig waren, blendet der '
+        'Jahresplan aus; „Frühere anzeigen“ holt sie zurück.',
     [Modul.dashboard, Modul.jahresplan, Modul.budget],
   ),
   Hilfethema(
@@ -87,16 +92,31 @@ const hilfethemen = [
     'Jahreswechsel und Archiv',
     'Der Jahresabschluss führt mit einer Checkliste durch den Jahreswechsel: Er hält die '
         'Werte des Jahres fest, legt eine vollständige Kopie der Datenbank als Archiv an und '
-        'stellt das neue Planjahr ein. Archivierte Jahre erscheinen in der '
-        'Mehrjahresübersicht. Erledigte Abrechnungen lässt du stehen – sie gehören zum alten '
-        'Jahr; für das neue trägst du nur die erwarteten ein.\n\n'
+        'stellt das neue Planjahr ein. Du wählst, ob Plan, Ist oder Ist + Plan ins Archiv '
+        'geht; Ist + Plan nimmt Monate mit Buchungen aus dem Ist. Beim Abschluss nimmt die App '
+        'Vermögen, Schulden, liquide Mittel und Sparziele aus dem Stand zum 31.12. Fehlt er, '
+        'nimmt sie die Werte von heute und rechnet die Schulden zum 31.12. Archivierte Jahre '
+        'erscheinen in der Mehrjahresübersicht.\n\n'
         'Ab dem 31.12. erinnern ein Band in „Vermögen & Sparziele“ und eine Zeile ganz oben in '
         'den Hinweisen des Dashboards daran, den Stand zum 31.12. festzuhalten. Beim ersten '
         'Start im neuen Jahr hält die App ihn sonst selbst fest – mit den Werten von diesem '
         'Tag, die Schulden zum 31.12. gerechnet – und kennzeichnet ihn als „automatisch“. '
         'Prüfe ihn gegen deine Auszüge; mit „Speichern“ gilt er als geprüft. Einen Stand, den '
         'du schon festgehalten hast, überschreibt sie nie, und einen gelöschten legt sie '
-        'nicht noch einmal an.',
+        'nicht noch einmal an.\n\n'
+        'Ein Klick auf ein Jahr der Mehrjahresübersicht öffnet sein Jahresblatt mit Plan, Ist, '
+        'Kontostand und den Werten zum Jahresende. Steuer und Nebenkosten bleiben „vorläufig“, '
+        'bis du das Ergebnis laut Bescheid oder Abrechnung im Jahresblatt einträgst – so lange '
+        'erinnert das Dashboard daran. Nach dem Abschluss schlägt die App die Abrechnungen des '
+        'alten Jahres mit demselben Tag ein Jahr später vor; du kreuzt an, was wiederkommt. Die '
+        'alten bleiben stehen. Die Checkliste erkennt manches, was du schon erledigt hast, und '
+        'blendet aus, was zu deinem Haushalt nicht passt – etwa Zähler oder Kredite, wenn du '
+        'keine hast.\n\n'
+        '„Aus dem Ist neu berechnen“ zieht Einnahmen und Ausgaben eines archivierten Jahres aus '
+        'Haushaltsbuch und Zahlungen nach. Den letzten Abschluss kannst du im Jahresblatt '
+        'zurücknehmen, solange das Planjahr noch auf dem Jahr danach steht und du ihn mit '
+        'Version 1.4.0 oder neuer gemacht hast. Die Archivkopie bleibt liegen, die Haken der '
+        'Checkliste auch.',
     [Modul.jahresabschluss, Modul.vermoegen],
   ),
   Hilfethema(
@@ -110,8 +130,17 @@ const hilfethemen = [
         'jetzige bleibt als „Vor Wiederherstellung“ liegen.\n\n'
         'Stellt ein Update die Datenbank um, legt die App vorher nach Möglichkeit eine Kopie an '
         'und meldet das einmal; danach sucht sie einmal nach Einträgen, die ins Leere zeigen, '
-        'und meldet sich nur bei einem Fund („Einstellungen › Daten prüfen“). Ein zweiter Start '
-        'holt das offene Fenster nach vorn. Deinstallieren lässt die Daten liegen.',
+        'und meldet sich nur bei einem Fund („Einstellungen › Daten prüfen“). Zurück zu einer '
+        'älteren Version geht nur von Hand: Schließ die App, benenne finanzplanung.sqlite im '
+        'Datenordner um und gib der Kopie vom Stand vor dem Update (finanzplanung-vor-update-…) '
+        'den Namen finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. '
+        'Ein zweiter Start holt das offene Fenster nach vorn. Deinstallieren lässt die Daten '
+        'liegen.\n\n'
+        'Die Werte der Steuer- und Sozialparameter für ein neues Jahr bringt die App mit einem '
+        'Update mit und trägt sie beim ersten Start von selbst ein. Eigene Werte – auch deinen '
+        'Kirchensteuersatz und den Zusatzbeitrag deiner Krankenkasse – lässt sie stehen. Was '
+        'eingetragen wurde, zeigt „Werte 2027 ansehen“ unter „Steuerparameter“; mitgelieferte '
+        'Werte, die du nicht geändert hast, berichtigt ein späteres Update.',
     [Modul.einstellungen],
   ),
   Hilfethema(
@@ -120,8 +149,9 @@ const hilfethemen = [
         'Buchung, einen Vertrag oder einen Termin –, Strg+F setzt die Schreibmarke ins Suchfeld; '
         'in Steuer und Einstellungen wechselt es dafür zu „Belege“ bzw. „Steuerparameter“.\n\n'
         'In einem Dialog speichert die Eingabetaste, sobald du in einem Textfeld stehst – außer '
-        'beim Jahresabschluss, beim Speicherort und beim Einlesen eines Kontoauszugs; in '
-        'Rückfragen bestätigt sie nichts. Esc bricht einen Dialog ab, ohne zu speichern.\n\n'
+        'beim Abschließen eines Jahres, beim Übernehmen von Abrechnungen, beim Speicherort und '
+        'beim Einlesen eines Kontoauszugs; in Rückfragen bestätigt sie nichts. Esc bricht einen '
+        'Dialog ab, ohne zu speichern.\n\n'
         'Ein Datum kannst du kurz schreiben: „5.12.26“ meint den 05.12.2026. Ohne Jahr denkt '
         'die App mit: Was geschehen ist – eine Buchung, eine Zahlung, eine Ablesung –, liegt '
         'nicht weit in der Zukunft; am 02.01. ist „31.12.“ also der 31. Dezember des '

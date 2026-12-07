@@ -5,6 +5,7 @@ import '../../core/format.dart';
 import '../../data/steuer_repository.dart';
 import '../../domain/rente/rentenplanung.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellungen_anbieter.dart';
 import '../steuer/steuer_dialoge.dart';
 import '../widgets/fortschrittsbalken.dart';
 import '../widgets/hinweisband.dart';
@@ -389,9 +390,7 @@ class _RenteScreenState extends ConsumerState<RenteScreen> {
       Hinweisband(
         typ: hinweisTyp,
         text: hinweisText,
-        zusatz: u.parameterStand == u.parameterjahr
-            ? 'Parameter Stand ${u.parameterStand}'
-            : 'Parameter Stand ${u.parameterStand} – für ${u.parameterjahr} prüfen',
+        zusatz: parameterZusatz(u.parameterjahr, u.parameter),
       ),
       abstand,
       Wrap(

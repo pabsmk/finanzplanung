@@ -17,6 +17,8 @@ import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
 import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
 import 'package:finanzplanung/ui/zuschuesse/zuschuesse_screen.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
+import 'package:finanzplanung/data/seed/wohngeldtabellen.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -665,6 +667,64 @@ void main() {
     expect(find.textContaining('Die Zuschüsse konnten nicht geprüft werden'), findsOneWidget);
     expect(find.textContaining('P_WoGBewirt'), findsOneWidget);
     expect(find.byType(KpiKarte), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('für ein Jahr außerhalb der Wohngeldtabellen erscheint der Hinweis zum Wohngeld',
+      (tester) async {
+    final jahr = neuestesParameterjahr;
+    final vorlaeufig = parameterlieferungen.last.jahre[jahr]!.where((w) => w.vorlaeufig).length;
+    await starteApp(
+      tester,
+      vorbereiten: (db) => db.setzeEinstellung(Einstellung.planjahr, '$jahr'),
+    );
+    await _oeffne(tester);
+
+    final band = 'Die Wohngeldtabellen der App haben den Stand $wohngeldtabellenStand. Für $jahr '
+        'rechnet sie damit weiter – das Wohngeld ist hier nur eine grobe Orientierung. Genau '
+        'rechnet der Wohngeldrechner des Bundesbauministeriums.';
+    final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
+    expect(baender, hasLength(2));
+    expect(
+      baender.first.zusatz,
+      vorlaeufig == 0
+          ? 'Parameter Stand $jahr · Wohngeld $wohngeldtabellenStand'
+          : 'Parameter Stand $jahr, $vorlaeufig vorläufig · Wohngeld $wohngeldtabellenStand',
+    );
+    expect((baender.last.typ, baender.last.text, baender.last.zusatz, baender.last.aktion),
+        (StatusTyp.info, band, null, null));
+
+    await _tippe(tester, _chip('Wohngeld'));
+    expect(find.text(band), findsOneWidget);
+    await _tippe(tester, _chip('Einkommen'));
+    expect(find.text(band), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Stand für das Jahr warnt die Zusatzzeile, ohne Stand der Wohngeldtabellen',
+      (tester) async {
+    final jahr = neuestesParameterjahr;
+    await starteApp(
+      tester,
+      vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.planjahr, '$jahr');
+        await db.customStatement('DELETE FROM parameterwerte WHERE gueltig_ab_jahr = $jahr '
+            "AND schluessel IN ('P_KiG', 'P_RBSingle')");
+      },
+    );
+    await _oeffne(tester);
+
+    expect(tester.widgetList<Hinweisband>(find.byType(Hinweisband)).first.zusatz,
+        '2 Parameter ohne Stand $jahr – prüfen');
+    await beendeApp(tester);
+  });
+
+  testWidgets('im Planjahr 2026 gibt es keinen Hinweis zum Wohngeld', (tester) async {
+    await starteApp(tester);
+    await _oeffne(tester);
+    expect(find.byType(Hinweisband), findsOneWidget);
+    await _tippe(tester, _chip('Wohngeld'));
+    expect(find.byType(Hinweisband), findsOneWidget);
     await beendeApp(tester);
   });
 }

@@ -1,0 +1,541 @@
+// Die Checkliste zum Jahreswechsel mit Erkennen und Ausblenden: Marken, Fußzeile,
+// Fortschritt, Knöpfe der Aufgaben und das Laden.
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
+import 'package:finanzplanung/data/zaehler_repository.dart';
+import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_screen.dart';
+import 'package:finanzplanung/ui/einstellungen/parameteruebersicht_dialog.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_screen.dart';
+import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zaehler/zaehler_anbieter.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'mappe_daten.dart';
+import 'test_app.dart';
+
+typedef _Parameter = ({int anzahl, int vorlaeufig})?;
+
+Future<void> _tippe(WidgetTester tester, Finder ziel) async {
+  await tester.ensureVisible(ziel);
+  await tester.pumpAndSettle();
+  await tester.tap(ziel);
+  await tester.pumpAndSettle();
+}
+
+/// Startet die App; der Stand der Parameter des Folgejahrs ist immer ausdrücklich gesetzt,
+/// damit kein Fall an den gelieferten Werten hängt.
+Future<AppDatenbank> _starte(
+  WidgetTester tester, {
+  required _Parameter parameter,
+  DateTime Function()? uhr,
+  Future<void> Function(AppDatenbank db)? vorbereiten,
+  List<Override> ueberschreiben = const [],
+}) =>
+    starteApp(
+      tester,
+      uhr: uhr,
+      vorbereiten: vorbereiten,
+      ueberschreiben: [
+        parameterjahresstandProvider.overrideWith((ref, jahr) => parameter),
+        ...ueberschreiben,
+      ],
+    );
+
+Future<void> _oeffneCheckliste(WidgetTester tester) async {
+  await _tippe(tester, find.text('Jahresabschluss'));
+  await _tippe(tester, find.widgetWithText(AuswahlChip, 'Checkliste'));
+}
+
+/// Die Zeile einer Aufgabe.
+Finder _zeile(String aufgabe) =>
+    find.ancestor(of: find.text(aufgabe), matching: find.byType(InkWell)).first;
+
+Finder _inZeile(String aufgabe, Finder finder) =>
+    find.descendant(of: _zeile(aufgabe), matching: finder);
+
+bool _haken(WidgetTester tester, String aufgabe) =>
+    tester.widget<Checkbox>(_inZeile(aufgabe, find.byType(Checkbox))).value!;
+
+bool _erkannt(String aufgabe) =>
+    _inZeile(aufgabe, find.widgetWithText(StatusChip, 'erkannt')).evaluate().isNotEmpty;
+
+TextStyle _stil(WidgetTester tester, String aufgabe) =>
+    tester.widget<Text>(find.text(aufgabe)).style!;
+
+const _zaehlerstaende = 'Zählerstände zum 31.12. ablesen und eintragen';
+const _vermoegensstaende = 'Vermögensstände zum 31.12. eintragen';
+const _anfangssaldo = 'Anfangssaldo mit dem Kontoauszug abgleichen';
+const _abrechnungen = 'Abrechnungen: erwartete fürs neue Jahr eintragen';
+const _zaehler = 'Zähler: Jahresabrechnung festhalten';
+const _parameter = 'Steuer- und Sozialparameter für das neue Jahr prüfen';
+const _parameterHinweis = 'Die Werte kommen mit dem Update – vorläufige und eigene Werte prüfen';
+
+final _neujahr = DateTime(2027, 1, 5, 9);
+
+Future<int> _zaehlerAnlegen(AppDatenbank db, String name, {DateTime? beginn}) =>
+    db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+          name: name,
+          medium: 'Strom',
+          abrechnungsbeginn: Value(beginn),
+        ));
+
+Future<void> _ablesung(AppDatenbank db, int zaehler, DateTime datum) =>
+    db.into(db.zaehlerstaende).insert(
+          ZaehlerstaendeCompanion.insert(zaehlerId: zaehler, datum: datum, stand: 1000),
+        );
+
+Future<void> _position(AppDatenbank db) =>
+    db.into(db.vermoegenspositionen).insert(VermoegenspositionenCompanion.insert(
+          bezeichnung: 'Girokonto',
+          art: 'Girokonto',
+          stand: 2500,
+        ));
+
+Future<void> _standZum31Dezember(AppDatenbank db, {DateTime? automatischAm}) =>
+    db.into(db.vermoegensstaende).insert(VermoegensstaendeCompanion.insert(
+          monat: DateTime.utc(2026, 12, 31),
+          vermoegen: 2500,
+          schulden: 0,
+          automatischAm: Value(automatischAm),
+        ));
+
+Future<void> _abrechnung(
+  AppDatenbank db,
+  String name,
+  DateTime faellig,
+  double betrag, {
+  bool imPlan = true,
+}) =>
+    db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+          name: name,
+          faelligAm: Value(faellig),
+          betrag: betrag,
+          beruecksichtigen: Value(imPlan),
+        ));
+
+/// Nach dem Abschluss 2026: Planjahr 2027, die Liste gilt dem Wechsel 2026/2027.
+Future<void> _nachDemAbschluss(AppDatenbank db) async {
+  await db.setzeEinstellung(Einstellung.planjahr, '2027');
+  await db.setzeEinstellung(Einstellung.checklisteJahr, '2026');
+}
+
+class _ZaehlerMitFehler extends ZaehlerRepository {
+  _ZaehlerMitFehler(super.db);
+
+  @override
+  Stream<List<ZaehlerZeile>> beobachteZaehler() => Stream.error(StateError('kaputt'));
+}
+
+void main() {
+  testWidgets('nach dem Abschluss: erkannt, Befunde, Haken von Hand und ausgeblendete Aufgaben',
+      (tester) async {
+    final db = await _starte(
+      tester,
+      uhr: () => _neujahr,
+      parameter: (anzahl: 67, vorlaeufig: 27),
+      vorbereiten: (db) async {
+        await _nachDemAbschluss(db);
+        final strom = await _zaehlerAnlegen(db, 'Strom', beginn: DateTime.utc(2026));
+        await _ablesung(db, strom, DateTime.utc(2026, 12, 31));
+        await _position(db);
+        await _standZum31Dezember(db);
+        await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 12, 15),
+              beschreibung: 'Einkauf',
+              kategorie: 'Lebensmittel',
+              typ: 'Ausgabe',
+              betrag: 42,
+            ));
+        await db.into(db.jahre).insert(JahreCompanion.insert(
+              jahr: const Value(2026),
+              einnahmen: 60000,
+              ausgaben: 50000,
+              gesamtvermoegen: 2500,
+              schulden: 0,
+              kontostandIst: const Value(2480.30),
+              abgeschlossenAm: Value(DateTime.utc(2027, 1, 2)),
+            ));
+        await db.setzeEinstellung(Einstellung.anfangssaldo, '2480.3');
+        await db.into(db.erledigteAufgaben).insert(
+              ErledigteAufgabenCompanion.insert(schluessel: 'freistellungsauftrag'),
+            );
+        await db.into(db.erledigteAufgaben).insert(
+              ErledigteAufgabenCompanion.insert(schluessel: 'zaehlerstaende'),
+            );
+      },
+    );
+    await _oeffneCheckliste(tester);
+
+    expect(find.text('Checkliste Jahreswechsel 2026/2027'), findsOneWidget);
+    // 15 sichtbare: Ohne Kredite fehlt „Kredite prüfen“. Erledigt sind zwei erkannte, eine
+    // erkannte mit Haken und ein Haken von Hand.
+    expect(find.text('4 von 15 erledigt'), findsOneWidget);
+    expect(find.byType(Checkbox), findsNWidgets(15));
+    expect(find.text('Kredite prüfen'), findsNothing);
+    expect(find.text('1 Aufgabe ausgeblendet: keine Kredite'), findsOneWidget);
+    expect(
+      tester.widgetList<KpiKarte>(find.byType(KpiKarte)).last.wert,
+      prozent(4 / 15),
+    );
+
+    // Erkannt ohne Haken: Kästchen leer, gedämpft, nicht durchgestrichen, Marke und Befund.
+    expect(_erkannt(_vermoegensstaende), isTrue);
+    expect(_haken(tester, _vermoegensstaende), isFalse);
+    expect(_stil(tester, _vermoegensstaende).decoration, isNot(TextDecoration.lineThrough));
+    expect(find.text('Stand zum 31.12.2026 festgehalten'), findsOneWidget);
+    expect(_erkannt(_anfangssaldo), isTrue);
+    expect(find.text('Gleich dem Kontostand laut Auszug vom 31.12.2026'), findsOneWidget);
+    // Erkannt und Haken: durchgestrichen, mit Marke und Befund.
+    expect(_erkannt(_zaehlerstaende), isTrue);
+    expect(_haken(tester, _zaehlerstaende), isTrue);
+    expect(_stil(tester, _zaehlerstaende).decoration, TextDecoration.lineThrough);
+    expect(find.text('Ablesung zum Jahresende beim Zähler'), findsOneWidget);
+    // Haken von Hand: der Hinweis bleibt.
+    expect(_haken(tester, 'Freistellungsauftrag prüfen'), isTrue);
+    expect(_erkannt('Freistellungsauftrag prüfen'), isFalse);
+    expect(find.text('Sparer-Pauschbetrag 1.000 € / 2.000 €'), findsOneWidget);
+    // Offen mit Befund: der Befund ersetzt den Hinweis.
+    expect(find.text('Letzte Buchung im Dezember: 15.12.2026'), findsOneWidget);
+    expect(find.text('Buchungen im Haushaltsbuch vervollständigen'), findsNothing);
+    expect(find.text('Abrechnung fehlt: Strom'), findsOneWidget);
+    expect(_erkannt(_zaehler), isFalse);
+    expect(find.text('Für 2027 sind 27 Werte vorläufig'), findsOneWidget);
+    expect(find.text(_parameterHinweis), findsNothing);
+    expect(find.widgetWithText(StatusChip, 'erkannt'), findsNWidgets(3));
+
+    // Ein Klick setzt nur den Haken von Hand; erledigt bleibt erledigt.
+    await _tippe(tester, find.text(_vermoegensstaende));
+    expect(_haken(tester, _vermoegensstaende), isTrue);
+    expect(find.text('4 von 15 erledigt'), findsOneWidget);
+    await _tippe(tester, find.text(_vermoegensstaende));
+    expect(_haken(tester, _vermoegensstaende), isFalse);
+    expect(_erkannt(_vermoegensstaende), isTrue);
+
+    // Nichts davon steht als Haken in der Datenbank.
+    final haken = (await tester.runAsync(() => db.select(db.erledigteAufgaben).get()))!;
+    expect({for (final h in haken) h.schluessel}, {'freistellungsauftrag', 'zaehlerstaende'});
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Marken „erkannt“ und „vorläufig“ passen in ein schmales Fenster',
+      (tester) async {
+    await _starte(
+      tester,
+      uhr: () => _neujahr,
+      parameter: (anzahl: 67, vorlaeufig: 27),
+      vorbereiten: (db) async {
+        await _nachDemAbschluss(db);
+        final strom = await _zaehlerAnlegen(db, 'Strom', beginn: DateTime.utc(2026));
+        await _ablesung(db, strom, DateTime.utc(2026, 12, 31));
+        await _position(db);
+        await _standZum31Dezember(db);
+        await db.into(db.jahre).insert(JahreCompanion.insert(
+              jahr: const Value(2026),
+              einnahmen: 60000,
+              ausgaben: 50000,
+              gesamtvermoegen: 2500,
+              schulden: 0,
+              kontostandIst: const Value(2480.30),
+              abgeschlossenAm: Value(DateTime.utc(2027, 1, 2)),
+              steuerSchaetzung: const Value(820),
+              steuerErgebnis: const Value(820),
+              steuerVorlaeufig: const Value(true),
+              nebenkostenVorlaeufig: const Value(true),
+            ));
+        await db.setzeEinstellung(Einstellung.anfangssaldo, '2480.3');
+      },
+    );
+    // Ein Überlauf ließe den Test scheitern.
+    tester.view.physicalSize = const Size(1000, 921);
+    await tester.pumpAndSettle();
+    await _oeffneCheckliste(tester);
+    expect(find.widgetWithText(StatusChip, 'erkannt'), findsNWidgets(3));
+    expect(_erkannt(_zaehlerstaende), isTrue);
+
+    await _tippe(tester, find.widgetWithText(AuswahlChip, 'Mehrjahresübersicht'));
+    expect(find.widgetWithText(StatusChip, 'vorläufig'), findsOneWidget);
+    expect(find.widgetWithText(StatusChip, 'laufend'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('vor dem Abschluss: nur Aufgaben davor haben Befunde; Zurücksetzen ohne Haken '
+      'gesperrt', (tester) async {
+    await _starte(
+      tester,
+      uhr: () => DateTime(2026, 12, 28, 9),
+      parameter: (anzahl: 67, vorlaeufig: 27),
+      vorbereiten: (db) async {
+        await _zaehlerAnlegen(db, 'Wasser');
+        await _zaehlerAnlegen(db, 'Gas');
+        await _position(db);
+        await _standZum31Dezember(db);
+      },
+    );
+    await _oeffneCheckliste(tester);
+
+    expect(find.text('Checkliste Jahreswechsel 2026/2027'), findsOneWidget);
+    expect(find.text('1 von 15 erledigt'), findsOneWidget);
+    expect(find.text('Fehlt noch: Gas, Wasser'), findsOneWidget);
+    expect(_erkannt(_vermoegensstaende), isTrue);
+    // Buchungen erst ab dem 01.01., Aufgaben nach dem Abschluss erst nach ihm.
+    expect(find.text('Buchungen im Haushaltsbuch vervollständigen'), findsOneWidget);
+    expect(find.text(_parameterHinweis), findsOneWidget);
+    expect(find.text('Tatsächlichen Kontostand vom 31.12. verwenden'), findsOneWidget);
+    expect(find.text('1 Aufgabe ausgeblendet: keine Kredite'), findsOneWidget);
+    // Ohne Abrechnung im Jahr der Liste führt der Knopf wie bisher in den Jahresplan.
+    expect(_inZeile(_abrechnungen, find.widgetWithText(TextButton, 'Jahresplan')), findsOneWidget);
+
+    // Zurücksetzen entfernt nur Haken – erkannte allein lassen nichts zu tun.
+    final zuruecksetzen = find.widgetWithText(TextButton, 'Zurücksetzen');
+    expect(tester.widget<TextButton>(zuruecksetzen).onPressed, isNull);
+    await _tippe(tester, find.text('Plan und Ist prüfen'));
+    expect(find.text('2 von 15 erledigt'), findsOneWidget);
+    expect(tester.widget<TextButton>(zuruecksetzen).onPressed, isNotNull);
+    await _tippe(tester, zuruecksetzen);
+    await _tippe(tester, find.text('Zurücksetzen').last);
+    expect(find.text('1 von 15 erledigt'), findsOneWidget);
+    expect(_erkannt(_vermoegensstaende), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('das Dashboard wartet nicht auf die Erkennung, der Jahresabschluss schon',
+      (tester) async {
+    await _starte(
+      tester,
+      parameter: null,
+      vorbereiten: ladeMappe,
+      ueberschreiben: [checklistenpruefungProvider.overrideWith((ref) => null)],
+    );
+    final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+    final daten = container.read(dashboardProvider);
+    expect(daten.hasValue, isTrue);
+    final stand = daten.requireValue.checkliste!;
+    expect((stand.pruefungGeladen, stand.gesamt, stand.anzahlErledigt), (false, 16, 1));
+    expect(find.text('Jahreswechsel 2026/2027: Checkliste erledigt'), findsOneWidget);
+    expect(find.text(prozent(1 / 16)), findsOneWidget);
+
+    await tester.tap(find.text('Jahresabschluss'));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(JahresabschlussScreen), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Plan und Ist 2026'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('erkannte Aufgaben allein lassen die Zeile im Dashboard mitten im Jahr weg',
+      (tester) async {
+    await _starte(
+      tester,
+      uhr: () => DateTime(2026, 6, 15, 9),
+      parameter: (anzahl: 0, vorlaeufig: 0),
+      vorbereiten: (db) async {
+        await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+              bezeichnung: 'Gehalt',
+              kategorie: 'Gehalt',
+              betrag: 3000,
+              intervall: 'monatlich',
+            ));
+        await _position(db);
+        await _standZum31Dezember(db);
+      },
+    );
+    expect(find.textContaining('Jahreswechsel 2026/2027'), findsNothing);
+
+    await _oeffneCheckliste(tester);
+    expect(find.text('1 von 13 erledigt'), findsOneWidget);
+    expect(_erkannt(_vermoegensstaende), isTrue);
+
+    // Ein Haken von Hand heißt: Der Jahreswechsel hat begonnen.
+    await _tippe(tester, find.text('Plan und Ist prüfen'));
+    // Der Knopf der Aufgabe „Dashboard und Termine …“ heißt ebenso – die Navigation steht vorn.
+    await _tippe(tester, find.text('Dashboard').first);
+    expect(find.text('Jahreswechsel 2026/2027: Checkliste erledigt'), findsOneWidget);
+    expect(find.text(prozent(2 / 13)), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Aufgabe Abrechnungen übernimmt, was die Erkennung als offen zählt',
+      (tester) async {
+    await _starte(
+      tester,
+      uhr: () => _neujahr,
+      parameter: null,
+      vorbereiten: (db) async {
+        await _nachDemAbschluss(db);
+        await _abrechnung(db, 'Strom', DateTime.utc(2026, 3, 15), -86);
+        await _abrechnung(db, 'Einkommensteuer 2025', DateTime.utc(2026, 6, 30), 1045.30);
+        await _abrechnung(db, 'Kfz-Steuer', DateTime.utc(2026, 10, 15), -35, imPlan: false);
+        await _abrechnung(db, 'Strom', DateTime.utc(2027, 3, 20), -90);
+      },
+    );
+    await _oeffneCheckliste(tester);
+
+    expect(find.text('1 aus 2026 noch nicht für 2027 eingetragen'), findsOneWidget);
+    expect(_erkannt(_abrechnungen), isFalse);
+    expect(_inZeile(_abrechnungen, find.widgetWithText(TextButton, 'Jahresplan')), findsNothing);
+
+    await _tippe(tester, _inZeile(_abrechnungen, find.widgetWithText(TextButton, 'Übernehmen …')));
+    expect(find.text('Abrechnungen ins Jahr 2027 übernehmen'), findsOneWidget);
+    // Der Dialog kreuzt genau an, was die Erkennung als offen zählt.
+    expect(find.text('1 von 3 ausgewählt'), findsOneWidget);
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Übernehmen'));
+
+    expect(find.text('Abrechnungen ins Jahr 2027 übernehmen'), findsNothing);
+    expect(find.text('1 Abrechnung für 2027 eingetragen.'), findsOneWidget);
+    expect(find.text('Alle 2 Abrechnungen aus 2026 für 2027 eingetragen'), findsOneWidget);
+    expect(_erkannt(_abrechnungen), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine einzige Abrechnung: der Befund steht in der Einzahl', (tester) async {
+    await _starte(
+      tester,
+      uhr: () => _neujahr,
+      parameter: null,
+      vorbereiten: (db) async {
+        await _nachDemAbschluss(db);
+        await _abrechnung(db, 'Einkommensteuer 2025', DateTime.utc(2026, 6, 30), 1045.30);
+        await _abrechnung(db, 'Einkommensteuer 2026', DateTime.utc(2027, 6, 30), 900);
+      },
+    );
+    await _oeffneCheckliste(tester);
+
+    expect(find.text('Abrechnung aus 2026 für 2027 eingetragen'), findsOneWidget);
+    expect(_erkannt(_abrechnungen), isTrue);
+    await beendeApp(tester);
+  });
+
+  group('Aufgabe Parameter', () {
+    for (final (parameter, befund, erkannt) in <(_Parameter, String, bool)>[
+      (null, _parameterHinweis, false),
+      ((anzahl: 0, vorlaeufig: 0), 'Für 2027 sind noch keine Werte eingetragen', false),
+      ((anzahl: 67, vorlaeufig: 1), 'Für 2027 ist 1 Wert vorläufig', false),
+      ((anzahl: 67, vorlaeufig: 0), 'Werte für 2027 eingetragen, keiner vorläufig', true),
+    ]) {
+      testWidgets('Stand $parameter: „$befund“', (tester) async {
+        await _starte(
+          tester,
+          uhr: () => _neujahr,
+          parameter: parameter,
+          vorbereiten: _nachDemAbschluss,
+        );
+        await _oeffneCheckliste(tester);
+
+        // Auch ohne bekannten Stand lädt die Liste – die Aufgabe hat dann keinen Befund.
+        expect(find.text('Checkliste Jahreswechsel 2026/2027'), findsOneWidget);
+        expect(_inZeile(_parameter, find.text(befund)), findsOneWidget);
+        expect(_erkannt(_parameter), erkannt);
+        expect(find.text('${erkannt ? 1 : 0} von 12 erledigt'), findsOneWidget);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('Knopf öffnet die Übersicht der gelieferten Werte des Folgejahrs',
+        (tester) async {
+      final j = neuestesParameterjahr - 1;
+      await _starte(
+        tester,
+        uhr: () => _neujahr,
+        parameter: null,
+        vorbereiten: (db) async {
+          await db.setzeEinstellung(Einstellung.planjahr, '${j + 1}');
+          await db.setzeEinstellung(Einstellung.checklisteJahr, '$j');
+        },
+      );
+      await _oeffneCheckliste(tester);
+
+      await _tippe(tester, _inZeile(_parameter, find.widgetWithText(TextButton, 'Einstellungen')));
+      expect(find.byType(ParameteruebersichtDialog), findsOneWidget);
+      expect(find.text('Werte ${j + 1}'), findsOneWidget);
+      expect(find.byType(JahresabschlussScreen), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne gelieferte Werte für das Folgejahr öffnet der Knopf die Einstellungen',
+        (tester) async {
+      await _starte(
+        tester,
+        parameter: null,
+        vorbereiten: (db) async {
+          await db.setzeEinstellung(Einstellung.planjahr, '$neuestesParameterjahr');
+          await db.setzeEinstellung(Einstellung.checklisteJahr, '$neuestesParameterjahr');
+        },
+      );
+      await _oeffneCheckliste(tester);
+      expect(
+        find.text('Checkliste Jahreswechsel $neuestesParameterjahr/${neuestesParameterjahr + 1}'),
+        findsOneWidget,
+      );
+
+      await _tippe(tester, _inZeile(_parameter, find.widgetWithText(TextButton, 'Einstellungen')));
+      expect(find.byType(ParameteruebersichtDialog), findsNothing);
+      expect(find.byType(EinstellungenScreen), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('liefert die App für das Folgejahr nichts, öffnet der Knopf die Einstellungen',
+        (tester) async {
+      // Die erste Lieferung beginnt mit 2026; für 2025 gibt es keine Übersicht.
+      await _starte(
+        tester,
+        parameter: null,
+        vorbereiten: (db) async {
+          await db.setzeEinstellung(Einstellung.planjahr, '2024');
+          await db.setzeEinstellung(Einstellung.checklisteJahr, '2024');
+        },
+      );
+      await _oeffneCheckliste(tester);
+      expect(find.text('Checkliste Jahreswechsel 2024/2025'), findsOneWidget);
+
+      await _tippe(tester, _inZeile(_parameter, find.widgetWithText(TextButton, 'Einstellungen')));
+      expect(find.byType(ParameteruebersichtDialog), findsNothing);
+      expect(find.byType(EinstellungenScreen), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  testWidgets('scheitert eine Quelle der Erkennung, erscheint die Liste ohne Marken',
+      (tester) async {
+    await _starte(
+      tester,
+      uhr: () => _neujahr,
+      parameter: (anzahl: 67, vorlaeufig: 0),
+      vorbereiten: (db) async {
+        await _nachDemAbschluss(db);
+        await _position(db);
+        await _standZum31Dezember(db);
+      },
+      ueberschreiben: [
+        zaehlerRepositoryProvider.overrideWith(
+          (ref) => _ZaehlerMitFehler(ref.watch(datenbankProvider)),
+        ),
+      ],
+    );
+    await _oeffneCheckliste(tester);
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Checkliste Jahreswechsel 2026/2027'), findsOneWidget);
+    // Wie ohne Erkennung: alle 16 Aufgaben, keine Marke, kein Befund, nichts ausgeblendet.
+    expect(find.text('0 von 16 erledigt'), findsOneWidget);
+    expect(find.byType(Checkbox), findsNWidgets(16));
+    expect(find.widgetWithText(StatusChip, 'erkannt'), findsNothing);
+    expect(find.textContaining('ausgeblendet'), findsNothing);
+    expect(find.text('Kredite prüfen'), findsOneWidget);
+    expect(find.text(_parameterHinweis), findsOneWidget);
+    await beendeApp(tester);
+  });
+}

@@ -2,7 +2,13 @@ import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/seed/parameter_seed.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellung_dialoge.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
+import 'package:finanzplanung/ui/einstellungen/parameteruebersicht_dialog.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -14,6 +20,7 @@ import 'test_app.dart';
 
 Finder _feld(String bezeichnung) => find.widgetWithText(TextFormField, bezeichnung);
 Finder _chip(String text) => find.widgetWithText(AuswahlChip, text);
+Finder _imDialog(Finder f) => find.descendant(of: find.byType(Dialog), matching: f);
 
 Future<void> _tippe(WidgetTester tester, Finder ziel) async {
   await tester.ensureVisible(ziel);
@@ -72,6 +79,41 @@ Future<void> _nurImKontoimport(AppDatenbank db) async {
   await ladeMappe(db);
   await _kategorie(db, Listen.kategorienAusgaben, 'Haustier');
   await _stichwort(db, 'Fressnapf', 'Haustier');
+}
+
+/// Das jüngste Jahr mit gelieferten Parametern und der Grundfreibetrag darin –
+/// aus dem Code, damit ein Tausch der Werte die Tests nicht bricht.
+final _n = neuestesParameterjahr;
+final _gfb = parameterlieferungen.last.jahre[_n]!.singleWhere((w) => w.schluessel == 'P_GFB');
+
+String _euro(double wert) => parameterText(wert, Parametereinheit.euro);
+
+/// Die echten Lieferungen, nur sind genau [vorlaeufig] vorläufig.
+List<Parameterlieferung> _lieferungen(Set<String> vorlaeufig) => [
+      parameterlieferungen.first,
+      Parameterlieferung(nummer: parameterlieferungen.last.nummer, jahre: {
+        _n: [
+          for (final w in parameterlieferungen.last.jahre[_n]!)
+            GelieferterWert(
+              w.schluessel,
+              w.wert,
+              w.hinweis,
+              vorlaeufig: vorlaeufig.contains(w.schluessel),
+            ),
+        ],
+      }),
+    ];
+
+String _text(WidgetTester tester, String feld) =>
+    tester.widget<TextFormField>(_feld(feld)).controller!.text;
+
+/// Die Stände von [schluessel] in der Datenbank, nach Jahr.
+Future<Map<int, double>> _staende(WidgetTester tester, AppDatenbank db, String schluessel) async {
+  final zeilen = await tester.runAsync(() => db.select(db.parameterwerte).get()) ?? [];
+  return {
+    for (final p in zeilen..sort((a, b) => a.gueltigAbJahr.compareTo(b.gueltigAbJahr)))
+      if (p.schluessel == schluessel) p.gueltigAbJahr: p.wert,
+  };
 }
 
 void main() {
@@ -490,7 +532,7 @@ void main() {
   });
 
   testWidgets('Steuerparameter: ein neuer Stand gilt ab seinem Jahr', (tester) async {
-    await starteApp(tester, vorbereiten: ladeMappe);
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffne(tester, 'Steuerparameter');
 
     expect(find.textContaining('Stand für das Planjahr 2026'), findsOneWidget);
@@ -501,35 +543,38 @@ void main() {
 
     await _tippe(tester, find.text('Grundfreibetrag'));
     expect(find.textContaining('bisher ${euroGanz(12348)} seit 2026'), findsOneWidget);
-    // Nur ein Stand vorhanden: Er lässt sich nicht löschen.
+    // Der Stand 2026 ist der früheste: Er lässt sich nicht löschen.
     expect(find.textContaining('löschen'), findsNothing);
     await tester.enterText(_feld('Gültig ab Jahr'), '27');
     await _speichere(tester, 'Wert', 'viel');
     expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
     expect(find.text('Jahr von 2000 bis 2100'), findsOneWidget);
-    await tester.enterText(_feld('Gültig ab Jahr'), '2027');
-    await _speichere(tester, 'Wert', '12.600');
+    // Das Jahr des gelieferten Stands: Der Stand wird geändert, nicht verdoppelt.
+    await tester.enterText(_feld('Gültig ab Jahr'), '$_n');
+    await _speichere(tester, 'Wert', '13.999');
+    expect(await _staende(tester, db, 'P_GFB'), {2026: 12348.0, _n: 13999.0});
 
     // Für 2026 gilt weiter der alte Stand.
     expect(find.text(euroGanz(12348)), findsOneWidget);
 
     await _tippe(tester, _chip('Allgemein'));
     await _tippe(tester, find.text('Planjahr'));
-    await _speichere(tester, 'Planjahr', '2027');
+    await _speichere(tester, 'Planjahr', '$_n');
     await _tippe(tester, _chip('Steuerparameter'));
-    expect(find.text(euroGanz(12600)), findsOneWidget);
-    expect(find.text('2027'), findsOneWidget);
+    expect(find.text(euroGanz(13999)), findsOneWidget);
+    expect(find.text('$_n'), findsOneWidget);
 
     await _tippe(tester, find.text('Grundfreibetrag'));
-    await _tippe(tester, find.text('Stand 2027 löschen'));
+    await _tippe(tester, find.text('Stand $_n löschen'));
     expect(find.text(euroGanz(12348)), findsOneWidget);
+    expect((await _staende(tester, db, 'P_GFB')).keys.toList(), [2026]);
     await beendeApp(tester);
   });
 
   testWidgets('Steuerparameter: der früheste von mehreren Ständen bleibt erhalten',
       (tester) async {
     final db = await starteApp(tester, vorbereiten: (db) async {
-      for (final (jahr, wert) in [(2027, 12600.0), (2028, 12900.0)]) {
+      for (final (jahr, wert) in [(_n + 1, 20000.0), (_n + 2, 21000.0)]) {
         await db.into(db.parameterwerte).insert(ParameterwerteCompanion.insert(
               schluessel: 'P_GFB',
               gueltigAbJahr: jahr,
@@ -549,38 +594,170 @@ void main() {
     await _tippe(tester, find.text('Grundfreibetrag'));
     expect(
       find.textContaining(
-        'bisher ${euroGanz(12348)} seit 2026 · frühester Stand – bleibt erhalten',
+        'bisher ${euroGanz(12348)} seit 2026 · mitgeliefert · frühester Stand – bleibt erhalten',
       ),
       findsOneWidget,
     );
     expect(find.textContaining('löschen'), findsNothing);
     await _tippe(tester, find.text('Abbrechen'));
 
-    // Der mittlere und der letzte lassen sich löschen.
-    await planjahr(2028);
+    // Die späteren lassen sich löschen.
+    await planjahr(_n + 2);
     await _tippe(tester, find.text('Grundfreibetrag'));
-    expect(find.textContaining('bisher ${euroGanz(12900)} seit 2028'), findsOneWidget);
+    expect(find.textContaining('bisher ${euroGanz(21000)} seit ${_n + 2}'), findsOneWidget);
     expect(find.textContaining('frühester Stand'), findsNothing);
-    await _tippe(tester, find.text('Stand 2028 löschen'));
+    await _tippe(tester, find.text('Stand ${_n + 2} löschen'));
 
     await _tippe(tester, find.text('Grundfreibetrag'));
-    expect(find.textContaining('bisher ${euroGanz(12600)} seit 2027'), findsOneWidget);
-    expect(find.textContaining('frühester Stand'), findsNothing);
-    await _tippe(tester, find.text('Stand 2027 löschen'));
+    expect(find.textContaining('bisher ${euroGanz(20000)} seit ${_n + 1}'), findsOneWidget);
+    await _tippe(tester, find.text('Stand ${_n + 1} löschen'));
 
-    // Übrig ist der einzige Stand – wie bisher ohne Löschen und ohne Zusatz.
     await _tippe(tester, find.text('Grundfreibetrag'));
-    expect(find.textContaining('bisher ${euroGanz(12348)} seit 2026'), findsOneWidget);
+    expect(find.textContaining('bisher ${_euro(_gfb.wert)} seit $_n'), findsOneWidget);
     expect(find.textContaining('frühester Stand'), findsNothing);
-    expect(find.textContaining('löschen'), findsNothing);
     await _tippe(tester, find.text('Abbrechen'));
+    expect((await _staende(tester, db, 'P_GFB')).keys.toList(), [2026, _n]);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Steuerparameter: der Verlauf zeigt jeden Stand mit Herkunft und wählt ihn',
+      (tester) async {
+    final db = await starteApp(tester);
+    await _oeffne(tester, 'Steuerparameter');
+
+    await _tippe(tester, find.text('Grundfreibetrag'));
+    expect(find.text('Verlauf'), findsOneWidget);
+    expect(_imDialog(find.text('ab 2026')), findsOneWidget);
+    expect(_imDialog(find.text('ab $_n')), findsOneWidget);
+    expect(find.text(_gfb.vorlaeufig ? 'vorläufig' : 'mitgeliefert'), findsWidgets);
+    expect(find.text('eigener Wert'), findsNothing);
+
+    await _tippe(tester, _imDialog(find.text('ab $_n')));
+    expect(_text(tester, 'Wert'), parameterZahl(_gfb.wert, Parametereinheit.euro));
+    expect(_text(tester, 'Gültig ab Jahr'), '$_n');
+    expect(find.textContaining('bisher ${_euro(_gfb.wert)} seit $_n'), findsOneWidget);
+    await _tippe(tester, find.text('Stand $_n löschen'));
+    expect((await _staende(tester, db, 'P_GFB')).keys.toList(), [2026]);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Steuerparameter: ein eigener Wert lässt sich durch den mitgelieferten ersetzen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await db.customStatement('UPDATE parameterwerte SET wert = 11111 '
+          "WHERE schluessel = 'P_GFB' AND gueltig_ab_jahr = $_n");
+      await db.setzeEinstellung(Einstellung.planjahr, '$_n');
+    });
+    await _oeffne(tester, 'Steuerparameter');
+
+    await _tippe(tester, find.text('Grundfreibetrag'));
     expect(
-      [
-        for (final p in await tester.runAsync(() => db.select(db.parameterwerte).get()) ?? [])
-          if (p.schluessel == 'P_GFB') p.gueltigAbJahr,
-      ],
-      [2026],
+      find.textContaining('bisher ${euroGanz(11111)} seit $_n · eigener Wert, mitgeliefert '
+          '${_euro(_gfb.wert)}'),
+      findsOneWidget,
     );
+    expect(_imDialog(find.text('eigener Wert')), findsOneWidget);
+    await _tippe(tester, find.text('Mitgelieferten Wert einsetzen'));
+    expect(_text(tester, 'Wert'), parameterZahl(_gfb.wert, Parametereinheit.euro));
+    expect(find.text('Mitgelieferten Wert einsetzen'), findsNothing);
+    await _tippe(tester, find.text('Speichern'));
+    expect((await _staende(tester, db, 'P_GFB'))[_n], _gfb.wert);
+    await beendeApp(tester);
+  });
+
+  for (final auchFuer in [true, false]) {
+    testWidgets(
+        'Kirchensteuersatz: ein eigener Wert gilt ${auchFuer ? 'auch' : 'nicht'} im '
+        'mitgelieferten Stand danach', (tester) async {
+      final db = await starteApp(tester);
+      await _oeffne(tester, 'Steuerparameter');
+
+      // Sachliche Parameter fragen nicht.
+      await _tippe(tester, find.text('Grundfreibetrag'));
+      expect(find.textContaining('Auch für'), findsNothing);
+      await _tippe(tester, find.text('Abbrechen'));
+
+      await tester.enterText(find.byType(TextField).first, 'Kirchensteuer');
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Kirchensteuersatz'));
+      expect(find.text('Auch für $_n verwenden'), findsOneWidget);
+      expect(find.text('Dort steht noch der mitgelieferte Wert.'), findsOneWidget);
+      if (!auchFuer) await _tippe(tester, find.byType(CheckboxListTile));
+      await _speichere(tester, 'Wert', '8');
+
+      expect(await _staende(tester, db, 'P_KiSt'), {2026: 0.08, _n: auchFuer ? 0.08 : 0.09});
+      await beendeApp(tester);
+    });
+  }
+
+  testWidgets('Steuerparameter: Band und Status-Chips zeigen vorläufige und eigene Werte',
+      (tester) async {
+    final db = await starteApp(
+      tester,
+      ueberschreiben: [parameterlieferungenProvider.overrideWithValue(_lieferungen({'P_GFB'}))],
+      vorbereiten: (db) => db.customStatement(
+          "UPDATE parameterwerte SET wert = 0.08 WHERE schluessel = 'P_KiSt' "
+          'AND gueltig_ab_jahr = 2026'),
+    );
+    await _oeffne(tester, 'Steuerparameter');
+    expect(find.text('Werte $_n ansehen'), findsOneWidget);
+    expect(find.text('Für $_n ist 1 Wert vorläufig.'), findsOneWidget);
+    expect(find.text('Übersicht $_n'), findsOneWidget);
+
+    Finder chipIn(String zeile) => find.descendant(
+          of: find.ancestor(of: find.text(zeile), matching: find.byType(InkWell)).first,
+          matching: find.byType(StatusChip),
+        );
+    Future<String?> chip(String zeile) async {
+      await tester.enterText(find.byType(TextField).first, zeile);
+      await tester.pumpAndSettle();
+      return chipIn(zeile).evaluate().isEmpty
+          ? null
+          : tester.widget<StatusChip>(chipIn(zeile)).text;
+    }
+
+    // Planjahr 2026: der eigene Kirchensteuersatz, der Grundfreibetrag ohne Chip.
+    expect(await chip('Kirchensteuersatz'), 'eigener Wert');
+    expect(await chip('Grundfreibetrag'), isNull);
+
+    await tester.runAsync(() => db.setzeEinstellung(Einstellung.planjahr, '$_n'));
+    await tester.pumpAndSettle();
+    expect(await chip('Grundfreibetrag'), 'vorläufig');
+    expect(await chip('Kirchensteuersatz'), isNull);
+    await beendeApp(tester);
+  });
+
+  for (final (vorlaeufig, satz) in [
+    (<String>{}, '2 Werte haben keinen Stand für $_n.'),
+    ({'P_GFB'}, 'Für $_n ist 1 Wert vorläufig, 2 Werte haben keinen Stand.'),
+    ({'P_GFB', 'P_KiG'}, 'Für $_n sind 2 Werte vorläufig, 2 Werte haben keinen Stand.'),
+  ]) {
+    testWidgets('Steuerparameter: Band „$satz“ öffnet die Übersicht', (tester) async {
+      await starteApp(
+        tester,
+        ueberschreiben: [parameterlieferungenProvider.overrideWithValue(_lieferungen(vorlaeufig))],
+        vorbereiten: (db) => db.customStatement('DELETE FROM parameterwerte '
+            "WHERE schluessel IN ('P_ANPausch', 'P_SparerPB') AND gueltig_ab_jahr = $_n"),
+      );
+      await _oeffne(tester, 'Steuerparameter');
+      expect(find.text(satz), findsOneWidget);
+      await _tippe(tester, find.text('Übersicht $_n'));
+      expect(find.byType(ParameteruebersichtDialog), findsOneWidget);
+      expect(find.text('Werte $_n'), findsOneWidget);
+      await _tippe(tester, find.text('OK'));
+      await beendeApp(tester);
+    });
+  }
+
+  testWidgets('Steuerparameter: ohne vorläufige Werte und mit allen Ständen kein Band',
+      (tester) async {
+    await starteApp(
+      tester,
+      ueberschreiben: [parameterlieferungenProvider.overrideWithValue(_lieferungen({}))],
+    );
+    await _oeffne(tester, 'Steuerparameter');
+    expect(find.byType(Hinweisband), findsNothing);
+    expect(find.text('Werte $_n ansehen'), findsOneWidget);
     await beendeApp(tester);
   });
 

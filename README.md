@@ -50,7 +50,8 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   jeweilige Modul führen (ab November auch der Stand der Checkliste zum
   Jahreswechsel, ab dem 31.12. ganz oben die Erinnerung, den Stand zum
   Jahresende festzuhalten oder zu prüfen, mit archivierten Jahren das Wachstum
-  des Nettovermögens, mit Lohn oder Renten das Ergebnis der Steuerschätzung und
+  des Nettovermögens und die Erinnerung an Steuer und Nebenkosten, die noch
+  „vorläufig“ sind, mit Lohn oder Renten das Ergebnis der Steuerschätzung und
   was an Zuschüssen zusätzlich möglich ist, mit einem Wunscheinkommen die
   Versorgungslücke im Alter, mit einem Plan der monatliche Saldo im schwächsten
   Szenario, mit Verträgen die Zahl der fehlenden wichtigen Versicherungen, mit
@@ -76,7 +77,10 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   oder in den Einstellungen
 - **Jahresplan** – Plan je Monat (Einnahmen, laufende Ausgaben, Verträge,
   Kreditraten, Abrechnungen, Saldo, Kontostand) und Ist aus Haushaltsbuch und
-  Zahlungen mit Abweichung; einmalige Abrechnungen und Anfangssaldo pflegen
+  Zahlungen mit Abweichung; einmalige Abrechnungen und Anfangssaldo pflegen.
+  Abrechnungen, die vor dem gezeigten Jahr fällig waren, sind ausgeblendet
+  („Frühere anzeigen“). Bis das Planjahr abgeschlossen ist, zeigt eine
+  Vorschau das nächste Jahr mit den Beträgen von heute, ohne etwas zu speichern
 - **Einnahmen & Ausgaben** – wiederkehrende Posten mit Intervall, Monatswert
   und Laufzeit; Suche, Filter, Anlegen, Bearbeiten, Löschen. **Betrag ändern
   ab …** gibt einem Posten ab einem Monat einen neuen Betrag: Der bisherige
@@ -127,7 +131,8 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Kindergeld & Zuschüsse und Versicherungen lassen sich weder umbenennen noch
   löschen, weil Szenarien, Zuschüsse, Steuer und Versicherungscheck sie am
   Namen erkennen); Steuer- und Sozialparameter mit Stand je Jahr (der früheste
-  Stand lässt sich nicht löschen).
+  Stand lässt sich nicht löschen); neue Jahreswerte kommen als Lieferung mit
+  einem Update (`lib/data/seed/parameterlieferungen.dart`).
   **Speicherort der Daten**: Der Ordner der Datenbank ist wählbar; die App
   kopiert Datenbank, Sicherungen und die übrigen Kopien dorthin und arbeitet
   sofort dort weiter. **Sicherungen**: täglich von selbst, von Hand, zweiter
@@ -182,17 +187,30 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Anschlussfinanzierung, Anschlussrate je Zinssatz (Mehrbelastung, Rate bei
   gleicher Tilgung, Laufzeit bei heutiger Rate, Zinskosten), Rate im
   Stressfall und Tilgungsverlauf je Darlehensjahr mit Diagramm
-- **Jahresabschluss** – Plan und Ist des Planjahres mit dem Wert für das
-  Archiv (ab zwölf Monaten mit Ist-Daten zählt das Ist, sonst der Plan),
-  Vermögen und Schulden zum Jahresende, Zinsen und Tilgung; Checkliste zum
-  Jahreswechsel mit Sprung in das passende Modul; Mehrjahresübersicht mit
-  Diagrammen, Tabelle der Jahre (frühere Jahre nachtragen, ändern, löschen) und
-  Kennzahlen wie Sparquote, Einkommens- und Ausgabenwachstum, reales
-  Einkommenswachstum und Wachstum des Nettovermögens. „Jahr abschließen“
-  schreibt die Jahreswerte in die Mehrjahresübersicht, legt eine Archivkopie
-  der Datenbank ab und stellt das Planjahr mit neuem Anfangssaldo eins weiter –
-  gelöscht wird dabei nichts. Das Steuer-Ergebnis des Planjahres kommt aus der
-  Steuerschätzung
+- **Jahresabschluss** – Plan und Ist des Planjahres mit dem Vorschlag für das
+  Archiv (ab zwölf Monaten mit Ist-Daten das Ist, sonst der Plan), Vermögen und
+  Schulden heute, Zinsen und Tilgung; Checkliste zum Jahreswechsel mit Sprung
+  in das passende Modul – sie erkennt manches, was schon erledigt ist, und
+  blendet aus, was zum Haushalt nicht passt (etwa Zähler oder Kredite, wenn es
+  keine gibt); Mehrjahresübersicht mit Diagrammen, Tabelle der Jahre (frühere
+  Jahre nachtragen, ein Klick öffnet das Jahresblatt) und Kennzahlen wie
+  Sparquote, Einkommens- und Ausgabenwachstum, reales Einkommenswachstum und
+  Wachstum des Nettovermögens. „Jahr abschließen“ schreibt die Jahreswerte in
+  die Mehrjahresübersicht, legt eine Archivkopie der Datenbank ab und stellt das
+  Planjahr mit neuem Anfangssaldo eins weiter – gelöscht wird dabei nichts. Im
+  Dialog stehen die Wahl der Quelle (Plan, Ist oder Ist + Plan; eine
+  Monatsleiste zeigt, welche Monate Buchungen haben), Kontostand laut Auszug,
+  Steuer und Nebenkosten (vorläufig, laut Bescheid bzw. Abrechnung oder keine)
+  und der Anfangssaldo des neuen Jahres; Vermögen, Schulden, liquide Mittel
+  und Sparziele kommen aus dem Stand zum 31.12., fehlt er, von heute (die
+  Schulden dann zum 31.12. gerechnet). Danach schlägt die App die Abrechnungen
+  des alten Jahres mit demselben Tag ein Jahr später zum Übernehmen vor. Das
+  Jahresblatt eines archivierten Jahres zeigt Plan, Ist, Kontostand und die
+  Werte zum Jahresende; dort trägt man das Ergebnis laut Bescheid oder
+  Abrechnung ein, bearbeitet das Jahr (auch Löschen), rechnet es aus dem Ist
+  neu oder nimmt den letzten Abschluss zurück, solange das Planjahr auf dem
+  Jahr danach steht und der Abschluss mit 1.4.0 oder neuer gemacht wurde (die
+  Archivkopie und die Haken der Checkliste bleiben)
 - **Steuer** – grobe Schätzung der Einkommensteuer eines Steuerjahres wie im
   Blatt „Steuer“ der Mappe, ersetzt keine Steuerberatung: Arbeitslohn aus der
   Lohnsteuerbescheinigung mit Aktivrente und Werbungskosten (Entfernungs- und
@@ -279,11 +297,26 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Vertrag in der App (z. B. über den Arbeitgeber) als „ohne Vertrag
   vorhanden“ markieren
 
+**Jahreswechsel 2026/2027.** „Jahr abschließen“ nimmt Vermögen, Schulden,
+liquide Mittel und Sparziele aus dem Stand zum 31.12.; ob Plan, Ist oder Ist +
+Plan ins Archiv geht, wählt man selbst, und Kontostand laut Auszug und
+Anfangssaldo des neuen Jahres stehen im selben Dialog. Steuer und Nebenkosten
+können vorläufig bleiben, bis Bescheid oder Abrechnung da sind – das Dashboard
+erinnert daran. Den letzten Abschluss kann man zurücknehmen, wenn er mit 1.4.0
+oder neuer gemacht wurde; die Archivkopie bleibt liegen. Jedes archivierte Jahr
+hat ein Jahresblatt mit Plan, Ist, Kontostand und Werten zum Jahresende. Die
+Steuer- und Sozialparameter 2027 kommen mit dem Update und werden beim ersten
+Start einmal eingetragen; eigene Werte bleiben stehen, darunter Kirchensteuer
+und Zusatzbeitrag. Noch nicht verkündete Werte sind als „vorläufig“ markiert,
+und eine Übersicht zeigt nach dem Update, was eingetragen wurde. Die Datenbank
+hat Stand 17 (22 neue Spalten in `Jahre`, drei neue Einstellungen).
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an, Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
 Einstellungen über den Bereich „Belege“ bzw. „Steuerparameter“). In Dialogen
-speichert die Eingabetaste aus einem Textfeld heraus – außer beim
-Jahresabschluss, beim Speicherort und beim Einlesen eines Kontoauszugs –, Esc
+speichert die Eingabetaste aus einem Textfeld heraus – außer beim Abschließen
+eines Jahres, beim Übernehmen von Abrechnungen, beim Speicherort und beim
+Einlesen eines Kontoauszugs –, Esc
 bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz schreiben
 („5.12.26“). Ohne Jahr liegt ein Datum, wo etwas geschehen ist (Buchungen,
 Zahlungen, Belege, Ablesungen, Lieferungen, Gutschriften, der Eingang einer
@@ -574,15 +607,18 @@ Mit einem neuen Stand kommt eine Datei dazu; die vorhandenen bleiben, wie sie
 sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 
 ```powershell
-$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v17.sqlite"; flutter test tool\altstand_test.dart
+$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v18.sqlite"; flutter test tool\altstand_test.dart
 ```
 
 **Regeln für einen neuen Stand.** Schritte in `onUpgrade`
 (`lib/data/db/datenbank.dart`) legen Tabellen und Spalten nur über
 `tabelleAnlegen` und `spalteAnlegen` an. Neue Werte fester Auswahllisten und
 Intervalle stehen nur in der Vorgabe (die App trägt sie beim Öffnen nach), eine
-neue Vorgabe-Kategorie kommt als Schritt über `listenwertAnhaengen`. Zu jedem
-Stand gehört ein Altstand für `test/data/umstellung_test.dart`.
+neue Vorgabe-Kategorie kommt als Schritt über `listenwertAnhaengen`.
+`parameterwerte` wachsen beim Öffnen nur über die Lieferungen, jede genau
+einmal. Neue Spalten haben keine Vorgabe; `stufenfest_test.dart` verlangt, dass
+sie in alten Zeilen leer stehen. Zu jedem Stand gehört ein Altstand für
+`test/data/umstellung_test.dart`.
 
 ## Lizenz
 

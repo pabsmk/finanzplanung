@@ -1,0 +1,221 @@
+import '../../core/excel/datum.dart';
+import 'archivquelle.dart';
+import 'jahresabschluss.dart' show istMonateVollstaendig;
+
+/// Wie das Jahresblatt Steuer oder Nebenkosten eines Jahres zeigt.
+enum Ergebnisstatus {
+  /// Ein Wert steht da, der Bescheid bzw. die Abrechnung aber noch aus.
+  vorlaeufig,
+
+  /// Vorläufig ohne Wert – „offen“.
+  fehlt,
+
+  /// Laut Bescheid bzw. Abrechnung.
+  endgueltig,
+
+  /// Es gibt kein Ergebnis, etwa keine Steuererklärung.
+  keines,
+}
+
+/// Stand eines gespeicherten Ergebnisses; [vorlaeufig] ist das Kennzeichen der
+/// Zeile, gelesen mit `?? false`.
+Ergebnisstatus ergebnisstatus({required double? ergebnis, required bool vorlaeufig}) =>
+    switch ((vorlaeufig, ergebnis == null)) {
+      (true, false) => Ergebnisstatus.vorlaeufig,
+      (true, true) => Ergebnisstatus.fehlt,
+      (false, false) => Ergebnisstatus.endgueltig,
+      (false, true) => Ergebnisstatus.keines,
+    };
+
+/// Ein Jahr der Mehrjahresübersicht mit seinen vorläufigen Ergebnissen.
+typedef VorlaeufigesJahr = ({int jahr, bool steuer, bool nebenkosten});
+
+/// Text und Status der Dashboard-Zeile; `null`, wenn nichts vorläufig ist.
+({String text, String status})? vorlaeufigHinweis(List<VorlaeufigesJahr> jahre) {
+  final offen = [
+    for (final j in jahre)
+      if (j.steuer || j.nebenkosten) j,
+  ]..sort((a, b) => a.jahr.compareTo(b.jahr));
+  if (offen.isEmpty) return null;
+  if (offen.length > 1) {
+    final anzahl = offen.fold(0, (n, j) => n + (j.steuer ? 1 : 0) + (j.nebenkosten ? 1 : 0));
+    return (
+      text: 'Vorläufige Ergebnisse: ${offen.map((j) => j.jahr).join(', ')}',
+      status: '$anzahl offen',
+    );
+  }
+  final j = offen.single;
+  return switch ((j.steuer, j.nebenkosten)) {
+    (true, true) => (
+        text: 'Jahr ${j.jahr}: Steuer und Nebenkosten noch vorläufig',
+        status: '2 offen',
+      ),
+    (true, _) => (text: 'Jahr ${j.jahr}: Steuer noch vorläufig', status: 'Bescheid fehlt'),
+    _ => (text: 'Jahr ${j.jahr}: Nebenkosten noch vorläufig', status: 'Abrechnung fehlt'),
+  };
+}
+
+/// Woher Gesamtvermögen, liquide Mittel und Sparziele eines Jahres stammen.
+enum Vermoegensherkunft {
+  /// Aus dem Stand zum 31.12.
+  jahresende,
+
+  /// Vom Tag des Abschlusses nach dem Jahresende – ein Stand zum 31.12. fehlte.
+  nachJahresende,
+
+  /// Vom Tag eines Abschlusses vor dem Jahresende.
+  vorJahresende,
+
+  /// Nicht festgehalten.
+  unbekannt,
+}
+
+/// Das Blatt eines archivierten Jahres: alles, was die Mehrjahresübersicht
+/// darüber weiß. Fehlende Werte sind `null` – das Jahr wurde nachgetragen oder
+/// vor dem Jahresblatt abgeschlossen.
+class Jahresblatt {
+  const Jahresblatt({
+    required this.jahr,
+    required this.einnahmen,
+    required this.ausgaben,
+    required this.gesamtvermoegen,
+    required this.schulden,
+    required this.steuerErgebnis,
+    required this.nebenkostenErgebnis,
+    required this.zinskosten,
+    required this.notiz,
+    this.planEinnahmen,
+    this.planAusgaben,
+    this.planAbrechnungen,
+    this.istEinnahmen,
+    this.istAusgaben,
+    this.istMonate,
+    this.quelle,
+    this.istMaske,
+    this.werteVonHand = false,
+    this.tilgung,
+    this.versicherungsbeitraege,
+    this.liquide,
+    this.sparzieleAngespart,
+    this.anfangssaldo,
+    this.kontostandPlan,
+    this.kontostandIst,
+    this.standZum,
+    this.abgeschlossenAm,
+    this.steuerSchaetzung,
+    this.steuerVorlaeufig = false,
+    this.nebenkostenSchaetzung,
+    this.nebenkostenVorlaeufig = false,
+  });
+
+  final int jahr;
+  final double einnahmen;
+  final double ausgaben;
+  final double gesamtvermoegen;
+  final double schulden;
+  final double? steuerErgebnis;
+  final double? nebenkostenErgebnis;
+  final double zinskosten;
+  final String notiz;
+
+  /// Plan-Einnahmen ohne Abrechnungen.
+  final double? planEinnahmen;
+  final double? planAusgaben;
+  final double? planAbrechnungen;
+  final double? istEinnahmen;
+  final double? istAusgaben;
+
+  /// Monate mit Ist-Daten, 0–12.
+  final int? istMonate;
+  final Archivquelle? quelle;
+
+  /// Monate, deren Werte aus dem Ist kommen (Bit 0 = Januar).
+  final int? istMaske;
+
+  /// Einnahmen oder Ausgaben weichen von der gewählten Quelle ab.
+  final bool werteVonHand;
+  final double? tilgung;
+  final double? versicherungsbeitraege;
+  final double? liquide;
+  final double? sparzieleAngespart;
+
+  /// Anfangssaldo des Girokontos am 01.01.
+  final double? anfangssaldo;
+
+  /// Kontostand am 31.12. laut Plan.
+  final double? kontostandPlan;
+
+  /// Kontostand am 31.12. laut Auszug.
+  final double? kontostandIst;
+
+  /// Tag, zu dem Gesamtvermögen, liquide Mittel und Sparziele gelten.
+  final DateTime? standZum;
+  final DateTime? abgeschlossenAm;
+  final double? steuerSchaetzung;
+  final bool steuerVorlaeufig;
+  final double? nebenkostenSchaetzung;
+  final bool nebenkostenVorlaeufig;
+
+  /// Die Zeile wurde nicht über „Jahr abschließen“ angelegt: Es gibt nur die
+  /// Summen der Mehrjahresübersicht.
+  bool get nurSummen => abgeschlossenAm == null;
+
+  double get saldo => einnahmen - ausgaben;
+
+  double get sparquote => einnahmen == 0 ? 0 : saldo / einnahmen;
+
+  double get nettovermoegen => gesamtvermoegen - schulden;
+
+  /// Wie der Saldo des Jahresplans: Einnahmen − Ausgaben + Abrechnungen.
+  double? get planSaldo {
+    final (e, a, abr) = (planEinnahmen, planAusgaben, planAbrechnungen);
+    return e == null || a == null || abr == null ? null : e - a + abr;
+  }
+
+  double? get istSaldo {
+    final (e, a) = (istEinnahmen, istAusgaben);
+    return e == null || a == null ? null : e - a;
+  }
+
+  bool get istVollstaendig => (istMonate ?? 0) >= istMonateVollstaendig;
+
+  /// Ist − Plan. Erst bei zwölf Monaten mit Ist-Daten – das Ist weniger Monate
+  /// gegen den Plan des ganzen Jahres wäre ein falscher Vergleich.
+  double? abweichung(double? plan, double? ist) =>
+      !istVollstaendig || plan == null || ist == null ? null : ist - plan;
+
+  /// Kontostand laut Auszug − laut Plan.
+  double? get kontostandAbweichung {
+    final (plan, ist) = (kontostandPlan, kontostandIst);
+    return plan == null || ist == null ? null : ist - plan;
+  }
+
+  bool get hatKontostand => anfangssaldo != null || kontostandPlan != null || kontostandIst != null;
+
+  Vermoegensherkunft get vermoegensherkunft {
+    final stand = standZum;
+    if (stand == null) return Vermoegensherkunft.unbekannt;
+    final tag = nurDatum(stand);
+    final ende = DateTime.utc(jahr, 12, 31);
+    if (tag == ende) return Vermoegensherkunft.jahresende;
+    return tag.isAfter(ende) ? Vermoegensherkunft.nachJahresende : Vermoegensherkunft.vorJahresende;
+  }
+
+  Ergebnisstatus get steuerStatus =>
+      ergebnisstatus(ergebnis: steuerErgebnis, vorlaeufig: steuerVorlaeufig);
+
+  Ergebnisstatus get nebenkostenStatus =>
+      ergebnisstatus(ergebnis: nebenkostenErgebnis, vorlaeufig: nebenkostenVorlaeufig);
+
+  /// Ergebnis − Schätzung; nur bei einem endgültigen Ergebnis mit Schätzung.
+  double? get steuerAbweichung =>
+      _abweichungZurSchaetzung(steuerStatus, steuerErgebnis, steuerSchaetzung);
+
+  double? get nebenkostenAbweichung =>
+      _abweichungZurSchaetzung(nebenkostenStatus, nebenkostenErgebnis, nebenkostenSchaetzung);
+}
+
+double? _abweichungZurSchaetzung(Ergebnisstatus status, double? ergebnis, double? schaetzung) =>
+    status != Ergebnisstatus.endgueltig || ergebnis == null || schaetzung == null
+        ? null
+        : ergebnis - schaetzung;

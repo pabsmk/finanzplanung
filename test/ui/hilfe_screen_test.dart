@@ -365,6 +365,26 @@ void main() {
         [hilfethemen.last],
       );
     });
+
+    test('die Eingabetaste: genau die Dialoge, in denen sie aus einem Textfeld nicht speichert',
+        () {
+      final tastatur = hilfethemen.singleWhere((t) => t.titel == 'Tastatur und schnelle Eingabe');
+      expect(
+        tastatur.text.replaceAll('\n', ' '),
+        contains('außer beim Abschließen eines Jahres, beim Übernehmen von Abrechnungen, beim '
+            'Speicherort und beim Einlesen eines Kontoauszugs;'),
+      );
+    });
+
+    test('mitgelieferte Werte, die du nicht geändert hast, berichtigt ein späteres Update', () {
+      final daten = hilfethemen.singleWhere((t) => t.text.contains('Werte 2027 ansehen'));
+      expect(
+        daten.text,
+        contains('mitgelieferte Werte, die du nicht geändert hast, berichtigt ein späteres '
+            'Update.'),
+      );
+      expect(daten.text, isNot(contains('vorläufige Werte ersetzt ein späteres Update')));
+    });
   });
 
   group('Über die App und Daten', () {
