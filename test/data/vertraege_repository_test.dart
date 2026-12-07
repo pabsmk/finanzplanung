@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
@@ -96,6 +96,89 @@ void main() {
     expect((await repo.beobachteZahlungen().first).map((z) => z.zuordnung), ['Gas']);
   });
 
+  group('Löschen samt Beitragsänderungen', () {
+    Future<void> beitragsaenderungen(VertragZeile v, double betrag) async {
+      for (final (monat, plus) in [(1, 0.0), (7, 5.0)]) {
+        await db.into(db.beitragsaenderungen).insert(BeitragsaenderungenCompanion.insert(
+              vertragId: v.id,
+              gueltigAb: DateTime.utc(2027, monat, 1),
+              betrag: betrag + plus,
+              erhoehungDurchAnbieter: Value(monat == 7),
+            ));
+      }
+    }
+
+    Future<List<(int, double, bool)>> aenderungen() async => [
+          for (final b in await db.select(db.beitragsaenderungen).get())
+            (b.vertragId, b.betrag, b.erhoehungDurchAnbieter),
+        ];
+
+    Future<Map<String, VertragZeile>> vertraege() async => {
+          for (final v in await repo.beobachteVertraege().first) v.name: v,
+        };
+
+    test('Löschen nimmt Zahlungen und Beitragsänderungen des Vertrags mit, sonst nichts',
+        () async {
+      await repo.speichern(vertrag('Strom'));
+      await repo.speichern(vertrag('Gas'));
+      final bisher = await vertraege();
+      expect((bisher['Strom']!.id, bisher['Gas']!.id), (1, 2));
+      await repo.zahlungErfassen(vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 95);
+      await repo.zahlungErfassen(vertrag: 'Gas', datum: DateTime.utc(2026, 11, 3), betrag: 60);
+      await beitragsaenderungen(bisher['Strom']!, 100);
+      await beitragsaenderungen(bisher['Gas']!, 65);
+      await handwahl('Abschlag Strom', zahlungsartVertrag, 'Strom');
+      await handwahl('Abschlag Gas', zahlungsartVertrag, 'Gas');
+
+      await repo.loeschen(bisher['Gas']!);
+
+      expect((await vertraege()).keys, ['Strom']);
+      expect((await repo.beobachteZahlungen().first).map((z) => z.zuordnung), ['Strom']);
+      expect(await handwahlen(), {
+        'Abschlag Strom': ('Energie', 'Zahlungen', zahlungsartVertrag, 'Strom'),
+        'Abschlag Gas': ('Energie', 'Zahlungen', '', ''),
+      });
+      expect(await aenderungen(), [(1, 100.0, false), (1, 105.0, true)]);
+      expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
+
+      // Die id des gelöschten Vertrags kommt nicht wieder.
+      await repo.speichern(vertrag('Wasser'));
+      expect((await vertraege())['Wasser']!.id, 3);
+      expect((await aenderungen()).where((a) => a.$1 == 3), isEmpty);
+      // Auch die ids der gelöschten Beitragsänderungen (3 und 4) kommen nicht wieder.
+      final neu = await db.into(db.beitragsaenderungen).insert(
+            BeitragsaenderungenCompanion.insert(
+              vertragId: 3,
+              gueltigAb: DateTime.utc(2027, 1, 1),
+              betrag: 30,
+            ),
+          );
+      expect(neu, 5);
+    });
+
+    test('scheitert das Löschen, bleibt alles stehen', () async {
+      await repo.speichern(vertrag('Strom'));
+      final strom = (await vertraege())['Strom']!;
+      await repo.zahlungErfassen(vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 95);
+      await beitragsaenderungen(strom, 100);
+      await handwahl('Abschlag Strom', zahlungsartVertrag, 'Strom');
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE DELETE ON vertraege '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.loeschen(strom),
+        throwsA(predicate((e) => '$e'.contains('gestört'))),
+      );
+
+      expect((await vertraege()).keys, ['Strom']);
+      expect((await repo.beobachteZahlungen().first).map((z) => z.zuordnung), ['Strom']);
+      expect(await handwahlen(), {
+        'Abschlag Strom': ('Energie', 'Zahlungen', zahlungsartVertrag, 'Strom'),
+      });
+      expect(await aenderungen(), [(1, 100.0, false), (1, 105.0, true)]);
+    });
+  });
+
   test('beim Umbenennen zieht die Handwahl offener Importzeilen mit um', () async {
     await repo.speichern(vertrag('Strom'));
     await repo.speichern(vertrag('Gas'));
@@ -153,5 +236,189 @@ void main() {
       );
     }
     expect(await db.select(db.zahlungen).get(), isEmpty);
+  });
+
+  group('Beitragsänderungen und geprüfte Frist schreiben', () {
+    DateTime tag(int j, int m, int t) => DateTime.utc(j, m, t);
+
+    late int strom;
+    late int gas;
+
+    setUp(() async {
+      await repo.speichern(vertrag('Strom'));
+      await repo.speichern(vertrag('Gas', betrag: 60));
+      final ids = {for (final v in await repo.beobachteVertraege().first) v.name: v.id};
+      strom = ids['Strom']!;
+      gas = ids['Gas']!;
+    });
+
+    /// Je Beitragsänderung: Vertrag, Tag, Betrag, Kennzeichen – nach Vertrag und Tag.
+    Future<List<(int, DateTime, double, bool)>> staende() async => [
+          for (final b in await repo.beobachteBeitragsaenderungen().first)
+            (b.vertragId, b.gueltigAb, b.betrag, b.erhoehungDurchAnbieter),
+        ];
+
+    /// Legt eine Beitragsänderung an der App vorbei an, auch an einem Tag, der
+    /// kein Monatserster ist.
+    Future<void> direkt(int vertragId, DateTime ab, double betrag) =>
+        db.into(db.beitragsaenderungen).insert(BeitragsaenderungenCompanion.insert(
+              vertragId: vertragId,
+              gueltigAb: ab,
+              betrag: betrag,
+            ));
+
+    test('eine neue Beitragsänderung gilt ab dem Monatsersten und trägt ihr Kennzeichen', () async {
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 7, 15), betrag: 105, erhoehungDurchAnbieter: true);
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 1, 1), betrag: 100, erhoehungDurchAnbieter: false);
+
+      expect(await staende(), [
+        (strom, tag(2027, 1, 1), 100.0, false),
+        (strom, tag(2027, 7, 1), 105.0, true),
+      ]);
+      // Die Zeile des Vertrags bleibt, wie sie war.
+      final zeile = (await repo.beobachteVertraege().first).firstWhere((v) => v.id == strom);
+      expect(zeile.betrag, 95);
+    });
+
+    test('mit dem bisherigen Tag wird die Beitragsänderung verschoben', () async {
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 1, 1), betrag: 100, erhoehungDurchAnbieter: true);
+      await repo.beitragSpeichern(gas,
+          gueltigAb: tag(2027, 1, 1), betrag: 65, erhoehungDurchAnbieter: false);
+
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 3, 1),
+          betrag: 102,
+          erhoehungDurchAnbieter: false,
+          bisherAb: tag(2027, 1, 1));
+
+      expect(await staende(), [
+        (strom, tag(2027, 3, 1), 102.0, false),
+        (gas, tag(2027, 1, 1), 65.0, false),
+      ]);
+    });
+
+    test('eine Beitragsänderung im selben Monat wird ersetzt, auch eine vom 15.', () async {
+      await direkt(strom, tag(2027, 7, 15), 104);
+      await direkt(strom, tag(2027, 8, 1), 110);
+      await direkt(gas, tag(2027, 7, 1), 65);
+
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 7, 20), betrag: 105, erhoehungDurchAnbieter: true);
+      expect(await staende(), [
+        (strom, tag(2027, 7, 1), 105.0, true),
+        (strom, tag(2027, 8, 1), 110.0, false),
+        (gas, tag(2027, 7, 1), 65.0, false),
+      ]);
+
+      // Derselbe Monatserste wird ebenfalls ersetzt, nicht doppelt angelegt.
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 7, 1), betrag: 106, erhoehungDurchAnbieter: false);
+      expect((await staende()).where((s) => s.$1 == strom), [
+        (strom, tag(2027, 7, 1), 106.0, false),
+        (strom, tag(2027, 8, 1), 110.0, false),
+      ]);
+    });
+
+    test('eine Beitragsänderung außerhalb der Laufzeit wird trotzdem gespeichert', () async {
+      final zeile = (await repo.beobachteVertraege().first).firstWhere((v) => v.id == strom);
+      await repo.speichern(
+        VertraegeCompanion(
+          name: const Value('Strom'),
+          beginn: Value(tag(2025, 6, 1)),
+          endetAm: Value(tag(2026, 12, 31)),
+        ),
+        bisher: zeile,
+      );
+
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2025, 1, 1), betrag: 90, erhoehungDurchAnbieter: false);
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 6, 1), betrag: 110, erhoehungDurchAnbieter: false);
+
+      expect((await staende()).map((s) => s.$2), [tag(2025, 1, 1), tag(2027, 6, 1)]);
+    });
+
+    test('für einen unbekannten Vertrag wird nichts geschrieben', () async {
+      await repo.beitragSpeichern(strom,
+          gueltigAb: tag(2027, 1, 1), betrag: 100, erhoehungDurchAnbieter: false);
+
+      await expectLater(
+        repo.beitragSpeichern(99,
+            gueltigAb: tag(2027, 1, 1), betrag: 120, erhoehungDurchAnbieter: false),
+        throwsStateError,
+      );
+      // Auch mit dem bisherigen Tag einer vorhandenen Beitragsänderung.
+      await expectLater(
+        repo.beitragSpeichern(99,
+            gueltigAb: tag(2027, 2, 1),
+            betrag: 120,
+            erhoehungDurchAnbieter: false,
+            bisherAb: tag(2027, 1, 1)),
+        throwsStateError,
+      );
+      expect(await staende(), [(strom, tag(2027, 1, 1), 100.0, false)]);
+    });
+
+    test('Löschen trifft genau den Tag dieses Vertrags', () async {
+      await direkt(strom, tag(2027, 7, 15), 104);
+      await direkt(strom, tag(2027, 1, 1), 100);
+      await direkt(gas, tag(2027, 1, 1), 65);
+
+      // Ohne Treffer geschieht nichts – auch nicht über den Monatsersten.
+      await repo.beitragLoeschen(strom, tag(2027, 7, 1));
+      await repo.beitragLoeschen(strom, tag(2027, 3, 1));
+      expect(await staende(), hasLength(3));
+
+      await repo.beitragLoeschen(strom, tag(2027, 7, 15));
+      await repo.beitragLoeschen(strom, tag(2027, 1, 1));
+      expect(await staende(), [(gas, tag(2027, 1, 1), 65.0, false)]);
+    });
+
+    test('die geprüfte Frist lässt sich setzen und zurücknehmen; Speichern lässt sie stehen',
+        () async {
+      Future<VertragZeile> zeile() async =>
+          (await repo.beobachteVertraege().first).firstWhere((v) => v.id == strom);
+
+      await repo.fristGeprueftSetzen(strom, tag(2027, 5, 31));
+      expect((await zeile()).fristGeprueftBis, tag(2027, 5, 31));
+      expect(
+        (await repo.beobachteVertraege().first).firstWhere((v) => v.id == gas).fristGeprueftBis,
+        isNull,
+      );
+
+      // Speichern mit den Feldern des Vertragsdialogs ändert die Prüfung nicht,
+      // auch nicht mit Enddatum und ohne Verlängerung.
+      await repo.speichern(
+        VertraegeCompanion(
+          name: const Value('Strom'),
+          anbieter: const Value('Stadtwerke'),
+          kategorie: const Value('Energie'),
+          vertragsnummer: const Value(''),
+          betrag: const Value(98),
+          intervall: const Value('monatlich'),
+          status: const Value(statusAktiv),
+          beginn: Value(tag(2025, 6, 1)),
+          mindestlaufzeitMonate: const Value(12),
+          verlaengerungMonate: const Value(0),
+          kuendigungsfristMonate: const Value(1),
+          endetAm: Value(tag(2027, 5, 31)),
+          jederzeitKuendbar: const Value(null),
+          kuendigungsfristTage: const Value(null),
+          laufzeitAb: const Value(null),
+        ),
+        bisher: await zeile(),
+      );
+      expect((await zeile()).betrag, 98);
+      expect((await zeile()).fristGeprueftBis, tag(2027, 5, 31));
+
+      await repo.fristGeprueftSetzen(strom, null);
+      final zurueck = await zeile();
+      expect(zurueck.fristGeprueftBis, isNull);
+      expect(zurueck.betrag, 98);
+      expect(zurueck.endetAm, tag(2027, 5, 31));
+    });
   });
 }

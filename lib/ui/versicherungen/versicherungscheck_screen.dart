@@ -176,8 +176,9 @@ class VersicherungscheckScreen extends ConsumerWidget {
             Text(
               'Der Check ordnet Verträge über den Suchbegriff im Vertragsnamen zu. '
               'Versicherungen ohne Vertrag in der App – zum Beispiel über den Arbeitgeber – als '
-              '„ohne Vertrag vorhanden“ markieren. Die Versicherungsbeiträge zählen alle aktiven '
-              'Verträge der Kategorie „$kategorieVersicherungen“.',
+              '„ohne Vertrag vorhanden“ markieren. Die Versicherungsbeiträge zählen alle Verträge '
+              'der Kategorie „$kategorieVersicherungen“, die am Stichtag nicht beendet sind – '
+              'gekündigte nur bis zu ihrem Enddatum.',
               style:
                   Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer),
             ),

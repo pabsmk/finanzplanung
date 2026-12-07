@@ -11,8 +11,10 @@ enum Aenderungshindernis {
   nachEnde,
 }
 
-/// Wie ein Posten geteilt wird, wenn sich sein Betrag ändert: Der bisherige
-/// Eintrag endet am Tag vor [beginnNeu], der neue übernimmt ein späteres Ende.
+/// Die Teilung, die ältere Versionen beim Ändern eines Betrags gespeichert
+/// haben: Der bisherige Eintrag endet am Tag vor [beginnNeu], der neue
+/// übernimmt ein späteres Ende. Die App teilt heute nicht mehr; die Teilung
+/// bleibt als Maßstab für früher so geteilte Einträge.
 typedef Betragsaenderung = ({DateTime endeBisher, DateTime beginnNeu, DateTime? endeNeu});
 
 /// Der Tag, ab dem ein neuer Betrag gilt: der Erste des Monats von [tag]. Der
@@ -36,7 +38,8 @@ Aenderungshindernis? pruefeBetragsaenderung({
   return null;
 }
 
-/// Teilt den Zeitraum eines Postens am Monat von [ab].
+/// Teilt den Zeitraum eines Postens am Monat von [ab] so, wie ältere Versionen
+/// es gespeichert haben.
 Betragsaenderung teileZeitraum({DateTime? ende, required DateTime ab}) {
   final tag = aenderungstag(ab);
   return (endeBisher: plusTage(tag, -1), beginnNeu: tag, endeNeu: ende);

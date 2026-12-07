@@ -89,7 +89,12 @@ class Budgetvergleich {
 typedef Budgetposten = ({String kategorie, double monatlich, DateTime? beginn, DateTime? ende});
 
 /// Ein Vertrag mit Kategorie und Monatswert (0 bei gekündigten).
-typedef Budgetvertrag = ({String kategorie, double monatlich});
+typedef Budgetvertrag = ({
+  String kategorie,
+  double monatlich,
+  DateTime? beginn,
+  DateTime? ende,
+});
 
 /// Ein Kredit mit Rate und Laufzeit.
 typedef Budgetkredit = ({double monatsrate, DateTime ersteRate, DateTime letzteRate});
@@ -130,7 +135,11 @@ Budgetvergleich berechneBudget({
             a.kategorie == kategorie && aktivImMonat(beginn: a.beginn, ende: a.ende, monat: anfang))
         .fold<double>(0, (s, a) => s + a.monatlich);
     return laufend +
-        vertraege.where((v) => v.kategorie == kategorie).fold<double>(0, (s, v) => s + v.monatlich);
+        vertraege
+            .where((v) =>
+                v.kategorie == kategorie &&
+                aktivImMonat(beginn: v.beginn, ende: v.ende, monat: anfang))
+            .fold<double>(0, (s, v) => s + v.monatlich);
   }
 
   final namen = _zeilennamen(kategorien, [

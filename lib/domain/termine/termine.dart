@@ -53,6 +53,19 @@ class Termineintrag {
           bezeichnung: 'Kündigungsfrist: $vertrag',
         );
 
+  /// Letzter Tag eines Vertrags mit Enddatum, siehe [vertragsendetag].
+  const Termineintrag.vertragsende({required String vertrag, required DateTime? datum})
+      : this(quelle: Terminquelle.vertraege, datum: datum, bezeichnung: 'Vertrag endet: $vertrag');
+
+  /// Erinnerung an das Sonderkündigungsrecht vor einer Erhöhung durch den
+  /// Anbieter, siehe [sonderkuendigungstag].
+  const Termineintrag.sonderkuendigungVertrag({required String vertrag, required DateTime? datum})
+      : this(
+          quelle: Terminquelle.vertraege,
+          datum: datum,
+          bezeichnung: 'Sonderkündigung prüfen: $vertrag',
+        );
+
   /// Voraussichtlich letzte Rate eines Kredits, solange er läuft.
   const Termineintrag.letzteRate({
     required String kredit,
@@ -258,6 +271,28 @@ class Terminliste {
 
   /// Der nächste Termin, der noch nicht verstrichen ist.
   Termin? get naechster => termine.where((t) => t.tage >= 0).firstOrNull;
+}
+
+/// Tag des Termins „Vertrag endet“: das Enddatum, bis einschließlich dieses
+/// Tags. Danach ist nichts mehr zu tun, deshalb verschwindet der Termin schon
+/// am Folgetag statt erst nach der üblichen Rückschau.
+DateTime? vertragsendetag({required DateTime? endetAm, required DateTime stichtag}) {
+  if (endetAm == null) return null;
+  final ende = nurDatum(endetAm);
+  return nurDatum(stichtag).isAfter(ende) ? null : ende;
+}
+
+/// Tag des Termins „Sonderkündigung prüfen“ vor einer Erhöhung, die ab
+/// [gueltigAb] gilt: erst einen Monat vorher, damit Zeit zum Kündigen bleibt;
+/// ist der vorbei, der Vortag des Wirksamwerdens. Ab dann gibt es keinen
+/// Termin mehr – er ist nie überfällig.
+DateTime? sonderkuendigungstag({required DateTime gueltigAb, required DateTime stichtag}) {
+  final ab = nurDatum(gueltigAb);
+  final heute = nurDatum(stichtag);
+  final monatVorher = edate(ab, -1);
+  if (!heute.isAfter(monatVorher)) return monatVorher;
+  if (heute.isBefore(ab)) return plusTage(ab, -1);
+  return null;
 }
 
 /// Sammelt die Termine aller Quellen wie das Blatt „Termine & Fristen“:

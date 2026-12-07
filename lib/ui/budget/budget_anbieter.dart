@@ -81,18 +81,19 @@ final budgetvergleichProvider =
     monat: monat,
     kategorien: kategorien.requireValue,
     budgets: budgets.requireValue,
+    // Je Abschnitt ein Eintrag: Ein Monat vor einer Betragsänderung rechnet
+    // mit dem alten Betrag, auch wenn der Stichtag schon danach liegt.
     ausgaben: [
       for (final p in ausgaben.requireValue)
-        (
-          kategorie: p.posten.kategorie,
-          monatlich: p.monatlich,
-          beginn: p.posten.beginn,
-          ende: p.posten.ende,
-        ),
+        for (final a in p.abschnitte)
+          (kategorie: p.posten.kategorie, monatlich: a.monatlich, beginn: a.beginn, ende: a.ende),
     ],
+    // Ein Vertrag zählt erst ab dem Monat seines Beginns und bis zum Monat
+    // seines Endes; einer, der nicht zählt, hat keinen Abschnitt.
     vertraege: [
       for (final v in vertraege.requireValue)
-        (kategorie: v.vertrag.kategorie, monatlich: v.monatlich),
+        for (final a in v.lauf.abschnitte)
+          (kategorie: v.vertrag.kategorie, monatlich: a.monatlich, beginn: a.beginn, ende: a.ende),
     ],
     kredite: [
       for (final k in kredite.requireValue)

@@ -194,7 +194,7 @@ void main() {
     expect(_wert('Zinskosten Kredite (laut Plan)', euro(1240)), findsOneWidget);
     expect(_wert('Tilgung Kredite (laut Plan)', euro(4820.5)), findsOneWidget);
     expect(
-      _wert('Versicherungsbeiträge pro Jahr (Stand 14.02.2027)', euro(2140)),
+      _wert('Versicherungsbeiträge im Jahr (Stand 14.02.2027)', euro(2140)),
       findsOneWidget,
     );
     expect(find.textContaining('nach dem Abschluss geändert'), findsNothing);

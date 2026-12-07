@@ -40,6 +40,27 @@ final _kreditzahlungenProvider = StreamProvider<List<ZahlungZeile>>(
   (ref) => ref.watch(krediteRepositoryProvider).beobachteZahlungen(),
 );
 
+/// Die erfassten Zahlungen des Kredits mit der id [kreditId] als Zeilen,
+/// neueste zuerst (am selben Tag die zuletzt erfasste zuerst); `null`,
+/// solange Kredite oder Zahlungen noch keinen Wert haben oder es den Kredit
+/// nicht gibt. Liest dieselben Ströme wie die Übersicht, damit
+/// [kreditdatenLadenProvider] auch diese Liste abdeckt.
+final kreditzahlungszeilenProvider =
+    Provider.family<List<ZahlungZeile>?, int>((ref, kreditId) {
+  final kredite = ref.watch(_kreditzeilenProvider);
+  final zahlungen = ref.watch(_kreditzahlungenProvider);
+  if (!kredite.hasValue || !zahlungen.hasValue) return null;
+  final kredit = kredite.requireValue.where((k) => k.id == kreditId).firstOrNull;
+  if (kredit == null) return null;
+  return [
+    for (final z in zahlungen.requireValue)
+      if (z.zuordnung == kredit.name) z,
+  ]..sort((a, b) {
+      final nachDatum = b.datum.compareTo(a.datum);
+      return nachDatum != 0 ? nachDatum : b.id.compareTo(a.id);
+    });
+});
+
 /// Ob die Kredite oder ihre Zahlungen gerade laden oder neu laden – nach dem
 /// Neuöffnen der Datenbank zeigen sie bis dahin noch die Werte der vorigen.
 final kreditdatenLadenProvider = Provider<bool>((ref) =>

@@ -97,6 +97,9 @@ void main() {
       Prueftabelle.zaehlergutschriften: db.zaehlergutschriften,
       Prueftabelle.lieferungen: db.lieferungen,
       Prueftabelle.zaehlerabrechnungen: db.zaehlerabrechnungen,
+      Prueftabelle.einnahmenstaende: db.einnahmenstaende,
+      Prueftabelle.ausgabenstaende: db.ausgabenstaende,
+      Prueftabelle.beitragsaenderungen: db.beitragsaenderungen,
     }.entries.where((e) => e.key != e.value.actualTableName), isEmpty);
   });
 
@@ -527,6 +530,146 @@ void main() {
       }
       expect(await zahlungen(), hasLength(1));
       expect(await db.select(db.zaehler).get(), hasLength(1));
+    });
+  });
+
+  group('Verlaufszeilen ohne Haupteintrag', () {
+    late int ersteEinnahme;
+    late int zweiteEinnahme;
+    late int ersteAusgabe;
+    late int zweiteAusgabe;
+    late int ersterVertrag;
+    late int zweiterVertrag;
+
+    /// Je zwei Einnahmen, Ausgaben und Verträge mit je einem Stand – danach ist
+    /// je der erste an der App vorbei gelöscht.
+    setUp(() async {
+      Future<int> einnahme(String name) => db.into(db.einnahmen).insert(
+            EinnahmenCompanion.insert(
+              bezeichnung: name,
+              kategorie: 'Gehalt',
+              betrag: 3000,
+              intervall: 'monatlich',
+            ),
+          );
+      Future<int> ausgabe(String name) => db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+            bezeichnung: name,
+            kategorie: 'Wohnen',
+            art: 'Fix',
+            betrag: 1000,
+            intervall: 'monatlich',
+          ));
+      Future<int> vertragMitId(String name) => db.into(db.vertraege).insert(
+            VertraegeCompanion.insert(
+              name: name,
+              kategorie: 'Energie',
+              betrag: 90,
+              intervall: 'monatlich',
+            ),
+          );
+      ersteEinnahme = await einnahme('Gehalt alt');
+      zweiteEinnahme = await einnahme('Gehalt neu');
+      ersteAusgabe = await ausgabe('Miete alt');
+      zweiteAusgabe = await ausgabe('Miete neu');
+      ersterVertrag = await vertragMitId('Strom alt');
+      zweiterVertrag = await vertragMitId('Strom neu');
+      final ab = DateTime.utc(2027, 1, 1);
+      for (final id in [ersteEinnahme, zweiteEinnahme]) {
+        await db.into(db.einnahmenstaende).insert(
+              EinnahmenstaendeCompanion.insert(einnahmeId: id, gueltigAb: ab, betrag: 3100),
+            );
+      }
+      for (final id in [ersteAusgabe, zweiteAusgabe]) {
+        await db.into(db.ausgabenstaende).insert(
+              AusgabenstaendeCompanion.insert(ausgabeId: id, gueltigAb: ab, betrag: 1050),
+            );
+      }
+      for (final id in [ersterVertrag, zweiterVertrag]) {
+        await db.into(db.beitragsaenderungen).insert(
+              BeitragsaenderungenCompanion.insert(vertragId: id, gueltigAb: ab, betrag: 95),
+            );
+      }
+      expect(await repo.pruefe(), isEmpty);
+      await (db.delete(db.einnahmen)..where((e) => e.id.equals(ersteEinnahme))).go();
+      await (db.delete(db.ausgaben)..where((a) => a.id.equals(ersteAusgabe))).go();
+      await (db.delete(db.vertraege)..where((v) => v.id.equals(ersterVertrag))).go();
+    });
+
+    test('werden je Tabelle gefunden und lassen sich löschen', () async {
+      final befunde = await repo.pruefe();
+      expect(
+        befunde.map((b) => (b.art, b.bezug, b.zeilen.length, b.zeilen.first.bezeichnung)),
+        [
+          (Befundart.unterzeileOhneHaupteintrag, 'ausgabenstaende', 1, 'ausgaben'),
+          (Befundart.unterzeileOhneHaupteintrag, 'beitragsaenderungen', 1, 'vertraege'),
+          (Befundart.unterzeileOhneHaupteintrag, 'einnahmenstaende', 1, 'einnahmen'),
+        ],
+      );
+      expect(befunde.map((b) => b.abhilfen), everyElement({Abhilfe.loeschen}));
+      for (final befund in befunde) {
+        expect(befund.zeilen.single.tabelle, befund.bezug);
+        expect(await repo.unterzeilenLoeschen(befund.bezug, ids(befund)), 1);
+      }
+
+      expect(await repo.pruefe(), isEmpty);
+      expect(
+        [for (final s in await db.select(db.einnahmenstaende).get()) s.einnahmeId],
+        [zweiteEinnahme],
+      );
+      expect(
+        [for (final s in await db.select(db.ausgabenstaende).get()) s.ausgabeId],
+        [zweiteAusgabe],
+      );
+      expect(
+        [for (final s in await db.select(db.beitragsaenderungen).get()) s.vertragId],
+        [zweiterVertrag],
+      );
+    });
+
+    test('was seinen Haupteintrag hat, bleibt auch auf Wunsch stehen', () async {
+      final alle = [for (final s in await db.select(db.einnahmenstaende).get()) s.id];
+      expect(alle, hasLength(2));
+
+      expect(await repo.unterzeilenLoeschen('einnahmenstaende', alle), 1);
+
+      final uebrig = await db.select(db.einnahmenstaende).getSingle();
+      expect(uebrig.einnahmeId, zweiteEinnahme);
+    });
+
+    test('ein Vertrag mit Zahlungen und Beitragsänderungen', () async {
+      await zahlung(zahlungsartVertrag, 'Strom alt', DateTime.utc(2027, 1, 15), 95);
+
+      final befunde = await repo.pruefe();
+      final art = [
+        for (final b in befunde)
+          if (b.art == Befundart.zahlungOhneVertrag || b.bezug == 'beitragsaenderungen')
+            (b.art, b.bezug),
+      ];
+      expect(art, [
+        (Befundart.zahlungOhneVertrag, 'Strom alt'),
+        (Befundart.unterzeileOhneHaupteintrag, 'beitragsaenderungen'),
+      ]);
+
+      final aenderungen = befunde.firstWhere((b) => b.bezug == 'beitragsaenderungen');
+      expect(await repo.unterzeilenLoeschen('beitragsaenderungen', ids(aenderungen)), 1);
+
+      expect(await zahlungen(), hasLength(1));
+      final danach = await repo.pruefe();
+      expect(
+        danach.where((b) => b.art == Befundart.zahlungOhneVertrag).map((b) => b.bezug),
+        ['Strom alt'],
+      );
+      expect(danach.where((b) => b.bezug == 'beitragsaenderungen'), isEmpty);
+    });
+
+    test('Haupttabellen haben keine Unterzeilen', () async {
+      for (final tabelle in ['einnahmen', 'ausgaben', 'vertraege']) {
+        expect(() => repo.unterzeilenLoeschen(tabelle, [zweiteEinnahme]), throwsArgumentError);
+      }
+      expect(await db.select(db.einnahmen).get(), hasLength(1));
+      expect(await db.select(db.ausgaben).get(), hasLength(1));
+      expect(await db.select(db.vertraege).get(), hasLength(1));
+      expect(await db.select(db.einnahmenstaende).get(), hasLength(2));
     });
   });
 

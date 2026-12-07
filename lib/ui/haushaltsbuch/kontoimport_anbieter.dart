@@ -176,7 +176,8 @@ Zahlungszuordnung? _zuordnung(ImportZeile zeile, List<Zahlungsziel> ziele) {
       return (zahlungsart: zeile.zahlungsart, name: zeile.zuordnung);
     }
   }
-  final vorschlag = zuordnungsvorschlag(zeile.verwendungszweck, ziele);
+  final vorschlag =
+      zuordnungsvorschlag(zeile.verwendungszweck, ziele, buchungstag: zeile.buchungstag);
   return vorschlag == null
       ? null
       : (zahlungsart: zahlungsartFuer(vorschlag), name: vorschlag.name);
@@ -206,7 +207,13 @@ final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
 
   final ziele = [
     for (final v in vertraege.requireValue)
-      Zahlungsziel(name: v.vertrag.name, anbieter: v.vertrag.anbieter, kredit: false),
+      Zahlungsziel(
+        name: v.vertrag.name,
+        anbieter: v.vertrag.anbieter,
+        kredit: false,
+        endetAm: v.vertrag.endetAm,
+        nummer: v.vertrag.vertragsnummer,
+      ),
     for (final k in kredite.requireValue)
       Zahlungsziel(name: k.zeile.name, anbieter: k.zeile.bank, kredit: true),
   ];

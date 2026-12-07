@@ -837,6 +837,37 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('zwei gleichnamige Einnahmen ohne Beginn: Jede zählt für sich, die Summe stimmt',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      final zinsen = await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+            bezeichnung: 'Zinsen',
+            kategorie: 'Kapitalerträge',
+            betrag: 320,
+            intervall: 'jährlich',
+          ));
+      await db.into(db.einnahmenstaende).insert(EinnahmenstaendeCompanion.insert(
+          einnahmeId: zinsen, gueltigAb: DateTime.utc(2026, 3), betrag: 400));
+      await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+            bezeichnung: 'Zinsen',
+            kategorie: 'Kapitalerträge',
+            betrag: 120,
+            intervall: 'jährlich',
+            ende: Value(DateTime.utc(2026, 2, 28)),
+          ));
+    });
+    await _oeffne(tester, 'Renten & Kapital');
+
+    // Die erste zählt 2/12 × 320 € und am 01.03.2026 400 € (453,33 €), die
+    // zweite 2/12 × 120 € – zusammen 473,33 €. Mit einer durchgehenden Kette
+    // wären es 386,67 € + 20,00 €.
+    expect(
+      _steuerzeilen(tester, 'Kapitalerträge – Anlage KAP')['Kapitalerträge im Jahr'],
+      ('', '', euro(473.33), 'aus den Einnahmen „Kapitalerträge“ – nur der Teil, der 2026 anfällt'),
+    );
+    await beendeApp(tester);
+  });
+
   testWidgets('Enter im Datumsfeld speichert den Beleg', (tester) async {
     final db = await starteApp(tester);
     await _oeffne(tester, 'Belege');

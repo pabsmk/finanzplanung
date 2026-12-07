@@ -1,6 +1,7 @@
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/ui/widgets/datum_feld.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -199,6 +200,37 @@ void main() {
       final zahlungen = (await tester.runAsync(() => db.select(db.zahlungen).get()))!;
       expect([for (final z in zahlungen) (z.zuordnung, datumText(z.datum))], [
         ('Strom', '31.12.2026'),
+      ]);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Vertragszahlung, bearbeitet und unverändert gespeichert', (tester) async {
+      final db = await starteApp(
+        tester,
+        uhr: _januar,
+        vorbereiten: (db) async {
+          await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+                name: 'Strom',
+                kategorie: 'Energie',
+                betrag: 95,
+                intervall: 'monatlich',
+              ));
+          await VertraegeRepository(db)
+              .zahlungErfassen(vertrag: 'Strom', datum: DateTime.utc(2024, 3, 15), betrag: 95);
+        },
+      );
+      await _tippe(tester, find.text('Verträge'));
+      await _tippe(tester, find.text('Strom'));
+      await _tippe(tester, find.text('15.03.2024'));
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(_inhalt(tester, 'Datum'), '15.03.2024');
+      await _tippe(tester, find.text('Speichern'));
+
+      // Ein volles Datum in der Vergangenheit bleibt, wie es ist.
+      expect(find.byType(Dialog), findsNothing);
+      final zahlungen = (await tester.runAsync(() => db.select(db.zahlungen).get()))!;
+      expect([for (final z in zahlungen) (z.zuordnung, datumText(z.datum))], [
+        ('Strom', '15.03.2024'),
       ]);
       await beendeApp(tester);
     });

@@ -10,6 +10,7 @@ import '../../data/seed/listen.dart' as listen;
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../design/tokens.dart';
 import '../kredite/kredite_anbieter.dart';
+import '../widgets/betragsfeld.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -190,7 +191,10 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
     text: widget.bisher?.zieldatum == null ? '' : datumText(widget.bisher!.zieldatum!),
   );
   late final _gespart = _betrag(widget.bisher?.bereitsGespart ?? 0);
-  late final _rate = _betrag(widget.bisher?.geplanteRate ?? 0);
+  late final _rate = BetragController(
+    wert: widget.bisher?.geplanteRate ?? 0,
+    gespeichert: Betragseinheit.monat,
+  );
   late String _prioritaet = widget.bisher?.prioritaet ?? listen.prioritaeten[1];
   bool _speichert = false;
 
@@ -215,7 +219,7 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
             zielbetrag: Value(zahlAusText(_zielbetrag.text)!),
             zieldatum: Value(_zieldatum.datum(ref)),
             bereitsGespart: Value(zahlAusText(_gespart.text)!),
-            geplanteRate: Value(zahlAusText(_rate.text)!),
+            geplanteRate: Value(Betragsfeld.wert(_rate)!),
           ),
           id: widget.bisher?.id,
         );
@@ -247,6 +251,8 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
     return Dialograhmen(
       titel: widget.bisher == null ? 'Neues Sparziel' : 'Sparziel bearbeiten',
       formular: _formular,
+      // Breit genug, dass neben dem Umschalter der Rate auch ein Jahresbetrag Platz hat.
+      breite: 608,
       onSpeichern: _speichert ? null : _speichern,
       onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
       kinder: [
@@ -268,7 +274,12 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
         ]),
         Formularzeile(felder: [
           betrag(_gespart, 'Bereits gespart'),
-          betrag(_rate, 'Geplante Rate'),
+          Betragsfeld(
+            controller: _rate,
+            bezeichnung: 'Geplante Rate',
+            unlesbarText: 'Betrag angeben, z. B. 1.250,00',
+            negativText: 'Betrag darf nicht negativ sein',
+          ),
         ]),
         Formularzeile(felder: [
           DropdownButtonFormField<String>(

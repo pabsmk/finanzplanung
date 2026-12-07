@@ -184,6 +184,20 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('der Erklärsatz nennt, welche Verträge die Beiträge zählen', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester);
+
+    expect(
+      find.textContaining('Die Versicherungsbeiträge zählen alle Verträge der Kategorie '
+          '„Versicherungen“, die am Stichtag nicht beendet sind – gekündigte nur bis zu ihrem '
+          'Enddatum.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('alle aktiven Verträge'), findsNothing);
+    await beendeApp(tester);
+  });
+
   testWidgets('„ohne Vertrag vorhanden“ schließt die Lücke', (tester) async {
     final db = await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffne(tester);

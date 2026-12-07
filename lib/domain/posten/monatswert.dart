@@ -94,11 +94,12 @@ typedef Zahlungsposten = ({
 /// Je Posten aus [posten] der Betrag, der in [jahr] anfällt – in derselben
 /// Reihenfolge wie [posten].
 ///
-/// „Betrag ändern ab …“ teilt einen Posten in einen Vorgänger, der am Vortag
-/// endet, und einen Nachfolger mit gleicher Bezeichnung und gleichem
-/// Intervall. Der Beginn des Nachfolgers ist kein Zahltermin. Posten, bei
-/// denen der Beginn des einen auf den Tag nach dem Ende des anderen fällt,
-/// zählen deshalb als eine Kette: Den Rhythmus gibt der Beginn des ersten
+/// Ketten aus einem Vorgänger, der am Vortag endet, und einem Nachfolger mit
+/// gleicher Bezeichnung und gleichem Intervall sind die Abschnitte eines
+/// Betragsverlaufs und früher mit „Betrag ändern ab …“ geteilte Einträge. Der
+/// Beginn des Nachfolgers ist kein Zahltermin. Posten, bei denen der Beginn
+/// des einen auf den Tag nach dem Ende des anderen fällt, zählen deshalb als
+/// eine Kette ([postenketten]): Den Rhythmus gibt der Beginn des ersten
 /// Glieds vor, an jedem Zahltermin zählt der Betrag des Glieds, das an diesem
 /// Tag läuft, und nach dem Ende des letzten Glieds zählt nichts mehr. Hat das
 /// erste Glied keinen Beginn oder ist das Intervall monatlich oder ohne ganze
@@ -108,29 +109,6 @@ typedef Zahlungsposten = ({
 /// Funktion nicht: Dort reißt die Kette, und jede Seite zählt für sich.
 List<double> betraegeImJahr(List<Zahlungsposten> posten, {required int jahr}) {
   final ergebnis = List<double>.filled(posten.length, 0);
-  final nachfolger = [for (final _ in posten) <int>[]];
-  final vorgaenger = [for (final _ in posten) <int>[]];
-  for (final (i, p) in posten.indexed) {
-    final ende = p.ende;
-    if (ende == null) continue;
-    final folgetag = plusTage(ende, 1);
-    for (final (j, q) in posten.indexed) {
-      final beginn = q.beginn;
-      if (i == j || beginn == null) continue;
-      if (q.bezeichnung == p.bezeichnung &&
-          q.intervall == p.intervall &&
-          nurDatum(beginn) == folgetag) {
-        nachfolger[i].add(j);
-        vorgaenger[j].add(i);
-      }
-    }
-  }
-  int? weiter(int i) =>
-      nachfolger[i].length == 1 && vorgaenger[nachfolger[i].single].length == 1
-          ? nachfolger[i].single
-          : null;
-  bool hatVorgaenger(int j) =>
-      vorgaenger[j].length == 1 && nachfolger[vorgaenger[j].single].length == 1;
 
   void rechne(List<int> kette) {
     final erstes = posten[kette.first];
@@ -159,20 +137,60 @@ List<double> betraegeImJahr(List<Zahlungsposten> posten, {required int jahr}) {
     }
   }
 
-  final gerechnet = <int>{};
+  for (final kette in postenketten(posten)) {
+    rechne(kette);
+  }
+  return ergebnis;
+}
+
+/// Die Ketten aus [posten] als Indizes in Kettenreihenfolge: erst je Glied ohne
+/// eindeutigen Vorgänger seine Kette, in der Reihenfolge der Indizes, danach
+/// jedes übrige Glied als Kette der Länge 1.
+///
+/// Ein Glied folgt auf ein anderes, wenn beide dieselbe Bezeichnung und
+/// dasselbe Intervall haben und es am Tag nach dessen Ende beginnt. Kommen für
+/// ein Glied zwei Nachfolger oder zwei Vorgänger in Frage, reißt die Kette
+/// dort, und jede Seite steht für sich.
+List<List<int>> postenketten(List<Zahlungsposten> posten) {
+  final nachfolger = [for (final _ in posten) <int>[]];
+  final vorgaenger = [for (final _ in posten) <int>[]];
+  for (final (i, p) in posten.indexed) {
+    final ende = p.ende;
+    if (ende == null) continue;
+    final folgetag = plusTage(ende, 1);
+    for (final (j, q) in posten.indexed) {
+      final beginn = q.beginn;
+      if (i == j || beginn == null) continue;
+      if (q.bezeichnung == p.bezeichnung &&
+          q.intervall == p.intervall &&
+          nurDatum(beginn) == folgetag) {
+        nachfolger[i].add(j);
+        vorgaenger[j].add(i);
+      }
+    }
+  }
+  int? weiter(int i) =>
+      nachfolger[i].length == 1 && vorgaenger[nachfolger[i].single].length == 1
+          ? nachfolger[i].single
+          : null;
+  bool hatVorgaenger(int j) =>
+      vorgaenger[j].length == 1 && nachfolger[vorgaenger[j].single].length == 1;
+
+  final ketten = <List<int>>[];
+  final erfasst = <int>{};
   for (var i = 0; i < posten.length; i++) {
     if (hatVorgaenger(i)) continue;
     final kette = [i];
     for (var n = weiter(i); n != null && !kette.contains(n); n = weiter(n)) {
       kette.add(n);
     }
-    rechne(kette);
-    gerechnet.addAll(kette);
+    ketten.add(kette);
+    erfasst.addAll(kette);
   }
   // Nur bei widersprüchlichen Daten (Beginn nach dem Ende) kann ein Kreis
-  // ohne erstes Glied entstehen; seine Posten zählen je für sich.
+  // ohne erstes Glied entstehen; seine Posten stehen je für sich.
   for (var i = 0; i < posten.length; i++) {
-    if (!gerechnet.contains(i)) rechne([i]);
+    if (!erfasst.contains(i)) ketten.add([i]);
   }
-  return ergebnis;
+  return ketten;
 }

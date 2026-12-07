@@ -230,6 +230,57 @@ Befund _doppelt(String name, {int anzahl = 2, bool kredit = false}) => Befund(
       abhilfen: const {},
     );
 
+/// Die Warmmiete, zweimal mit „Betrag ändern ab …“ geteilt: drei Ausgaben
+/// mit den ids 1 bis 3.
+Future<void> _warmmiete(AppDatenbank db) async {
+  Future<void> glied(double betrag, DateTime beginn, DateTime? ende) =>
+      db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+            bezeichnung: 'Warmmiete',
+            kategorie: 'Wohnen',
+            art: 'Fix',
+            betrag: betrag,
+            intervall: 'monatlich',
+            beginn: Value(beginn),
+            ende: Value(ende),
+          ));
+  await glied(1050, DateTime.utc(2024), DateTime.utc(2025, 6, 30));
+  await glied(1086.86, DateTime.utc(2025, 7), DateTime.utc(2026, 10, 31));
+  await glied(1127.51, DateTime.utc(2026, 11), null);
+}
+
+/// Der Befund zur [_warmmiete].
+Befund _geteilteWarmmiete() => Befund(
+      art: Befundart.postenGeteilt,
+      bezug: 'Warmmiete',
+      einnahmen: false,
+      staende: 2,
+      zeilen: [
+        for (final (id, beginn, betrag) in [
+          (1, DateTime.utc(2024), 1050.0),
+          (2, DateTime.utc(2025, 7), 1086.86),
+          (3, DateTime.utc(2026, 11), 1127.51),
+        ])
+          Befundzeile(
+            tabelle: Prueftabelle.ausgaben,
+            kennung: '$id',
+            bezeichnung: 'Warmmiete',
+            datum: beginn,
+            betrag: betrag,
+          ),
+      ],
+      abhilfen: const {Abhilfe.zusammenfuehren},
+    );
+
+const _geteiltErklaerung = '„Betrag ändern ab …“ hat diese Einträge früher geteilt. '
+    'Zusammengeführt wird jeder ein Eintrag mit Betragsverlauf; Jahresplan, Budget und Steuer '
+    'bleiben gleich.';
+
+const _warmmieteTitel = '„Warmmiete“ steht als 3 Einträge da';
+
+/// Mit [euro], weil zwischen Betrag und „€“ ein geschütztes Leerzeichen steht.
+final _warmmieteText = 'Ausgaben · ${euro(1050)} bis 30.06.2025, ${euro(1086.86)} bis '
+    '31.10.2026, danach ${euro(1127.51)}. Zusammengeführt: 1 Eintrag mit 2 Betragsänderungen.';
+
 void main() {
   testWidgets('bei den Beispieldaten ist alles in Ordnung', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
@@ -976,6 +1027,90 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('Beitragsänderungen ohne Vertrag lassen sich nach Rückfrage löschen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      final strom = await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+            name: 'Strom',
+            kategorie: 'Energie',
+            betrag: 49,
+            intervall: 'monatlich',
+          ));
+      for (final (monat, betrag) in [(1, 52.0), (7, 55.0)]) {
+        await db.into(db.beitragsaenderungen).insert(BeitragsaenderungenCompanion.insert(
+              vertragId: strom,
+              gueltigAb: DateTime.utc(2027, monat, 1),
+              betrag: betrag,
+            ));
+      }
+      // An der App vorbei gelöscht – sie nähme die Beitragsänderungen mit.
+      await (db.delete(db.vertraege)..where((v) => v.id.equals(strom))).go();
+    });
+
+    await _oeffne(tester);
+
+    expect(find.text('2 Beitragsänderungen ohne Vertrag'), findsOneWidget);
+    expect(
+      find.text('Der Vertrag wurde gelöscht; in der App sind die Zeilen nicht mehr zu sehen.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, _knopf('Löschen'));
+    expect(find.text('Zeilen löschen?'), findsOneWidget);
+    expect(
+      find.text('2 Beitragsänderungen ohne Vertrag werden gelöscht. '
+          'Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, _knopf('Löschen').last);
+
+    expect(find.text('2 Zeilen gelöscht.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(await tester.runAsync(() => db.select(db.beitragsaenderungen).get()), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Betragsänderung ohne Ausgabe lässt sich nach Rückfrage löschen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      final miete = await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+            bezeichnung: 'Miete',
+            kategorie: 'Wohnen',
+            art: 'Fix',
+            betrag: 1000,
+            intervall: 'monatlich',
+          ));
+      await db.into(db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+            ausgabeId: miete,
+            gueltigAb: DateTime.utc(2027, 1, 1),
+            betrag: 1050,
+          ));
+      // An der App vorbei gelöscht – sie nähme die Betragsänderung mit.
+      await (db.delete(db.ausgaben)..where((a) => a.id.equals(miete))).go();
+    });
+
+    await _oeffne(tester);
+
+    expect(find.text('1 Betragsänderung ohne Ausgabe'), findsOneWidget);
+    expect(
+      find.text('Die Ausgabe wurde gelöscht; in der App ist die Zeile nicht mehr zu sehen.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, _knopf('Löschen'));
+    expect(find.text('Zeile löschen?'), findsOneWidget);
+    expect(
+      find.text('1 Betragsänderung ohne Ausgabe wird gelöscht. '
+          'Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, _knopf('Löschen').last);
+
+    expect(find.text('1 Zeile gelöscht.'), findsOneWidget);
+    expect(await tester.runAsync(() => db.select(db.ausgabenstaende).get()), isEmpty);
+    await beendeApp(tester);
+  });
+
   testWidgets('eine beschädigte Datei steht rot über allem anderen', (tester) async {
     await starteApp(tester, vorbereiten: (db) async {
       await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(1, 15), 49);
@@ -1094,6 +1229,150 @@ void main() {
     await _tippe(tester, schliessen);
     expect(find.byType(DatenpruefungDialog), findsNothing);
     await beendeApp(tester);
+  });
+
+  group('Geteilte Einträge', () {
+    testWidgets('allein sind sie keine Auffälligkeit, sondern ein eigener Abschnitt',
+        (tester) async {
+      await starteApp(tester);
+
+      await _oeffne(tester, befunde: [_geteilteWarmmiete()], nachUpdate: true);
+
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.textContaining('Auffälligkeit'), findsNothing);
+      // „Etwas gefunden, das ins Leere zeigt“ stimmt dann nicht.
+      expect(find.text(_einleitung), findsOneWidget);
+      expect(find.text('Geteilte Einträge'), findsOneWidget);
+      expect(find.text(_geteiltErklaerung), findsOneWidget);
+      expect(find.text(_warmmieteTitel), findsOneWidget);
+      expect(find.text(_warmmieteText), findsOneWidget);
+      expect(tester.widget<TextButton>(_knopf('Zusammenführen …')).onPressed, isNotNull);
+      double oben(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(oben('Alles in Ordnung'), lessThan(oben('Geteilte Einträge')));
+      expect(oben('Geteilte Einträge'), lessThan(oben(_geteiltErklaerung)));
+      expect(oben(_geteiltErklaerung), lessThan(oben(_warmmieteTitel)));
+      final ueberschrift = tester.widget<Text>(find.text('Geteilte Einträge'));
+      final theme = Theme.of(tester.element(find.text('Geteilte Einträge')));
+      expect(ueberschrift.style?.fontSize, theme.textTheme.titleSmall?.fontSize);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('neben anderen Befunden zählt das Band nur die anderen; der Abschnitt steht '
+        'darunter', (tester) async {
+      await starteApp(tester);
+
+      await _oeffne(tester, befunde: [_doppelt('Strom'), _geteilteWarmmiete()]);
+
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      expect(find.text('Alles in Ordnung'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Zwei Verträge heißen „Strom“')).dy,
+        lessThan(tester.getTopLeft(find.text('Geteilte Einträge')).dy),
+      );
+      expect(find.text(_warmmieteTitel), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Zusammenführen …“ fragt nach, sichert und führt zusammen', (tester) async {
+      final sicherung = TestSicherung(datei: '$testDatenordner\\finanzplanung.sqlite');
+      final db = await starteApp(tester, vorbereiten: _warmmiete, sicherung: sicherung);
+      Future<int> ausgaben() async =>
+          (await tester.runAsync(() => db.select(db.ausgaben).get()))!.length;
+
+      await _oeffne(tester);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.text(_warmmieteText), findsOneWidget);
+
+      await _tippe(tester, _knopf('Zusammenführen …'));
+      expect(find.text('Einträge zusammenführen?'), findsOneWidget);
+      expect(
+        find.text('Aus den 3 Einträgen „Warmmiete“ wird ein Eintrag mit 2 Betragsänderungen. '
+            'Jahresplan, Budget und Steuer bleiben gleich.\n\nVorher legt die App eine '
+            'Sicherung an.'),
+        findsOneWidget,
+      );
+      final dialog = find.byType(AlertDialog);
+      expect(
+        tester
+            .widgetList<TextButton>(find.descendant(of: dialog, matching: find.byType(TextButton)))
+            .map((k) => (k.child! as Text).data),
+        ['Abbrechen', 'Zusammenführen'],
+      );
+
+      // Abbrechen ändert nichts.
+      await _tippe(tester, find.descendant(of: dialog, matching: _knopf('Abbrechen')));
+      expect(sicherung.aufrufe, isNot(contains('sichere')));
+      expect(await ausgaben(), 3);
+
+      await _tippe(tester, _knopf('Zusammenführen …'));
+      await _tippe(tester, find.descendant(of: dialog, matching: _knopf('Zusammenführen')));
+
+      expect(find.text('„Warmmiete“ ist jetzt ein Eintrag mit Betragsverlauf.'), findsOneWidget);
+      expect(sicherung.aufrufe, contains('sichere'));
+      expect(await ausgaben(), 1);
+      // Danach ist neu geprüft: Es gibt nichts mehr zusammenzuführen.
+      expect(find.text('Geteilte Einträge'), findsNothing);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.text('Das hat nicht geklappt'), findsNothing);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert die Sicherung, wird nichts zusammengeführt', (tester) async {
+      // Ohne Datei legt der Sicherungsdienst der Tests keine Sicherung an.
+      final db = await starteApp(tester, vorbereiten: _warmmiete);
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Zusammenführen …'));
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(AlertDialog), matching: _knopf('Zusammenführen')),
+      );
+
+      expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+      expect(
+        find.text('Die Sicherung ließ sich nicht anlegen – es wurde nichts zusammengeführt.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('ist jetzt ein Eintrag'), findsNothing);
+      expect((await tester.runAsync(() => db.select(db.ausgaben).get()))!.length, 3);
+      expect(await tester.runAsync(() => db.select(db.ausgabenstaende).get()), isEmpty);
+      expect(find.text(_warmmieteTitel), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('aus der Datenbank: eigene Betragsänderungen zählen mit, eine ruhende verhindert '
+        'das Angebot', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _warmmiete(db);
+        await db.into(db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+              ausgabeId: 2,
+              gueltigAb: DateTime.utc(2026),
+              betrag: 1090,
+            ));
+      });
+
+      await _oeffne(tester);
+      expect(find.text(_warmmieteTitel), findsOneWidget);
+      expect(find.textContaining('Zusammengeführt: 1 Eintrag mit 3 Betragsänderungen.'),
+          findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Am Beginn des Glieds zählt die Betragsänderung nicht – zusammengeführt
+      // rechnete die Kette dann anders.
+      await tester.runAsync(() => (db.update(db.ausgabenstaende)
+            ..where((s) => s.ausgabeId.equals(2)))
+          .write(AusgabenstaendeCompanion(gueltigAb: Value(DateTime.utc(2025, 7)))));
+      await _oeffne(tester);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.text('Geteilte Einträge'), findsNothing);
+      expect(find.text(_warmmieteTitel), findsNothing);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
   });
 
   group('befundText', () {
@@ -1270,6 +1549,9 @@ void main() {
             Prueftabelle.lieferungen,
             Prueftabelle.zaehlerabrechnungen,
             Prueftabelle.preisbestandteile,
+            Prueftabelle.einnahmenstaende,
+            Prueftabelle.ausgabenstaende,
+            Prueftabelle.beitragsaenderungen,
           ])
             befundText(unterzeilen(tabelle, 1)).titel: befundText(unterzeilen(tabelle, 2)).titel,
         },
@@ -1280,11 +1562,26 @@ void main() {
           '1 Lieferung ohne Zähler': '2 Lieferungen ohne Zähler',
           '1 Abrechnung ohne Zähler': '2 Abrechnungen ohne Zähler',
           '1 Preisbestandteil ohne Preisstand': '2 Preisbestandteile ohne Preisstand',
+          '1 Betragsänderung ohne Einnahme': '2 Betragsänderungen ohne Einnahme',
+          '1 Betragsänderung ohne Ausgabe': '2 Betragsänderungen ohne Ausgabe',
+          '1 Beitragsänderung ohne Vertrag': '2 Beitragsänderungen ohne Vertrag',
         },
       );
       expect(
         befundText(unterzeilen(Prueftabelle.preisbestandteile, 1)).erklaerung,
         'Der Preisstand wurde gelöscht; in der App ist die Zeile nicht mehr zu sehen.',
+      );
+      expect(
+        befundText(unterzeilen(Prueftabelle.einnahmenstaende, 1)).erklaerung,
+        'Die Einnahme wurde gelöscht; in der App ist die Zeile nicht mehr zu sehen.',
+      );
+      expect(
+        befundText(unterzeilen(Prueftabelle.ausgabenstaende, 1)).erklaerung,
+        'Die Ausgabe wurde gelöscht; in der App ist die Zeile nicht mehr zu sehen.',
+      );
+      expect(
+        befundText(unterzeilen(Prueftabelle.beitragsaenderungen, 2)).erklaerung,
+        'Der Vertrag wurde gelöscht; in der App sind die Zeilen nicht mehr zu sehen.',
       );
       // Eine Tabelle, die der Dialog nicht kennt, nennt er beim Namen.
       expect(
@@ -1295,6 +1592,29 @@ void main() {
               'Der Haupteintrag wurde gelöscht; in der App sind die Zeilen nicht mehr zu sehen.',
         ),
       );
+    });
+
+    test('geteilte Einträge: je Glied der Betrag bis zum Vortag des nächsten', () {
+      expect(
+        befundText(_geteilteWarmmiete()),
+        (titel: _warmmieteTitel, erklaerung: _warmmieteText),
+      );
+      final zinsen = Befund(
+        art: Befundart.postenGeteilt,
+        bezug: 'Zinsen',
+        einnahmen: true,
+        staende: 1,
+        zeilen: [
+          _zeile(Prueftabelle.einnahmen, datum: DateTime.utc(2025, 3, 15), betrag: 10),
+          _zeile(Prueftabelle.einnahmen, kennung: '2', datum: DateTime.utc(2026), betrag: 12),
+        ],
+        abhilfen: const {Abhilfe.zusammenfuehren},
+      );
+      expect(befundText(zinsen), (
+        titel: '„Zinsen“ steht als 2 Einträge da',
+        erklaerung: 'Einnahmen · ${euro(10)} bis 31.12.2025, danach ${euro(12)}. '
+            'Zusammengeführt: 1 Eintrag mit 1 Betragsänderung.',
+      ));
     });
 
     test('beschädigte Datei: wenige, gekürzte Meldungen', () {
@@ -1443,6 +1763,20 @@ void main() {
 
       expect(find.byType(Dialog), findsNothing);
       expect(await marke(tester, db), '${AppDatenbank.schema}');
+      await beendeApp(tester);
+    });
+
+    testWidgets('nur früher geteilte Einträge: Es öffnet sich nichts, der Stand ist gemerkt',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: _warmmiete, datenpruefung: true);
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(await marke(tester, db), '${AppDatenbank.schema}');
+      // Über die Einstellungen bleibt das Angebot erreichbar.
+      await _tippe(tester, find.text('Einstellungen'));
+      await _tippe(tester, find.text('Daten prüfen'));
+      expect(find.text(_warmmieteTitel), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
       await beendeApp(tester);
     });
 

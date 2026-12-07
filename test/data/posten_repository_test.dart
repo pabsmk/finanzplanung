@@ -1,6 +1,8 @@
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/posten_repository.dart';
+import 'package:finanzplanung/domain/verlauf/verlauf.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -90,7 +92,148 @@ void main() {
     expect((await repo.beobachte(Postenart.ausgabe).first).map((p) => p.bezeichnung), ['Tanken']);
   });
 
-  test('ein neuer Betrag ab einem Monat teilt den Posten in zwei Einträge', () async {
+  group('Löschen samt Betragsänderungen', () {
+    Future<int> einnahme() => db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+          bezeichnung: 'Gehalt',
+          kategorie: 'Gehalt',
+          betrag: 3000,
+          intervall: 'monatlich',
+        ));
+    Future<int> ausgabe() => db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+          bezeichnung: 'Miete',
+          kategorie: 'Wohnen',
+          art: 'Fix',
+          betrag: 1000,
+          intervall: 'monatlich',
+        ));
+    Future<int> einnahmestand(int einnahme, int monat) => db.into(db.einnahmenstaende).insert(
+          EinnahmenstaendeCompanion.insert(
+            einnahmeId: einnahme,
+            gueltigAb: DateTime.utc(2027, monat, 1),
+            betrag: 3000.0 + monat,
+          ),
+        );
+    Future<int> ausgabestand(int ausgabe, int monat) => db.into(db.ausgabenstaende).insert(
+          AusgabenstaendeCompanion.insert(
+            ausgabeId: ausgabe,
+            gueltigAb: DateTime.utc(2027, monat, 1),
+            betrag: 1000.0 + monat,
+          ),
+        );
+    Future<List<(int, int)>> einnahmestaende() async => [
+          for (final s in await db.select(db.einnahmenstaende).get()) (s.id, s.einnahmeId),
+        ];
+    Future<List<(int, int)>> ausgabestaende() async => [
+          for (final s in await db.select(db.ausgabenstaende).get()) (s.id, s.ausgabeId),
+        ];
+    const zweiteEinnahme = Posten(
+      id: 2,
+      art: Postenart.einnahme,
+      bezeichnung: 'Gehalt',
+      kategorie: 'Gehalt',
+      betrag: 3000,
+      intervall: 'monatlich',
+    );
+
+    test('Löschen nimmt die Betragsänderungen des Postens mit, sonst keine', () async {
+      // Gleiche Bezeichnung, und Einnahmen und Ausgaben zählen ihre ids getrennt:
+      // Es gibt je eine Einnahme und eine Ausgabe mit den ids 1 und 2.
+      expect([await einnahme(), await einnahme()], [1, 2]);
+      expect([await ausgabe(), await ausgabe()], [1, 2]);
+      for (final id in [1, 2]) {
+        await einnahmestand(id, 1);
+        await einnahmestand(id, 7);
+        await ausgabestand(id, 1);
+        await ausgabestand(id, 7);
+      }
+      expect(await einnahmestaende(), [(1, 1), (2, 1), (3, 2), (4, 2)]);
+
+      await repo.loeschen(zweiteEinnahme);
+
+      expect([for (final e in await db.select(db.einnahmen).get()) e.id], [1]);
+      expect(await einnahmestaende(), [(1, 1), (2, 1)]);
+      expect(await ausgabestaende(), [(1, 1), (2, 1), (3, 2), (4, 2)]);
+      expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
+
+      // Weder die id des Postens noch die seiner Betragsänderungen kommt wieder.
+      await repo.speichern(const Posten(
+        art: Postenart.einnahme,
+        bezeichnung: 'Bonus',
+        kategorie: 'Gehalt',
+        betrag: 500,
+        intervall: 'jährlich',
+      ));
+      final bonus = (await repo.beobachte(Postenart.einnahme).first)
+          .singleWhere((p) => p.bezeichnung == 'Bonus');
+      expect(bonus.id, 3);
+      expect(await einnahmestaende(), [(1, 1), (2, 1)]);
+      expect(await einnahmestand(3, 4), 5);
+
+      // Bei einer Ausgabe ebenso: nur ihre Betragsänderungen gehen, keine id kommt wieder.
+      await repo.loeschen(const Posten(
+        id: 2,
+        art: Postenart.ausgabe,
+        bezeichnung: 'Miete',
+        kategorie: 'Wohnen',
+        betrag: 1000,
+        intervall: 'monatlich',
+      ));
+      expect([for (final a in await db.select(db.ausgaben).get()) a.id], [1]);
+      expect(await ausgabestaende(), [(1, 1), (2, 1)]);
+      expect(await einnahmestaende(), [(1, 1), (2, 1), (5, 3)]);
+      expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
+      expect(await ausgabe(), 3);
+      expect(await ausgabestand(3, 4), 5);
+    });
+
+    test('ohne id löscht es nichts', () async {
+      await einnahme();
+      await einnahmestand(1, 1);
+
+      await repo.loeschen(const Posten(
+        art: Postenart.einnahme,
+        bezeichnung: 'Gehalt',
+        kategorie: 'Gehalt',
+        betrag: 3000,
+        intervall: 'monatlich',
+      ));
+
+      expect(await db.select(db.einnahmen).get(), hasLength(1));
+      expect(await einnahmestaende(), [(1, 1)]);
+    });
+
+    test('scheitert das Löschen, bleiben Posten und Betragsänderungen', () async {
+      await einnahme();
+      await einnahme();
+      await einnahmestand(2, 1);
+      await einnahmestand(2, 7);
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE DELETE ON einnahmen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.loeschen(zweiteEinnahme),
+        throwsA(predicate((e) => '$e'.contains('gestört'))),
+      );
+
+      expect([for (final e in await db.select(db.einnahmen).get()) e.id], [1, 2]);
+      expect(await einnahmestaende(), [(1, 2), (2, 2)]);
+    });
+  });
+
+  Future<List<(int, DateTime, double)>> einnahmestaende() async => [
+        for (final s in await (db.select(db.einnahmenstaende)
+              ..orderBy([(s) => OrderingTerm(expression: s.gueltigAb)]))
+            .get())
+          (s.einnahmeId, s.gueltigAb, s.betrag),
+      ];
+  Future<List<(int, DateTime, double)>> ausgabestaende() async => [
+        for (final s in await (db.select(db.ausgabenstaende)
+              ..orderBy([(s) => OrderingTerm(expression: s.gueltigAb)]))
+            .get())
+          (s.ausgabeId, s.gueltigAb, s.betrag),
+      ];
+
+  test('ein neuer Betrag ab einem Monat schreibt einen Stand', () async {
     await repo.speichern(Posten(
       art: Postenart.einnahme,
       bezeichnung: 'Altersrente',
@@ -113,21 +256,21 @@ void main() {
     await repo.betragAendern(rente, betrag: 1127.51, ab: DateTime.utc(2026, 7, 15));
 
     final alle = await repo.beobachte(Postenart.einnahme).first;
-    expect(alle.map((p) => p.bezeichnung), ['Altersrente', 'Altersrente', 'Gehalt']);
-    final alt = alle.firstWhere((p) => p.id == rente.id);
-    final neu = alle.firstWhere((p) => p.bezeichnung == 'Altersrente' && p.id != rente.id);
-    expect((alt.betrag, alt.beginn, alt.ende), (
+    expect(alle.map((p) => p.bezeichnung), ['Altersrente', 'Gehalt']);
+    final alt = alle.first;
+    expect((alt.id, alt.betrag, alt.beginn, alt.ende, alt.notiz), (
+      rente.id,
       1086.86,
       DateTime.utc(2025, 6, 1),
-      DateTime.utc(2026, 6, 30),
+      null,
+      'netto',
     ));
-    expect((neu.betrag, neu.beginn, neu.ende), (1127.51, DateTime.utc(2026, 7, 1), null));
-    expect((neu.kategorie, neu.intervall, neu.notiz), ('Rente', 'monatlich', 'netto'));
+    expect(await einnahmestaende(), [(rente.id!, DateTime.utc(2026, 7, 1), 1127.51)]);
     // Der andere Posten bleibt unberührt.
-    expect(alle.last.ende, isNull);
+    expect((alle.last.betrag, alle.last.ende), (3250, null));
   });
 
-  test('der neue Eintrag übernimmt Kostenart und ein späteres Ende', () async {
+  test('der Stand einer Ausgabe lässt Kostenart und Ende des Postens stehen', () async {
     await repo.speichern(Posten(
       art: Postenart.ausgabe,
       bezeichnung: 'Kita-Beitrag',
@@ -142,14 +285,392 @@ void main() {
     await repo.betragAendern(kita, betrag: 240, ab: DateTime.utc(2027, 1, 1));
 
     final alle = await repo.beobachte(Postenart.ausgabe).first;
-    final neu = alle.firstWhere((p) => p.id != kita.id);
-    expect(alle.firstWhere((p) => p.id == kita.id).ende, DateTime.utc(2026, 12, 31));
-    expect((neu.betrag, neu.kostenart, neu.beginn, neu.ende), (
-      240,
+    expect((alle.single.id, alle.single.betrag, alle.single.kostenart, alle.single.ende), (
+      kita.id,
+      220,
       'Variabel',
-      DateTime.utc(2027, 1, 1),
       DateTime.utc(2027, 7, 31),
     ));
+    expect(await ausgabestaende(), [(kita.id!, DateTime.utc(2027, 1, 1), 240.0)]);
     expect(await db.select(db.einnahmen).get(), isEmpty);
+    expect(await einnahmestaende(), isEmpty);
+  });
+
+  group('Betragsänderungen schreiben', () {
+    // Einnahme und Ausgabe tragen beide die id 1: Schreibt eine Methode in die
+    // falsche Tabelle, fällt es auf.
+    late Posten einnahme;
+    late Posten ausgabe;
+
+    setUp(() async {
+      await repo.speichern(Posten(
+        art: Postenart.einnahme,
+        bezeichnung: 'Gehalt',
+        kategorie: 'Gehalt',
+        betrag: 3000,
+        intervall: 'monatlich',
+        beginn: DateTime.utc(2026, 1, 1),
+        notiz: 'netto',
+      ));
+      await repo.speichern(const Posten(
+        art: Postenart.einnahme,
+        bezeichnung: 'Kindergeld',
+        kategorie: 'Kindergeld',
+        betrag: 255,
+        intervall: 'monatlich',
+      ));
+      await repo.speichern(const Posten(
+        art: Postenart.ausgabe,
+        bezeichnung: 'Miete',
+        kategorie: 'Wohnen',
+        kostenart: 'Fix',
+        betrag: 1000,
+        intervall: 'monatlich',
+      ));
+      einnahme = (await repo.beobachte(Postenart.einnahme).first).first;
+      ausgabe = (await repo.beobachte(Postenart.ausgabe).first).single;
+      expect((einnahme.id, ausgabe.id), (1, 1));
+    });
+
+    Future<List<Object?>> einnahmezeile() async {
+      final z = (await (db.select(db.einnahmen)..where((e) => e.id.equals(1))).getSingle());
+      return [z.bezeichnung, z.kategorie, z.betrag, z.intervall, z.beginn, z.ende, z.notiz];
+    }
+
+    test('ein Tag mitten im Monat wird zum Monatsersten', () async {
+      final vorher = await einnahmezeile();
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 7, 15), betrag: 3100);
+
+      expect(await einnahmestaende(), [(1, DateTime.utc(2026, 7, 1), 3100.0)]);
+      expect(await ausgabestaende(), isEmpty);
+      expect(await einnahmezeile(), vorher);
+    });
+
+    test('ein zweiter Stand im selben Monat ersetzt den ersten', () async {
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 7, 1), betrag: 3100);
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2027, 1, 1), betrag: 3300);
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 7, 31), betrag: 3150);
+
+      expect(await einnahmestaende(), [
+        (1, DateTime.utc(2026, 7, 1), 3150.0),
+        (1, DateTime.utc(2027, 1, 1), 3300.0),
+      ]);
+    });
+
+    test('ein Stand, der nicht am Monatsersten steht, wird im selben Monat ersetzt und '
+        'über seinen eigenen Tag verschoben und gelöscht', () async {
+      // So stehen Stände nur in Daten, die nicht über die App geschrieben wurden.
+      Future<void> stand(DateTime ab, double betrag) => db.into(db.einnahmenstaende).insert(
+          EinnahmenstaendeCompanion.insert(einnahmeId: 1, gueltigAb: ab, betrag: betrag));
+      await stand(DateTime.utc(2026, 7, 15), 3100);
+      await stand(DateTime.utc(2026, 8, 15), 3200);
+      await stand(DateTime.utc(2026, 10, 15), 3400);
+
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 7, 20), betrag: 3150);
+      expect(await einnahmestaende(), [
+        (1, DateTime.utc(2026, 7, 1), 3150.0),
+        (1, DateTime.utc(2026, 8, 15), 3200.0),
+        (1, DateTime.utc(2026, 10, 15), 3400.0),
+      ]);
+
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 9, 1), betrag: 3250, bisherAb: DateTime.utc(2026, 8, 15));
+      await repo.standLoeschen(Postenart.einnahme, 1, DateTime.utc(2026, 10, 15));
+      expect(await einnahmestaende(), [
+        (1, DateTime.utc(2026, 7, 1), 3150.0),
+        (1, DateTime.utc(2026, 9, 1), 3250.0),
+      ]);
+    });
+
+    test('mit dem bisherigen Tag wird der Stand verschoben', () async {
+      final vorher = await einnahmezeile();
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 7, 1), betrag: 3100);
+      await repo.standSpeichern(Postenart.einnahme, 2,
+          gueltigAb: DateTime.utc(2026, 7, 1), betrag: 260);
+
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 9, 20), betrag: 3120, bisherAb: DateTime.utc(2026, 7, 1));
+
+      expect(await einnahmestaende(), [
+        (2, DateTime.utc(2026, 7, 1), 260.0),
+        (1, DateTime.utc(2026, 9, 1), 3120.0),
+      ]);
+      expect(await einnahmezeile(), vorher);
+    });
+
+    test('Löschen nimmt den Stand an diesem Tag; ohne Treffer geschieht nichts', () async {
+      final vorher = await einnahmezeile();
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 7, 1), betrag: 3100);
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2027, 1, 1), betrag: 3300);
+      await repo.standSpeichern(Postenart.ausgabe, 1,
+          gueltigAb: DateTime.utc(2026, 7, 1), betrag: 1100);
+
+      await repo.standLoeschen(Postenart.einnahme, 1, DateTime.utc(2026, 7, 1));
+      expect(await einnahmestaende(), [(1, DateTime.utc(2027, 1, 1), 3300.0)]);
+      expect(await ausgabestaende(), [(1, DateTime.utc(2026, 7, 1), 1100.0)]);
+
+      // Kein Stand an diesem Tag, und keiner für die zweite Einnahme.
+      await repo.standLoeschen(Postenart.einnahme, 1, DateTime.utc(2027, 2, 1));
+      await repo.standLoeschen(Postenart.einnahme, 2, DateTime.utc(2027, 1, 1));
+      expect(await einnahmestaende(), [(1, DateTime.utc(2027, 1, 1), 3300.0)]);
+      expect(await einnahmezeile(), vorher);
+    });
+
+    test('Speichern des Postens lässt seine Stände unberührt', () async {
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2026, 7, 1), betrag: 3100);
+
+      await repo.speichern(Posten(
+        id: 1,
+        art: Postenart.einnahme,
+        bezeichnung: 'Gehalt',
+        kategorie: 'Gehalt',
+        betrag: 2900,
+        intervall: 'monatlich',
+        beginn: DateTime.utc(2026, 8, 1),
+        ende: DateTime.utc(2026, 12, 31),
+      ));
+
+      expect(await einnahmestaende(), [(1, DateTime.utc(2026, 7, 1), 3100.0)]);
+    });
+
+    test('ohne id wirft „Betrag ändern“ einen ArgumentError', () async {
+      await expectLater(
+        repo.betragAendern(
+          const Posten(
+            art: Postenart.einnahme,
+            bezeichnung: 'Bonus',
+            kategorie: 'Gehalt',
+            betrag: 500,
+            intervall: 'jährlich',
+          ),
+          betrag: 600,
+          ab: DateTime.utc(2027, 1, 1),
+        ),
+        throwsArgumentError,
+      );
+      expect(await einnahmestaende(), isEmpty);
+    });
+
+    test('ohne Posten in der Tabelle der Art wirft es und schreibt nichts', () async {
+      // Die Einnahme 2 gibt es, die Ausgabe 2 nicht.
+      await expectLater(
+        repo.standSpeichern(Postenart.ausgabe, 2,
+            gueltigAb: DateTime.utc(2027, 1, 1), betrag: 1100),
+        throwsStateError,
+      );
+      await expectLater(
+        repo.standSpeichern(Postenart.einnahme, 3,
+            gueltigAb: DateTime.utc(2027, 1, 1), betrag: 100),
+        throwsStateError,
+      );
+      expect(await ausgabestaende(), isEmpty);
+      expect(await einnahmestaende(), isEmpty);
+
+      await repo.standSpeichern(Postenart.einnahme, 2,
+          gueltigAb: DateTime.utc(2027, 1, 1), betrag: 260);
+      expect(await einnahmestaende(), [(2, DateTime.utc(2027, 1, 1), 260.0)]);
+    });
+  });
+
+  test('die Betragsänderungen kommen je Posten, nach Tag sortiert und je Art getrennt', () async {
+    for (final name in ['Gehalt', 'Kindergeld', 'Zinsen']) {
+      await repo.speichern(Posten(
+        art: Postenart.einnahme,
+        bezeichnung: name,
+        kategorie: 'Gehalt',
+        betrag: 100,
+        intervall: 'monatlich',
+      ));
+    }
+    await repo.speichern(const Posten(
+      art: Postenart.ausgabe,
+      bezeichnung: 'Miete',
+      kategorie: 'Wohnen',
+      kostenart: 'Fix',
+      betrag: 1150,
+      intervall: 'monatlich',
+    ));
+    expect(await repo.beobachteStaende(Postenart.einnahme).first, isEmpty);
+    expect(await repo.beobachteStaende(Postenart.ausgabe).first, isEmpty);
+
+    Future<void> einnahme(int id, DateTime ab, double betrag) => db
+        .into(db.einnahmenstaende)
+        .insert(EinnahmenstaendeCompanion.insert(einnahmeId: id, gueltigAb: ab, betrag: betrag));
+    // Absichtlich nicht in der Reihenfolge der Tage geschrieben.
+    await einnahme(2, DateTime.utc(2026, 7, 1), 3400);
+    await einnahme(2, DateTime.utc(2026, 1, 1), 3300);
+    await einnahme(1, DateTime.utc(2027, 3, 1), 110);
+    // Die Ausgabe hat dieselbe id 1 wie die erste Einnahme.
+    await db.into(db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+        ausgabeId: 1, gueltigAb: DateTime.utc(2027, 1, 1), betrag: 1190));
+
+    final einnahmen = await repo.beobachteStaende(Postenart.einnahme).first;
+    expect(einnahmen, {
+      1: [Stand(gueltigAb: DateTime.utc(2027, 3, 1), wert: 110.0)],
+      2: [
+        Stand(gueltigAb: DateTime.utc(2026, 1, 1), wert: 3300.0),
+        Stand(gueltigAb: DateTime.utc(2026, 7, 1), wert: 3400.0),
+      ],
+    });
+    // Die dritte Einnahme hat keine Betragsänderung und fehlt.
+    expect(einnahmen.containsKey(3), isFalse);
+    expect(await repo.beobachteStaende(Postenart.ausgabe).first, {
+      1: [Stand(gueltigAb: DateTime.utc(2027, 1, 1), wert: 1190.0)],
+    });
+  });
+
+  group('Geteilte Einträge zusammenführen', () {
+    /// Die Warmmiete, zweimal mit „Betrag ändern ab …“ geteilt (ids 1 bis 3),
+    /// dazu eine Ausgabe und eine Einnahme, die nicht dazugehören.
+    Future<void> warmmiete({
+      double zweiterBetrag = 1086.86,
+      String ersteNotiz = '',
+      String zweiteNotiz = 'Staffel',
+      String dritteNotiz = ' Staffel ',
+    }) async {
+      Future<void> glied(double betrag, DateTime? beginn, DateTime? ende, String notiz) =>
+          repo.speichern(Posten(
+            art: Postenart.ausgabe,
+            bezeichnung: 'Warmmiete',
+            kategorie: 'Wohnen',
+            kostenart: 'Fix',
+            betrag: betrag,
+            intervall: 'monatlich',
+            beginn: beginn,
+            ende: ende,
+            notiz: notiz,
+          ));
+      await glied(1050, DateTime.utc(2024), DateTime.utc(2025, 6, 30), ersteNotiz);
+      await glied(
+          zweiterBetrag, DateTime.utc(2025, 7), DateTime.utc(2026, 10, 31), zweiteNotiz);
+      await glied(1127.51, DateTime.utc(2026, 11), null, dritteNotiz);
+      await repo.speichern(const Posten(
+        art: Postenart.ausgabe,
+        bezeichnung: 'Strom',
+        kategorie: 'Wohnen',
+        kostenart: 'Variabel',
+        betrag: 95,
+        intervall: 'monatlich',
+      ));
+      // Die Einnahme trägt die id 1 wie das erste Glied.
+      await repo.speichern(const Posten(
+        art: Postenart.einnahme,
+        bezeichnung: 'Gehalt',
+        kategorie: 'Gehalt',
+        betrag: 3000,
+        intervall: 'monatlich',
+      ));
+      await repo.standSpeichern(Postenart.einnahme, 1,
+          gueltigAb: DateTime.utc(2027), betrag: 3100);
+    }
+
+    Future<List<Object?>> ausgaben() async => [
+          for (final a in await (db.select(db.ausgaben)
+                ..orderBy([(a) => OrderingTerm(expression: a.id)]))
+              .get())
+            [
+              a.id,
+              a.bezeichnung,
+              a.kategorie,
+              a.art,
+              a.intervall,
+              a.betrag,
+              a.beginn,
+              a.ende,
+              a.notiz,
+            ],
+        ];
+
+    test('die Kette wird ein Eintrag mit Betragsänderungen ab dem Beginn jedes Glieds',
+        () async {
+      await warmmiete();
+
+      expect(await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]), 2);
+
+      expect(await ausgaben(), [
+        [1, 'Warmmiete', 'Wohnen', 'Fix', 'monatlich', 1050.0, DateTime.utc(2024), null, 'Staffel'],
+        [4, 'Strom', 'Wohnen', 'Variabel', 'monatlich', 95.0, null, null, ''],
+      ]);
+      expect(await ausgabestaende(), [
+        (1, DateTime.utc(2025, 7, 1), 1086.86),
+        (1, DateTime.utc(2026, 11, 1), 1127.51),
+      ]);
+      // Die Einnahme mit derselben id bleibt, wie sie war.
+      expect((await db.select(db.einnahmen).get()).single.notiz, '');
+      expect(await einnahmestaende(), [(1, DateTime.utc(2027, 1, 1), 3100.0)]);
+    });
+
+    test('eigene Betragsänderungen hängen am ersten Glied, gleiche Beträge zählen mit',
+        () async {
+      await warmmiete(zweiterBetrag: 1050, ersteNotiz: 'Staffel', zweiteNotiz: ' Index');
+      await repo.standSpeichern(Postenart.ausgabe, 2,
+          gueltigAb: DateTime.utc(2026), betrag: 1090);
+      await repo.standSpeichern(Postenart.ausgabe, 3,
+          gueltigAb: DateTime.utc(2027, 3), betrag: 1150);
+
+      expect(await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]), 2);
+
+      final [warm, strom] = await ausgaben();
+      expect((warm as List)[0], 1);
+      expect(warm[7], isNull);
+      expect(warm[8], 'Staffel · Index');
+      expect((strom as List)[0], 4);
+      expect(await ausgabestaende(), [
+        (1, DateTime.utc(2025, 7, 1), 1050.0),
+        (1, DateTime.utc(2026, 1, 1), 1090.0),
+        (1, DateTime.utc(2026, 11, 1), 1127.51),
+        (1, DateTime.utc(2027, 3, 1), 1150.0),
+      ]);
+    });
+
+    test('ist es keine Kette mehr, wirft es und ändert nichts', () async {
+      await warmmiete();
+      await repo.standSpeichern(Postenart.ausgabe, 3,
+          gueltigAb: DateTime.utc(2027, 3), betrag: 1150);
+      final zeilen = await ausgaben();
+      final staende = await ausgabestaende();
+
+      // Die Glieder in anderer Reihenfolge sind keine Kette.
+      await expectLater(
+        repo.zusammenfuehren(Postenart.ausgabe, [1, 3, 2]),
+        throwsA(isA<PostenketteGeaendert>()),
+      );
+      // Ein Teil der Kette auch nicht.
+      await expectLater(
+        repo.zusammenfuehren(Postenart.ausgabe, [1, 2]),
+        throwsA(isA<PostenketteGeaendert>()),
+      );
+      // Und auch die Ausgaben nicht, wenn die Kette bei den Einnahmen gesucht wird.
+      await expectLater(
+        repo.zusammenfuehren(Postenart.einnahme, [1, 2, 3]),
+        throwsA(isA<PostenketteGeaendert>()),
+      );
+      expect(await ausgaben(), zeilen);
+      expect(await ausgabestaende(), staende);
+
+      // Ein Glied bekommt inzwischen eine andere Kategorie.
+      await (db.update(db.ausgaben)..where((a) => a.id.equals(2)))
+          .write(const AusgabenCompanion(kategorie: Value('Nebenkosten')));
+      final geaendert = await ausgaben();
+      Object? fehler;
+      try {
+        await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]);
+      } catch (e) {
+        fehler = e;
+      }
+      expect(fehler, isA<PostenketteGeaendert>());
+      expect('$fehler', 'Die Einträge haben sich geändert – es wurde nichts zusammengeführt.');
+      expect(await ausgaben(), geaendert);
+      expect(await ausgabestaende(), staende);
+    });
   });
 }

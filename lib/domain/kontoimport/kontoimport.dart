@@ -201,7 +201,13 @@ List<Umsatz> neueUmsaetze(List<Umsatz> gelesen, Iterable<Umsatz> vorhanden) {
 
 /// Ein Vertrag oder Kredit, auf den eine Zahlung gebucht werden kann.
 class Zahlungsziel {
-  const Zahlungsziel({required this.name, this.anbieter = '', required this.kredit});
+  const Zahlungsziel({
+    required this.name,
+    this.anbieter = '',
+    required this.kredit,
+    this.endetAm,
+    this.nummer = '',
+  });
 
   /// Name des Vertrags oder Kredits – die „Zuordnung“ einer Zahlung.
   final String name;
@@ -211,21 +217,68 @@ class Zahlungsziel {
 
   /// Kredit (`true`) oder Vertrag (`false`).
   final bool kredit;
+
+  /// Letzter Tag eines Vertrags mit Enddatum; danach gebuchte Zahlungen
+  /// schlägt die App ihm nicht mehr zu. Kredite haben keines.
+  final DateTime? endetAm;
+
+  /// Vertragsnummer eines Vertrags; leer, wenn keine bekannt ist. Kredite
+  /// haben keine.
+  final String nummer;
 }
 
 /// Schlägt vor, auf welchen Vertrag oder Kredit eine Zahlung mit diesem [text]
 /// gehört: der eine, dessen Name im Text steht – sonst der eine, dessen
-/// Anbieter im Text steht. Bei keinem oder mehreren Treffern gibt es keinen
-/// Vorschlag. (Die Mappe überlässt die Zuordnung dem Blatt „Zahlungen“.)
-Zahlungsziel? zuordnungsvorschlag(String text, List<Zahlungsziel> ziele) {
+/// Anbieter im Text steht – sonst der eine, dessen Vertragsnummer im Text
+/// steht. Bei keinem oder mehreren Treffern geht es zur nächsten Stufe; findet
+/// keine genau einen, gibt es keinen Vorschlag. (Die Mappe überlässt die
+/// Zuordnung dem Blatt „Zahlungen“.)
+///
+/// Mit [buchungstag] zählen Verträge nicht mit, die vor diesem Tag geendet
+/// haben – so wird auch ein zweiter Vertrag desselben Anbieters eindeutig,
+/// und ein beendeter Vertrag kommt auch über seine Nummer nicht.
+Zahlungsziel? zuordnungsvorschlag(
+  String text,
+  List<Zahlungsziel> ziele, {
+  DateTime? buchungstag,
+}) {
+  final moegliche = [
+    for (final z in ziele)
+      if (buchungstag == null || !(z.endetAm?.isBefore(buchungstag) ?? false)) z,
+  ];
   final klein = text.toLowerCase();
   Zahlungsziel? einziger(String Function(Zahlungsziel) merkmal) {
     final treffer = [
-      for (final z in ziele)
+      for (final z in moegliche)
         if (merkmal(z).trim().isNotEmpty && klein.contains(merkmal(z).trim().toLowerCase())) z,
     ];
     return treffer.length == 1 ? treffer.single : null;
   }
 
-  return einziger((z) => z.name) ?? einziger((z) => z.anbieter);
+  return einziger((z) => z.name) ??
+      einziger((z) => z.anbieter) ??
+      _einzigerUeberNummer(text, moegliche);
+}
+
+/// Der eine Vertrag, dessen Nummer als eigenes Wort im [text] steht. Kurze
+/// Nummern zählen nicht, weil sie zu leicht zufällig in einem Text stehen:
+/// Reine Ziffernfolgen brauchen 6 Zeichen, gemischte 4.
+Zahlungsziel? _einzigerUeberNummer(String text, List<Zahlungsziel> ziele) {
+  final treffer = [
+    for (final z in ziele)
+      if (_nummerTrifft(z.nummer.trim(), text)) z,
+  ];
+  return treffer.length == 1 ? treffer.single : null;
+}
+
+bool _nummerTrifft(String nummer, String text) {
+  if (nummer.isEmpty) return false;
+  final nurZiffern = RegExp(r'^[0-9]+$').hasMatch(nummer);
+  if (nummer.length < (nurZiffern ? 6 : 4)) return false;
+  // Davor und danach darf weder ein Buchstabe noch eine Ziffer stehen.
+  return RegExp(
+    '(?<![\\p{L}\\p{N}])${RegExp.escape(nummer)}(?![\\p{L}\\p{N}])',
+    caseSensitive: false,
+    unicode: true,
+  ).hasMatch(text);
 }

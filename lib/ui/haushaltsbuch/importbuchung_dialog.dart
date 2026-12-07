@@ -124,7 +124,8 @@ class _ImportbuchungDialogState extends ConsumerState<ImportbuchungDialog> {
     final repo = ref.read(kontoimportRepositoryProvider);
 
     // Nur eine Wahl, die vom Vorschlag abweicht, wird festgehalten.
-    final vorschlag = zuordnungsvorschlag(_umsatz.text, widget.ziele);
+    final vorschlag =
+        zuordnungsvorschlag(_umsatz.text, widget.ziele, buchungstag: _umsatz.buchungstag);
     final wahl = _geltendesZiel == Importziel.zahlungen ? _zuordnung : null;
     final wieVorschlag = wahl != null &&
         vorschlag != null &&

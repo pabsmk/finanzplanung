@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 
 import '../domain/datenpruefung/datenpruefung.dart';
+import '../domain/posten/zusammenfuehren.dart';
+import '../domain/verlauf/verlauf.dart';
 import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
 import 'kredite_repository.dart';
@@ -104,6 +106,20 @@ class DatenpruefungRepository {
     // Die Prüfung meldet auch dann, wenn die Fremdschlüssel – wie in der App –
     // nicht erzwungen werden.
     final verwaist = await _db.customSelect('PRAGMA foreign_key_check').get();
+    final einnahmen = await (_db.select(_db.einnahmen)
+          ..orderBy([(e) => OrderingTerm(expression: e.id)]))
+        .get();
+    final ausgaben = await (_db.select(_db.ausgaben)
+          ..orderBy([(a) => OrderingTerm(expression: a.id)]))
+        .get();
+    final einnahmenstaende = <int, List<Stand<double>>>{};
+    for (final s in await _db.select(_db.einnahmenstaende).get()) {
+      (einnahmenstaende[s.einnahmeId] ??= []).add(Stand(gueltigAb: s.gueltigAb, wert: s.betrag));
+    }
+    final ausgabenstaende = <int, List<Stand<double>>>{};
+    for (final s in await _db.select(_db.ausgabenstaende).get()) {
+      (ausgabenstaende[s.ausgabeId] ??= []).add(Stand(gueltigAb: s.gueltigAb, wert: s.betrag));
+    }
 
     return Datenbestand(
       vertraege: [for (final v in vertraege) v.name],
@@ -126,7 +142,7 @@ class DatenpruefungRepository {
           ),
       ],
       traeger: [
-        for (final e in await _db.select(_db.einnahmen).get())
+        for (final e in einnahmen)
           (
             tabelle: Prueftabelle.einnahmen,
             kennung: '${e.id}',
@@ -134,7 +150,7 @@ class DatenpruefungRepository {
             kategorie: e.kategorie,
             einnahme: true,
           ),
-        for (final a in await _db.select(_db.ausgaben).get())
+        for (final a in ausgaben)
           (
             tabelle: Prueftabelle.ausgaben,
             kennung: '${a.id}',
@@ -208,8 +224,67 @@ class DatenpruefungRepository {
             ),
       ],
       dateifehler: dateifehler,
+      posten: [
+        for (final e in einnahmen)
+          _pruefposten(
+            tabelle: Prueftabelle.einnahmen,
+            id: e.id,
+            bezeichnung: e.bezeichnung,
+            kategorie: e.kategorie,
+            intervall: e.intervall,
+            betrag: e.betrag,
+            beginn: e.beginn,
+            ende: e.ende,
+            staende: einnahmenstaende[e.id] ?? const [],
+          ),
+        for (final a in ausgaben)
+          _pruefposten(
+            tabelle: Prueftabelle.ausgaben,
+            id: a.id,
+            bezeichnung: a.bezeichnung,
+            kategorie: a.kategorie,
+            kostenart: a.art,
+            intervall: a.intervall,
+            betrag: a.betrag,
+            beginn: a.beginn,
+            ende: a.ende,
+            staende: ausgabenstaende[a.id] ?? const [],
+          ),
+      ],
     );
   }
+
+  /// Ein Posten, wie die Prüfung ihn ansieht: Ob eine seiner Betragsänderungen
+  /// ruht, rechnet dieselbe Zerlegung wie überall in der App – das
+  /// Zusammenführen im Repository der Posten sieht es genauso.
+  static Pruefposten _pruefposten({
+    required String tabelle,
+    required int id,
+    required String bezeichnung,
+    required String kategorie,
+    String? kostenart,
+    required String intervall,
+    required double betrag,
+    required DateTime? beginn,
+    required DateTime? ende,
+    required List<Stand<double>> staende,
+  }) =>
+      (
+        tabelle: tabelle,
+        id: id,
+        bezeichnung: bezeichnung,
+        kategorie: kategorie,
+        kostenart: kostenart,
+        intervall: intervall,
+        betrag: betrag,
+        beginn: beginn,
+        ende: ende,
+        staende: staende.length,
+        ruhend: Verlauf(ausgangswert: betrag, staende: staende)
+            .zerlege(beginn: beginn, ende: ende)
+            .ruhend
+            .isNotEmpty,
+      );
 
   /// Ob eine Zahlung ins Leere zeigt: Ihr Vertrag bzw. Kredit fehlt, oder die
   /// App kennt ihre Zahlungsart nicht. Steht in derselben Abfrage wie die
@@ -283,8 +358,8 @@ class DatenpruefungRepository {
         .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));
   }
 
-  /// Die Tabellen der Zähler, deren Zeilen an einem Zähler oder Preisstand
-  /// hängen, nach ihrem Namen in der Datenbank.
+  /// Die Tabellen, deren Zeilen an einem Haupteintrag hängen (Zähler,
+  /// Preisstand, Einnahme, Ausgabe, Vertrag), nach ihrem Namen in der Datenbank.
   Map<String, _Unterzeilen> get _unterzeilen {
     _Unterzeilen anZaehler(
       TableInfo<Table, Object?> tabelle,
@@ -320,13 +395,34 @@ class DatenpruefungRepository {
           haupttabelle: _db.preisstaende,
           hauptId: _db.preisstaende.id,
         ),
+        (
+          tabelle: _db.einnahmenstaende,
+          id: _db.einnahmenstaende.id,
+          verweis: _db.einnahmenstaende.einnahmeId,
+          haupttabelle: _db.einnahmen,
+          hauptId: _db.einnahmen.id,
+        ),
+        (
+          tabelle: _db.ausgabenstaende,
+          id: _db.ausgabenstaende.id,
+          verweis: _db.ausgabenstaende.ausgabeId,
+          haupttabelle: _db.ausgaben,
+          hauptId: _db.ausgaben.id,
+        ),
+        (
+          tabelle: _db.beitragsaenderungen,
+          id: _db.beitragsaenderungen.id,
+          verweis: _db.beitragsaenderungen.vertragId,
+          haupttabelle: _db.vertraege,
+          hauptId: _db.vertraege.id,
+        ),
       ])
         u.tabelle.actualTableName: u,
     };
   }
 
-  /// Löscht aus [tabelle] die Zeilen [ids], deren Zähler bzw. Preisstand es
-  /// nicht gibt – mit einem Preisstand auch seine Preise. Eine Zeile, die
+  /// Löscht aus [tabelle] die Zeilen [ids], deren Haupteintrag es nicht
+  /// gibt – mit einem Preisstand auch seine Preise. Eine Zeile, die
   /// ihren Haupteintrag hat, bleibt stehen. Liefert die Zahl der gelöschten
   /// Zeilen aus [tabelle]. Wirft [ArgumentError] bei einer Tabelle, deren
   /// Zeilen an keinem Haupteintrag hängen.

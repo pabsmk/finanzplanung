@@ -389,6 +389,78 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('ein beendeter Vertrag wird nicht vorgeschlagen, bleibt aber von Hand wählbar',
+      (tester) async {
+    const strom = 'Stadtwerke Musterstadt Abschlag Strom';
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      // Die Buchung vom 03.12.2026 kommt nach dem Ende.
+      final n = await (db.update(db.vertraege)..where((v) => v.name.equals('Strom')))
+          .write(VertraegeCompanion(endetAm: Value(DateTime.utc(2026, 10, 31))));
+      expect(n, 1);
+    });
+    await _oeffne(tester);
+
+    expect(
+      _zeile(tester, strom),
+      (
+        kategorie: 'Energie',
+        woher: 'Stichwort „Stadtwerke“',
+        ziel: 'Zahlungen',
+        zuordnung: 'Vertrag oder Kredit wählen',
+        status: 'Zuordnung fehlt',
+      ),
+    );
+
+    await _oeffneZeile(tester, _import, strom);
+    expect(find.text('Vertrag: Strom'), findsNothing);
+    await _waehle<Zahlungszuordnung>(tester, 'Zuordnung', 'Vertrag: Strom');
+    await _speichere(tester);
+    expect(_zeile(tester, strom).zuordnung, 'Vertrag „Strom“');
+    expect(_zeile(tester, strom).status, 'neu');
+
+    // Die Wahl weicht vom (leeren) Vorschlag ab und wird deshalb festgehalten.
+    final zeilen = await tester.runAsync(() => db.select(db.importzeilen).get());
+    final zeile = zeilen!.firstWhere((z) => z.verwendungszweck == strom);
+    expect((zeile.zahlungsart, zeile.zuordnung), (zahlungsartVertrag, 'Strom'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Vertragsnummer im Text schlägt den Vertrag vor; dieselbe Wahl wird nicht '
+      'festgehalten', (tester) async {
+    const text = 'SEPA-Lastschrift HR-220146';
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      final n = await (db.update(db.vertraege)
+            ..where((v) => v.name.equals('Hausratversicherung')))
+          .write(const VertraegeCompanion(vertragsnummer: Value('HR-220146')));
+      expect(n, 1);
+      await db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+            buchungstag: DateTime.utc(2026, 12, 1),
+            verwendungszweck: text,
+            betrag: -14.9,
+            kategorieManuell: const Value('Versicherungen'),
+            zielManuell: const Value('Zahlungen'),
+          ));
+    });
+    await _oeffne(tester);
+
+    expect(_zeile(tester, text).ziel, 'Zahlungen');
+    expect(_zeile(tester, text).zuordnung, 'Vertrag „Hausratversicherung“');
+
+    await _oeffneZeile(tester, _import, text);
+    expect(find.text('Vertrag: Hausratversicherung'), findsOneWidget);
+    await _waehle<Zahlungszuordnung>(tester, 'Zuordnung', 'Vertrag: Hausratversicherung');
+    await _speichere(tester);
+    expect(_zeile(tester, text).zuordnung, 'Vertrag „Hausratversicherung“');
+
+    // Die Wahl gleicht dem Vorschlag über die Nummer und bleibt deshalb leer.
+    final zeilen = await tester.runAsync(() => db.select(db.importzeilen).get());
+    final zeile = zeilen!.firstWhere((z) => z.verwendungszweck == text);
+    expect((zeile.zielManuell, zeile.zahlungsart, zeile.zuordnung), ('Zahlungen', '', ''));
+    await beendeApp(tester);
+  });
+
   testWidgets('Übernehmen schreibt ins Haushaltsbuch und zu den Zahlungen', (tester) async {
     final db = await starteApp(tester, vorbereiten: ladeMappe);
     final buchungenVorher = (await tester.runAsync(() => db.select(db.buchungen).get()))!.length;

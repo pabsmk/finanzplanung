@@ -197,9 +197,15 @@ void main() {
 
       expect(find.text('Jahresplan 2027 · Vorschau'), findsOneWidget);
       expect(find.textContaining('Anfangssaldo 34.205,15'), findsOneWidget);
+      // Die Vorschau rechnet mit den Beträgen, die 2027 gelten.
+      expect(find.textContaining('Mit den Beträgen, die dann gelten · Anfangssaldo 34.205,15'),
+          findsOneWidget);
       expect(find.byType(Hinweisband), findsOneWidget);
       expect(find.textContaining('Vorschau auf 2027 – beginnt mit dem geplanten Kontostand zum '
           '31.12.2026'), findsOneWidget);
+      expect(find.textContaining('rechnet mit den Beträgen, die dann gelten – auch mit schon '
+          'erfassten Betragsänderungen; Abrechnungen'), findsOneWidget);
+      expect(find.textContaining('Beträgen von heute'), findsNothing);
       // Die Mappe hat Abrechnungen 2027 – kein Satz, dass sie fehlen.
       expect(find.textContaining(_satzOhneAbrechnung), findsNothing);
       expect(find.text('Anfangssaldo ändern'), findsNothing);

@@ -143,7 +143,7 @@ final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref
             personenstatus: [for (final p in personen.requireValue) p.status],
             einnahmen: [
               for (final p in einnahmen.requireValue)
-                (kategorie: p.posten.kategorie, monatlich: p.monatlich),
+                (kategorie: p.posten.kategorie, monatlich: p.monatlichAmStichtag),
             ],
             belegkategorien: belege.requireValue,
             kredite: [

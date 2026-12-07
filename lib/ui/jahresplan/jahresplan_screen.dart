@@ -135,7 +135,7 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
                 // ergibt – ändern lässt er sich nur dort.
                 : Modulkopf(
                     titel: 'Jahresplan ${plan.jahr} · Vorschau',
-                    untertitel: 'Mit den Beträgen von heute · Anfangssaldo '
+                    untertitel: 'Mit den Beträgen, die dann gelten · Anfangssaldo '
                         '${euro(plan.anfangssaldo)} aus dem Plan ${planjahr.jahr}',
                   ),
           ),
@@ -250,9 +250,10 @@ String _vorschauhinweis({required int planjahr, required List<AbrechnungZeile> a
   final jahr = planjahr + 1;
   final keine = !abrechnungen.any((a) => a.beruecksichtigen && a.faelligAm?.year == jahr);
   return 'Vorschau auf $jahr – beginnt mit dem geplanten Kontostand zum '
-      '${datumText(DateTime.utc(planjahr, 12, 31))} und rechnet mit den Beträgen von heute; '
-      'Abrechnungen zählen im Monat ihrer Fälligkeit. Ist-Werte für $jahr zeigen '
-      'Haushaltsbuch und Budget.${keine ? ' Für $jahr steht noch keine Abrechnung im Plan.' : ''}';
+      '${datumText(DateTime.utc(planjahr, 12, 31))} und rechnet mit den Beträgen, die dann '
+      'gelten – auch mit schon erfassten Betragsänderungen; Abrechnungen zählen im Monat '
+      'ihrer Fälligkeit. Ist-Werte für $jahr zeigen Haushaltsbuch und Budget.'
+      '${keine ? ' Für $jahr steht noch keine Abrechnung im Plan.' : ''}';
 }
 
 /// Tabelle mit einer Spalte je Monat nach dem Figma-Baustein

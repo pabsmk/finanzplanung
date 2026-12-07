@@ -11,8 +11,19 @@ enum VertragsHinweis {
   /// Der Termin „Kündigen bis“ ist verstrichen.
   abgelaufen,
 
-  /// Vertrag ist nicht mehr aktiv.
+  /// Vertrag ist nicht mehr aktiv und hat kein Enddatum.
   gekuendigt,
+
+  /// Der Vertrag hat ein Enddatum; eine Kündigungsfrist ist nicht mehr offen.
+  endet,
+
+  /// Die Mindestlaufzeit ist vorbei, und der Vertrag lässt sich jederzeit mit
+  /// der Kündigungsfrist beenden.
+  jederzeitKuendbar,
+
+  /// Die Frist zum nächsten kündbaren Ende ist geprüft; der Vertrag läuft
+  /// bewusst eine weitere Verlängerung.
+  verlaengert,
 }
 
 /// Aus Beginn, Laufzeit und Fristen abgeleitete Termine eines Vertrags.
@@ -23,28 +34,47 @@ class Vertragsfristen {
     required this.kuendigenBis,
     required this.tageBisFrist,
     required this.hinweis,
+    this.verlaengertBis,
   });
 
-  /// Letzter Tag der Mindestvertragslaufzeit; `null` ohne Vertragsbeginn.
+  /// Letzter Tag der Mindestvertragslaufzeit; `null` ohne Vertragsbeginn und
+  /// ohne festes Vertragsjahr.
   final DateTime? endeMindestlaufzeit;
 
   /// Nächster Termin, zu dem der Vertrag noch gekündigt werden kann.
   final DateTime? naechstesKuendbaresEnde;
 
-  /// Letzter Tag, an dem die Kündigung dafür eingehen muss.
+  /// Letzter Tag, an dem die Kündigung dafür eingehen muss; `null` auch, wenn
+  /// der Vertrag nach der Mindestlaufzeit jederzeit kündbar ist.
   final DateTime? kuendigenBis;
 
-  /// Tage vom Stichtag bis [kuendigenBis]; negativ, wenn verstrichen.
+  /// Tage vom Stichtag bis [kuendigenBis]; negativ, wenn verstrichen, und
+  /// `null`, wenn es kein [kuendigenBis] gibt.
   final int? tageBisFrist;
 
   final VertragsHinweis hinweis;
+
+  /// Ende der Verlängerung, die nach der geprüften Frist läuft; nur beim
+  /// Hinweis [VertragsHinweis.verlaengert] gesetzt.
+  final DateTime? verlaengertBis;
+
+  /// Ob noch eine Kündigungsfrist offen ist, an die erinnert werden soll.
+  /// Liste, Termine und Vertragsansicht zeigen „Kündigen bis“ nur dann.
+  bool get fristOffen =>
+      kuendigenBis != null &&
+      (hinweis == VertragsHinweis.ok ||
+          hinweis == VertragsHinweis.fristLaeuftBaldAb ||
+          hinweis == VertragsHinweis.abgelaufen);
 }
 
 /// Berechnet die Kündigungstermine eines Vertrags zum [stichtag].
 ///
-/// Nach Ablauf der Mindestlaufzeit verlängert sich der Vertrag jeweils um
-/// [verlaengerungMonate]. Gesucht ist das erste Laufzeitende, das vom Stichtag
-/// aus unter Einhaltung der Kündigungsfrist noch erreichbar ist.
+/// Mindestlaufzeit und Verlängerungen rechnen ab [laufzeitAb], ohne diesen Tag
+/// ab [beginn]. Nach Ablauf der Mindestlaufzeit verlängert sich der Vertrag
+/// jeweils um [verlaengerungMonate]. Gesucht ist das erste Laufzeitende, das
+/// vom Stichtag aus unter Einhaltung der Kündigungsfrist noch erreichbar ist.
+/// Ist [kuendigungsfristTage] gesetzt, gilt die Frist in Tagen, und
+/// [kuendigungsfristMonate] zählt nicht.
 Vertragsfristen berechneVertragsfristen({
   required DateTime? beginn,
   required int mindestlaufzeitMonate,
@@ -53,22 +83,42 @@ Vertragsfristen berechneVertragsfristen({
   required bool aktiv,
   required DateTime stichtag,
   required int warnfristTage,
+  DateTime? endetAm,
+  bool jederzeitKuendbar = false,
+  DateTime? fristGeprueftBis,
+  int? kuendigungsfristTage,
+  DateTime? laufzeitAb,
 }) {
-  if (beginn == null) {
+  final anker = laufzeitAb ?? beginn;
+  if (anker == null) {
     return Vertragsfristen(
       endeMindestlaufzeit: null,
       naechstesKuendbaresEnde: null,
       kuendigenBis: null,
       tageBisFrist: null,
-      hinweis: aktiv ? VertragsHinweis.ok : VertragsHinweis.gekuendigt,
+      hinweis: endetAm != null
+          ? VertragsHinweis.endet
+          : aktiv
+              ? VertragsHinweis.ok
+              : VertragsHinweis.gekuendigt,
     );
   }
 
-  final endeMlz = plusTage(edate(beginn, mindestlaufzeitMonate), -1);
-  final fruehestesEnde = edate(stichtag, kuendigungsfristMonate);
+  final fristTage = kuendigungsfristTage;
+  final endeMlz = plusTage(edate(anker, mindestlaufzeitMonate), -1);
+  final fruehestesEnde = fristTage != null
+      ? plusTage(stichtag, fristTage)
+      : edate(stichtag, kuendigungsfristMonate);
+
+  // Sobald die Kündigung zum Ende der Mindestlaufzeit nicht mehr möglich ist,
+  // endet ein jederzeit kündbarer Vertrag frühestens nach der Frist ab heute.
+  // Die Daten hängen nur daran, nicht an Status oder Enddatum.
+  final jederzeit = jederzeitKuendbar && endeMlz.isBefore(fruehestesEnde);
 
   final DateTime kuendbaresEnde;
-  if (!endeMlz.isBefore(fruehestesEnde) || verlaengerungMonate == 0) {
+  if (jederzeit) {
+    kuendbaresEnde = fruehestesEnde;
+  } else if (!endeMlz.isBefore(fruehestesEnde) || verlaengerungMonate == 0) {
     kuendbaresEnde = endeMlz;
   } else {
     final startVerlaengerung = plusTage(endeMlz, 1);
@@ -80,13 +130,36 @@ Vertragsfristen berechneVertragsfristen({
     );
   }
 
-  final kuendigenBis = plusTage(edate(plusTage(kuendbaresEnde, 1), -kuendigungsfristMonate), -1);
-  final tage = tageZwischen(stichtag, kuendigenBis);
+  final DateTime? kuendigenBis;
+  if (jederzeit) {
+    kuendigenBis = null;
+  } else if (fristTage != null) {
+    kuendigenBis = plusTage(kuendbaresEnde, -fristTage);
+  } else {
+    kuendigenBis = plusTage(edate(plusTage(kuendbaresEnde, 1), -kuendigungsfristMonate), -1);
+  }
+  final tage = kuendigenBis == null ? null : tageZwischen(stichtag, kuendigenBis);
+
+  // Eine geprüfte Frist greift nur für genau das Ende, das geprüft wurde. Ist
+  // die Frist verstrichen oder rückt eine Korrektur der Laufzeit das Ende vor,
+  // gilt wieder die gewöhnliche Warnung.
+  final geprueft = fristGeprueftBis;
+  final verlaengertBis = verlaengerungMonate > 0 &&
+          geprueft != null &&
+          nurDatum(geprueft) == kuendbaresEnde
+      ? plusTage(edate(plusTage(nurDatum(geprueft), 1), verlaengerungMonate), -1)
+      : null;
 
   final VertragsHinweis hinweis;
-  if (!aktiv) {
+  if (endetAm != null) {
+    hinweis = VertragsHinweis.endet;
+  } else if (!aktiv) {
     hinweis = VertragsHinweis.gekuendigt;
-  } else if (tage < 0) {
+  } else if (jederzeit) {
+    hinweis = VertragsHinweis.jederzeitKuendbar;
+  } else if (verlaengertBis != null) {
+    hinweis = VertragsHinweis.verlaengert;
+  } else if (tage! < 0) {
     hinweis = VertragsHinweis.abgelaufen;
   } else if (tage <= warnfristTage) {
     hinweis = VertragsHinweis.fristLaeuftBaldAb;
@@ -100,5 +173,6 @@ Vertragsfristen berechneVertragsfristen({
     kuendigenBis: kuendigenBis,
     tageBisFrist: tage,
     hinweis: hinweis,
+    verlaengertBis: hinweis == VertragsHinweis.verlaengert ? verlaengertBis : null,
   );
 }

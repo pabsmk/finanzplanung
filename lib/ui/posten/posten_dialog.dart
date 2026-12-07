@@ -7,18 +7,24 @@ import '../../data/db/datenbank.dart';
 import '../../data/posten_repository.dart';
 import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
+import '../../domain/verlauf/verlauf.dart';
 import '../design/tokens.dart';
+import '../jahresabschluss/jahresabschluss_anbieter.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
-import 'betrag_aendern_dialog.dart';
+import '../widgets/verlaufskarte.dart';
+import '../widgets/verlaufsstand_dialog.dart';
+import '../widgets/verlaufstexte.dart';
 import 'posten_anbieter.dart';
 
 /// Dialog zum Anlegen und Bearbeiten einer wiederkehrenden Einnahme oder
-/// Ausgabe (Figma: „Dialog · Ausgabe bearbeiten“).
+/// Ausgabe (Figma: „Dialog · Ausgabe bearbeiten“). Hat ein gespeicherter
+/// Posten Betragsänderungen, zeigt er sie als Betragsverlauf; neue, geänderte
+/// und gelöschte Änderungen speichert er sofort.
 class PostenDialog extends ConsumerStatefulWidget {
   const PostenDialog({super.key, required this.art, this.bisher, this.eingang});
 
@@ -48,7 +54,14 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
   late String? _kategorie = widget.bisher?.kategorie;
   late String? _intervall = widget.bisher?.intervall;
   late String? _kostenart = widget.bisher?.kostenart;
+  final _betragFokus = FocusNode();
   bool _speichert = false;
+  String? _fehler;
+
+  /// Betrag, Intervall, Beginn oder Ende weichen vom gespeicherten Posten ab.
+  /// Betragsänderungen rechnen mit den gespeicherten Werten – solange das
+  /// Formular anderes zeigt, lassen sie sich nicht anlegen oder ändern.
+  bool _ungespeichert = false;
 
   bool get _istAusgabe => widget.art == Postenart.ausgabe;
 
@@ -56,15 +69,65 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
       TextEditingController(text: d == null ? '' : datumText(d));
 
   @override
+  void initState() {
+    super.initState();
+    for (final c in [_betrag, _beginn, _ende]) {
+      c.addListener(_pruefeAenderungen);
+    }
+  }
+
+  @override
   void dispose() {
     for (final c in [_bezeichnung, _betrag, _beginn, _ende, _notiz]) {
       c.dispose();
     }
+    _betragFokus.dispose();
     super.dispose();
   }
 
+  void _pruefeAenderungen() {
+    final posten = widget.bisher;
+    if (posten == null || !mounted) return;
+    // Ein Datum, das sich nicht lesen lässt, gilt als geändert – auch wenn
+    // gespeichert keines war.
+    bool anders(TextEditingController feld, DateTime? gespeichert) {
+      final tag = datumAusFeld(ref, feld.text);
+      return (feld.text.trim().isNotEmpty && tag == null) || tag != gespeichert;
+    }
+
+    final ungespeichert = zahlAusText(_betrag.text) != zahlAusText(zahlText(posten.betrag)) ||
+        _intervall != posten.intervall ||
+        anders(_beginn, posten.beginn) ||
+        anders(_ende, posten.ende);
+    if (ungespeichert != _ungespeichert) setState(() => _ungespeichert = ungespeichert);
+  }
+
+  /// Der jüngste Eingang zu einer gespeicherten Einnahme. Er folgt dem
+  /// Abgleich, damit Hinweis und Vorbelegung nach einer Betragsänderung im
+  /// offenen Dialog stimmen; solange der Abgleich lädt, gilt der übergebene.
+  /// Fehlt die Einnahme im geladenen Abgleich, gibt es keinen Eingang.
+  Eingang? _eingang({required bool beobachten}) {
+    final id = widget.bisher?.id;
+    if (widget.art != Postenart.einnahme || id == null) return widget.eingang;
+    final abgleich = beobachten
+        ? ref.watch(einnahmenabgleichProvider)
+        : ref.read(einnahmenabgleichProvider);
+    return switch (abgleich.value) {
+      final eingaenge? => eingaenge[id],
+      null => widget.eingang,
+    };
+  }
+
+  /// Der gespeicherte Posten mit seinen Betragsänderungen; `null` bei einem
+  /// neuen Posten, solange er lädt und wenn es ihn nicht mehr gibt.
+  PostenMitStand? _gespeichert(AsyncValue<List<PostenMitStand>> uebersicht) {
+    final id = widget.bisher?.id;
+    if (id == null) return null;
+    return uebersicht.value?.where((p) => p.posten.id == id).firstOrNull;
+  }
+
   /// Zeigt beim Ausfüllen den Monatswert und ab wann bzw. bis wann er zählt.
-  String _vorschau(Map<String, int> intervalle) {
+  String _vorschau(Map<String, int> intervalle, {required bool mitAenderungen}) {
     final betrag = zahlAusText(_betrag.text);
     if (betrag == null) return 'Betrag und Intervall ergeben den Monatswert.';
     final beginn = datumAusFeld(ref, _beginn.text);
@@ -75,50 +138,143 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
       (null, final e?) => 'zählt bis ${datumText(e)}',
       (final b?, final e?) => 'zählt vom ${datumText(b)} bis ${datumText(e)}',
     };
-    return 'Monatswert ${euro(monatswert(betrag, intervalle[_intervall]))} · $zeitraum';
+    final wert = euro(monatswert(betrag, intervalle[_intervall]));
+    return '${mitAenderungen ? 'Monatswert ab Beginn' : 'Monatswert'} $wert · $zeitraum';
+  }
+
+  /// Fragt nach, wenn der neue Beginn oder das neue Ende Betragsänderungen aus
+  /// der Laufzeit schiebt oder wieder hineinholt; `true`, wenn gespeichert
+  /// werden soll.
+  Future<bool> _laufzeitBestaetigen() async {
+    final gespeichert = _gespeichert(ref.read(postenuebersichtProvider(widget.art)));
+    if (gespeichert == null || gespeichert.staende.isEmpty) return true;
+    final alt = gespeichert.zerlegung;
+    final neu = alt.verlauf.zerlege(
+      beginn: datumAusFeld(ref, _beginn.text),
+      ende: datumAusFeld(ref, _ende.text),
+    );
+    final neuRuhend = alt.wirksam.where(neu.ruhend.contains).length;
+    final wiederWirksam = alt.ruhend.where(neu.wirksam.contains).length;
+    if (neuRuhend == 0 && wiederWirksam == 0) return true;
+    return trotzdemSpeichern(
+      context,
+      _istAusgabe ? 'Ausgabe trotzdem speichern?' : 'Einnahme trotzdem speichern?',
+      ruhendGruende('Betrag', neuRuhend: neuRuhend, wiederWirksam: wiederWirksam),
+    );
   }
 
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
-    setState(() => _speichert = true);
-    await ref.read(postenRepositoryProvider).speichern(Posten(
-          id: widget.bisher?.id,
-          art: widget.art,
-          bezeichnung: _bezeichnung.text.trim(),
-          kategorie: _kategorie!,
-          kostenart: _istAusgabe ? _kostenart : null,
-          betrag: zahlAusText(_betrag.text)!,
-          intervall: _intervall!,
-          beginn: datumAusFeld(ref, _beginn.text),
-          ende: datumAusFeld(ref, _ende.text),
-          notiz: _notiz.text.trim(),
-        ));
+    if (!await _laufzeitBestaetigen() || !mounted) return;
+    setState(() {
+      _speichert = true;
+      _fehler = null;
+    });
+    try {
+      await ref.read(postenRepositoryProvider).speichern(Posten(
+            id: widget.bisher?.id,
+            art: widget.art,
+            bezeichnung: _bezeichnung.text.trim(),
+            kategorie: _kategorie!,
+            kostenart: _istAusgabe ? _kostenart : null,
+            betrag: zahlAusText(_betrag.text)!,
+            intervall: _intervall!,
+            beginn: datumAusFeld(ref, _beginn.text),
+            ende: datumAusFeld(ref, _ende.text),
+            notiz: _notiz.text.trim(),
+          ));
+    } catch (fehler) {
+      // Der Dialog bleibt offen, nennt den Fehler und gibt die Knöpfe frei.
+      if (!mounted) return;
+      setState(() {
+        _speichert = false;
+        _fehler = 'Die ${_istAusgabe ? 'Ausgabe' : 'Einnahme'} konnte nicht gespeichert '
+            'werden. ($fehler)';
+      });
+      return;
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
-  /// Öffnet „Betrag ändern“ für den gespeicherten Posten – vorbelegt mit dem
-  /// abweichenden Eingang, wenn es einen gibt.
-  Future<void> _betragAendern() async {
-    final eingang = widget.eingang;
-    final abweichend = eingang != null && eingang.abweichend;
-    final geaendert = await showDialog<bool>(
+  /// Öffnet den Dialog für eine Betragsänderung des gespeicherten Postens:
+  /// ohne [stand] zum Anlegen – vorbelegt mit dem abweichenden Eingang, wenn
+  /// es einen gibt –, sonst zum Ändern oder Löschen dieses Stands. Kam der
+  /// Nutzer über die Nebenaktion, schließt danach auch dieser Dialog.
+  Future<void> _standOeffnen(
+    PostenMitStand gespeichert, {
+    Stand<double>? stand,
+    bool nebenaktion = false,
+  }) async {
+    final repo = ref.read(postenRepositoryProvider);
+    final art = widget.art;
+    final id = gespeichert.posten.id!;
+    final bezeichnung = gespeichert.posten.bezeichnung;
+    final eingang = _eingang(beobachten: false);
+    final vorbelegt = stand == null && eingang != null && eingang.abweichend;
+    var fehlt = false;
+    final fertig = await showDialog<bool>(
       context: context,
-      builder: (_) => BetragAendernDialog(
-        posten: widget.bisher!,
-        vorgabeBetrag: abweichend ? eingang.betrag : null,
-        vorgabeAb: abweichend ? eingang.monat : null,
+      builder: (_) => VerlaufsstandDialog(
+        zerlegung: gespeichert.zerlegung,
+        bisher: stand,
+        vorgabeBetrag: vorbelegt ? eingang.betrag : null,
+        vorgabeAb: vorbelegt ? eingang.monat : null,
+        wort: 'Betrag',
+        hinweis: '„$bezeichnung“ bekommt ab dem Monat des Datums einen neuen Betrag. Die '
+            'Monate davor zählen weiter mit dem bisherigen Betrag.',
+        bisherZusatz: gespeichert.posten.intervall,
+        archivjahre: [
+          for (final j in ref.read(archivjahreProvider).value ?? const <JahrZeile>[]) j.jahr,
+        ],
+        onSpeichern: (e) async {
+          try {
+            await repo.standSpeichern(
+              art,
+              id,
+              gueltigAb: e.gueltigAb,
+              betrag: e.betrag,
+              bisherAb: e.bisherAb,
+            );
+          } on StateError {
+            // Der Posten wurde unterdessen gelöscht; der Standdialog schließt,
+            // dieser Dialog bleibt offen und sagt es.
+            fehlt = true;
+          }
+        },
+        onLoeschen: stand == null ? null : () => repo.standLoeschen(art, id, stand.gueltigAb),
       ),
     );
-    if (geaendert == true && mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    if (fehlt) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Den Eintrag „$bezeichnung“ gibt es nicht mehr.')),
+      );
+      return;
+    }
+    if (fertig == true && nebenaktion) Navigator.of(context).pop();
+  }
+
+  /// Der Ausgangswert ändert sich im Betragsfeld dieses Dialogs.
+  void _betragMarkieren() {
+    _betragFokus.requestFocus();
+    _betrag.selection = TextSelection(baseOffset: 0, extentOffset: _betrag.text.length);
   }
 
   Future<void> _loeschen() async {
     final posten = widget.bisher!;
+    // Gezählt wird jede gespeicherte Betragsänderung, auch eine, die nicht zählt.
+    final anzahl =
+        _gespeichert(ref.read(postenuebersichtProvider(widget.art)))?.staende.length ?? 0;
+    final mitgeloescht = switch (anzahl) {
+      0 => '',
+      1 => 'Die Betragsänderung wird mitgelöscht. ',
+      _ => 'Die $anzahl Betragsänderungen werden mitgelöscht. ',
+    };
     final bestaetigt = await loeschenBestaetigen(
       context,
       _istAusgabe ? 'Ausgabe löschen?' : 'Einnahme löschen?',
       '„${posten.bezeichnung}“ wird gelöscht und zählt dann in keinem Monat mehr. '
-          'Soll der Posten nur enden, trage stattdessen ein Ende ein.',
+          '${mitgeloescht}Soll der Posten nur enden, trage stattdessen ein Ende ein.',
     );
     if (!bestaetigt) return;
     await ref.read(postenRepositoryProvider).loeschen(posten);
@@ -135,9 +291,16 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
     final kostenarten = ref.watch(listenwerteProvider(Listen.kostenarten)).value;
     final intervalle = ref.watch(intervalleProvider).value;
     final stichtag = ref.watch(stichtagProvider);
-    final eingang = widget.eingang;
+    final eingang = _eingang(beobachten: true);
+    final bisher = widget.bisher;
+    // Ein neuer Posten wartet nicht auf die Betragsänderungen.
+    final uebersicht = bisher == null ? null : ref.watch(postenuebersichtProvider(widget.art));
+    if (bisher != null) ref.watch(archivjahreProvider);
 
-    if (kategorien == null || kostenarten == null || intervalle == null) {
+    if (kategorien == null ||
+        kostenarten == null ||
+        intervalle == null ||
+        (uebersicht != null && !uebersicht.hasValue)) {
       return const Dialog(
         child: Padding(
           padding: EdgeInsets.all(Mass.abstand32),
@@ -154,6 +317,9 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
           for (final w in {...werte, ?aktuell})
             DropdownMenuItem(value: w, child: Text(w, overflow: TextOverflow.ellipsis)),
         ];
+    final gespeichert = uebersicht == null ? null : _gespeichert(uebersicht);
+    final mitAenderungen = gespeichert != null && gespeichert.staende.isNotEmpty;
+    final gesperrt = _ungespeichert || _speichert;
     final was = _istAusgabe ? 'Ausgabe' : 'Einnahme';
     final notiz = TextFormField(
       controller: _notiz,
@@ -165,9 +331,12 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
       formular: _formular,
       breite: 608,
       onSpeichern: _speichert ? null : _speichern,
-      onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
-      nebenaktionText: widget.bisher == null ? null : 'Betrag ändern ab …',
-      onNebenaktion: _speichert ? null : _betragAendern,
+      onLoeschen: bisher == null || _speichert ? null : _loeschen,
+      // Mit Betragsänderungen trägt allein die Karte die Aktion.
+      nebenaktionText: bisher == null || mitAenderungen ? null : aenderungAktion('Betrag'),
+      onNebenaktion: gespeichert == null || gesperrt
+          ? null
+          : () => _standOeffnen(gespeichert, nebenaktion: true),
       kinder: [
         if (eingang != null && eingang.abweichend) ...[
           Hinweisband(
@@ -198,8 +367,12 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
         Formularzeile(felder: [
           TextFormField(
             controller: _betrag,
+            focusNode: _betragFokus,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
+            decoration: InputDecoration(
+              labelText: mitAenderungen ? 'Betrag ab Beginn' : 'Betrag',
+              suffixText: '€',
+            ),
             validator: (t) {
               final betrag = zahlAusText(t ?? '');
               if (betrag == null) return 'Betrag angeben, z. B. 120,00';
@@ -210,10 +383,21 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
             isExpanded: true,
             icon: pfeil,
             initialValue: _intervall,
-            decoration: const InputDecoration(labelText: 'Intervall'),
+            decoration: InputDecoration(
+              labelText: 'Intervall',
+              helperText: mitAenderungen ? intervallSperre('Betrag') : null,
+              // Im halbbreiten Feld braucht der Satz zwei Zeilen.
+              helperMaxLines: 2,
+            ),
             items: auswahl(intervalle.keys, _intervall),
-            // Der Monatswert in der Vorschau hängt vom Intervall ab.
-            onChanged: (w) => setState(() => _intervall = w),
+            // Die Betragsänderungen gelten je Zahlung in diesem Intervall.
+            onChanged: mitAenderungen
+                ? null
+                : (w) {
+                    // Der Monatswert in der Vorschau hängt vom Intervall ab.
+                    setState(() => _intervall = w);
+                    _pruefeAenderungen();
+                  },
             validator: (w) => w == null ? 'Pflichtfeld' : null,
           ),
         ]),
@@ -250,11 +434,33 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
         ListenableBuilder(
           listenable: Listenable.merge([_betrag, _beginn, _ende]),
           builder: (context, _) => Text(
-            _vorschau(intervalle),
+            _vorschau(intervalle, mitAenderungen: mitAenderungen),
             style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
           ),
         ),
+        if (bisher != null && !mitAenderungen && gesperrt)
+          Text(
+            erstSpeichernText,
+            style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+          ),
         const SizedBox(height: Mass.abstand20),
+        if (gespeichert != null && mitAenderungen) ...[
+          Verlaufskarte(
+            titel: 'Betragsverlauf',
+            zerlegung: gespeichert.zerlegung,
+            aktionText: aenderungAktion('Betrag'),
+            onNeu: () => _standOeffnen(gespeichert),
+            onStand: (stand) => _standOeffnen(gespeichert, stand: stand),
+            onAusgangswert: _betragMarkieren,
+            gesperrt: gesperrt,
+          ),
+          const SizedBox(height: Mass.abstand20),
+        ],
+        if (_fehler case final fehler?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Text(fehler, style: text.bodySmall?.copyWith(color: AppFarben.statusKritisch)),
+          ),
       ],
     );
   }

@@ -202,11 +202,13 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
       ausgaben: [
         for (final p in ausgaben.requireValue)
           if (p.status == Postenstatus.aktiv)
-            (kategorie: p.posten.kategorie, monatlich: p.monatlich),
+            (kategorie: p.posten.kategorie, monatlich: p.monatlichAmStichtag),
       ],
+      // Verträge nach Monaten: vom Monat ihres Beginns bis zum Monat ihres
+      // Endes, wie im Budget.
       vertraege: [
         for (final v in vertraege.requireValue)
-          (kategorie: v.vertrag.kategorie, monatlich: v.monatlich),
+          (kategorie: v.vertrag.kategorie, monatlich: v.lauf.monatlichImMonat(stichtag)),
       ],
       kreditraten: alleKredite
           .where((k) => k.stand.status == KreditStatus.laeuft)

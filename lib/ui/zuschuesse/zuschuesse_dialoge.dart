@@ -8,6 +8,7 @@ import '../../data/seed/wohngeldtabellen.dart' show mietenstufen;
 import '../../domain/zuschuesse/wohngeld.dart';
 import '../../domain/zuschuesse/zuschuesse.dart';
 import '../design/tokens.dart';
+import '../widgets/betragsfeld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import 'zuschuesse_anbieter.dart';
@@ -55,6 +56,17 @@ Widget _betragsfeld(
       validator: _betragPruefen,
     );
 
+/// Ein Betragsfeld mit Umschalter „pro Monat“ / „pro Jahr“; leer zählt als 0.
+Widget _umschaltfeld(BetragController controller, String bezeichnung, {String? hilfe}) =>
+    Betragsfeld(
+      controller: controller,
+      bezeichnung: bezeichnung,
+      hilfe: hilfe,
+      leerErlaubt: true,
+      // Die Bezeichnungen sind lang: Sie stehen immer über dem Feld (wie in Figma).
+      bezeichnungOben: true,
+    );
+
 Widget _anzahlfeld(
   TextEditingController controller,
   String bezeichnung, {
@@ -98,6 +110,10 @@ TextEditingController _betrag(double? wert) =>
 
 double _zahl(TextEditingController c) => zahlAusText(c.text) ?? 0;
 
+/// Ein Betrag mit Umschalter als Feldinhalt; 0 und `null` bleiben leer.
+BetragController _umschaltbar(double? wert, Betragseinheit gespeichert) =>
+    BetragController(wert: wert, gespeichert: gespeichert, leerBeiNull: true);
+
 int _anzahl(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
 
 /// Dialog für den Haushalt und die Abzüge vom Einkommen
@@ -123,8 +139,8 @@ class _ZuschussHaushaltDialogState extends ConsumerState<ZuschussHaushaltDialog>
   );
   late final _unterhalt = _betrag(widget.eingaben.unterhalt);
   late final _grundrente = _betrag(widget.eingaben.freibetragGrundrente);
-  late final _sonstige1 = _betrag(widget.eingaben.sonstigeEinkuenfte1);
-  late final _sonstige2 = _betrag(widget.eingaben.sonstigeEinkuenfte2);
+  late final _sonstige1 = _umschaltbar(widget.eingaben.sonstigeEinkuenfte1, Betragseinheit.jahr);
+  late final _sonstige2 = _umschaltbar(widget.eingaben.sonstigeEinkuenfte2, Betragseinheit.jahr);
   late bool _alleinerziehend = widget.eingaben.alleinerziehend;
   bool _speichert = false;
 
@@ -153,8 +169,8 @@ class _ZuschussHaushaltDialogState extends ConsumerState<ZuschussHaushaltDialog>
             schwerbehinderte: Value(_anzahl(_schwerbehinderte)),
             unterhalt: Value(_zahl(_unterhalt)),
             freibetragGrundrente: Value(_zahl(_grundrente)),
-            sonstigeEinkuenfte1: Value(_zahl(_sonstige1)),
-            sonstigeEinkuenfte2: Value(_zahl(_sonstige2)),
+            sonstigeEinkuenfte1: Value(Betragsfeld.wert(_sonstige1) ?? 0),
+            sonstigeEinkuenfte2: Value(Betragsfeld.wert(_sonstige2) ?? 0),
           ),
         );
     if (mounted) Navigator.of(context).pop();
@@ -202,12 +218,12 @@ class _ZuschussHaushaltDialogState extends ConsumerState<ZuschussHaushaltDialog>
           const SizedBox(),
         ]),
         Formularzeile(felder: [
-          _betragsfeld(
+          _umschaltfeld(
             _sonstige1,
             'Sonstige Einkünfte ${widget.namen.$1} im Jahr',
             hilfe: 'z. B. erhaltener Unterhalt, Elterngeld',
           ),
-          _betragsfeld(
+          _umschaltfeld(
             _sonstige2,
             'Sonstige Einkünfte ${widget.namen.$2} im Jahr',
             hilfe: 'soweit nicht Lohn oder Rente',
@@ -236,12 +252,12 @@ class _ZuschussWohnungDialogState extends ConsumerState<ZuschussWohnungDialog> {
       mietenstufen.contains(widget.eingaben.mietenstufe) ? widget.eingaben.mietenstufe : 'I';
   late String _wohnform =
       wohnformen.contains(widget.eingaben.wohnform) ? widget.eingaben.wohnform : wohnformMiete;
-  late final _miete = _betrag(widget.eingaben.bruttokaltmiete);
-  late final _heizkosten = _betrag(widget.eingaben.heizkosten);
+  late final _miete = _umschaltbar(widget.eingaben.bruttokaltmiete, Betragseinheit.monat);
+  late final _heizkosten = _umschaltbar(widget.eingaben.heizkosten, Betragseinheit.monat);
   late final _wohnflaeche = _betrag(widget.eingaben.wohnflaeche);
-  late final _grundsteuer = _betrag(widget.eingaben.grundsteuer);
-  late final _zinsen = _betrag(widget.eingaben.zinsen);
-  late final _tilgung = _betrag(widget.eingaben.tilgung);
+  late final _grundsteuer = _umschaltbar(widget.eingaben.grundsteuer, Betragseinheit.jahr);
+  late final _zinsen = _umschaltbar(widget.eingaben.zinsen, Betragseinheit.monat);
+  late final _tilgung = _umschaltbar(widget.eingaben.tilgung, Betragseinheit.monat);
   late final _verwaltung = _betrag(widget.eingaben.verwaltungskosten);
   late final _nebenkosten = _betrag(widget.eingaben.kalteNebenkosten);
   bool _speichert = false;
@@ -270,12 +286,12 @@ class _ZuschussWohnungDialogState extends ConsumerState<ZuschussWohnungDialog> {
           ZuschussangabenCompanion(
             mietenstufe: Value(_mietenstufe),
             wohnform: Value(_wohnform),
-            bruttokaltmiete: Value(_zahl(_miete)),
-            heizkosten: Value(_zahl(_heizkosten)),
+            bruttokaltmiete: Value(Betragsfeld.wert(_miete) ?? 0),
+            heizkosten: Value(Betragsfeld.wert(_heizkosten) ?? 0),
             wohnflaeche: Value(_zahl(_wohnflaeche)),
-            grundsteuer: Value(_zahl(_grundsteuer)),
-            zinsen: Value(_zahl(_zinsen)),
-            tilgung: Value(_zahl(_tilgung)),
+            grundsteuer: Value(Betragsfeld.wert(_grundsteuer) ?? 0),
+            zinsen: Value(Betragsfeld.wert(_zinsen) ?? 0),
+            tilgung: Value(Betragsfeld.wert(_tilgung) ?? 0),
             verwaltungskosten: Value(_zahl(_verwaltung)),
             kalteNebenkosten: Value(_zahl(_nebenkosten)),
           ),
@@ -312,12 +328,12 @@ class _ZuschussWohnungDialogState extends ConsumerState<ZuschussWohnungDialog> {
           ),
         ]),
         Formularzeile(felder: [
-          _betragsfeld(
+          _umschaltfeld(
             _miete,
             'Bruttokaltmiete im Monat',
             hilfe: 'ohne Heizung und Warmwasser',
           ),
-          _betragsfeld(
+          _umschaltfeld(
             _heizkosten,
             'Heiz- und Warmwasserkosten im Monat',
             hilfe: 'nur für die Bedarfsprüfungen',
@@ -337,15 +353,15 @@ class _ZuschussWohnungDialogState extends ConsumerState<ZuschussWohnungDialog> {
             einheit: 'm²',
             hilfe: 'des selbst genutzten Eigenheims',
           ),
-          _betragsfeld(_grundsteuer, 'Grundsteuer im Jahr', hilfe: 'laut Grundsteuerbescheid'),
+          _umschaltfeld(_grundsteuer, 'Grundsteuer im Jahr', hilfe: 'laut Grundsteuerbescheid'),
         ]),
         Formularzeile(felder: [
-          _betragsfeld(
+          _umschaltfeld(
             _zinsen,
             'Zinsen Baufinanzierung im Monat',
             hilfe: 'gilt ohne laufenden Kredit',
           ),
-          _betragsfeld(
+          _umschaltfeld(
             _tilgung,
             'Tilgung Baufinanzierung im Monat',
             hilfe: 'gilt ohne laufenden Kredit',

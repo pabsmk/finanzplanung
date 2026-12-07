@@ -1,11 +1,34 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/domain/vertraege/vertragsfristen.dart';
+import 'package:finanzplanung/domain/vertraege/vertragslauf.dart';
+import 'package:finanzplanung/domain/vertraege/zahlungscheck.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/vertraege/beitragsverlauf_karte.dart';
+import 'package:finanzplanung/ui/vertraege/vertrag_dialog.dart';
+import 'package:finanzplanung/ui/vertraege/vertrag_status.dart';
+import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
+import 'package:finanzplanung/ui/vertraege/vertraege_screen.dart';
+import 'package:finanzplanung/ui/vertraege/zahlung_dialog.dart';
+import 'package:finanzplanung/ui/widgets/datentabelle.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
+import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
+import 'package:finanzplanung/ui/zahlungen/zahlungshinweise.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'mappe_daten.dart';
 import 'test_app.dart';
 
 /// Drei Verträge nach dem Muster der Finanzmappe: einer mit abweichender
@@ -17,6 +40,7 @@ Future<void> _beispielvertraege(AppDatenbank db) async {
     String kategorie,
     double betrag, {
     String status = 'Aktiv',
+    String nummer = '',
     required DateTime beginn,
     required int mlz,
     required int verlaengerung,
@@ -26,6 +50,7 @@ Future<void> _beispielvertraege(AppDatenbank db) async {
         name: name,
         anbieter: Value(anbieter),
         kategorie: kategorie,
+        vertragsnummer: Value(nummer),
         betrag: betrag,
         intervall: 'monatlich',
         status: Value(status),
@@ -37,7 +62,11 @@ Future<void> _beispielvertraege(AppDatenbank db) async {
 
   await db.batch((b) => b.insertAll(db.vertraege, [
         vertrag('Strom', 'Stadtwerke', 'Energie', 95,
-            beginn: DateTime.utc(2025, 6, 1), mlz: 12, verlaengerung: 12, frist: 1),
+            nummer: 'ST-48213',
+            beginn: DateTime.utc(2025, 6, 1),
+            mlz: 12,
+            verlaengerung: 12,
+            frist: 1),
         vertrag('Internet & Festnetz', 'NetSpeed DSL', 'Kommunikation & Medien', 39.99,
             beginn: DateTime.utc(2025, 2, 1), mlz: 24, verlaengerung: 1, frist: 1),
         vertrag('Zeitschriften-Abo', 'Leselust Verlag', 'Kommunikation & Medien', 7.99,
@@ -56,7 +85,167 @@ Future<void> _oeffneVertraege(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Öffnet den gespeicherten Vertrag [name] zum Bearbeiten: aus der Liste in
+/// seine Ansicht und dort „Bearbeiten“.
+Future<void> _vertragBearbeiten(WidgetTester tester, String name) async {
+  if (find.text('Alle Verträge').evaluate().isNotEmpty) {
+    await tester.tap(find.text('Alle Verträge'));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(find.text(name));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Bearbeiten'));
+  await tester.pumpAndSettle();
+}
+
+/// Tippt auf [ziel]; die Vertragsansicht rollt als Ganzes, darum erst ins Bild.
+Future<void> _tippe(WidgetTester tester, Finder ziel) async {
+  await tester.ensureVisible(ziel);
+  await tester.pumpAndSettle();
+  await tester.tap(ziel);
+  await tester.pumpAndSettle();
+}
+
+/// Drückt [taste] mit gehaltener Strg-Taste.
+Future<void> _strg(WidgetTester tester, LogicalKeyboardKey taste) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(taste);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.pumpAndSettle();
+}
+
 Finder _feld(String bezeichnung) => find.widgetWithText(TextFormField, bezeichnung);
+
+Finder _auswahl(String bezeichnung) =>
+    find.widgetWithText(DropdownButtonFormField<String>, bezeichnung);
+
+/// Die gewählte Einheit [einheit] im Feld „Kündigungsfrist“.
+Finder _einheit(String einheit) =>
+    find.descendant(of: _feld('Kündigungsfrist'), matching: find.text(einheit));
+
+/// Text im Feld [bezeichnung].
+String _inhalt(WidgetTester tester, String bezeichnung) =>
+    tester.widget<TextFormField>(_feld(bezeichnung)).controller!.text;
+
+/// Wählt im Auswahlfeld [bezeichnung] den Eintrag [wert].
+Future<void> _waehle(WidgetTester tester, String bezeichnung, String wert) async {
+  await tester.tap(_auswahl(bezeichnung));
+  await tester.pumpAndSettle();
+  // Der gewählte Wert steht auch im Feld; der Eintrag des Menüs liegt obenauf.
+  await tester.tap(find.text(wert).last);
+  await tester.pumpAndSettle();
+}
+
+/// Verlässt das gerade bearbeitete Feld, damit ein Datumsfeld seine Kurzform
+/// ausschreibt.
+Future<void> _feldVerlassen(WidgetTester tester) async {
+  await tester.tap(_feld('Anbieter'));
+  await tester.pump();
+}
+
+/// Der gespeicherte Vertrag [name].
+Future<VertragZeile> _gespeichert(WidgetTester tester, AppDatenbank db, String name) async =>
+    (await tester.runAsync(
+      () => (db.select(db.vertraege)..where((v) => v.name.equals(name))).getSingle(),
+    ))!;
+
+/// Ob der Text [text] ganz zu lesen ist, ohne „…“ am Ende.
+bool _ganz(WidgetTester tester, String text) =>
+    !tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines;
+
+/// Ändert einen der Beispielverträge direkt in der Datenbank.
+Future<void> _aendere(AppDatenbank db, String name, VertraegeCompanion daten) async {
+  final geaendert =
+      await (db.update(db.vertraege)..where((v) => v.name.equals(name))).write(daten);
+  expect(geaendert, 1);
+}
+
+/// Legt für den Beispielvertrag [name] eine Beitragsänderung an.
+Future<void> _beitrag(AppDatenbank db, String name, DateTime gueltigAb, double betrag) async {
+  final vertrag =
+      await (db.select(db.vertraege)..where((v) => v.name.equals(name))).getSingle();
+  await db.into(db.beitragsaenderungen).insert(BeitragsaenderungenCompanion.insert(
+        vertragId: vertrag.id,
+        gueltigAb: gueltigAb,
+        betrag: betrag,
+      ));
+}
+
+/// Typ des Chips mit dem Text [text]; der Chip muss genau einmal da sein.
+StatusTyp _chip(WidgetTester tester, String text) =>
+    tester.widget<StatusChip>(find.widgetWithText(StatusChip, text)).typ;
+
+/// Der Strom-Vertrag der Beispiele als Zeile, mit abweichenden Angaben.
+VertragZeile _zeile({
+  String status = 'Aktiv',
+  int verlaengerung = 12,
+  int frist = 1,
+  int? fristTage,
+  DateTime? endetAm,
+  DateTime? fristGeprueftBis,
+}) =>
+    VertragZeile(
+      id: 1,
+      name: 'Strom',
+      anbieter: 'Stadtwerke',
+      kategorie: 'Energie',
+      vertragsnummer: '',
+      betrag: 95,
+      intervall: 'monatlich',
+      status: status,
+      beginn: DateTime.utc(2025, 6, 1),
+      mindestlaufzeitMonate: 12,
+      verlaengerungMonate: verlaengerung,
+      kuendigungsfristMonate: frist,
+      endetAm: endetAm,
+      fristGeprueftBis: fristGeprueftBis,
+      kuendigungsfristTage: fristTage,
+    );
+
+/// Rechnet zu [v] Lauf, Fristen und Zahlungscheck am Teststichtag, so wie die
+/// Vertragsübersicht es tut.
+VertragMitStand _mitStand(VertragZeile v) {
+  final stichtag = DateTime.utc(2026, 12, 3);
+  final aktiv = v.status == statusAktiv;
+  final lauf = Vertragslauf(
+    betrag: v.betrag,
+    zahlungenProJahr: 12,
+    beginn: v.beginn,
+    endetAm: v.endetAm,
+    statusAktiv: aktiv,
+    stichtag: stichtag,
+    planjahr: 2026,
+    toleranzTage: 5,
+  );
+  return VertragMitStand(
+    vertrag: v,
+    beitraege: const [],
+    lauf: lauf,
+    fristen: berechneVertragsfristen(
+      beginn: v.beginn,
+      mindestlaufzeitMonate: v.mindestlaufzeitMonate,
+      verlaengerungMonate: v.verlaengerungMonate,
+      kuendigungsfristMonate: v.kuendigungsfristMonate,
+      aktiv: aktiv,
+      stichtag: stichtag,
+      warnfristTage: 30,
+      endetAm: v.endetAm,
+      jederzeitKuendbar: v.jederzeitKuendbar ?? false,
+      fristGeprueftBis: v.fristGeprueftBis,
+      kuendigungsfristTage: v.kuendigungsfristTage,
+      laufzeitAb: v.laufzeitAb,
+    ),
+    zahlungen: berechneZahlungsstand(
+      betrag: v.betrag,
+      zahlungenProJahr: 12,
+      aktiv: lauf.zaehlt,
+      zahlungen: const [],
+      stichtag: stichtag,
+      planjahr: 2026,
+      toleranzTage: 5,
+    ),
+  );
+}
 
 void main() {
   testWidgets('zeigt Verträge mit Kündigungsfrist und Zahlungscheck', (tester) async {
@@ -71,9 +260,186 @@ void main() {
     // Internet: Kündigung nur noch bis 31.12. möglich, noch keine Zahlung.
     expect(find.text('Frist in 28 Tagen'), findsOneWidget);
     expect(find.text('Keine Zahlung erfasst'), findsOneWidget);
-    // Gekündigt steht im Filter und als Status des Zeitschriften-Abos.
-    expect(find.text('Gekündigt'), findsNWidgets(2));
+    // „Gekündigt“ steht im Filter; das Zeitschriften-Abo hat kein Enddatum.
+    expect(find.text('Gekündigt'), findsOneWidget);
+    expect(find.text('Gekündigt · Ende fehlt'), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  testWidgets('die Kündigungsfrist zeigt Ende, „jederzeit kündbar“ und fehlendes Ende',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _aendere(
+          db, 'Internet & Festnetz', VertraegeCompanion(endetAm: Value(DateTime.utc(2027, 1, 31))));
+      await _aendere(db, 'Strom', const VertraegeCompanion(jederzeitKuendbar: Value(true)));
+    });
+    await _oeffneVertraege(tester);
+
+    expect(_chip(tester, 'Endet am 31.01.2027'), StatusTyp.neutral);
+    expect(_chip(tester, 'Jederzeit kündbar'), StatusTyp.positiv);
+    expect(_chip(tester, 'Gekündigt · Ende fehlt'), StatusTyp.neutral);
+    expect(find.text('Frist in 28 Tagen'), findsNothing);
+    expect(find.text('OK · 148 Tage'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Kündigungsfrist zeigt ein vergangenes Ende und eine geprüfte Frist',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _aendere(db, 'Internet & Festnetz',
+          VertraegeCompanion(endetAm: Value(DateTime.utc(2026, 11, 30))));
+      await _aendere(
+          db, 'Strom', VertraegeCompanion(fristGeprueftBis: Value(DateTime.utc(2027, 5, 31))));
+    });
+    await _oeffneVertraege(tester);
+
+    expect(_chip(tester, 'Beendet am 30.11.2026'), StatusTyp.neutral);
+    expect(_chip(tester, 'Verlängert bis 31.05.2028'), StatusTyp.positiv);
+    expect(find.text('OK · 148 Tage'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Kündigen bis“ steht nur bei offener Frist, sonst „–“', (tester) async {
+    await starteApp(tester, vorbereiten: _beispielvertraege);
+    await _oeffneVertraege(tester);
+
+    // Das gekündigte Zeitschriften-Abo hätte rechnerisch auch den 31.12.2026.
+    expect(find.text('31.12.2026'), findsOneWidget);
+    expect(find.text('30.04.2027'), findsOneWidget);
+    // Ein „–“ in „Kündigen bis“, das andere ist der Zahlungscheck des Abos.
+    expect(find.text('–'), findsNWidgets(2));
+    expect(find.descendant(of: find.byType(StatusChip), matching: find.text('–')), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('der Betrag zeigt darunter die nächste Beitragsänderung', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _beitrag(db, 'Strom', DateTime.utc(2027, 2, 1), 105);
+    });
+    await _oeffneVertraege(tester);
+
+    final zelle = tester.widget<Zweizeilig>(find.byType(Zweizeilig));
+    expect(zelle.oben, euro(95));
+    expect(zelle.unten, 'ab 02/2027: ${euro(105)}');
+    expect(zelle.rechts, isTrue);
+    expect(zelle.ganz, isTrue);
+    // Die übrigen Verträge haben nur eine Zeile.
+    expect(find.text(euro(39.99)), findsOneWidget);
+    expect(find.text(euro(7.99)), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein großer nächster Beitrag steht ganz in der Spalte „Betrag“', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _beitrag(db, 'Strom', DateTime.utc(2027, 11, 1), 12345.67);
+    });
+    await _oeffneVertraege(tester);
+
+    final zeile = find.text('ab 11/2027: ${euro(12345.67)}');
+    expect(zeile, findsOneWidget);
+    // Nicht gekürzt – und nicht breiter als die Spalte.
+    expect(tester.renderObject<RenderParagraph>(zeile).didExceedMaxLines, isFalse);
+    expect(tester.getSize(find.byType(Zweizeilig)).width, lessThanOrEqualTo(132));
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein befristeter Vertrag steht nach seinem Ende unter „Gekündigt“',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _aendere(db, 'Internet & Festnetz',
+          VertraegeCompanion(endetAm: Value(DateTime.utc(2026, 11, 30))));
+    });
+    await _oeffneVertraege(tester);
+
+    await tester.tap(find.text('Aktiv'));
+    await tester.pumpAndSettle();
+    expect(find.text('Strom'), findsOneWidget);
+    expect(find.text('Internet & Festnetz'), findsNothing);
+    expect(find.text('Zeitschriften-Abo'), findsNothing);
+
+    await tester.tap(find.text('Gekündigt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Strom'), findsNothing);
+    expect(find.text('Internet & Festnetz'), findsOneWidget);
+    expect(find.text('Zeitschriften-Abo'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Kopfsumme zählt, was am Stichtag läuft', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _aendere(db, 'Zeitschriften-Abo',
+          VertraegeCompanion(endetAm: Value(DateTime.utc(2026, 12, 31))));
+    });
+    await _oeffneVertraege(tester);
+    // 95 + 39,99 + 7,99: Das gekündigte Abo läuft bis zu seinem Ende.
+    expect(find.textContaining('${euro(142.98)} pro Monat'), findsOneWidget);
+
+    await tester.runAsync(() => _aendere(
+        db, 'Zeitschriften-Abo', const VertraegeCompanion(endetAm: Value(null))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('${euro(134.99)} pro Monat'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Liste hat sieben Spalten mit festen Breiten', (tester) async {
+    await starteApp(tester, vorbereiten: _beispielvertraege);
+    await _oeffneVertraege(tester);
+
+    final tabelle = tester.widget<Datentabelle>(find.byType(Datentabelle));
+    expect(tabelle.mindestbreite, 1120);
+    expect([for (final s in tabelle.spalten) s.titel], [
+      'Vertrag',
+      'Kategorie',
+      'Betrag',
+      'Intervall',
+      'Kündigen bis',
+      'Kündigungsfrist',
+      'Zahlungscheck',
+    ]);
+    expect([for (final s in tabelle.spalten) s.breite], [null, 168, 132, 88, 88, 184, 172]);
+    expect([for (final s in tabelle.spalten) s.rechts],
+        [false, false, true, false, false, false, false]);
+    await beendeApp(tester);
+  });
+
+  group('Kündigungsfrist als Text und Prüfung der Frist', () {
+    test('die Frist steht in Monaten, Wochen oder Tagen', () {
+      expect(kuendigungsfristText(_zeile(frist: 1)), 'Kündigungsfrist 1 Monat');
+      expect(kuendigungsfristText(_zeile(frist: 3)), 'Kündigungsfrist 3 Monate');
+      expect(kuendigungsfristText(_zeile(frist: 3, fristTage: 7)), 'Kündigungsfrist 1 Woche');
+      expect(kuendigungsfristText(_zeile(fristTage: 14)), 'Kündigungsfrist 2 Wochen');
+      expect(kuendigungsfristText(_zeile(fristTage: 10)), 'Kündigungsfrist 10 Tage');
+      expect(kuendigungsfristText(_zeile(fristTage: 1)), 'Kündigungsfrist 1 Tag');
+      expect(kuendigungsfristText(_zeile(frist: 0)), 'ohne Kündigungsfrist');
+      expect(kuendigungsfristText(_zeile(frist: 2, fristTage: 0)), 'ohne Kündigungsfrist');
+    });
+
+    test('prüfen lässt sich nur eine offene Frist eines aktiven, verlängernden Vertrags', () {
+      final offen = _mitStand(_zeile());
+      expect(offen.fristen.fristOffen, isTrue);
+      expect(fristPruefbar(offen), isTrue);
+      expect(pruefungRuecknehmbar(offen), isFalse);
+
+      expect(fristPruefbar(_mitStand(_zeile(endetAm: DateTime.utc(2027, 5, 31)))), isFalse);
+      expect(fristPruefbar(_mitStand(_zeile(verlaengerung: 0))), isFalse);
+      expect(fristPruefbar(_mitStand(_zeile(status: 'Gekündigt'))), isFalse);
+
+      final geprueft = _mitStand(_zeile(fristGeprueftBis: DateTime.utc(2027, 5, 31)));
+      expect(geprueft.fristen.hinweis, VertragsHinweis.verlaengert);
+      expect(fristPruefbar(geprueft), isFalse);
+      expect(pruefungRuecknehmbar(geprueft), isTrue);
+
+      // Deckt die Prüfung das nächste Ende nicht mehr, gibt es nichts zurückzunehmen.
+      final veraltet = _mitStand(_zeile(fristGeprueftBis: DateTime.utc(2026, 5, 31)));
+      expect(pruefungRuecknehmbar(veraltet), isFalse);
+      expect(fristPruefbar(veraltet), isTrue);
+    });
   });
 
   testWidgets('Filter und Suche schränken die Liste ein', (tester) async {
@@ -94,6 +460,37 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'gibt es nicht');
     await tester.pumpAndSettle();
     expect(find.text('Kein Vertrag passt zu Suche und Filter.'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Suche findet auch Vertragsnummer und Notiz', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _aendere(db, 'Internet & Festnetz',
+          const VertraegeCompanion(notiz: Value('Kündigung per Mail an den Kundendienst')));
+    });
+    await _oeffneVertraege(tester);
+    expect(
+      tester.widget<Suchfeld>(find.byType(Suchfeld)).hinweis,
+      'Vertrag, Nummer oder Notiz suchen',
+    );
+
+    Future<List<String>> suche(String text) async {
+      await tester.enterText(find.byType(TextField).first, text);
+      await tester.pumpAndSettle();
+      return [
+        for (final name in ['Strom', 'Internet & Festnetz', 'Zeitschriften-Abo'])
+          if (find.text(name).evaluate().isNotEmpty) name,
+      ];
+    }
+
+    expect(await suche('st-48213'), ['Strom']);
+    expect(await suche('  ST-48213 '), ['Strom']);
+    expect(await suche('kundendienst'), ['Internet & Festnetz']);
+    // Ein Vertrag ohne Notiz stört die Suche nicht und wird bei einem
+    // gemeinsamen Wort weiter gefunden.
+    expect(await suche('abo'), ['Zeitschriften-Abo']);
+    expect(await suche(''), ['Strom', 'Internet & Festnetz', 'Zeitschriften-Abo']);
     await beendeApp(tester);
   });
 
@@ -175,20 +572,28 @@ void main() {
     // Auch ein vorhandener Vertrag darf nicht so heißen wie der gekündigte …
     await tester.tap(find.text('Strom'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Bearbeiten'));
+    await tester.pumpAndSettle();
     await tester.enterText(_feld('Vertrag'), 'Zeitschriften-Abo');
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
     expect(find.text(hinweis), findsOneWidget);
     await tester.tap(find.text('Abbrechen'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Alle Verträge'));
+    await tester.pumpAndSettle();
 
     // … der gekündigte selbst behält seinen Namen.
     await tester.tap(find.text('Zeitschriften-Abo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bearbeiten'));
     await tester.pumpAndSettle();
     expect(find.text('Vertrag bearbeiten'), findsOneWidget);
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
     expect(find.text('Vertrag bearbeiten'), findsNothing);
+    // Die Ansicht des Vertrags bleibt nach dem Speichern offen.
+    expect(find.text('Alle Verträge'), findsOneWidget);
 
     final gespeichert = await tester.runAsync(() => db.select(db.vertraege).get());
     expect(
@@ -250,14 +655,18 @@ void main() {
     // Umbenennen: die erfasste Zahlung bleibt dem Vertrag zugeordnet.
     await tester.tap(find.text('Strom'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Bearbeiten'));
+    await tester.pumpAndSettle();
     expect(find.text('Vertrag bearbeiten'), findsOneWidget);
     await tester.enterText(_feld('Vertrag'), 'Ökostrom');
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
+    // Die Ansicht hängt am Vertrag, nicht an seinem Namen: Sie bleibt offen.
     expect(find.text('Ökostrom'), findsOneWidget);
     expect(find.text('Betrag weicht ab'), findsOneWidget);
+    expect(find.text('02.11.2026'), findsOneWidget);
 
-    await tester.tap(find.text('Ökostrom'));
+    await tester.tap(find.text('Bearbeiten'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Löschen'));
     await tester.pumpAndSettle();
@@ -299,5 +708,1300 @@ void main() {
     final zahlungen = await tester.runAsync(() => db.select(db.zahlungen).get());
     expect(zahlungen!.where((z) => z.zuordnung == 'Internet & Festnetz'), hasLength(1));
     await beendeApp(tester);
+  });
+
+  testWidgets('eine Zahlung auf einen fehlenden Vertrag verlangt einen Vertrag', (tester) async {
+    await starteApp(tester, vorbereiten: _beispielvertraege);
+    await _oeffneVertraege(tester);
+    final ort = tester.element(find.byType(VertraegeScreen));
+    final vertraege =
+        ProviderScope.containerOf(ort).read(vertragsuebersichtProvider).requireValue;
+    unawaited(showDialog<void>(
+      context: ort,
+      builder: (_) => ZahlungDialog(
+        vertraege: vertraege,
+        bisher: ZahlungZeile(
+          id: 9999,
+          datum: DateTime.utc(2026, 11, 15),
+          zahlungsart: zahlungsartVertrag,
+          zuordnung: 'Gibt es nicht',
+          betrag: 50,
+          notiz: '',
+          gezahltVon: 'Gemeinsam',
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+    expect(
+      tester
+          .widget<DropdownButtonFormField<int>>(find.byType(DropdownButtonFormField<int>))
+          .initialValue,
+      isNull,
+    );
+    expect(find.textContaining('Vereinbart'), findsNothing);
+    expect(_inhalt(tester, 'Betrag'), '50,00');
+
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vertrag wählen'), findsOneWidget);
+    expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  group('Vertragsansicht', () {
+    /// Öffnet in der Vertragsliste die Ansicht des Vertrags [name].
+    Future<void> oeffne(WidgetTester tester, String name) async {
+      await _oeffneVertraege(tester);
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('zeigt Kopf, Status, Kennzahlen, Beitragsverlauf, Notiz und Zahlungen',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+
+      expect(find.text('Alle Verträge'), findsOneWidget);
+      // Ein Enddatum steht nie im Untertitel.
+      expect(find.text('Stadtwerke · Nr. ST-48213 · Energie · Aktiv'), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'Bearbeiten'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Zahlung erfassen'), findsOneWidget);
+      // Dieselben Chips wie in der Liste, dazu Frist und „Kündigen bis“.
+      expect(find.widgetWithText(StatusChip, 'OK · 148 Tage'), findsOneWidget);
+      expect(find.widgetWithText(StatusChip, 'Betrag weicht ab'), findsOneWidget);
+      expect(find.text('Kündigen bis 30.04.2027'), findsOneWidget);
+      expect(find.text('Kündigungsfrist 1 Monat'), findsOneWidget);
+      // Die Frist ist offen und der Vertrag verlängert sich: Sie lässt sich prüfen.
+      expect(find.widgetWithText(TextButton, 'Frist geprüft – läuft weiter'), findsOneWidget);
+      expect(find.text('Prüfung zurücknehmen'), findsNothing);
+
+      final kennzahlen = tester.widgetList<KpiKarte>(find.byType(KpiKarte)).toList();
+      expect([for (final k in kennzahlen) (k.bezeichnung, k.wert)], [
+        ('Letzte Zahlung', euro(105)),
+        ('Gezahlt 2026', euro(105)),
+        ('Nächste Fälligkeit', '02.12.2026'),
+      ]);
+      expect(find.text('am 02.11.2026 · ${euroMitVorzeichen(10)} zum Vertrag'), findsOneWidget);
+      // 95 € monatlich seit 01.06.2025: im Planjahr 2026 ein Soll von 12 Monaten.
+      expect(find.textContaining('Soll ${euro(1140)} · '), findsOneWidget);
+      expect(kennzahlen.last.zusatz, 'monatlich');
+
+      expect(find.text('Beitragsverlauf'), findsOneWidget);
+      expect(find.text('ab Beginn'), findsOneWidget);
+      final karte = tester.widget<Wertetabelle>(find.descendant(
+        of: find.byType(BeitragsverlaufKarte),
+        matching: find.byType(Wertetabelle),
+      ));
+      expect(karte.hinweisbreite, 320);
+      expect([for (final s in karte.spalten) s.titel], ['Betrag']);
+      expect(find.text('Notiz'), findsNWidgets(2)); // Notizkarte und Spalte der Zahlungen
+      expect(find.text('Noch keine Notiz.'), findsOneWidget);
+
+      expect(find.text('Zahlungen'), findsOneWidget);
+      expect(find.text('1 Zahlung'), findsOneWidget);
+      expect(find.text('02.11.2026'), findsOneWidget);
+
+      // Von oben nach unten: Zurück, Kopf, Status, Kennzahlen, Verlauf, Zahlungen.
+      final oben = [
+        for (final text in [
+          'Alle Verträge',
+          'Strom',
+          'Kündigen bis 30.04.2027',
+          'Letzte Zahlung',
+          'Beitragsverlauf',
+          'Zahlungen',
+        ])
+          tester.getTopLeft(find.text(text)).dy,
+      ];
+      for (var i = 1; i < oben.length; i++) {
+        expect(oben[i], greaterThan(oben[i - 1]), reason: 'Teil $i');
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('Beitragsverlauf und Notiz stehen nebeneinander, bei wenig Platz untereinander',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _aendere(db, 'Strom', const VertraegeCompanion(notiz: Value('Preisgarantie')));
+      });
+      await oeffne(tester, 'Strom');
+      final verlauf = find.byType(BeitragsverlaufKarte);
+      final notiz = find.ancestor(of: find.text('Preisgarantie'), matching: find.byType(Card));
+
+      var v = tester.getRect(verlauf);
+      var n = tester.getRect(notiz);
+      expect(n.left, greaterThan(v.right));
+      expect(n.top, closeTo(v.top, 0.5));
+      expect(n.width, closeTo(360, 0.5));
+
+      // Schmales Fenster: Die Notiz rückt unter den Verlauf, beide so breit wie
+      // der Platz.
+      tester.view.physicalSize = const Size(900, 960);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      v = tester.getRect(verlauf);
+      n = tester.getRect(notiz);
+      expect(n.top, greaterThan(v.bottom));
+      expect(n.left, closeTo(v.left, 0.5));
+      expect(n.width, closeTo(v.width, 0.5));
+      expect(find.text('Preisgarantie'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('in einem kleineren Fenster bleibt die Zahlungstabelle ganz zu sehen',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+      tester.view.physicalSize = const Size(1280, 960);
+      await tester.pumpAndSettle();
+
+      // Die Anzahl rechts im Kopf ragt nicht über den Rand des Fensters.
+      expect(tester.getRect(find.text('1 Zahlung')).right, lessThan(1280 - 24));
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Alle Verträge“ zeigt die Liste mit Suche und Filter wie vorher',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await tester.tap(find.text('Aktiv'));
+      await tester.enterText(find.byType(TextField).first, 'strom');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Strom'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Suchfeld), findsNothing);
+
+      await tester.tap(find.text('Alle Verträge'));
+      await tester.pumpAndSettle();
+      final suchfeld = find.descendant(of: find.byType(Suchfeld), matching: find.byType(TextField));
+      expect(tester.widget<TextField>(suchfeld).controller!.text, 'strom');
+      expect(tester.widget<AuswahlChip>(find.widgetWithText(AuswahlChip, 'Aktiv')).ausgewaehlt,
+          isTrue);
+      expect(find.text('Strom'), findsOneWidget);
+      expect(find.text('Internet & Festnetz'), findsNothing);
+      expect(find.text('Zeitschriften-Abo'), findsNothing);
+
+      // Die Liste meldet ihre Tastenkürzel wieder an.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await _strg(tester, LogicalKeyboardKey.keyF);
+      expect(tester.widget<TextField>(suchfeld).focusNode!.hasFocus, isTrue);
+      await _strg(tester, LogicalKeyboardKey.keyN);
+      expect(find.byType(VertragDialog), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Zahlung lässt sich auf einen anderen Vertrag umbuchen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+
+      await _tippe(tester, find.text('02.11.2026'));
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(_inhalt(tester, 'Betrag'), '105,00');
+      await tester.tap(find.byType(DropdownButtonFormField<int>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Internet & Festnetz').last);
+      await tester.pumpAndSettle();
+      // Beim Bearbeiten belegt der Vertrag den Betrag nicht neu vor.
+      expect(_inhalt(tester, 'Betrag'), '105,00');
+      expect(find.byType(Hinweisband), findsNothing);
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      final zahlungen = (await tester.runAsync(() => db.select(db.zahlungen).get()))!;
+      expect([for (final z in zahlungen) (z.zuordnung, z.betrag, datumText(z.datum))], [
+        ('Internet & Festnetz', 105.0, '02.11.2026'),
+      ]);
+      expect(find.text('Für diesen Vertrag ist noch keine Zahlung erfasst.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('beim Bearbeiten ändern weder Datum noch Vertrag den Betrag', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _beitrag(db, 'Internet & Festnetz', DateTime.utc(2027, 7, 1), 44.99);
+        // Genau der vereinbarte Betrag an diesem Tag.
+        await VertraegeRepository(db).zahlungErfassen(
+            vertrag: 'Internet & Festnetz', datum: DateTime.utc(2027, 6, 23), betrag: 39.99);
+      });
+      await oeffne(tester, 'Internet & Festnetz');
+      await _tippe(tester, find.text('23.06.2027'));
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+
+      // Am neuen Tag gilt schon der neue Beitrag; die Zahlung behält ihren Betrag.
+      await tester.enterText(_feld('Datum'), '02.07.2027');
+      await tester.pump();
+      expect(find.text('Vereinbart: ${euro(44.99)} monatlich'), findsOneWidget);
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+
+      await tester.tap(find.byType(DropdownButtonFormField<int>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Strom').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Vereinbart: ${euro(95)} monatlich'), findsOneWidget);
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      final zahlungen = (await tester.runAsync(() => db.select(db.zahlungen).get()))!;
+      expect(
+        [for (final z in zahlungen) (z.zuordnung, z.betrag, datumText(z.datum))],
+        contains(('Strom', 39.99, '02.07.2027')),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Zahlung lässt sich nach einer Rückfrage löschen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+
+      await _tippe(tester, find.text('02.11.2026'));
+      await tester.tap(find.text('Löschen'));
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung löschen?'), findsOneWidget);
+      expect(
+        find.text('Die Zahlung vom 02.11.2026 über ${euro(105)} auf „Strom“ wird gelöscht. '
+            '$importsatzLoeschen'),
+        findsOneWidget,
+      );
+      // Kein abgeschlossenes Jahr betroffen: kein Band.
+      expect(find.byType(Hinweisband), findsNothing);
+      await tester.tap(find.text('Löschen').last);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(await tester.runAsync(() => db.select(db.zahlungen).get()), isEmpty);
+      expect(find.text('Für diesen Vertrag ist noch keine Zahlung erfasst.'), findsOneWidget);
+      expect(find.text('0 Zahlungen'), findsOneWidget);
+      await tester.tap(find.text('Alle Verträge'));
+      await tester.pumpAndSettle();
+      // Strom und Internet & Festnetz; das gekündigte Abo zeigt „–“.
+      expect(find.text('Keine Zahlung erfasst'), findsNWidgets(2));
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Zahlung erfassen“ nimmt den Vertrag und folgt mit dem Betrag dem Datum',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _beitrag(db, 'Internet & Festnetz', DateTime.utc(2027, 7, 1), 44.99);
+      });
+      await oeffne(tester, 'Internet & Festnetz');
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Zahlung erfassen'));
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung erfassen'), findsNWidgets(2)); // Knopf und Dialogtitel
+      final auswahl = find.byType(DropdownButtonFormField<int>);
+      expect(find.descendant(of: auswahl, matching: find.text('Internet & Festnetz')),
+          findsOneWidget);
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+
+      // Vorbelegt ist der Beitrag am Zahlungstag, auch kurz vor der Änderung.
+      await tester.enterText(_feld('Datum'), '01.07.2027');
+      await tester.pump();
+      expect(_inhalt(tester, 'Betrag'), '44,99');
+      expect(find.text('Vereinbart: ${euro(44.99)} monatlich'), findsOneWidget);
+      await tester.enterText(_feld('Datum'), '25.06.2027');
+      await tester.pump();
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+      expect(find.text('Vereinbart: ${euro(39.99)} monatlich'), findsOneWidget);
+
+      // Auch dem Vertrag folgt der Betrag, solange er unverändert ist.
+      await tester.tap(auswahl);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Strom').last);
+      await tester.pumpAndSettle();
+      expect(_inhalt(tester, 'Betrag'), '95,00');
+      expect(find.text('Vereinbart: ${euro(95)} monatlich'), findsOneWidget);
+      await tester.tap(auswahl);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Internet & Festnetz').last);
+      await tester.pumpAndSettle();
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+
+      // Ein unlesbares Datum zählt wie der Stichtag, der 03.12.2026.
+      await tester.enterText(_feld('Datum'), '01.07.2027');
+      await tester.pump();
+      expect(_inhalt(tester, 'Betrag'), '44,99');
+      await tester.enterText(_feld('Datum'), 'bald');
+      await tester.pump();
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+      expect(find.text('Vereinbart: ${euro(39.99)} monatlich'), findsOneWidget);
+
+      // Ein eigener Betrag bleibt stehen.
+      await tester.enterText(_feld('Betrag'), '40,00');
+      await tester.enterText(_feld('Datum'), '01.07.2027');
+      await tester.pump();
+      expect(_inhalt(tester, 'Betrag'), '40,00');
+      await beendeApp(tester);
+    });
+
+    testWidgets('um eine Beitragsänderung passt die Rate zum alten wie zum neuen Beitrag',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _beitrag(db, 'Internet & Festnetz', DateTime.utc(2027, 1, 1), 44.99);
+        await VertraegeRepository(db).zahlungErfassen(
+            vertrag: 'Internet & Festnetz', datum: DateTime.utc(2026, 12, 28), betrag: 39.99);
+      });
+      await oeffne(tester, 'Internet & Festnetz');
+      // Am 28.12.2026 gilt noch 39,99 €; die neue Rate erst eine Toleranz später.
+      expect(find.textContaining('am 28.12.2026 · wie vereinbart'), findsOneWidget);
+      expect(find.textContaining('zum Vertrag'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'Betrag weicht ab'), findsNothing);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Zahlung erfassen'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Datum'), '28.12.2026');
+      await tester.pump();
+      expect(_inhalt(tester, 'Betrag'), '39,99');
+      expect(find.text('Vereinbart: ${euro(39.99)} monatlich'), findsOneWidget);
+      await tester.enterText(_feld('Datum'), '02.01.2027');
+      await tester.pump();
+      expect(_inhalt(tester, 'Betrag'), '44,99');
+      expect(find.text('Vereinbart: ${euro(44.99)} monatlich'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein gekündigter Vertrag ohne Ende zeigt kein Soll und keine Frist',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Zeitschriften-Abo');
+
+      expect(find.text('ohne Soll – gekündigt ohne Enddatum'), findsOneWidget);
+      expect(find.textContaining('Kündigen bis'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'Gekündigt · Ende fehlt'), findsOneWidget);
+      expect(find.text('Trage unter „Bearbeiten“ ein, wann der Vertrag endet.'), findsOneWidget);
+      // Der Beitragsverlauf steht auch hier.
+      expect(find.text('Beitragsverlauf'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Zahlung zeigen die Kennzahlen einen Strich', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+              name: 'Fitnessstudio',
+              kategorie: 'Freizeit & Urlaub',
+              betrag: 29.9,
+              intervall: 'monatlich',
+            ));
+      });
+      await oeffne(tester, 'Fitnessstudio');
+
+      expect(find.text('Freizeit & Urlaub · Aktiv'), findsOneWidget);
+      expect(find.text('–'), findsNWidgets(2));
+      expect(find.text('noch keine Zahlung erfasst'), findsOneWidget);
+      expect(find.text('keine Fälligkeit berechnet'), findsOneWidget);
+      expect(find.text('Für diesen Vertrag ist noch keine Zahlung erfasst.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Beitragsänderungen lassen sich anlegen, ändern und löschen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+
+      await _tippe(tester, find.text('Beitrag ändern ab …'));
+      expect(find.text('Beitrag ändern'), findsNWidgets(2)); // Titel und Knopf
+      expect(find.widgetWithText(CheckboxListTile, 'Erhöhung durch den Anbieter'), findsOneWidget);
+      expect(find.text('Dann erinnert dich die App an das Sonderkündigungsrecht.'), findsOneWidget);
+      // Vorbelegt ist der Monatserste nach dem Stichtag.
+      expect(_inhalt(tester, 'Gültig ab'), '01.01.2027');
+      await tester.enterText(_feld('Neuer Beitrag'), '100');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Beitrag ändern'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('ab 01/2027'), findsOneWidget);
+      expect(find.textContaining(RegExp(r' · Erhöhung durch den Anbieter$')), findsOneWidget);
+      final gespeichert = (await tester.runAsync(() => db.select(db.beitragsaenderungen).get()))!;
+      expect([for (final b in gespeichert) (b.betrag, b.erhoehungDurchAnbieter)], [(100.0, true)]);
+
+      await _tippe(tester, find.text('ab 01/2027'));
+      expect(find.text('Beitrag ab 01/2027'), findsOneWidget);
+      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isTrue);
+      await tester.tap(find.text('Löschen'));
+      await tester.pumpAndSettle();
+      expect(find.text('Beitragsänderung löschen?'), findsOneWidget);
+      await tester.tap(find.text('Löschen').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('ab 01/2027'), findsNothing);
+      expect(await tester.runAsync(() => db.select(db.beitragsaenderungen).get()), isEmpty);
+
+      // Vor dem Beginn am 01.06.2025: steht da, zählt aber nicht.
+      await tester.runAsync(() => _beitrag(db, 'Strom', DateTime.utc(2025, 3, 1), 90));
+      await tester.pumpAndSettle();
+      expect(find.text('ab 03/2025'), findsOneWidget);
+      expect(find.text('zählt nicht – außerhalb der Laufzeit'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Beitragsänderung in abgeschlossenen Jahren zeigt den Hinweis',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        for (final j in [2019, 2020, 2025]) {
+          await db.into(db.jahre).insert(JahreCompanion.insert(
+                jahr: Value(j),
+                einnahmen: 0,
+                ausgaben: 0,
+                gesamtvermoegen: 0,
+                schulden: 0,
+              ));
+        }
+        await _beitrag(db, 'Strom', DateTime.utc(2020, 3, 1), 90);
+      });
+      await oeffne(tester, 'Strom');
+      const nur2025 = 'Das Jahr 2025 ist schon abgeschlossen; seine archivierten Werte rechnet '
+          'die App nicht neu.';
+      const ab2020 = 'Die Jahre 2020 und 2025 sind schon abgeschlossen; ihre archivierten Werte '
+          'rechnet die App nicht neu.';
+
+      // Neu ab dem vorbelegten 01.01.2027: kein abgeschlossenes Jahr betroffen.
+      await _tippe(tester, find.text('Beitrag ändern ab …'));
+      expect(_inhalt(tester, 'Gültig ab'), '01.01.2027');
+      expect(find.textContaining('schon abgeschlossen'), findsNothing);
+      await tester.enterText(_feld('Gültig ab'), '01.07.2025');
+      await tester.pumpAndSettle();
+      expect(find.text(nur2025), findsOneWidget);
+      await tester.enterText(_feld('Gültig ab'), '01.07.2020');
+      await tester.pumpAndSettle();
+      expect(find.text(ab2020), findsOneWidget);
+      expect(find.text(nur2025), findsNothing);
+      await _tippe(tester, find.text('Abbrechen'));
+
+      // Die gespeicherte Änderung ab 03/2020 berührt 2020 und 2025, auch beim Löschen.
+      await _tippe(tester, find.text('ab 03/2020'));
+      expect(find.text(ab2020), findsOneWidget);
+      await _tippe(tester, find.text('Löschen'));
+      expect(find.text('Beitragsänderung löschen?'), findsOneWidget);
+      expect(find.text(ab2020), findsNWidgets(2));
+      await beendeApp(tester);
+    });
+
+    testWidgets('gibt es den Vertrag nicht mehr, schließt der Dialog mit einer Meldung',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+      await _tippe(tester, find.text('Beitrag ändern ab …'));
+      await tester.enterText(_feld('Neuer Beitrag'), '100');
+
+      // An der App vorbei, damit Ansicht und Dialog davon nichts erfahren.
+      await tester.runAsync(() => db.customStatement("DELETE FROM vertraege WHERE name = 'Strom'"));
+      await tester.tap(find.widgetWithText(FilledButton, 'Beitrag ändern'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Den Vertrag „Strom“ gibt es nicht mehr.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(await tester.runAsync(() => db.select(db.beitragsaenderungen).get()), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine verstrichene Frist lässt sich als geprüft festhalten und zurücknehmen',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+
+      await tester.tap(find.text('Frist geprüft – läuft weiter'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(StatusChip, 'Verlängert bis 31.05.2028'), findsOneWidget);
+      expect(find.text('Frist geprüft – läuft weiter'), findsNothing);
+      expect(find.textContaining('Kündigen bis'), findsNothing);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis,
+          DateTime.utc(2027, 5, 31));
+
+      await tester.tap(find.text('Prüfung zurücknehmen'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(StatusChip, 'OK · 148 Tage'), findsOneWidget);
+      expect(find.text('Prüfung zurücknehmen'), findsNothing);
+      expect(find.text('Frist geprüft – läuft weiter'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Zahlungen stehen nach Datum, am selben Tag die zuletzt erfasste zuerst',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        final repo = VertraegeRepository(db);
+        await repo.zahlungErfassen(
+            vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 20, notiz: 'Nachzahlung');
+        await repo.zahlungErfassen(
+            vertrag: 'Strom', datum: DateTime.utc(2026, 10, 15), betrag: 95, notiz: 'Oktober');
+      });
+      await oeffne(tester, 'Strom');
+
+      expect(find.text('3 Zahlungen'), findsOneWidget);
+      final november = find.text('02.11.2026');
+      expect(november, findsNWidgets(2));
+      final nachzahlung = tester.getCenter(find.text('Nachzahlung')).dy;
+      expect(tester.getCenter(november.first).dy, closeTo(nachzahlung, 0.5));
+      expect(tester.getCenter(november.last).dy, greaterThan(nachzahlung));
+      expect(tester.getCenter(find.text('Oktober')).dy,
+          greaterThan(tester.getCenter(november.last).dy));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Zahlung in einem abgeschlossenen Jahr zeigt beide Hinweise',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        await VertraegeRepository(db)
+            .zahlungErfassen(vertrag: 'Strom', datum: DateTime.utc(2025, 3, 15), betrag: 95);
+      });
+      await oeffne(tester, 'Strom');
+      await _tippe(tester, find.text('15.03.2025'));
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(find.byType(Hinweisband), findsNothing);
+
+      const jahr = 'Das Jahr 2025 ist schon abgeschlossen; seine archivierten Werte rechnet die '
+          'App nicht neu. Übernimm die Änderung bei Bedarf im Jahresblatt mit „Aus dem Ist neu '
+          'berechnen“.';
+      await tester.enterText(_feld('Datum'), '15.03.2026');
+      await tester.pump();
+      final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
+      expect([for (final b in baender) b.text], [importsatzAendern, jahr]);
+      // Zwischen dem letzten Band und „Vereinbart“ bleibt Abstand.
+      expect(
+        tester.getTopLeft(find.textContaining('Vereinbart:')).dy -
+            tester.getBottomLeft(find.byType(Hinweisband).last).dy,
+        closeTo(Mass.abstand20, 0.5),
+      );
+
+      await tester.enterText(_feld('Datum'), '15.03.2025');
+      await tester.pump();
+      expect(find.byType(Hinweisband), findsNothing);
+      await tester.tap(find.text('Löschen'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Die Zahlung vom 15.03.2025 über ${euro(95)} auf „Strom“'),
+          findsOneWidget);
+      final band = tester.widget<Hinweisband>(find.byType(Hinweisband));
+      expect((band.typ, band.text), (StatusTyp.warnung, jahr));
+
+      await tester.tap(find.text('Abbrechen').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung löschen?'), findsNothing);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Vertragsdialog', () {
+    const hilfeAktiv = 'Zählt im Plan bis zu diesem Monat.';
+    const hilfeOhneEnde = 'Ohne Enddatum zählt der gekündigte Vertrag im Plan nicht.';
+    const hilfeVertragsjahr =
+        'Nur wenn das Vertragsjahr nicht am Beginn startet, z. B. immer am 01.01.';
+    const intervallFest = 'Die Beitragsänderungen stehen in der Vertragsansicht. Solange es '
+        'Beitragsänderungen gibt, bleibt das Intervall fest.';
+
+    testWidgets('die Felder stehen in acht Zeilen, Zeile 3 mit drei gleich breiten Feldern',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      final zeilen = [
+        [_feld('Vertrag'), _feld('Anbieter')],
+        [_auswahl('Kategorie'), _feld('Vertragsnummer')],
+        [_feld('Betrag'), _auswahl('Intervall'), _feld('Erlaubte Abweichung')],
+        [_feld('Beginn'), _auswahl('Status'), _feld('Endet am')],
+        [_feld('Mindestlaufzeit'), _feld('Verlängerung'), _feld('Kündigungsfrist')],
+        [_feld('Vertragsjahr beginnt am'), find.byType(CheckboxListTile)],
+        [find.text('Kündbar zum 31.05.2027 · Kündigung bis 30.04.2027')],
+        [_feld('Notiz')],
+      ];
+      var oben = double.negativeInfinity;
+      for (final zeile in zeilen) {
+        final links = [for (final f in zeile) tester.getTopLeft(f)];
+        for (final (i, l) in links.indexed) {
+          expect(l.dy, closeTo(links.first.dy, 0.5), reason: 'Zeile ${zeilen.indexOf(zeile)}');
+          if (i > 0) expect(l.dx, greaterThan(links[i - 1].dx));
+        }
+        expect(links.first.dy, greaterThan(oben));
+        oben = links.first.dy;
+      }
+
+      // Zeile 3: drei gleich breite Felder in denselben Spalten wie Zeile 4.
+      final betrag = tester.getRect(_feld('Betrag'));
+      final intervall = tester.getRect(_auswahl('Intervall'));
+      final abweichung = tester.getRect(_feld('Erlaubte Abweichung'));
+      final endetAm = tester.getRect(_feld('Endet am'));
+      expect(betrag.width, closeTo(intervall.width, 0.5));
+      expect(betrag.width, closeTo(endetAm.width, 0.5));
+      expect(abweichung.width, closeTo(endetAm.width, 0.5));
+      expect(intervall.left, closeTo(tester.getRect(_auswahl('Status')).left, 0.5));
+      expect(abweichung.left, closeTo(endetAm.left, 0.5));
+      // Die Notiz steht über die volle Breite, mehrzeilig.
+      final notiz = tester.getRect(_feld('Notiz'));
+      expect(notiz.left, closeTo(betrag.left, 0.5));
+      expect(notiz.right, closeTo(endetAm.right, 0.5));
+      final notizfeld = tester.widget<TextField>(
+          find.descendant(of: _feld('Notiz'), matching: find.byType(TextField)));
+      expect((notizfeld.minLines, notizfeld.maxLines), (2, 4));
+      expect(notizfeld.keyboardType, TextInputType.multiline);
+      expect(find.byType(Hinweisband), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Hilfen von „Endet am“ und „Vertragsjahr beginnt am“ sind ganz zu lesen',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(find.text(hilfeAktiv), findsOneWidget);
+      expect(_ganz(tester, hilfeAktiv), isTrue);
+      expect(_ganz(tester, hilfeVertragsjahr), isTrue);
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+
+      // Ein gekündigter Vertrag ohne Ende sagt es schon beim Öffnen; das Feld
+      // bleibt dabei leer.
+      await _vertragBearbeiten(tester, 'Zeitschriften-Abo');
+      expect(find.text(hilfeOhneEnde), findsOneWidget);
+      expect(_ganz(tester, hilfeOhneEnde), isTrue);
+      expect(_inhalt(tester, 'Endet am'), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Endet am“ ergänzt eine Kurzform um das Jahr des Stichtags', (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      await tester.enterText(_feld('Endet am'), '31.10.');
+      await _feldVerlassen(tester);
+      expect(_inhalt(tester, 'Endet am'), '31.10.2026');
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Ende vor dem Beginn wird abgelehnt', (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      await tester.enterText(_feld('Endet am'), '31.05.2025');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Ende liegt vor dem Beginn'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).endetAm, isNull);
+
+      // Ein vergangenes Ende nach dem Beginn ist erlaubt.
+      await tester.enterText(_feld('Endet am'), '30.11.2026');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag bearbeiten'), findsNothing);
+      expect((await _gespeichert(tester, db, 'Strom')).endetAm, DateTime.utc(2026, 11, 30));
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Hilfe von „Endet am“ folgt dem Status', (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await tester.tap(find.text('Neuer Vertrag'));
+      await tester.pumpAndSettle();
+      expect(find.text(hilfeAktiv), findsOneWidget);
+
+      // Ohne Beginn gibt es kein kündbares Ende; das Feld bleibt leer.
+      await _waehle(tester, 'Status', 'Gekündigt');
+      expect(find.text(hilfeOhneEnde), findsOneWidget);
+      expect(find.text(hilfeAktiv), findsNothing);
+      expect(_inhalt(tester, 'Endet am'), isEmpty);
+
+      await tester.enterText(_feld('Endet am'), '31.01.2027');
+      await tester.pump();
+      expect(find.text(hilfeAktiv), findsOneWidget);
+      await _waehle(tester, 'Status', 'Aktiv');
+      await tester.enterText(_feld('Endet am'), '');
+      await tester.pump();
+      expect(find.text(hilfeAktiv), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('beim Kündigen steht das nächste kündbare Ende schon in „Endet am“',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Internet & Festnetz');
+      expect(_inhalt(tester, 'Endet am'), isEmpty);
+
+      await _waehle(tester, 'Status', 'Gekündigt');
+      expect(_inhalt(tester, 'Endet am'), '31.01.2027');
+      // Zurück auf „Aktiv“ bleibt das Datum stehen.
+      await _waehle(tester, 'Status', 'Aktiv');
+      expect(_inhalt(tester, 'Endet am'), '31.01.2027');
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+
+      // Ein eingetragenes Datum wird nicht überschrieben.
+      await _vertragBearbeiten(tester, 'Internet & Festnetz');
+      await tester.enterText(_feld('Endet am'), '28.02.2027');
+      await _waehle(tester, 'Status', 'Gekündigt');
+      expect(_inhalt(tester, 'Endet am'), '28.02.2027');
+      await beendeApp(tester);
+    });
+
+    testWidgets('Vorbelegung bei geprüfter Frist ist das nächste kündbare Ende',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _aendere(
+            db, 'Strom', VertraegeCompanion(fristGeprueftBis: Value(DateTime.utc(2027, 5, 31))));
+      });
+      await _oeffneVertraege(tester);
+      expect(find.text('Verlängert bis 31.05.2028'), findsOneWidget);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      await _waehle(tester, 'Status', 'Gekündigt');
+      expect(_inhalt(tester, 'Endet am'), '31.05.2027');
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein kündbares Ende vor dem Stichtag wird nicht vorbelegt', (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+
+      // Ohne Verlängerung ist das Ende der Mindestlaufzeit (31.12.2024) längst vorbei.
+      for (final mindestlaufzeit in ['12', '0']) {
+        await _vertragBearbeiten(tester, 'Strom');
+        await tester.enterText(_feld('Beginn'), '01.01.2024');
+        await tester.enterText(_feld('Mindestlaufzeit'), mindestlaufzeit);
+        await tester.enterText(_feld('Verlängerung'), '');
+        await tester.pump();
+        await _waehle(tester, 'Status', 'Gekündigt');
+        expect(_inhalt(tester, 'Endet am'), isEmpty);
+        expect(find.text('Ende liegt vor dem Beginn'), findsNothing);
+        expect(find.text(hilfeOhneEnde), findsOneWidget);
+        await tester.tap(find.text('Abbrechen'));
+        await tester.pumpAndSettle();
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Kündigungsfrist in Wochen wird als Tage gespeichert', (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      final frist = _feld('Kündigungsfrist');
+      expect(_einheit('Monate'), findsOneWidget);
+      await tester.tap(_einheit('Monate'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wochen').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(frist, '2');
+      await tester.pump();
+      // Beginn 01.06.2025, 12 Monate, Verlängerung 12: Ende 31.05.2027, 14 Tage vorher.
+      expect(find.text('Kündbar zum 31.05.2027 · Kündigung bis 17.05.2027'), findsOneWidget);
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      final strom = await _gespeichert(tester, db, 'Strom');
+      expect(strom.kuendigungsfristTage, 14);
+      expect(strom.kuendigungsfristMonate, 1);
+
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(_einheit('Wochen'), findsOneWidget);
+      expect(_inhalt(tester, 'Kündigungsfrist'), '2');
+
+      // Zurück auf Monate: Die Tage fallen weg.
+      await tester.tap(_einheit('Wochen'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Monate').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Kündigungsfrist'), '3');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      final zurueck = await _gespeichert(tester, db, 'Strom');
+      expect(zurueck.kuendigungsfristTage, isNull);
+      expect(zurueck.kuendigungsfristMonate, 3);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Fristvorschau braucht einen Anker und kennt „jederzeit kündbar“',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await tester.tap(find.text('Neuer Vertrag'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Ohne Vertragsbeginn und ohne „Vertragsjahr beginnt am“ werden keine Fristen '
+            'berechnet.'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(_feld('Beginn'), '01.01.2024');
+      await tester.enterText(_feld('Mindestlaufzeit'), '1');
+      await tester.enterText(_feld('Verlängerung'), '1');
+      await tester.enterText(_feld('Kündigungsfrist'), '0');
+      await tester.pump();
+      expect(find.text('Kündbar zum 31.12.2026 · Kündigung bis 31.12.2026'), findsOneWidget);
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      expect(find.text('Jederzeit kündbar · frühestes Ende 03.12.2026'), findsOneWidget);
+
+      // Ohne Beginn rechnet das Vertragsjahr allein.
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.enterText(_feld('Beginn'), '');
+      await tester.enterText(_feld('Vertragsjahr beginnt am'), '01.01.2020');
+      await tester.enterText(_feld('Mindestlaufzeit'), '12');
+      await tester.enterText(_feld('Verlängerung'), '12');
+      await tester.enterText(_feld('Kündigungsfrist'), '3');
+      await tester.pump();
+      expect(find.text('Kündbar zum 31.12.2027 · Kündigung bis 30.09.2027'), findsOneWidget);
+
+      await tester.enterText(_feld('Kündigungsfrist'), 'x');
+      await tester.pump();
+      expect(find.text('Laufzeiten bitte in ganzen Monaten angeben.'), findsOneWidget);
+      await tester.tap(_einheit('Monate'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tage').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Kündigungsfrist bitte in ganzen Tagen angeben.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Ende, Vertragsjahr, „jederzeit kündbar“ und Frist werden gespeichert',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _aendere(
+            db, 'Strom', VertraegeCompanion(fristGeprueftBis: Value(DateTime.utc(2027, 5, 31))));
+      });
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isFalse);
+
+      await tester.enterText(_feld('Endet am'), '31.05.2028');
+      await tester.enterText(_feld('Vertragsjahr beginnt am'), '01.01.2025');
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      var strom = await _gespeichert(tester, db, 'Strom');
+      expect(strom.endetAm, DateTime.utc(2028, 5, 31));
+      expect(strom.laufzeitAb, DateTime.utc(2025, 1, 1));
+      expect(strom.jederzeitKuendbar, isTrue);
+      expect(strom.kuendigungsfristMonate, 1);
+      expect(strom.kuendigungsfristTage, isNull);
+      // Die geprüfte Frist setzt der Dialog nicht; sie bleibt gespeichert.
+      expect(strom.fristGeprueftBis, DateTime.utc(2027, 5, 31));
+
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isTrue);
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.enterText(_feld('Endet am'), '');
+      await tester.enterText(_feld('Vertragsjahr beginnt am'), '');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      strom = await _gespeichert(tester, db, 'Strom');
+      expect(strom.endetAm, isNull);
+      expect(strom.laufzeitAb, isNull);
+      expect(strom.jederzeitKuendbar, isNull);
+      expect(strom.fristGeprueftBis, DateTime.utc(2027, 5, 31));
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Notiz wird gespeichert, in der Ansicht gezeigt und lässt sich leeren',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(_inhalt(tester, 'Notiz'), isEmpty);
+
+      await tester.enterText(_feld('Notiz'), 'Kündigung per Mail');
+      // Enter macht im Notizfeld einen Zeilenumbruch und speichert nicht.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag bearbeiten'), findsOneWidget);
+      await tester.enterText(_feld('Notiz'), '  Kündigung per Mail  ');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect((await _gespeichert(tester, db, 'Strom')).notiz, 'Kündigung per Mail');
+      expect(find.text('Kündigung per Mail'), findsOneWidget);
+      expect(find.text('Noch keine Notiz.'), findsNothing);
+
+      // Beim nächsten Öffnen steht sie im Feld; geleert wird sie wieder NULL.
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(_inhalt(tester, 'Notiz'), 'Kündigung per Mail');
+      await tester.enterText(_feld('Notiz'), '   ');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect((await _gespeichert(tester, db, 'Strom')).notiz, isNull);
+      expect(find.text('Noch keine Notiz.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die erlaubte Abweichung wird gespeichert und gilt für die letzte Zahlung',
+        (tester) async {
+      const hilfe = 'Leer: Jede Abweichung wird gemeldet.';
+      const fehler = 'Betrag ab 0 angeben, z. B. 5,00';
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      // Die Bezeichnung steht auch im leeren Feld ganz darüber; die Hilfe bricht
+      // im drittelbreiten Feld auf zwei Zeilen um.
+      expect(_inhalt(tester, 'Erlaubte Abweichung'), isEmpty);
+      expect(_ganz(tester, 'Erlaubte Abweichung'), isTrue);
+      expect(
+        tester.getBottomLeft(find.text('Erlaubte Abweichung')).dy,
+        lessThan(tester.getTopLeft(find.text('Leer: Jede Abweichung wird gemeldet.')).dy - 40),
+      );
+      expect(_ganz(tester, hilfe), isTrue);
+      final absatz = tester.renderObject<RenderParagraph>(find.text(hilfe));
+      expect(absatz.size.height, greaterThan(1.5 * absatz.text.style!.fontSize!));
+
+      await tester.enterText(_feld('Erlaubte Abweichung'), '-1');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text(fehler), findsOneWidget);
+      expect(_ganz(tester, fehler), isTrue);
+      expect((await _gespeichert(tester, db, 'Strom')).betragstoleranz, isNull);
+
+      await tester.enterText(_feld('Erlaubte Abweichung'), '5');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect((await _gespeichert(tester, db, 'Strom')).betragstoleranz, 5.0);
+      // 105 € gegen 95 €: 10 € liegen über den erlaubten 5 €.
+      expect(find.text('am 02.11.2026 · ${euroMitVorzeichen(10)} zum Vertrag'), findsOneWidget);
+
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(_inhalt(tester, 'Erlaubte Abweichung'), '5,00');
+      await tester.enterText(_feld('Erlaubte Abweichung'), '10');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect((await _gespeichert(tester, db, 'Strom')).betragstoleranz, 10.0);
+      // Innerhalb der erlaubten Abweichung gilt die Zahlung als vereinbart; die
+      // Abweichung steht trotzdem da.
+      expect(find.text('am 02.11.2026 · wie vereinbart (${euroMitVorzeichen(10)})'),
+          findsOneWidget);
+      expect(find.widgetWithText(StatusChip, 'Betrag weicht ab'), findsNothing);
+
+      await _vertragBearbeiten(tester, 'Strom');
+      await tester.enterText(_feld('Erlaubte Abweichung'), '');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect((await _gespeichert(tester, db, 'Strom')).betragstoleranz, isNull);
+      await beendeApp(tester);
+    });
+
+    group('Hinweis auf abgeschlossene Jahre bei „Endet am“', () {
+      Future<void> mitJahren(AppDatenbank db) async {
+        await _beispielvertraege(db);
+        for (final j in [2019, 2020, 2025]) {
+          await db.into(db.jahre).insert(JahreCompanion.insert(
+                jahr: Value(j),
+                einnahmen: 0,
+                ausgaben: 0,
+                gesamtvermoegen: 0,
+                schulden: 0,
+              ));
+        }
+      }
+
+      Finder band(String satz) =>
+          find.ancestor(of: find.text(satz), matching: find.byType(Hinweisband));
+
+      const nur2025 = 'Das Jahr 2025 ist schon abgeschlossen; seine archivierten Werte rechnet '
+          'die App nicht neu.';
+      const ab2020 = 'Die Jahre 2020 und 2025 sind schon abgeschlossen; ihre archivierten Werte '
+          'rechnet die App nicht neu.';
+      const alle = 'Die Jahre 2019, 2020 und 2025 sind schon abgeschlossen; ihre archivierten '
+          'Werte rechnet die App nicht neu.';
+
+      testWidgets('ab dem früheren Ende oder, wenn der Vertrag nicht zählte, ab dem Beginn',
+          (tester) async {
+        await starteApp(tester, vorbereiten: mitJahren);
+        await _oeffneVertraege(tester);
+
+        // Aktiv ohne Ende: Es zählt nur das neue Ende.
+        await _vertragBearbeiten(tester, 'Internet & Festnetz');
+        await tester.enterText(_feld('Beginn'), '01.03.2020');
+        await tester.enterText(_feld('Endet am'), '31.12.2025');
+        await tester.pump();
+        expect(band(nur2025), findsOneWidget);
+        await tester.tap(find.text('Abbrechen'));
+        await tester.pumpAndSettle();
+
+        // Gekündigt ohne Ende zählte bisher gar nicht: ab dem Beginn.
+        await _vertragBearbeiten(tester, 'Zeitschriften-Abo');
+        expect(find.byType(Hinweisband), findsNothing);
+        await tester.enterText(_feld('Beginn'), '01.03.2020');
+        await tester.enterText(_feld('Endet am'), '31.12.2025');
+        await tester.pump();
+        expect(band(ab2020), findsOneWidget);
+
+        // Ohne Beginn sind alle abgeschlossenen Jahre betroffen.
+        await tester.enterText(_feld('Beginn'), '');
+        await tester.pump();
+        expect(band(alle), findsOneWidget);
+
+        // Ein unlesbares Ende ist keine Änderung.
+        await tester.enterText(_feld('Endet am'), '31.13.');
+        await tester.pump();
+        expect(find.byType(Hinweisband), findsNothing);
+        await beendeApp(tester);
+      });
+
+      testWidgets('ein geleertes Ende betrifft die Jahre ab dem Beginn, ein Statuswechsel nichts',
+          (tester) async {
+        await starteApp(tester, vorbereiten: (db) async {
+          await mitJahren(db);
+          await _aendere(db, 'Zeitschriften-Abo',
+              VertraegeCompanion(endetAm: Value(DateTime.utc(2025, 12, 31))));
+        });
+        await _oeffneVertraege(tester);
+
+        await _vertragBearbeiten(tester, 'Zeitschriften-Abo');
+        await tester.enterText(_feld('Beginn'), '01.03.2020');
+        await tester.enterText(_feld('Endet am'), '');
+        await tester.pump();
+        expect(band(ab2020), findsOneWidget);
+        // Mit dem Band ist der Dialog höher als das Fenster.
+        await _tippe(tester, find.text('Abbrechen'));
+
+        await _vertragBearbeiten(tester, 'Zeitschriften-Abo');
+        await tester.enterText(_feld('Beginn'), '01.03.2020');
+        await _waehle(tester, 'Status', 'Aktiv');
+        expect(_inhalt(tester, 'Endet am'), '31.12.2025');
+        expect(find.byType(Hinweisband), findsNothing);
+        await beendeApp(tester);
+      });
+    });
+
+    testWidgets('mit Beitragsänderungen heißt das Feld „Betrag ab Beginn“, das Intervall bleibt',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _beitrag(db, 'Strom', DateTime.utc(2027, 1, 1), 105);
+        // Vor dem Beginn am 01.02.2025: zählt nicht.
+        await _beitrag(db, 'Internet & Festnetz', DateTime.utc(2025, 1, 1), 34.99);
+      });
+      await _oeffneVertraege(tester);
+
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(_feld('Betrag ab Beginn'), findsOneWidget);
+      expect(_inhalt(tester, 'Betrag ab Beginn'), '95,00');
+      expect(tester.widget<DropdownButtonFormField<String>>(_auswahl('Intervall')).onChanged,
+          isNull);
+      expect(
+        find.text('Aktuell gelten ${euro(95)}, ab 01/2027 ${euro(105)}. $intervallFest'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+
+      await _vertragBearbeiten(tester, 'Internet & Festnetz');
+      expect(_feld('Betrag ab Beginn'), findsOneWidget);
+      expect(find.text('Aktuell gelten ${euro(39.99)}. $intervallFest'), findsOneWidget);
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+
+      // Ohne Beitragsänderungen wie bisher.
+      await _vertragBearbeiten(tester, 'Zeitschriften-Abo');
+      expect(_feld('Betrag'), findsOneWidget);
+      expect(_feld('Betrag ab Beginn'), findsNothing);
+      expect(tester.widget<DropdownButtonFormField<String>>(_auswahl('Intervall')).onChanged,
+          isNotNull);
+      expect(find.textContaining('Aktuell gelten'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('fehlen die gespeicherten Werte, wartet nur der gespeicherte Vertrag',
+        (tester) async {
+      final quelle = StreamController<List<BeitragsaenderungZeile>>.broadcast();
+      addTearDown(quelle.close);
+      final db = await starteApp(
+        tester,
+        vorbereiten: _beispielvertraege,
+        ueberschreiben: [
+          beitragsaenderungenProvider.overrideWith((ref) async* {
+            yield const <BeitragsaenderungZeile>[];
+            yield* quelle.stream;
+          }),
+        ],
+      );
+      await _oeffneVertraege(tester);
+      final strom = await _gespeichert(tester, db, 'Strom');
+      final beitraege = [
+        BeitragsaenderungZeile(
+          id: 1,
+          vertragId: strom.id,
+          gueltigAb: DateTime.utc(2027, 1, 1),
+          betrag: 105,
+          erhoehungDurchAnbieter: false,
+        ),
+      ];
+      quelle.add(beitraege);
+      await tester.pumpAndSettle();
+      final kreis = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(CircularProgressIndicator),
+      );
+
+      // Ein neuer Vertrag braucht die Übersicht nicht.
+      await tester.tap(find.text('Neuer Vertrag'));
+      await tester.pumpAndSettle();
+      quelle.addError(StateError('kaputt'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Verträge konnten nicht geladen werden'), findsOneWidget);
+      expect(kreis, findsNothing);
+      expect(_feld('Vertrag'), findsOneWidget);
+      await tester.tap(find.text('Abbrechen'));
+      quelle.add(beitraege);
+      await tester.pumpAndSettle();
+
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(_feld('Betrag ab Beginn'), findsOneWidget);
+      // Mit einem Fehler der Übersicht täte der Dialog sonst so, als gäbe es
+      // keine Beitragsänderungen.
+      quelle.addError(StateError('kaputt'));
+      await tester.pump();
+      await tester.pump();
+      expect(kreis, findsOneWidget);
+      expect(_feld('Betrag'), findsNothing);
+      expect(_feld('Betrag ab Beginn'), findsNothing);
+
+      quelle.add(beitraege);
+      await tester.pump();
+      await tester.pump();
+      expect(kreis, findsNothing);
+      expect(_feld('Betrag ab Beginn'), findsOneWidget);
+      expect(_inhalt(tester, 'Vertrag'), 'Strom');
+      await beendeApp(tester);
+    });
+
+    testWidgets('verschwindet der Vertrag, gilt er als einer ohne Beitragsänderungen',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _beitrag(db, 'Strom', DateTime.utc(2027, 1, 1), 105);
+      });
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+      expect(_feld('Betrag ab Beginn'), findsOneWidget);
+
+      final strom = await _gespeichert(tester, db, 'Strom');
+      await tester.runAsync(() => VertraegeRepository(db).loeschen(strom));
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag bearbeiten'), findsOneWidget);
+      expect(_feld('Betrag'), findsOneWidget);
+      expect(_feld('Betrag ab Beginn'), findsNothing);
+      expect(find.textContaining('Aktuell gelten'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('fällt eine Beitragsänderung aus der Laufzeit, fragt der Dialog nach',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _beitrag(db, 'Strom', DateTime.utc(2027, 1, 1), 105);
+      });
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      await tester.enterText(_feld('Endet am'), '31.12.2026');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag trotzdem speichern?'), findsOneWidget);
+      expect(
+        find.text('1 Beitragsänderung liegt dann am oder vor dem Beginn oder nach dem Ende. Sie '
+            'bleibt gespeichert, zählt aber nicht, solange Beginn und Ende so bleiben.'),
+        findsOneWidget,
+      );
+
+      // Abbrechen speichert nichts, und der Dialog bleibt offen.
+      await tester.tap(find.text('Abbrechen').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag trotzdem speichern?'), findsNothing);
+      expect(find.text('Vertrag bearbeiten'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).endetAm, isNull);
+
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Trotzdem speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag bearbeiten'), findsNothing);
+      expect((await _gespeichert(tester, db, 'Strom')).endetAm, DateTime.utc(2026, 12, 31));
+      await beendeApp(tester);
+    });
+
+    testWidgets('zählt eine Beitragsänderung wieder, sagt die Rückfrage das', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        // Vor dem Beginn am 01.06.2025: zählt bisher nicht.
+        await _beitrag(db, 'Strom', DateTime.utc(2025, 3, 1), 90);
+      });
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      // Ohne Änderung an Beginn und Ende gibt es keine Rückfrage.
+      await tester.enterText(_feld('Anbieter'), 'Stadtwerke Musterstadt');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag trotzdem speichern?'), findsNothing);
+      expect((await _gespeichert(tester, db, 'Strom')).anbieter, 'Stadtwerke Musterstadt');
+
+      await _vertragBearbeiten(tester, 'Strom');
+      await tester.enterText(_feld('Beginn'), '01.01.2025');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Vertrag trotzdem speichern?'), findsOneWidget);
+      expect(find.text('1 Beitragsänderung, die bisher nicht zählte, zählt dann wieder.'),
+          findsOneWidget);
+      await tester.tap(find.text('Trotzdem speichern'));
+      await tester.pumpAndSettle();
+      expect((await _gespeichert(tester, db, 'Strom')).beginn, DateTime.utc(2025, 1, 1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('der Löschtext nennt die Beitragsänderungen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _beitrag(db, 'Strom', DateTime.utc(2027, 1, 1), 105);
+      });
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Strom');
+
+      await tester.tap(find.text('Löschen'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('„Strom“ und alle dazu erfassten Zahlungen werden gelöscht. Die '
+            'Beitragsänderung wird mitgelöscht. Das lässt sich nicht rückgängig machen.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Abbrechen').last);
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() => _beitrag(db, 'Strom', DateTime.utc(2027, 6, 1), 110));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Löschen'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('„Strom“ und alle dazu erfassten Zahlungen werden gelöscht. Die 2 '
+            'Beitragsänderungen werden mitgelöscht. Das lässt sich nicht rückgängig machen.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Löschen').last);
+      await tester.pumpAndSettle();
+      final uebrig = await tester.runAsync(() => db.select(db.beitragsaenderungen).get());
+      expect(uebrig, isEmpty);
+      await beendeApp(tester);
+    });
   });
 }

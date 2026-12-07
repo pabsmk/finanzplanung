@@ -45,6 +45,8 @@ void main() {
           (
             kategorie: z['Kategorie'] as String,
             monatlich: z['Status'] == 'Aktiv' ? monatlichAus(z) : 0.0,
+            beginn: null,
+            ende: null,
           ),
       ],
       kredite: [

@@ -385,6 +385,46 @@ void main() {
       );
       expect(daten.text, isNot(contains('vorläufige Werte ersetzt ein späteres Update')));
     });
+
+    test('die Kurzanleitung nennt die Begriffe der Verträge', () {
+      final text = hilfethemen.map((t) => t.text).join('\n\n');
+      for (final begriff in [
+        'Endet am',
+        'Erhöhung durch den Anbieter',
+        'Vertragsjahr beginnt am',
+        'jederzeit kündbar',
+        'Frist geprüft – läuft weiter',
+        'Vertrag endet',
+        'Sonderkündigung prüfen',
+        '01.04.',
+        'Versicherungsbeiträge im Jahr',
+      ]) {
+        expect(text, contains(begriff));
+      }
+    });
+
+    test('die Kurzanleitung beschreibt Betragsverlauf, Umschalter und Zahlungen', () {
+      final text = hilfethemen.map((t) => t.text).join('\n\n');
+      for (final teil in [
+        '„Betrag ändern ab …“',
+        'Karte „Betragsverlauf“',
+        'Solange es Betragsänderungen gibt, bleibt das Intervall fest.',
+        '„pro Monat“',
+        'unter dem Feld steht dann der Betrag, der gespeichert wird',
+        'zusammenzuführen',
+        '„Tilgungsplan“',
+        '„Zahlung bearbeiten“',
+        '„Erlaubte Abweichung“',
+        'über die Vertragsnummer im Verwendungszweck',
+        'der vor dem Buchungstag geendet hat',
+        'in der Detailansicht eines Vertrags oder Kredits eine Zahlung,',
+        'in der Notiz eines Vertrags beginnt sie eine neue Zeile',
+      ]) {
+        expect(text, contains(teil));
+      }
+      expect(text, isNot(contains('mit den Beträgen von heute')));
+      expect(text, isNot(contains('trägst du die Änderung ab einem Monat ein')));
+    });
   });
 
   group('Über die App und Daten', () {

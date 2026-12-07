@@ -99,8 +99,8 @@ final versicherungsuebersichtProvider = Provider<AsyncValue<Versicherungsuebersi
         (
           vertrag: v.vertrag.name,
           kategorie: v.vertrag.kategorie,
-          aktiv: v.aktiv,
-          monatlich: v.monatlich,
+          aktiv: v.lauf.laeuftAmStichtag,
+          monatlich: v.lauf.monatlichAmStichtag,
         ),
     ],
     lage: Haushaltslage(

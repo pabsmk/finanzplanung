@@ -78,6 +78,7 @@ Jahresplan jahresplanAus(Finanzmappe mappe) {
         (
           monatlich: z['Status'] == 'Aktiv' ? monatlichAus(z) : 0.0,
           beginn: datumAus(z['Beginn']),
+          ende: null,
         ),
     ],
     kredite: [
@@ -426,6 +427,7 @@ List<Zahlungsziel> zahlungszieleAus(Finanzmappe mappe) => [
           name: z['Vertrag'] as String,
           anbieter: (z['Anbieter'] as String?) ?? '',
           kredit: false,
+          nummer: (z['Vertragsnummer'] as String?) ?? '',
         ),
       for (final k in kreditrechnungenAus(mappe))
         Zahlungsziel(

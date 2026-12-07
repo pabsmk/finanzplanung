@@ -401,14 +401,19 @@ void main() {
     });
 
     test('am Altstand 15, wie Version 1.1.0 ihn hinterlässt, ergänzt das erste Öffnen nur '
-        'Einstellungen, die Parameterwerte der Lieferung und leere neue Spalten', () async {
+        'Einstellungen, die Parameterwerte der Lieferung, leere neue Spalten und leere neue '
+        'Tabellen', () async {
       File('test/fixtures/schema/finanzplanung-v15.sqlite').copySync(datei.path);
       late Map<String, _Zeilen> vorher;
 
       final db = await oeffne(vorher: (roh) => vorher = _rohinhalt(roh));
 
       final nachher = await _inhalt(db);
-      expect(nachher.keys, unorderedEquals(vorher.keys));
+      expect(nachher.keys, containsAll(vorher.keys));
+      expect(
+        {for (final t in nachher.keys) if (!vorher.containsKey(t)) t: nachher[t]!.length},
+        {'einnahmenstaende': 0, 'ausgabenstaende': 0, 'beitragsaenderungen': 0},
+      );
       for (final tabelle
           in vorher.keys.where((t) => t != 'einstellungen' && t != 'parameterwerte')) {
         // Spalten, die eine spätere Umstellung angehängt hat, stehen leer.

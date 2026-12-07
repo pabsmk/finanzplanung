@@ -1,5 +1,7 @@
 import 'package:drift/drift.dart';
 
+import '../core/excel/datum.dart';
+import '../domain/posten/betragsaenderung.dart';
 import 'db/datenbank.dart';
 import 'zahlungsziel.dart';
 
@@ -20,6 +22,11 @@ class VertragsnameVergeben implements Exception {
   String toString() => 'Es gibt bereits einen Vertrag „$name“.';
 }
 
+extension VertragNotiz on VertragZeile {
+  /// Die Notiz; eine fehlende gilt als leer, beide werden nie unterschieden.
+  String get notizText => notiz ?? '';
+}
+
 /// Lesen und Ändern von Verträgen und ihren Zahlungen.
 class VertraegeRepository {
   VertraegeRepository(this._db);
@@ -33,6 +40,16 @@ class VertraegeRepository {
   /// Alle auf Verträge erfassten Zahlungen.
   Stream<List<ZahlungZeile>> beobachteZahlungen() =>
       (_db.select(_db.zahlungen)..where((z) => z.zahlungsart.equals(zahlungsartVertrag))).watch();
+
+  /// Alle Beitragsänderungen, nach Vertrag und dann nach dem Tag, ab dem sie
+  /// gelten.
+  Stream<List<BeitragsaenderungZeile>> beobachteBeitragsaenderungen() =>
+      (_db.select(_db.beitragsaenderungen)
+            ..orderBy([
+              (b) => OrderingTerm(expression: b.vertragId),
+              (b) => OrderingTerm(expression: b.gueltigAb),
+            ]))
+          .watch();
 
   /// Legt einen Vertrag an oder ändert [bisher].
   ///
@@ -60,14 +77,68 @@ class VertraegeRepository {
     });
   }
 
-  /// Löscht den Vertrag samt seinen erfassten Zahlungen. Offene Importzeilen,
-  /// die ihm von Hand zugeordnet waren, stehen danach wieder auf „nach
-  /// Vorschlag“.
+  /// Speichert eine Beitragsänderung des Vertrags [vertragId], die ab dem
+  /// Monatsersten des Monats von [gueltigAb] gilt. Mit [bisherAb] ersetzt sie
+  /// die Beitragsänderung an diesem Tag; eine andere im selben Monat ersetzt
+  /// sie ebenfalls. Beginn und Ende des Vertrags prüft sie nicht: Eine
+  /// Beitragsänderung außerhalb der Laufzeit bleibt gespeichert und zählt nur
+  /// nicht. Wirft [StateError], wenn es den Vertrag nicht gibt.
+  Future<void> beitragSpeichern(
+    int vertragId, {
+    required DateTime gueltigAb,
+    required double betrag,
+    required bool erhoehungDurchAnbieter,
+    DateTime? bisherAb,
+  }) {
+    final ab = aenderungstag(gueltigAb);
+    return _db.transaction(() async {
+      final vertrag = await (_db.select(_db.vertraege)..where((v) => v.id.equals(vertragId)))
+          .getSingleOrNull();
+      if (vertrag == null) throw StateError('Den Vertrag mit der id $vertragId gibt es nicht.');
+
+      // Je Vertrag und Tag gibt es höchstens eine Beitragsänderung; ersetzt
+      // wird deshalb durch Löschen und Einfügen.
+      if (bisherAb != null) await beitragLoeschen(vertragId, bisherAb);
+      const tag = DatumConverter();
+      await (_db.delete(_db.beitragsaenderungen)
+            ..where((b) =>
+                b.vertragId.equals(vertragId) &
+                b.gueltigAb.isBetweenValues(tag.toSql(ab), tag.toSql(eomonth(ab)))))
+          .go();
+      await _db.into(_db.beitragsaenderungen).insert(BeitragsaenderungenCompanion.insert(
+            vertragId: vertragId,
+            gueltigAb: ab,
+            betrag: betrag,
+            erhoehungDurchAnbieter: Value(erhoehungDurchAnbieter),
+          ));
+    });
+  }
+
+  /// Löscht die Beitragsänderung des Vertrags [vertragId] an genau diesem
+  /// Tag, auch wenn er kein Monatserster ist. Gibt es keine, geschieht nichts.
+  Future<void> beitragLoeschen(int vertragId, DateTime gueltigAb) =>
+      (_db.delete(_db.beitragsaenderungen)
+            ..where((b) =>
+                b.vertragId.equals(vertragId) & b.gueltigAb.equalsValue(nurDatum(gueltigAb))))
+          .go();
+
+  /// Hält fest, dass die Kündigungsfrist bis zum Vertragsende [bis] geprüft
+  /// ist und der Vertrag weiterlaufen soll; `null` nimmt die Prüfung zurück.
+  /// Sonst ändert sie nichts am Vertrag.
+  Future<void> fristGeprueftSetzen(int vertragId, DateTime? bis) =>
+      (_db.update(_db.vertraege)..where((v) => v.id.equals(vertragId)))
+          .write(VertraegeCompanion(fristGeprueftBis: Value(bis)));
+
+  /// Löscht den Vertrag samt seinen erfassten Zahlungen und Beitragsänderungen.
+  /// Offene Importzeilen, die ihm von Hand zugeordnet waren, stehen danach
+  /// wieder auf „nach Vorschlag“.
   Future<void> loeschen(VertragZeile vertrag) {
     return _db.transaction(() async {
       await (_db.delete(_db.zahlungen)..where((z) => _zahlungVon(z, vertrag.name))).go();
       await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, vertrag.name)))
           .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));
+      await (_db.delete(_db.beitragsaenderungen)..where((b) => b.vertragId.equals(vertrag.id)))
+          .go();
       await (_db.delete(_db.vertraege)..where((v) => v.id.equals(vertrag.id))).go();
     });
   }

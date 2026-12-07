@@ -15,6 +15,7 @@ import 'package:finanzplanung/ui/termine/termin_dialog.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_dialoge.dart';
 import 'package:finanzplanung/ui/versicherungen/versicherung_dialog.dart';
 import 'package:finanzplanung/ui/vertraege/vertrag_dialog.dart';
+import 'package:finanzplanung/ui/vertraege/zahlung_dialog.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/zaehler/zaehler_dialoge.dart';
 import 'package:flutter/services.dart';
@@ -276,7 +277,7 @@ void main() {
       await _abbrechen(tester);
 
       for (final (modul, hinweis) in [
-        ('Verträge', 'Vertrag oder Anbieter suchen'),
+        ('Verträge', 'Vertrag, Nummer oder Notiz suchen'),
         ('Haushaltsbuch', 'Buchung oder Kategorie suchen'),
         ('Termine & Fristen', 'Termin oder Bereich suchen'),
       ]) {
@@ -345,6 +346,30 @@ void main() {
       await _strg(tester, LogicalKeyboardKey.keyN);
       expect(find.byType(KreditzahlungDialog), findsOneWidget);
       await _abbrechen(tester);
+      await beendeApp(tester);
+    });
+
+    testWidgets('in der Ansicht eines Vertrags erfasst Strg+N eine Zahlung auf ihn',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffne(tester, 'Verträge');
+      await _tippe(tester, find.text('Strom'));
+
+      await _strg(tester, LogicalKeyboardKey.keyN);
+      expect(find.byType(ZahlungDialog), findsOneWidget);
+      expect(find.byType(VertragDialog), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(DropdownButtonFormField<int>),
+          matching: find.text('Strom'),
+        ),
+        findsOneWidget,
+      );
+      await _abbrechen(tester);
+
+      // Die Ansicht hat kein Suchfeld: Strg+F bleibt frei.
+      expect(await _strg(tester, LogicalKeyboardKey.keyF), isFalse);
+      expect(find.byType(Suchfeld), findsNothing);
       await beendeApp(tester);
     });
 

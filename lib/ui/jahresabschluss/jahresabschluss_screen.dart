@@ -340,12 +340,7 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
                       'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
                       _ergebnis(a.nebenkostenErgebnis, 'keine Abrechnung erfasst'),
                     ),
-                    (
-                      'Versicherungsbeiträge',
-                      a.versicherungsbeitraege == null
-                          ? 'wird berechnet'
-                          : euro(a.versicherungsbeitraege!),
-                    ),
+                    ('Versicherungsbeiträge im Jahr', euro(a.versicherungsbeitraege ?? 0)),
                     ('Auf Sparziele angespart', euro(a.sparzieleAngespart)),
                   ],
                 );

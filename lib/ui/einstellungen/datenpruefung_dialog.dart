@@ -3,16 +3,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
 import '../../app/datenbankstart.dart';
+import '../../app/sicherungslauf.dart';
+import '../../core/excel/datum.dart' show plusTage;
 import '../../core/format.dart';
 import '../../data/datenpruefung_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
+import '../../data/posten_repository.dart';
 import '../../data/vertraege_repository.dart';
 import '../../data/zahlungsziel.dart';
 import '../../domain/datenpruefung/datenpruefung.dart';
 import '../design/tokens.dart';
 import '../haushaltsbuch/importbuchung_dialog.dart' show zuordnungText;
 import '../kredite/kredite_anbieter.dart';
+import '../posten/posten_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -76,8 +80,12 @@ Future<void> meldeDatenpruefung(
   }
   while (true) {
     // Eine Handwahl ohne Ziel ist harmlos: Beim Übernehmen schlägt die App
-    // selbst etwas vor. Dafür öffnet sich nichts von selbst.
-    if (befunde.every((b) => b.art == Befundart.handwahlOhneZiel)) return;
+    // selbst etwas vor. Früher geteilte Einträge rechnen richtig; das
+    // Zusammenführen ist nur ein Angebot. Dafür öffnet sich nichts von selbst.
+    if (befunde.every((b) =>
+        b.art == Befundart.handwahlOhneZiel || b.art == Befundart.postenGeteilt)) {
+      return;
+    }
     // Hat der Nutzer unterdessen selbst einen Dialog geöffnet, wartet die
     // Prüfung, bis er wieder zu ist – nie zwei Dialoge übereinander. Wird die
     // App abgebaut oder gilt ein anderer Start, endet das Warten.
@@ -125,15 +133,89 @@ const _traegerworte = {
   Prueftabelle.importzeilen: ('Zeile der Importliste', 'Zeilen der Importliste'),
 };
 
-/// Wie die Zeilen der Zähler-Tabellen heißen, die an einem Haupteintrag hängen.
-const _unterzeilenworte = {
-  Prueftabelle.zaehlerstaende: ('Zählerstand', 'Zählerstände'),
-  Prueftabelle.preisstaende: ('Preisstand', 'Preisstände'),
-  Prueftabelle.zaehlergutschriften: ('Gutschrift', 'Gutschriften'),
-  Prueftabelle.lieferungen: ('Lieferung', 'Lieferungen'),
-  Prueftabelle.zaehlerabrechnungen: ('Abrechnung', 'Abrechnungen'),
-  Prueftabelle.preisbestandteile: ('Preisbestandteil', 'Preisbestandteile'),
+typedef _Unterzeilenworte = ({
+  String einzahl,
+  String mehrzahl,
+  String haupt,
+  String hauptMitArtikel,
+});
+
+/// Wie die Zeilen heißen, die an einem Haupteintrag hängen, und wie ihr
+/// Haupteintrag heißt.
+const Map<String, _Unterzeilenworte> _unterzeilenworte = {
+  Prueftabelle.zaehlerstaende: (
+    einzahl: 'Zählerstand',
+    mehrzahl: 'Zählerstände',
+    haupt: 'Zähler',
+    hauptMitArtikel: 'Der Zähler',
+  ),
+  Prueftabelle.preisstaende: (
+    einzahl: 'Preisstand',
+    mehrzahl: 'Preisstände',
+    haupt: 'Zähler',
+    hauptMitArtikel: 'Der Zähler',
+  ),
+  Prueftabelle.zaehlergutschriften: (
+    einzahl: 'Gutschrift',
+    mehrzahl: 'Gutschriften',
+    haupt: 'Zähler',
+    hauptMitArtikel: 'Der Zähler',
+  ),
+  Prueftabelle.lieferungen: (
+    einzahl: 'Lieferung',
+    mehrzahl: 'Lieferungen',
+    haupt: 'Zähler',
+    hauptMitArtikel: 'Der Zähler',
+  ),
+  Prueftabelle.zaehlerabrechnungen: (
+    einzahl: 'Abrechnung',
+    mehrzahl: 'Abrechnungen',
+    haupt: 'Zähler',
+    hauptMitArtikel: 'Der Zähler',
+  ),
+  Prueftabelle.preisbestandteile: (
+    einzahl: 'Preisbestandteil',
+    mehrzahl: 'Preisbestandteile',
+    haupt: 'Preisstand',
+    hauptMitArtikel: 'Der Preisstand',
+  ),
+  Prueftabelle.einnahmenstaende: (
+    einzahl: 'Betragsänderung',
+    mehrzahl: 'Betragsänderungen',
+    haupt: 'Einnahme',
+    hauptMitArtikel: 'Die Einnahme',
+  ),
+  Prueftabelle.ausgabenstaende: (
+    einzahl: 'Betragsänderung',
+    mehrzahl: 'Betragsänderungen',
+    haupt: 'Ausgabe',
+    hauptMitArtikel: 'Die Ausgabe',
+  ),
+  Prueftabelle.beitragsaenderungen: (
+    einzahl: 'Beitragsänderung',
+    mehrzahl: 'Beitragsänderungen',
+    haupt: 'Vertrag',
+    hauptMitArtikel: 'Der Vertrag',
+  ),
 };
+
+/// Kopf des Abschnitts mit den früher geteilten Einträgen.
+const _geteiltTitel = 'Geteilte Einträge';
+const _geteiltErklaerung = '„Betrag ändern ab …“ hat diese Einträge früher geteilt. '
+    'Zusammengeführt wird jeder ein Eintrag mit Betragsverlauf; Jahresplan, Budget und Steuer '
+    'bleiben gleich.';
+
+/// Die Sicherung vor dem Zusammenführen ließ sich nicht anlegen.
+class _SicherungFehlt implements Exception {
+  const _SicherungFehlt();
+
+  @override
+  String toString() => 'Die Sicherung ließ sich nicht anlegen – es wurde nichts zusammengeführt.';
+}
+
+/// „2 Betragsänderungen“ – so viele hat ein geteilter Eintrag nach dem Zusammenführen.
+String _betragsaenderungen(Befund b) =>
+    anzahlText(b.staende!, 'Betragsänderung', 'Betragsänderungen');
 
 /// So viele Meldungen von SQLite zeigt der Dialog höchstens, jede höchstens
 /// so lang – sie dienen der Fehlermeldung, nicht der Lektüre.
@@ -253,10 +335,10 @@ bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
           erklaerung: 'Der Haupteintrag wurde gelöscht; in der App $zeilen nicht mehr zu sehen.',
         );
       }
-      final haupt = b.bezug == Prueftabelle.preisbestandteile ? 'Preisstand' : 'Zähler';
       return (
-        titel: '${anzahlText(n, worte.$1, worte.$2)} ohne $haupt',
-        erklaerung: 'Der $haupt wurde gelöscht; in der App $zeilen nicht mehr zu sehen.',
+        titel: '${anzahlText(n, worte.einzahl, worte.mehrzahl)} ohne ${worte.haupt}',
+        erklaerung:
+            '${worte.hauptMitArtikel} wurde gelöscht; in der App $zeilen nicht mehr zu sehen.',
       );
     case Befundart.nameDoppelt:
       final wer = (b.kredit ?? false) ? 'Kredite' : 'Verträge';
@@ -271,6 +353,18 @@ bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
         erklaerung: (b.einnahmen ?? false)
             ? 'Szenarien, Zuschüsse und Steuer erkennen sie am Namen.'
             : 'Der Versicherungscheck erkennt sie am Namen.',
+      );
+    case Befundart.postenGeteilt:
+      // Je Glied der Betrag bis zum Tag vor dem Beginn des nächsten.
+      final z = b.zeilen;
+      final bis = [
+        for (var i = 0; i < n - 1; i++)
+          '${euro(z[i].betrag!)} bis ${datumText(plusTage(z[i + 1].datum!, -1))}',
+      ];
+      return (
+        titel: '„${b.bezug}“ steht als $n Einträge da',
+        erklaerung: '${_listenname(b)} · ${bis.join(', ')}, danach ${euro(z.last.betrag!)}. '
+            'Zusammengeführt: 1 Eintrag mit ${_betragsaenderungen(b)}.',
       );
   }
 }
@@ -469,6 +563,30 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     });
   }
 
+  Future<void> _zusammenfuehren(Befund b) async {
+    final bestaetigt = await rueckfrage(
+      context,
+      titel: 'Einträge zusammenführen?',
+      text: 'Aus den ${b.zeilen.length} Einträgen „${b.bezug}“ wird ein Eintrag mit '
+          '${_betragsaenderungen(b)}. Jahresplan, Budget und Steuer bleiben gleich.\n\n'
+          'Vorher legt die App eine Sicherung an.',
+      bestaetigen: 'Zusammenführen',
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(() async {
+      // Ohne Sicherung wird nichts geändert: Zusammenführen lässt sich nicht
+      // rückgängig machen.
+      if (await ref.read(sicherungslaufProvider.notifier).jetzt() == null) {
+        throw const _SicherungFehlt();
+      }
+      await ref.read(postenRepositoryProvider).zusammenfuehren(
+            (b.einnahmen ?? false) ? Postenart.einnahme : Postenart.ausgabe,
+            _ids(b),
+          );
+      return '„${b.bezug}“ ist jetzt ein Eintrag mit Betragsverlauf.';
+    });
+  }
+
   /// Die Textknöpfe eines Befunds – was die Prüfung als Abhilfe nennt, in der
   /// Reihenfolge anlegen, zuordnen, löschen.
   List<Widget> _knoepfe(Befund b) {
@@ -498,6 +616,10 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
       Befundart.unterzeileOhneHaupteintrag => [
           if (mit(Abhilfe.loeschen)) knopf('Löschen', () => _unterzeilenLoeschen(b), rot: true),
         ],
+      Befundart.postenGeteilt => [
+          if (mit(Abhilfe.zusammenfuehren))
+            knopf('Zusammenführen …', () => _zusammenfuehren(b)),
+        ],
       Befundart.dateiBeschaedigt || Befundart.nameDoppelt => const [],
     };
   }
@@ -508,12 +630,23 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     final befunde = _befunde;
     final nichtLesbar = _nichtLesbar;
     final abhilfeFehler = _abhilfeFehler;
-    final beschaedigt = befunde?.any((b) => b.art == Befundart.dateiBeschaedigt) ?? false;
+    // Früher geteilte Einträge sind keine Auffälligkeit, nur ein Angebot: Sie
+    // stehen in einem eigenen Abschnitt unter den übrigen Befunden.
+    final geteilt = [
+      for (final b in befunde ?? const <Befund>[])
+        if (b.art == Befundart.postenGeteilt) b,
+    ];
+    final andere = [
+      for (final b in befunde ?? const <Befund>[])
+        if (b.art != Befundart.postenGeteilt) b,
+    ];
+    final beschaedigt = andere.any((b) => b.art == Befundart.dateiBeschaedigt);
     // Die beschädigte Datei hat ihr eigenes Band und zählt nicht zu den Auffälligkeiten.
-    final auffaellig = (befunde?.length ?? 0) - (beschaedigt ? 1 : 0);
+    final auffaellig = andere.length - (beschaedigt ? 1 : 0);
     // „Etwas gefunden“ stimmt nur, solange etwas gefunden ist.
-    final einleitung =
-        widget.nachUpdate && (befunde?.isNotEmpty ?? true) ? _einleitungNachUpdate : _einleitung;
+    final einleitung = widget.nachUpdate && (befunde == null || andere.isNotEmpty)
+        ? _einleitungNachUpdate
+        : _einleitung;
 
     return Dialog(
       child: ConstrainedBox(
@@ -542,7 +675,7 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
                   meldung: 'Meldung: $nichtLesbar',
                 )
               else ...[
-                if (befunde.isEmpty)
+                if (andere.isEmpty)
                   const _Ergebnisband(
                     typ: StatusTyp.positiv,
                     titel: 'Alles in Ordnung',
@@ -579,9 +712,25 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final (i, b) in befunde.indexed) ...[
+                          for (final (i, b) in andere.indexed) ...[
                             if (i > 0) const SizedBox(height: Mass.abstand12),
                             _Befundkarte(text: befundText(b), knoepfe: _knoepfe(b)),
+                          ],
+                          if (geteilt.isNotEmpty) ...[
+                            if (andere.isNotEmpty) const SizedBox(height: Mass.abstand20),
+                            Text(
+                              _geteiltTitel,
+                              style: text.titleSmall?.copyWith(color: AppFarben.textPrimaer),
+                            ),
+                            const SizedBox(height: Mass.abstand4),
+                            Text(
+                              _geteiltErklaerung,
+                              style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+                            ),
+                            for (final b in geteilt) ...[
+                              const SizedBox(height: Mass.abstand12),
+                              _Befundkarte(text: befundText(b), knoepfe: _knoepfe(b)),
+                            ],
                           ],
                         ],
                       ),

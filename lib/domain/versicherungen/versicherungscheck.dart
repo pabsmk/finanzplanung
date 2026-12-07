@@ -258,3 +258,16 @@ class Versicherungscheck {
   /// Anzahl der Hinweise „doppelt“, „evtl. kündbar“ und „evtl. nicht nötig“.
   int get pruefhinweise => zeilen.where((z) => z.status.pruefhinweis).length;
 }
+
+/// Was die Verträge der Kategorie „Versicherungen“ im Jahr kosten: die
+/// Summe ihrer Beträge [vertraege] im Jahr, in der Reihenfolge der Liste ab 0
+/// addiert. Die Kategorie wird wie in [Versicherungscheck.beitraegeJahr]
+/// ohne Rücksicht auf Groß- und Kleinschreibung erkannt.
+double versicherungsbeitraegeImJahr(Iterable<({String kategorie, double imJahr})> vertraege) {
+  final kategorie = suchmuster(kategorieVersicherungen);
+  var summe = 0.0;
+  for (final v in vertraege) {
+    if (kategorie.hasMatch(v.kategorie)) summe += v.imJahr;
+  }
+  return summe;
+}

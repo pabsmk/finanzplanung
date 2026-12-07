@@ -98,7 +98,7 @@ final szenarienuebersichtProvider = Provider<AsyncValue<Szenarienuebersicht>>((r
               (
                 bezeichnung: p.posten.bezeichnung,
                 kategorie: p.posten.kategorie,
-                monatlich: p.monatlich,
+                monatlich: p.monatlichAmStichtag,
               ),
           ],
           namen: namen,

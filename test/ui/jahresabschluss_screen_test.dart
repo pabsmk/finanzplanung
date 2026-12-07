@@ -139,11 +139,11 @@ void main() {
       'Nettovermögen': euro(zahl(vermoegen['netto'])),
       'Zinskosten Kredite im Planjahr': euro(zahl(weitere['zinskosten'])),
       'Tilgung Kredite im Planjahr': euro(zahl(weitere['tilgung'])),
-      // Die Erstattung aus dem Modul Steuer (Testfall 6), die Beiträge aus dem Versicherungscheck.
+      // Die Erstattung aus dem Modul Steuer (Testfall 6), die Beiträge aus den Verträgen.
       'Steuer: Erstattung (+) / Nachzahlung (–)': euroMitVorzeichen(zahl(weitere['steuer'])),
       'Nebenkosten: Guthaben (+) / Nachzahlung (–)':
           euroMitVorzeichen(zahl(weitere['nebenkosten'])),
-      'Versicherungsbeiträge': euro(zahl(weitere['versicherungen'])),
+      'Versicherungsbeiträge im Jahr': euro(zahl(weitere['versicherungen'])),
       'Auf Sparziele angespart': euro(zahl(weitere['sparziele'])),
     });
     await beendeApp(tester);

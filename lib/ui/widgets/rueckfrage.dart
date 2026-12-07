@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import 'hinweisband.dart';
+import 'status_chip.dart';
 
 /// Größte Breite des Textes einer Rückfrage: 480 Dialogbreite ohne den
 /// Innenabstand. Längere Texte laufen sonst zu einer einzigen breiten Zeile
@@ -9,6 +11,7 @@ const rueckfrageTextbreite = 480 - 2 * Mass.abstand24;
 
 /// Rückfrage vor einer Aktion (Figma: „Ablesung trotzdem speichern?“) mit den
 /// Textknöpfen „Abbrechen“ und [bestaetigen]; [kritisch] färbt den zweiten rot.
+/// Ein [hinweis] steht als Band vom Typ [hinweisTyp] unter dem Text.
 /// `true` nur, wenn bestätigt wurde – Escape und ein Klick daneben brechen ab.
 Future<bool> rueckfrage(
   BuildContext context, {
@@ -16,6 +19,8 @@ Future<bool> rueckfrage(
   required String text,
   required String bestaetigen,
   bool kritisch = false,
+  String? hinweis,
+  StatusTyp hinweisTyp = StatusTyp.info,
 }) async {
   final bestaetigt = await showDialog<bool>(
     context: context,
@@ -23,7 +28,17 @@ Future<bool> rueckfrage(
       title: Text(titel),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: rueckfrageTextbreite),
-        child: Text(text),
+        child: hinweis == null
+            ? Text(text)
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(text),
+                  const SizedBox(height: Mass.abstand16),
+                  Hinweisband(typ: hinweisTyp, text: hinweis),
+                ],
+              ),
       ),
       actions: [
         TextButton(
@@ -42,9 +57,23 @@ Future<bool> rueckfrage(
 }
 
 /// Fragt nach, bevor etwas gelöscht wird: [titel] wie „Buchung löschen?“,
-/// [was] sagt, was verschwindet.
-Future<bool> loeschenBestaetigen(BuildContext context, String titel, String was) =>
-    rueckfrage(context, titel: titel, text: was, bestaetigen: 'Löschen', kritisch: true);
+/// [was] sagt, was verschwindet; ein [hinweis] steht als Band darunter.
+Future<bool> loeschenBestaetigen(
+  BuildContext context,
+  String titel,
+  String was, {
+  String? hinweis,
+  StatusTyp hinweisTyp = StatusTyp.info,
+}) =>
+    rueckfrage(
+      context,
+      titel: titel,
+      text: was,
+      bestaetigen: 'Löschen',
+      kritisch: true,
+      hinweis: hinweis,
+      hinweisTyp: hinweisTyp,
+    );
 
 /// Fragt nach, ob trotz der [gruende] gespeichert werden soll – eine
 /// Rückfrage, keine Sperre. Jeder Grund steht in einem eigenen Absatz.

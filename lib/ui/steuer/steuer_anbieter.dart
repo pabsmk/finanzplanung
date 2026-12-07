@@ -294,28 +294,35 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
   final haushalt = steuerjahre.requireValue.where((s) => s.steuerjahr == jahr).firstOrNull;
   // Jede Einnahme zählt mit dem Teil, der im Steuerjahr anfällt: monatliche und
   // solche ohne Beginn je Monat, in dem sie laufen, seltenere mit ihren ganzen
-  // Zahlungen im Jahr – nach „Betrag ändern ab …“ im Rhythmus des ersten
-  // Glieds. Die Finanzmappe rechnet jede Zeile mal zwölf (Steuer!E49).
+  // Zahlungen im Jahr – bei einem Betragsverlauf und bei früher geteilten
+  // Einträgen im Rhythmus des ersten Glieds. Die Finanzmappe rechnet jede
+  // Zeile mal zwölf (Steuer!E49).
   final kapital = [
     for (final p in einnahmen.requireValue)
       if (p.posten.kategorie == kategorieKapitalertraege) p,
   ];
-  final imJahr = betraegeImJahr([
+  // Je Abschnitt ein Glied, in der Reihenfolge der Posten und je Posten der
+  // Abschnitte: Die Abschnitte eines Postens bilden so eine Kette.
+  final glieder = [
     for (final p in kapital)
+      for (final a in p.abschnitte) (posten: p.posten, abschnitt: a),
+  ];
+  final imJahr = betraegeImJahr([
+    for (final (:posten, :abschnitt) in glieder)
       (
-        bezeichnung: p.posten.bezeichnung,
-        intervall: p.posten.intervall,
-        zahlungenProJahr: intervalle.requireValue[p.posten.intervall],
-        betrag: p.posten.betrag,
-        beginn: p.posten.beginn,
-        ende: p.posten.ende,
+        bezeichnung: posten.bezeichnung,
+        intervall: posten.intervall,
+        zahlungenProJahr: intervalle.requireValue[posten.intervall],
+        betrag: abschnitt.betrag,
+        beginn: abschnitt.beginn,
+        ende: abschnitt.ende,
       ),
   ], jahr: jahr);
   final ausEinnahmen = imJahr.fold<double>(0, (summe, betrag) => summe + betrag);
   final anteilig = [
-    for (final (i, p) in kapital.indexed)
-      monateImJahr(beginn: p.posten.beginn, ende: p.posten.ende, jahr: jahr) > 0 &&
-          (imJahr[i] - p.monatlich * 12).abs() > 0.005,
+    for (final (i, (posten: _, :abschnitt)) in glieder.indexed)
+      monateImJahr(beginn: abschnitt.beginn, ende: abschnitt.ende, jahr: jahr) > 0 &&
+          (imJahr[i] - abschnitt.monatlich * 12).abs() > 0.005,
   ].any((abweichend) => abweichend);
   final nk = nebenkosten.requireValue;
 

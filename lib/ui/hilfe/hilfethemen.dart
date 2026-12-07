@@ -22,10 +22,27 @@ const hilfethemen = [
   Hilfethema(
     'Planen: Einnahmen, Ausgaben, Verträge und Kredite',
     'Jeder Posten hat einen Betrag, ein Intervall (monatlich, vierteljährlich, jährlich …) und '
-        'eine Laufzeit; die App rechnet ihn auf den Monat um. Ändert sich ein Betrag im Lauf '
-        'des Jahres, trägst du die Änderung ab einem Monat ein. Unter „Verträge“ stehen '
-        'Kündigungsfristen und der Zahlungscheck, unter „Kredite & Tilgungsplan“ Raten, '
-        'Sondertilgungen und die Restschuld.',
+        'eine Laufzeit; die App rechnet ihn auf den Monat um. Ändert sich ein Betrag, trägst du '
+        'mit „Betrag ändern ab …“ ab einem Monat eine Betragsänderung ein: Der Eintrag bleibt '
+        'einer, der Betrag im Dialog gilt ab Beginn, und die Karte „Betragsverlauf“ zeigt die '
+        'späteren Beträge – dort änderst oder löschst du sie. Solange es Betragsänderungen '
+        'gibt, bleibt das Intervall fest. Unter „Verträge“ stehen Kündigungsfristen und der '
+        'Zahlungscheck, unter „Kredite & Tilgungsplan“ Raten, Sondertilgungen und die '
+        'Restschuld.\n\n'
+        'Ein Vertrag mit „Endet am“ zählt im Plan bis einschließlich des Monats seines Endes, '
+        'ein gekündigter ohne Enddatum zählt nicht. Beitragsänderungen eines Vertrags stehen in '
+        'seiner Vertragsansicht; „Erhöhung durch den Anbieter“ kennzeichnet sie. '
+        'Kündigungsfristen gehen in Monaten, Wochen oder Tagen, das Vertragsjahr kann an einem '
+        'festen Tag beginnen („Vertragsjahr beginnt am“), und ein Vertrag kann „Nach der '
+        'Mindestlaufzeit jederzeit kündbar“ sein. Mit „Frist geprüft – läuft weiter“ hältst du '
+        'fest, dass ein Vertrag nach der Frist weiterlaufen soll.\n\n'
+        'Ein Klick auf einen Vertrag oder Kredit öffnet seine Detailansicht mit allen erfassten '
+        'Zahlungen. Beim Kredit wählst du dort zwischen „Tilgungsplan“ und „Zahlungen“. Ein '
+        'Klick auf eine Zahlung öffnet „Zahlung bearbeiten“: Dort änderst du Datum, Betrag, '
+        'Notiz und den Vertrag bzw. Kredit – beim Kredit auch Art und Zahler – oder löschst '
+        'sie. Die Vertragsliste findet einen Vertrag auch über seine Vertragsnummer und seine '
+        'Notiz. Im Vertragsdialog hältst du eine Notiz fest, und mit „Erlaubte Abweichung“ '
+        'meldet der Zahlungscheck nur Abweichungen über diesem Betrag; leer meldet er jede.',
     [Modul.posten, Modul.vertraege, Modul.kredite],
   ),
   Hilfethema(
@@ -33,6 +50,9 @@ const hilfethemen = [
     'Im Haushaltsbuch stehen die tatsächlichen Buchungen – von Hand erfasst oder als '
         'CSV-Datei deiner Bank eingelesen. Der Kontoimport ordnet sie über Stichwörter einer '
         'Kategorie zu; was schon erfasst scheint, übernimmt er nur über „Trotzdem übernehmen“. '
+        'Den Vertrag oder Kredit einer Zahlung schlägt er über den Namen vor, sonst über den '
+        'Anbieter und bei Verträgen zuletzt über die Vertragsnummer im Verwendungszweck. Einen '
+        'Vertrag, der vor dem Buchungstag geendet hat, schlägt er nicht vor. '
         'Eine Kategorie, die nur noch der Import nutzt, löschst du mit einer Ersatzkategorie; '
         'feste wie „Gehalt“ sind gesperrt.',
     [Modul.haushaltsbuch, Modul.einstellungen],
@@ -42,17 +62,20 @@ const hilfethemen = [
     'Das Dashboard zeigt die Kennzahlen des Planjahres und Hinweise, die direkt in das '
         'passende Modul führen. Der Jahresplan stellt Plan und Ist für alle zwölf Monate '
         'gegenüber, samt Abrechnungen und Kontostand. Im Budget legst du je Kategorie einen '
-        'Monatsbetrag fest und siehst, wie viel davon verbraucht ist.\n\n'
+        'Monatsbetrag fest und siehst, wie viel davon verbraucht ist. Ein Vertrag zählt im '
+        'Budget und im Dashboard erst ab dem Monat seines Beginns: Ein Vertrag, der am 01.04. '
+        'beginnt, fehlt im Budget von Januar bis März.\n\n'
         'Über „… · Vorschau“ neben dem Planjahr siehst du das nächste Jahr, bevor du das '
-        'laufende abschließt – mit den Beträgen von heute und den Abrechnungen, die dann '
-        'fällig sind. Gespeichert '
+        'laufende abschließt – mit den Beträgen, die dann gelten – auch mit schon erfassten '
+        'Betragsänderungen – und den Abrechnungen, die dann fällig sind. Gespeichert '
         'wird dabei nichts. Abrechnungen, die vor dem gezeigten Jahr fällig waren, blendet der '
         'Jahresplan aus; „Frühere anzeigen“ holt sie zurück.',
     [Modul.dashboard, Modul.jahresplan, Modul.budget],
   ),
   Hilfethema(
     'Termine und Benachrichtigungen',
-    '„Termine & Fristen“ sammelt Kündigungsfristen, Zählerablesungen, letzte Kreditraten, '
+    '„Termine & Fristen“ sammelt Kündigungsfristen, Vertragsenden („Vertrag endet“), '
+        'Sonderkündigungen („Sonderkündigung prüfen“), Zählerablesungen, letzte Kreditraten, '
         'Abrechnungen, Steuerfristen und eigene Termine in einer Liste. Über die Glocke dort '
         'schaltest du Benachrichtigungen ein: Windows erinnert dann am Tag selbst und – '
         'wählbar – einige Tage vorher, auch wenn die App geschlossen ist.',
@@ -81,7 +104,11 @@ const hilfethemen = [
         'Verbrauch und Abrechnung. Steuer, Rente, Zuschüsse, Versicherungscheck und Szenarien '
         'sind Schätzungen, keine Beratung. Zuschüsse zählen nur Einnahmen, die am Stichtag '
         'laufen, Szenarien nur solche Gehälter; die Steuer zählt Kapitalerträge mit den '
-        'Zahlungen, die im Steuerjahr anfallen.\n\n'
+        'Zahlungen, die im Steuerjahr anfallen. Bei Miete, Heizkosten, Zinsen, Tilgung, '
+        'Grundsteuer und sonstigen Einkünften in „Zuschüsse“, beim Wunscheinkommen der Rente, '
+        'bei der geplanten Rate eines Sparziels und bei der Nebenkosten-Vorauszahlung schaltet '
+        'ein Knopf im Feld zwischen „pro Monat“ und „pro Jahr“ um; unter dem Feld steht dann '
+        'der Betrag, der gespeichert wird.\n\n'
         '„Stand festhalten“ im Vermögensverlauf hält Vermögen und Schulden zum Ende eines '
         'Monats fest, dazu – wenn du magst – die liquiden Mittel, den Kontostand der '
         'Girokonten und das in Sparzielen Angesparte. Die Schulden rechnet die App zum '
@@ -96,7 +123,8 @@ const hilfethemen = [
         'geht; Ist + Plan nimmt Monate mit Buchungen aus dem Ist. Beim Abschluss nimmt die App '
         'Vermögen, Schulden, liquide Mittel und Sparziele aus dem Stand zum 31.12. Fehlt er, '
         'nimmt sie die Werte von heute und rechnet die Schulden zum 31.12. Archivierte Jahre '
-        'erscheinen in der Mehrjahresübersicht.\n\n'
+        'erscheinen in der Mehrjahresübersicht. „Versicherungsbeiträge im Jahr“ ist ab 1.5.0 '
+        'die Summe der Monate im Planjahr; früher abgeschlossene Jahre behalten ihren Wert.\n\n'
         'Ab dem 31.12. erinnern ein Band in „Vermögen & Sparziele“ und eine Zeile ganz oben in '
         'den Hinweisen des Dashboards daran, den Stand zum 31.12. festzuhalten. Beim ersten '
         'Start im neuen Jahr hält die App ihn sonst selbst fest – mit den Werten von diesem '
@@ -113,7 +141,9 @@ const hilfethemen = [
         'blendet aus, was zu deinem Haushalt nicht passt – etwa Zähler oder Kredite, wenn du '
         'keine hast.\n\n'
         '„Aus dem Ist neu berechnen“ zieht Einnahmen und Ausgaben eines archivierten Jahres aus '
-        'Haushaltsbuch und Zahlungen nach. Den letzten Abschluss kannst du im Jahresblatt '
+        'Haushaltsbuch und Zahlungen nach. Änderst oder löschst du später eine Zahlung, bleiben '
+        'archivierte Jahre und festgehaltene Stände, wie sie sind – der Dialog sagt dir, was du '
+        'neu festhalten oder neu berechnen kannst. Den letzten Abschluss kannst du im Jahresblatt '
         'zurücknehmen, solange das Planjahr noch auf dem Jahr danach steht und du ihn mit '
         'Version 1.4.0 oder neuer gemacht hast. Die Archivkopie bleibt liegen, die Haken der '
         'Checkliste auch.',
@@ -130,7 +160,9 @@ const hilfethemen = [
         'jetzige bleibt als „Vor Wiederherstellung“ liegen.\n\n'
         'Stellt ein Update die Datenbank um, legt die App vorher nach Möglichkeit eine Kopie an '
         'und meldet das einmal; danach sucht sie einmal nach Einträgen, die ins Leere zeigen, '
-        'und meldet sich nur bei einem Fund („Einstellungen › Daten prüfen“). Zurück zu einer '
+        'und meldet sich nur bei einem Fund („Einstellungen › Daten prüfen“). Früher mit '
+        '„Betrag ändern ab …“ geteilte Einträge bietet „Daten prüfen“ an, zu einem Eintrag mit '
+        'Betragsverlauf zusammenzuführen; dafür öffnet es sich nicht von selbst. Zurück zu einer '
         'älteren Version geht nur von Hand: Schließ die App, benenne finanzplanung.sqlite im '
         'Datenordner um und gib der Kopie vom Stand vor dem Update (finanzplanung-vor-update-…) '
         'den Namen finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. '
@@ -146,11 +178,13 @@ const hilfethemen = [
   Hilfethema(
     'Tastatur und schnelle Eingabe',
     'F1 öffnet diese Hilfe. Strg+N legt im sichtbaren Modul einen neuen Eintrag an – etwa eine '
-        'Buchung, einen Vertrag oder einen Termin –, Strg+F setzt die Schreibmarke ins Suchfeld; '
+        'Buchung, einen Vertrag oder einen Termin –, in der Detailansicht eines Vertrags oder '
+        'Kredits eine Zahlung, Strg+F setzt die Schreibmarke ins Suchfeld; '
         'in Steuer und Einstellungen wechselt es dafür zu „Belege“ bzw. „Steuerparameter“.\n\n'
         'In einem Dialog speichert die Eingabetaste, sobald du in einem Textfeld stehst – außer '
         'beim Abschließen eines Jahres, beim Übernehmen von Abrechnungen, beim Speicherort und '
-        'beim Einlesen eines Kontoauszugs; in Rückfragen bestätigt sie nichts. Esc bricht einen '
+        'beim Einlesen eines Kontoauszugs; in der Notiz eines Vertrags beginnt sie eine neue '
+        'Zeile; in Rückfragen bestätigt sie nichts. Esc bricht einen '
         'Dialog ab, ohne zu speichern.\n\n'
         'Ein Datum kannst du kurz schreiben: „5.12.26“ meint den 05.12.2026. Ohne Jahr denkt '
         'die App mit: Was geschehen ist – eine Buchung, eine Zahlung, eine Ablesung –, liegt '

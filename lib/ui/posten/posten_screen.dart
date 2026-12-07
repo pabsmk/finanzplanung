@@ -11,6 +11,8 @@ import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
+import '../widgets/verlaufstexte.dart';
+import '../widgets/zweizeilig.dart';
 import 'posten_anbieter.dart';
 import 'posten_dialog.dart';
 
@@ -202,11 +204,14 @@ class _Postentabelle extends StatelessWidget {
 
     return Datentabelle(
       leerText: 'Kein Posten passt zu Suche und Filter.',
+      // Die Betragsspalte trägt die nächste Betragsänderung darunter und ist
+      // dafür breiter; die Tabelle braucht dann etwas mehr Platz.
+      mindestbreite: 1120,
       spalten: [
         const Tabellenspalte('Bezeichnung'),
-        const Tabellenspalte('Kategorie', breite: 170),
+        const Tabellenspalte('Kategorie', breite: 150),
         if (mitKostenart) const Tabellenspalte('Art', breite: 72),
-        const Tabellenspalte('Betrag', breite: 96, rechts: true),
+        const Tabellenspalte('Betrag', breite: 132, rechts: true),
         const Tabellenspalte('Intervall', breite: 96),
         const Tabellenspalte('Monatlich', breite: 96, rechts: true),
         const Tabellenspalte('Zeitraum', breite: 170),
@@ -216,6 +221,8 @@ class _Postentabelle extends StatelessWidget {
       onTap: (i) => onTap(posten[i]),
       zellen: (context, i) {
         final p = posten[i].posten;
+        final betrag = euro(posten[i].betragAmStichtag);
+        final naechster = posten[i].naechsterStand;
         final (typ, chiptext) = _statusChip(posten[i]);
         final eingang = eingaenge[p.id];
         final zweiteZeile = eingang != null ? eingangText(eingang) : p.notiz;
@@ -240,9 +247,13 @@ class _Postentabelle extends StatelessWidget {
           ),
           Text(p.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
           if (mitKostenart) Text(p.kostenart ?? '', style: sekundaer),
-          Text(euro(p.betrag), style: betont),
+          if (naechster == null)
+            Text(betrag, style: betont)
+          else
+            // Auch ein großer nächster Betrag bleibt ganz zu lesen.
+            Zweizeilig(betrag, naechsteAenderungText(naechster), rechts: true, ganz: true),
           Text(p.intervall, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
-          Text(euro(posten[i].monatlich), style: betont),
+          Text(euro(posten[i].monatlichAmStichtag), style: betont),
           Text(
             _zeitraum(p),
             maxLines: 1,

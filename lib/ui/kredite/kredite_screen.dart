@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../data/db/datenbank.dart';
 import '../design/tokens.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
@@ -47,6 +48,13 @@ class _KrediteScreenState extends ConsumerState<KrediteScreen> {
     );
   }
 
+  void _zahlungBearbeiten(List<KreditMitStand> alle, ZahlungZeile zeile) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => KreditzahlungDialog(kredite: alle, bisher: zeile),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ref.watch(kredituebersichtProvider).when(
@@ -61,6 +69,7 @@ class _KrediteScreenState extends ConsumerState<KrediteScreen> {
                 onZurueck: () => setState(() => _geoeffnet = null),
                 onBearbeiten: () => _kreditBearbeiten(alle, offen),
                 onZahlung: () => _zahlungErfassen(alle, offen),
+                onZahlungBearbeiten: (zeile) => _zahlungBearbeiten(alle, zeile),
               );
             }
             return _Uebersicht(

@@ -1,5 +1,20 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:fl_chart/fl_chart.dart';
+import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/ui/kredite/kredite_anbieter.dart';
+import 'package:finanzplanung/ui/kredite/kredite_screen.dart';
+import 'package:finanzplanung/ui/kredite/kreditzahlung_dialog.dart';
+import 'package:finanzplanung/ui/widgets/datentabelle.dart';
+import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zahlungen/zahlungshinweise.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +27,55 @@ Future<void> _oeffneKredite(WidgetTester tester) async {
 }
 
 Finder _feld(String bezeichnung) => find.widgetWithText(TextFormField, bezeichnung);
+
+/// Öffnet die Detailansicht des Autokredits.
+Future<void> _oeffneAutokredit(WidgetTester tester) async {
+  await _oeffneKredite(tester);
+  await tester.tap(find.text('Autokredit').first);
+  await tester.pumpAndSettle();
+}
+
+/// Tippt den Chip [text] über der Tabelle der Detailansicht an.
+Future<void> _waehle(WidgetTester tester, String text) async {
+  final chip = find.widgetWithText(AuswahlChip, text);
+  await tester.ensureVisible(chip);
+  await tester.pumpAndSettle();
+  await tester.tap(chip);
+  await tester.pumpAndSettle();
+}
+
+bool _gewaehlt(WidgetTester tester, String text) =>
+    tester.widget<AuswahlChip>(find.widgetWithText(AuswahlChip, text)).ausgewaehlt;
+
+/// Öffnet „Zahlung bearbeiten“ für die Zeile vom [datum] der Zahlungstabelle.
+Future<void> _bearbeite(WidgetTester tester, String datum) async {
+  await tester.tap(find.text(datum));
+  await tester.pumpAndSettle();
+  expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+}
+
+/// Wählt im Auswahlfeld [feld] des Dialogs den Eintrag [eintrag].
+Future<void> _auswahl<T>(WidgetTester tester, String feld, String eintrag) async {
+  await tester.tap(find.widgetWithText(DropdownButtonFormField<T>, feld));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(eintrag).last);
+  await tester.pumpAndSettle();
+}
+
+Finder _imDialog(Finder finder) =>
+    find.descendant(of: find.byType(Dialograhmen), matching: finder);
+
+/// Die Rate des Autokredits vom 15.11.2026 aus der Finanzmappe.
+Future<ZahlungZeile> _novemberrate(WidgetTester tester, AppDatenbank db) async =>
+    (await tester.runAsync(() => (db.select(db.zahlungen)
+          ..where((z) =>
+              z.zuordnung.equals('Autokredit') &
+              z.datum.equalsValue(DateTime.utc(2026, 11, 15))))
+        .getSingle()))!;
+
+const _artsatzSondertilgung = 'Als Sondertilgung zählt die Zahlung nicht mehr als Rate – der '
+    'Kredit kann dann eine fehlende Rate melden –, und im Budget zählt sie nicht mehr. Die '
+    'Restschuld bleibt gleich.';
 
 void main() {
   testWidgets('Übersicht zeigt die Kredite der Finanzmappe mit den Werten aus Excel',
@@ -203,5 +267,383 @@ void main() {
     // Zahlungen auf Verträge bleiben erhalten.
     expect(zahlungen.where((z) => z.zahlungsart == 'Vertragszahlung'), isNotEmpty);
     await beendeApp(tester);
+  });
+
+  group('Zahlungen eines Kredits', () {
+    testWidgets('die Detailansicht schaltet zwischen Tilgungsplan und Zahlungen um',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      final person1 = (await tester.runAsync(() => (db.select(db.personen)
+                ..where((p) => p.person.equals(gezahltVonPerson1)))
+              .getSingle()))!
+          .name;
+      await _oeffneAutokredit(tester);
+      expect(_gewaehlt(tester, 'Tilgungsplan'), isTrue);
+
+      await _waehle(tester, 'Zahlungen');
+      expect(_gewaehlt(tester, 'Zahlungen'), isTrue);
+      expect(find.text('3 Zahlungen'), findsOneWidget);
+      // Jetzt steht die Zahlung da, nicht mehr die Rate des Plans.
+      expect(find.text('15.11.2026'), findsOneWidget);
+      expect(find.text('15.10.2026'), findsOneWidget);
+      expect(find.text('20.11.2026'), findsOneWidget);
+      expect(find.text('aus Weihnachtsgeld'), findsOneWidget);
+      expect(find.text(person1), findsOneWidget);
+      expect(find.text('Gemeinsam'), findsNWidgets(2));
+      expect(find.text('Sondertilgung'), findsOneWidget);
+      expect(find.text('Kreditrate'), findsNWidgets(2));
+      expect(find.text('15.04.2024'), findsNothing);
+      // Neueste zuerst.
+      expect(
+        tester.getTopLeft(find.text('20.11.2026')).dy,
+        lessThan(tester.getTopLeft(find.text('15.11.2026')).dy),
+      );
+
+      await _waehle(tester, 'Tilgungsplan');
+      expect(find.text('15.11.2026'), findsOneWidget);
+      expect(find.text('57 Raten · 32 fällig · 0 fehlen'), findsOneWidget);
+      expect(find.text('aus Weihnachtsgeld'), findsNothing);
+
+      // Zurück und neu geöffnet beginnt die Ansicht wieder beim Tilgungsplan.
+      await _waehle(tester, 'Zahlungen');
+      await tester.tap(find.text('Kredite'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Autokredit').first);
+      await tester.pumpAndSettle();
+      expect(_gewaehlt(tester, 'Tilgungsplan'), isTrue);
+      expect(find.text('57 Raten · 32 fällig · 0 fehlen'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Zahlung sagt die Tabelle das', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        await (db.delete(db.zahlungen)..where((z) => z.zuordnung.equals('Autokredit'))).go();
+      });
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      expect(find.text('0 Zahlungen'), findsOneWidget);
+      expect(find.text('Für diesen Kredit ist noch keine Zahlung erfasst.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Zahlung lässt sich bearbeiten; die Hinweise folgen der Eingabe',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      final rate = await _novemberrate(tester, db);
+      await _oeffneAutokredit(tester);
+
+      // Beim Erfassen gibt es keine Hinweise.
+      await tester.tap(find.text('Zahlung erfassen'));
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung erfassen'), findsNWidgets(2));
+      await tester.enterText(_feld('Betrag'), '300');
+      await tester.pump();
+      expect(find.byType(Hinweisband), findsNothing);
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+
+      await _waehle(tester, 'Zahlungen');
+      await _bearbeite(tester, '15.11.2026');
+      expect(find.widgetWithText(TextFormField, '338,86'), findsOneWidget);
+      expect(_imDialog(find.text(zahlungsartKreditrate)), findsOneWidget);
+      expect(_imDialog(find.text('Autokredit')), findsOneWidget);
+      expect(_imDialog(find.text('Löschen')), findsOneWidget);
+      expect(find.byType(Hinweisband), findsNothing);
+
+      // Die Art schlägt keinen Betrag vor; der Satz zur Art erscheint.
+      await _auswahl<bool>(tester, 'Art', zahlungsartSondertilgung);
+      expect(find.widgetWithText(TextFormField, '338,86'), findsOneWidget);
+      expect(find.text(_artsatzSondertilgung), findsOneWidget);
+      expect(find.byType(Hinweisband), findsOneWidget);
+
+      // Auch ein anderer Kredit ändert den Betrag nicht.
+      await _auswahl<KreditMitStand>(tester, 'Kredit', 'Küchenfinanzierung');
+      expect(find.widgetWithText(TextFormField, '338,86'), findsOneWidget);
+      await _auswahl<KreditMitStand>(tester, 'Kredit', 'Autokredit');
+      expect(find.widgetWithText(TextFormField, '338,86'), findsOneWidget);
+      expect(find.byType(Hinweisband), findsOneWidget);
+
+      await tester.enterText(_feld('Betrag'), '300');
+      await tester.pump();
+      final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
+      expect([for (final b in baender) b.typ],
+          [StatusTyp.info, StatusTyp.warnung, StatusTyp.info]);
+      expect(baender[0].text, importsatzAendern);
+      expect(baender[1].text, contains('ab dem 30.11.2026'));
+      expect(baender[2].text, _artsatzSondertilgung);
+
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung bearbeiten'), findsNothing);
+      final gespeichert = (await tester.runAsync(() =>
+          (db.select(db.zahlungen)..where((z) => z.id.equals(rate.id))).getSingle()))!;
+      expect(gespeichert.betrag, closeTo(300, 0.001));
+      expect(gespeichert.zahlungsart, zahlungsartSondertilgung);
+      expect(gespeichert.zuordnung, 'Autokredit');
+      expect(gespeichert.gezahltVon, gezahltVonGemeinsam);
+      // Die Ansicht bleibt bei den Zahlungen.
+      expect(_gewaehlt(tester, 'Zahlungen'), isTrue);
+      expect(find.text('Sondertilgung'), findsNWidgets(2));
+      expect(find.text(euro(300)), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Zahlung lässt sich nach einer Rückfrage löschen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      final rate = await _novemberrate(tester, db);
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      await _bearbeite(tester, '15.11.2026');
+
+      await tester.tap(_imDialog(find.text('Löschen')));
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung löschen?'), findsOneWidget);
+      expect(
+        find.text('Die Zahlung vom 15.11.2026 über ${euro(338.86)} auf „Autokredit“ wird '
+            'gelöscht. Liest du einen Kontoauszug mit dieser Zahlung noch einmal ein, erscheint '
+            'die Buchung wieder als neu.'),
+        findsOneWidget,
+      );
+      final band = tester.widget<Hinweisband>(find.byType(Hinweisband));
+      expect(band.typ, StatusTyp.warnung);
+      expect(band.text, startsWith('Festgehaltene Monatsstände ab dem 30.11.2026 '));
+
+      // Abbrechen lässt alles stehen.
+      await tester.tap(find.text('Abbrechen').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung löschen?'), findsNothing);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(
+        await tester.runAsync(() =>
+            (db.select(db.zahlungen)..where((z) => z.id.equals(rate.id))).getSingleOrNull()),
+        isNotNull,
+      );
+
+      await tester.tap(_imDialog(find.text('Löschen')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Löschen').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung bearbeiten'), findsNothing);
+      expect(
+        await tester.runAsync(() =>
+            (db.select(db.zahlungen)..where((z) => z.id.equals(rate.id))).getSingleOrNull()),
+        isNull,
+      );
+      expect(_gewaehlt(tester, 'Zahlungen'), isTrue);
+      expect(find.text('2 Zahlungen'), findsOneWidget);
+      expect(find.text('15.11.2026'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne festgehaltenen Monatsstand danach warnt der Dialog nicht davor',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        final weg = await (db.delete(db.vermoegensstaende)
+              ..where((v) => v.monat.equalsValue(DateTime.utc(2026, 11, 30))))
+            .go();
+        expect(weg, 1);
+      });
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      await _bearbeite(tester, '15.11.2026');
+
+      await _auswahl<bool>(tester, 'Art', zahlungsartSondertilgung);
+      await tester.enterText(_feld('Betrag'), '300');
+      await tester.pump();
+      final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
+      expect([for (final b in baender) b.text], [importsatzAendern, _artsatzSondertilgung]);
+      expect(find.textContaining('Festgehaltene Monatsstände'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('in einem niedrigen Fenster stehen beide Tabellen in fester Höhe',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      tester.view.physicalSize = const Size(1440, 800);
+      await tester.pumpAndSettle();
+      await _oeffneAutokredit(tester);
+
+      await _waehle(tester, 'Zahlungen');
+      expect(find.text('3 Zahlungen'), findsOneWidget);
+      expect(tester.getSize(find.byType(Datentabelle)).height, 420);
+
+      // Zurück beim Tilgungsplan steht wieder die zuletzt fällige Rate da.
+      await _waehle(tester, 'Tilgungsplan');
+      expect(tester.getSize(find.byType(Datentabelle)).height, 420);
+      expect(find.text('15.11.2026'), findsOneWidget);
+      expect(find.text('15.04.2024'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('in einem kleineren Fenster bleibt die Zahlungstabelle ganz zu sehen',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      tester.view.physicalSize = const Size(1280, 960);
+      await tester.pumpAndSettle();
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+
+      // Die Anzahl rechts im Kopf ragt nicht über den Rand des Fensters.
+      expect(tester.getRect(find.text('3 Zahlungen')).right, lessThan(1280 - 24));
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Zahlung auf einen fehlenden Kredit verlangt einen Kredit',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffneKredite(tester);
+      final ort = tester.element(find.byType(KrediteScreen));
+      final kredite = ProviderScope.containerOf(ort).read(kredituebersichtProvider).requireValue;
+      unawaited(showDialog<void>(
+        context: ort,
+        builder: (_) => KreditzahlungDialog(
+          kredite: kredite,
+          bisher: ZahlungZeile(
+            id: 9999,
+            datum: DateTime.utc(2026, 11, 15),
+            zahlungsart: zahlungsartKreditrate,
+            zuordnung: 'Gibt es nicht',
+            betrag: 120,
+            notiz: '',
+            gezahltVon: gezahltVonGemeinsam,
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(
+        tester
+            .widget<DropdownButtonFormField<KreditMitStand>>(
+                find.byType(DropdownButtonFormField<KreditMitStand>))
+            .initialValue,
+        isNull,
+      );
+      expect(find.textContaining('Vereinbarte Rate'), findsNothing);
+      expect(find.byType(Hinweisband), findsNothing);
+
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kredit wählen'), findsOneWidget);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('verschwindet die Zahlung, während der Dialog offen ist, schließt er',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      final rate = await _novemberrate(tester, db);
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      await _bearbeite(tester, '15.11.2026');
+
+      // An der App vorbei, damit der Dialog davon nichts erfährt.
+      await tester.runAsync(
+        () => db.customStatement('DELETE FROM zahlungen WHERE id = ${rate.id}'),
+      );
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Zahlung bearbeiten'), findsNothing);
+      expect(find.text('Die Zahlung gibt es nicht mehr.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('verschwindet die Zahlung vor dem Löschen, schließt der Dialog ebenso',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      final rate = await _novemberrate(tester, db);
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      await _bearbeite(tester, '15.11.2026');
+
+      // An der App vorbei, damit der Dialog davon nichts erfährt.
+      await tester.runAsync(
+        () => db.customStatement('DELETE FROM zahlungen WHERE id = ${rate.id}'),
+      );
+      await tester.tap(_imDialog(find.text('Löschen')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Löschen').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Zahlung löschen?'), findsNothing);
+      expect(find.text('Zahlung bearbeiten'), findsNothing);
+      expect(find.text('Die Zahlung gibt es nicht mehr.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('fehlt der gewählte Kredit beim Speichern, bleibt der Dialog offen',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      final rate = await _novemberrate(tester, db);
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      await _bearbeite(tester, '15.11.2026');
+      await _auswahl<KreditMitStand>(tester, 'Kredit', 'Küchenfinanzierung');
+
+      // An der App vorbei, damit der Dialog davon nichts erfährt.
+      await tester.runAsync(
+        () => db.customStatement("DELETE FROM kredite WHERE name = 'Küchenfinanzierung'"),
+      );
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Den Kredit „Küchenfinanzierung“ gibt es nicht mehr.'), findsOneWidget);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      // Wieder bedienbar: Zurück zum Autokredit lässt sich speichern.
+      await _auswahl<KreditMitStand>(tester, 'Kredit', 'Autokredit');
+      await tester.enterText(_feld('Betrag'), '300');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung bearbeiten'), findsNothing);
+      final gespeichert = (await tester.runAsync(() =>
+          (db.select(db.zahlungen)..where((z) => z.id.equals(rate.id))).getSingle()))!;
+      expect(gespeichert.zuordnung, 'Autokredit');
+      expect(gespeichert.betrag, closeTo(300, 0.001));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein anderer Zahler als die festen bleibt wählbar und gespeichert',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        await (db.update(db.zahlungen)
+              ..where((z) =>
+                  z.zuordnung.equals('Autokredit') &
+                  z.datum.equalsValue(DateTime.utc(2026, 11, 15))))
+            .write(const ZahlungenCompanion(gezahltVon: Value('Oma')));
+      });
+      final rate = await _novemberrate(tester, db);
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      expect(find.text('Oma'), findsOneWidget);
+
+      await _bearbeite(tester, '15.11.2026');
+      expect(_imDialog(find.text('Oma')), findsOneWidget);
+      // „Oma“ steht als vierter Eintrag neben den drei festen in der Auswahl.
+      await tester.tap(find.widgetWithText(DropdownButtonFormField<String>, 'Gezahlt von'));
+      await tester.pumpAndSettle();
+      final eintraege = tester
+          .widgetList<DropdownMenuItem<String>>(find.byType(DropdownMenuItem<String>))
+          .map((e) => e.value)
+          .toSet();
+      expect(eintraege, {gezahltVonGemeinsam, gezahltVonPerson1, gezahltVonPerson2, 'Oma'});
+      await tester.tap(find.text('Oma').last);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(_feld('Notiz'), 'Geschenk');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      final gespeichert = (await tester.runAsync(() =>
+          (db.select(db.zahlungen)..where((z) => z.id.equals(rate.id))).getSingle()))!;
+      expect(gespeichert.gezahltVon, 'Oma');
+      expect(gespeichert.notiz, 'Geschenk');
+      await beendeApp(tester);
+    });
   });
 }

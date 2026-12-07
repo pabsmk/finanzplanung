@@ -60,7 +60,8 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   mit einem zweiten Ordner für Sicherungen das Alter der jüngsten Sicherung
   dort – ab 15 Tagen oder ohne Sicherung als Warnung –, bei Schäden an der
   Datenbank ein Hinweis mit Weg zu den Sicherungen)
-- **Termine & Fristen** – Kündigungsfristen, Zählerablesungen, letzte
+- **Termine & Fristen** – Kündigungsfristen, Vertragsenden („Vertrag endet“),
+  Sonderkündigungen („Sonderkündigung prüfen“), Zählerablesungen, letzte
   Kreditraten, Sparziele, Abrechnungen, Einwendungsfrist, Ende der Zinsbindung,
   Abgabefrist der Steuererklärung und eigene Termine in einer Liste nach Datum
   mit Dringlichkeit; Vorschau in Monaten wählbar, eigene Termine anlegen,
@@ -80,25 +81,39 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Zahlungen mit Abweichung; einmalige Abrechnungen und Anfangssaldo pflegen.
   Abrechnungen, die vor dem gezeigten Jahr fällig waren, sind ausgeblendet
   („Frühere anzeigen“). Bis das Planjahr abgeschlossen ist, zeigt eine
-  Vorschau das nächste Jahr mit den Beträgen von heute, ohne etwas zu speichern
+  Vorschau das nächste Jahr mit den Beträgen, die dann gelten – auch mit schon
+  erfassten Betragsänderungen –, ohne etwas zu speichern
 - **Einnahmen & Ausgaben** – wiederkehrende Posten mit Intervall, Monatswert
   und Laufzeit; Suche, Filter, Anlegen, Bearbeiten, Löschen. **Betrag ändern
-  ab …** gibt einem Posten ab einem Monat einen neuen Betrag: Der bisherige
-  Eintrag endet am Tag davor, ein neuer mit dem neuen Betrag schließt an –
-  immer zum Monatsersten, damit kein Monat doppelt zählt oder fehlt.
-  **Abgleich der Einnahmen**: Monatliche Einnahmen, die am Stichtag laufen,
-  vergleicht die App mit den Einnahme-Buchungen derselben Kategorie im
+  ab …** gibt einem Posten ab einem Monatsersten einen neuen Betrag: Der Posten
+  bleibt ein Eintrag, der Betrag im Dialog gilt ab Beginn, spätere Beträge
+  stehen als Betragsänderungen in der Karte „Betragsverlauf“ und lassen sich
+  dort ändern oder löschen; solange es Betragsänderungen gibt, bleibt das
+  Intervall fest. Die Liste zeigt den Betrag am Stichtag und darunter die
+  nächste Betragsänderung. Betragsänderungen am oder vor dem Beginn oder nach
+  dem Ende bleiben gespeichert, zählen aber nicht, solange Beginn und Ende so
+  bleiben. **Abgleich der Einnahmen**: Monatliche Einnahmen, die am Stichtag
+  laufen, vergleicht die App mit den Einnahme-Buchungen derselben Kategorie im
   Haushaltsbuch (Monat des Stichtags und die zwei davor; es zählt der jüngste
   Monat mit Buchung). Der Eingang steht unter der Einnahme, ab 1 € Unterschied
   in Warnfarbe, dazu im Dialog und als Hinweis im Dashboard; „Betrag ändern“
   ist dann mit dem eingegangenen Betrag und seinem Monat vorbelegt. Buchungen,
   die mehr als 25 % vom Plan abweichen, gelten als Sonderzahlung und zählen
   nicht; ein fehlender Eingang ist kein Befund
-- **Verträge** – Liste mit Kündigungsfrist und Zahlungscheck, Suche, Filter,
-  Anlegen, Bearbeiten, Löschen, Zahlungen erfassen
+- **Verträge** – Liste mit Kündigungsfrist und Zahlungscheck, Ende
+  („Endet am“), Beitragsverlauf in der Vertragsansicht, Kündigungsfristen in
+  Monaten, Wochen oder Tagen, „Vertragsjahr beginnt am“, „jederzeit kündbar“
+  und „Frist geprüft – läuft weiter“, Suche (auch nach Vertragsnummer und
+  Notiz), Filter, Anlegen, Bearbeiten, Löschen, Zahlungen erfassen. Ein Klick
+  auf einen Vertrag öffnet seine Vertragsansicht mit letzter Zahlung, gezahlt
+  im Planjahr gegen Soll, nächster Fälligkeit, Beitragsverlauf, Notiz und allen
+  Zahlungen; jede Zahlung lässt sich dort ändern oder löschen. Je Vertrag eine
+  Notiz und eine „Erlaubte Abweichung“, bis zu der der Zahlungscheck nichts
+  meldet
 - **Kredite & Tilgungsplan** – Übersicht mit Zahlungsstatus, Aufteilung nach
-  Personen, Detailansicht mit Kennzahlen, Restschuld-Diagramm und
-  Tilgungsplan (Plan und Ist), Raten und Sondertilgungen erfassen
+  Personen, Detailansicht mit Kennzahlen, Restschuld-Diagramm und wahlweise
+  Tilgungsplan (Plan und Ist) oder allen Zahlungen; Raten und Sondertilgungen
+  erfassen, ändern und löschen
 - **Haushaltsbuch** – Ist-Buchungen je Monat oder Jahr mit Summen, Filter,
   Suche, Anlegen, Bearbeiten, Löschen. **Kontoimport** wie im Blatt
   „Kontoimport“ der Mappe: CSV-Datei der Bank wählen (sie wird nur auf diesem
@@ -115,7 +130,10 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Einträge, und ist es doch eine andere Buchung, bucht „Trotzdem übernehmen“
   sie sofort und nimmt sie aus der Importliste. Kategorie, Ziel und der Vertrag
   oder Kredit einer Zahlung lassen sich je Buchung von Hand wählen (der Vertrag
-  oder Kredit wird vorgeschlagen, wenn sein Name im Text steht), ein Stichwort
+  oder Kredit wird vorgeschlagen, wenn sein Name, sonst sein Anbieter, sonst –
+  bei Verträgen – seine Vertragsnummer eindeutig im Text steht (als eigenes
+  Wort; reine Ziffernfolgen ab sechs Zeichen, andere ab vier); ein Vertrag, der
+  vor dem Buchungstag geendet hat, wird nicht vorgeschlagen), ein Stichwort
   lässt sich dabei gleich merken. „Übernehmen“ schreibt alles Zugeordnete ins
   Haushaltsbuch und zu den Zahlungen; der Rest bleibt in der Importliste.
   Dieselbe Datei ein zweites Mal einzulesen nimmt nichts doppelt auf. Die
@@ -140,9 +158,12 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   prüfen** sucht nach Einträgen, die ins Leere zeigen – Zahlungen ohne Vertrag
   oder Kredit, Kategorien, die es nicht mehr gibt, doppelte Namen, Zeilen ohne
   Haupteintrag – und bietet, wo es geht, eine Abhilfe an (zuordnen, löschen,
-  wieder anlegen, ersetzen, Handwahl verwerfen); meldet SQLite einen Schaden an
-  der Datei, rät der Dialog, eine ältere Kopie zurückzuholen. Lassen sich die
-  Daten gerade nicht lesen, sagt er das, ohne einen Schaden zu behaupten
+  wieder anlegen, ersetzen, Handwahl verwerfen); früher mit
+  „Betrag ändern ab …“ geteilte Einträge zeigt es unter „Geteilte Einträge“ und
+  führt sie auf Wunsch zu einem Eintrag mit Betragsverlauf zusammen; meldet
+  SQLite einen Schaden an der Datei, rät der Dialog, eine ältere Kopie
+  zurückzuholen. Lassen sich die Daten gerade nicht lesen, sagt er das, ohne
+  einen Schaden zu behaupten
 - **Hilfe** (auch über F1) – Version und Updates: nach Updates suchen, „Was ist
   neu“, das Update laden und einrichten, die Suche beim Start ein- und
   ausschalten; eine Kurzanleitung in zehn Themen mit Sprung in das jeweilige
@@ -152,7 +173,9 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Seitenleiste einen Punkt
 - **Budget** – Monatsbudget je Kategorie gegen die Ist-Ausgaben aus
   Haushaltsbuch und Zahlungen (Rest, Anteil, Status), Monat wählbar; dazu die
-  Ist-Ausgaben je Kategorie und Monat des Planjahres
+  Ist-Ausgaben je Kategorie und Monat des Planjahres. Ein Vertrag zählt im
+  Budget und im Dashboard erst ab dem Monat seines Beginns: Ein Vertrag, der am
+  01.04. beginnt, fehlt im Budget von Januar bis März
 - **Vermögen & Sparziele** – Konten, Depots und Sachwerte mit Gesamt- und
   Nettovermögen, Notgroschen, Vermögen nach Art und festgehaltenen
   Monatsständen – Vermögen und Schulden zum Monatsende (die Schulden gerechnet
@@ -226,12 +249,12 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Kinderzahl für alle Jahre. Dazu kommen die Einnahmen der Kategorie
   „Kapitalerträge“ mit dem Teil, der im Steuerjahr anfällt: monatliche und
   solche ohne Beginn je Monat, in dem sie laufen, seltenere mit ihren ganzen
-  Zahlungen – nach „Betrag ändern ab …“ im Rhythmus ab dem ersten Beginn. Die
-  Mappe rechnet jede Zeile mal zwölf (Steuer!E49). **Rentenanpassungen**
-  (Karte unter „Renten & Kapital“) halten die neuen Monatsrenten einer Person
-  ab einem Monat fest; die Renten selbst bleiben der Stand ab Rentenbeginn.
-  Die Schätzung rechnet jeden Rentenmonat mit dem Betrag, der in ihm gilt
-  (z. B. 6 × 1.240,00 € +
+  Zahlungen – bei einem Betragsverlauf und bei früher geteilten Einträgen im
+  Rhythmus ab dem ersten Beginn. Die Mappe rechnet jede Zeile mal zwölf
+  (Steuer!E49). **Rentenanpassungen** (Karte unter „Renten & Kapital“) halten
+  die neuen Monatsrenten einer Person ab einem Monat fest; die Renten selbst
+  bleiben der Stand ab Rentenbeginn. Die Schätzung rechnet jeden Rentenmonat
+  mit dem Betrag, der in ihm gilt (z. B. 6 × 1.240,00 € +
   6 × 1.286,38 €), auch bei Kranken- und Pflegeversicherung der Rentner. Der
   geschätzte Rentenfreibetrag bleibt auf dem Stand des Jahres nach
   Rentenbeginn; spätere Anpassungen ändern ihn nicht und sind voll
@@ -283,19 +306,20 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   „Versicherungscheck“ der Mappe: Was fehlt, was ist doppelt, was eher
   unnötig? Ein Vertrag gehört zu einer Versicherung, wenn sein Name den
   Suchbegriff enthält (Groß-/Kleinschreibung egal, `*` und `?` wie in Excel);
-  gekündigte Verträge zählen nicht. Je Versicherung Priorität, Relevanz,
-  gefundene Verträge, Jahresbeitrag und Status (fehlt, doppelt? prüfen, evtl.
-  kündbar, evtl. nicht nötig, vorhanden, bei Bedarf prüfen), dazu die
-  Versicherungsbeiträge aller aktiven Verträge der Kategorie „Versicherungen“
-  pro Jahr – auch im Jahresabschluss – und ihr Anteil an den geplanten
-  Einnahmen. Die Liste startet mit den 14 Versicherungen der Mappe und lässt
-  sich ändern und ergänzen. „Relevant“ ist fest Ja oder Nein oder ergibt sich
-  wie in der Mappe aus den übrigen Daten: Kfz bei Ausgaben mit „Kfz“ oder
-  „Tanken…“, Wohngebäude und Elementar bei Wohnform Eigenheim (Modul
-  Zuschüsse), Berufsunfähigkeit bei Arbeitnehmern, Risikoleben bei Kindern,
-  Krediten über 50.000 € oder aktiver Baufinanzierung. Versicherungen ohne
-  Vertrag in der App (z. B. über den Arbeitgeber) als „ohne Vertrag
-  vorhanden“ markieren
+  gekündigte Verträge zählen bis zu ihrem Enddatum. Je Versicherung Priorität,
+  Relevanz, gefundene Verträge, Jahresbeitrag und Status (fehlt, doppelt?
+  prüfen, evtl. kündbar, evtl. nicht nötig, vorhanden, bei Bedarf prüfen), dazu
+  die Versicherungsbeiträge aller Verträge der Kategorie „Versicherungen“, die
+  am Stichtag nicht beendet sind, pro Jahr – im Jahresabschluss als
+  „Versicherungsbeiträge im Jahr“ die Summe der Monate im Planjahr – und ihr
+  Anteil an den geplanten Einnahmen. Die Liste startet mit den 14
+  Versicherungen der Mappe und lässt sich ändern und ergänzen. „Relevant“ ist
+  fest Ja oder Nein oder ergibt sich wie in der Mappe aus den übrigen Daten:
+  Kfz bei Ausgaben mit „Kfz“ oder „Tanken…“, Wohngebäude und Elementar bei
+  Wohnform Eigenheim (Modul Zuschüsse), Berufsunfähigkeit bei Arbeitnehmern,
+  Risikoleben bei Kindern, Krediten über 50.000 € oder aktiver
+  Baufinanzierung. Versicherungen ohne Vertrag in der App (z. B. über den
+  Arbeitgeber) als „ohne Vertrag vorhanden“ markieren
 
 **Jahreswechsel 2026/2027.** „Jahr abschließen“ nimmt Vermögen, Schulden,
 liquide Mittel und Sparziele aus dem Stand zum 31.12.; ob Plan, Ist oder Ist +
@@ -311,21 +335,47 @@ und Zusatzbeitrag. Noch nicht verkündete Werte sind als „vorläufig“ markie
 und eine Übersicht zeigt nach dem Update, was eingetragen wurde. Die Datenbank
 hat Stand 17 (22 neue Spalten in `Jahre`, drei neue Einstellungen).
 
+**Neu in 1.5.0.** Einnahmen und Ausgaben haben einen Betragsverlauf: Mit
+„Betrag ändern ab …“ trägst du eine Betragsänderung ein, der Eintrag bleibt
+einer, und die Karte „Betragsverlauf“ zeigt seine Beträge. Verträge haben ein
+Ende („Endet am“) und einen Beitragsverlauf; ein Klick auf einen Vertrag
+öffnet seine Vertragsansicht mit allen Zahlungen. Kündigungsfristen gehen auch
+in Wochen oder Tagen. Neu sind außerdem „Vertragsjahr beginnt am“, „Nach der
+Mindestlaufzeit jederzeit kündbar“ und „Frist geprüft – läuft weiter“, dazu die
+Termine „Vertrag endet“ und „Sonderkündigung prüfen“. Erfasste Zahlungen
+lassen sich ändern und löschen; archivierte Jahre und festgehaltene Stände
+bleiben dabei, wie sie sind. Jeder Vertrag hat eine „Notiz“ und eine
+„Erlaubte Abweichung“, und der Kontoimport erkennt einen Vertrag auch an seiner
+Vertragsnummer. Bei einigen Beträgen – Zuschüsse, Wunscheinkommen, geplante
+Rate eines Sparziels, Nebenkosten-Vorauszahlung – schaltet ein Knopf im Feld
+zwischen „pro Monat“ und „pro Jahr“ um. Zwei Zahlen ändern sich gewollt.
+Budget und Dashboard zählen einen Vertrag erst ab dem Monat seines Beginns: Ein
+Vertrag, der am 01.04. beginnt, fehlt im Budget von Januar bis März.
+„Versicherungsbeiträge im Jahr“ ist ab 1.5.0 die Summe der Monate im Planjahr;
+früher abgeschlossene Jahre behalten ihren Wert. Die Datenbank hat Stand 18
+(drei neue Tabellen für Betrags- und Beitragsänderungen, sieben neue Spalten in
+`Vertraege`).
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
-Eintrag an, Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
+Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
+Zahlung), Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
 Einstellungen über den Bereich „Belege“ bzw. „Steuerparameter“). In Dialogen
 speichert die Eingabetaste aus einem Textfeld heraus – außer beim Abschließen
 eines Jahres, beim Übernehmen von Abrechnungen, beim Speicherort und beim
-Einlesen eines Kontoauszugs –, Esc
-bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz schreiben
-(„5.12.26“). Ohne Jahr liegt ein Datum, wo etwas geschehen ist (Buchungen,
-Zahlungen, Belege, Ablesungen, Lieferungen, Gutschriften, der Eingang einer
-Nebenkostenabrechnung, Stände im Vermögen), höchstens 31 Tage nach heute, sonst
-im Vorjahr – „31.12.“ meint im Januar den Dezember davor; wo etwas ansteht
-(Termine, das Zieldatum eines Sparziels), liegt es höchstens 31 Tage vor heute,
-sonst im Folgejahr – „15.1.“ meint im Dezember den Januar danach. Die übrigen
-Felder nehmen das laufende Jahr. Nach dem Verlassen des Felds steht das Datum
-ausgeschrieben da.
+Einlesen eines Kontoauszugs; in der Notiz eines Vertrags beginnt sie eine neue
+Zeile –, Esc bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich
+kurz schreiben („5.12.26“). Ohne Jahr liegt ein Datum, wo etwas geschehen ist
+(Buchungen, Zahlungen, Belege, Ablesungen, Lieferungen, Gutschriften, der
+Eingang einer Nebenkostenabrechnung, Stände im Vermögen), höchstens 31 Tage
+nach heute, sonst im Vorjahr – „31.12.“ meint im Januar den Dezember davor; wo
+etwas ansteht (Termine, das Zieldatum eines Sparziels), liegt es höchstens 31
+Tage vor heute, sonst im Folgejahr – „15.1.“ meint im Dezember den Januar
+danach. Die übrigen Felder nehmen das laufende Jahr. Nach dem Verlassen des
+Felds steht das Datum ausgeschrieben da. Bei Miete, Heizkosten, Zinsen,
+Tilgung, Grundsteuer und sonstigen Einkünften in „Zuschüsse“, beim
+Wunscheinkommen der Rente, bei der geplanten Rate eines Sparziels und bei der
+Nebenkosten-Vorauszahlung schaltet ein Knopf im Feld zwischen „pro Monat“ und
+„pro Jahr“ um; unter dem Feld steht dann der Betrag, der gespeichert wird.
 
 Aufbau des Codes:
 
@@ -340,10 +390,12 @@ Aufbau des Codes:
   Mehrjahresübersicht, Steuerschätzung mit Belegauswertung,
   Rentenplanung, Wohngeld und Zuschussprüfung, Szenarien, Versicherungscheck,
   Kontoimport (CSV lesen, Stichwörter, Dubletten), Erinnerungen an Termine,
-  Betragsänderung ab einem Monat, Abgleich der Einnahmen mit dem Haushaltsbuch,
-  Rentenverlauf mit Anpassungen, Versionsnummern und Veröffentlichungen für die
-  Suche nach Updates, Hinweis zum Alter der Sicherung im zweiten Ordner,
-  Prüfung der Daten auf Einträge ohne Ziel
+  Betragsänderung ab einem Monat, Betrags- und Beitragsverlauf, Laufzeit eines
+  Vertrags bis zu seinem Ende, Zusammenführen geteilter Einträge, Abgleich der
+  Einnahmen mit dem Haushaltsbuch, Rentenverlauf mit Anpassungen,
+  Versionsnummern und Veröffentlichungen für die Suche nach Updates, Hinweis
+  zum Alter der Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge
+  ohne Ziel
 - `lib/data` – SQLite-Datenbank (drift) für die Tabellen der Module, Grunddaten,
   Datenzugriff je Modul
 - `lib/ui` – Thema, Seitenleiste und Modul-Screens nach dem Figma-Entwurf
@@ -595,7 +647,9 @@ selbst an und räumt nichts weg. Sonst behält sie beim Start die letzten drei
 Kopien vor Updates. Beim Wechsel des Datenordners ziehen die Kopien mit.
 Einmal je Stand des Schemas sucht die App
 außerdem nach Einträgen, die ins Leere zeigen, und öffnet „Daten prüfen“ nur
-bei einem Fund.
+bei einem Fund. Früher mit „Betrag ändern ab …“ geteilte Einträge bietet
+„Daten prüfen“ an, zu einem Eintrag mit Betragsverlauf zusammenzuführen; dafür
+öffnet es sich nicht von selbst.
 
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die
@@ -607,7 +661,7 @@ Mit einem neuen Stand kommt eine Datei dazu; die vorhandenen bleiben, wie sie
 sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 
 ```powershell
-$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v18.sqlite"; flutter test tool\altstand_test.dart
+$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v19.sqlite"; flutter test tool\altstand_test.dart
 ```
 
 **Regeln für einen neuen Stand.** Schritte in `onUpgrade`
@@ -616,9 +670,10 @@ $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v18.sqlite"; flutter te
 Intervalle stehen nur in der Vorgabe (die App trägt sie beim Öffnen nach), eine
 neue Vorgabe-Kategorie kommt als Schritt über `listenwertAnhaengen`.
 `parameterwerte` wachsen beim Öffnen nur über die Lieferungen, jede genau
-einmal. Neue Spalten haben keine Vorgabe; `stufenfest_test.dart` verlangt, dass
-sie in alten Zeilen leer stehen. Zu jedem Stand gehört ein Altstand für
-`test/data/umstellung_test.dart`.
+einmal. Neue Spalten an vorhandenen Tabellen haben keine Vorgabe;
+`stufenfest_test.dart` verlangt, dass sie in alten Zeilen leer stehen. Neue
+Tabellen dürfen Vorgaben haben – sie haben keine alten Zeilen. Zu jedem Stand
+gehört ein Altstand für `test/data/umstellung_test.dart`.
 
 ## Lizenz
 

@@ -1,6 +1,10 @@
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/widgets/verlaufskarte.dart';
+import 'package:finanzplanung/ui/widgets/verlaufstexte.dart';
+import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,6 +39,60 @@ Future<void> _mappeMitRenteneingang(AppDatenbank db) async {
         betrag: 1127.51,
       ));
 }
+
+/// Die id der Einnahme [bezeichnung].
+Future<int> _einnahmeId(AppDatenbank db, String bezeichnung) async =>
+    (await (db.select(db.einnahmen)..where((e) => e.bezeichnung.equals(bezeichnung)))
+            .getSingle())
+        .id;
+
+/// Schreibt der Einnahme [bezeichnung] eine Betragsänderung direkt in die
+/// Datenbank.
+Future<void> _einnahmestand(
+  AppDatenbank db,
+  String bezeichnung,
+  DateTime ab,
+  double betrag,
+) async {
+  final id = await _einnahmeId(db, bezeichnung);
+  await db.into(db.einnahmenstaende).insert(
+        EinnahmenstaendeCompanion.insert(einnahmeId: id, gueltigAb: ab, betrag: betrag),
+      );
+}
+
+/// Die Betragsänderungen der Einnahme [bezeichnung] als (Tag, Betrag).
+Future<List<(DateTime, double)>> _einnahmestaende(AppDatenbank db, String bezeichnung) async {
+  final id = await _einnahmeId(db, bezeichnung);
+  return [
+    for (final s in await (db.select(db.einnahmenstaende)
+          ..where((s) => s.einnahmeId.equals(id)))
+        .get())
+      (s.gueltigAb, s.betrag),
+  ];
+}
+
+/// Die Mappe und dazu eine Betragsänderung des Kindergelds ab Februar 2027.
+Future<void> _mappeMitKindergeldstand(AppDatenbank db) async {
+  await ladeMappe(db);
+  await _einnahmestand(db, 'Kindergeld', DateTime.utc(2027, 2, 1), 255);
+}
+
+/// Öffnet den Postendialog von [posten] aus der Liste.
+Future<void> _bearbeite(WidgetTester tester, String posten) async {
+  await _oeffnePosten(tester);
+  await _tippe(tester, find.text(posten));
+}
+
+/// [text] in der Verlaufskarte.
+Finder _inKarte(String text) =>
+    find.descendant(of: find.byType(Verlaufskarte), matching: find.text(text));
+
+const _nebenaktion = 'Betrag ändern ab …';
+const _sperrsatz = erstSpeichernText;
+
+/// Ob die Nebenaktion des Postendialogs sich wählen lässt.
+bool _nebenaktionFrei(WidgetTester tester) =>
+    tester.widget<TextButton>(find.widgetWithText(TextButton, _nebenaktion)).onPressed != null;
 
 void main() {
   testWidgets('Kopfzeile zeigt die Monatssummen der Finanzmappe', (tester) async {
@@ -211,13 +269,15 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Betrag ändern'));
     await tester.pumpAndSettle();
 
-    // Beide Dialoge sind zu; der bisherige Eintrag endet, der neue schließt an.
+    // Beide Dialoge sind zu; der Eintrag bleibt einer und hat jetzt eine
+    // Betragsänderung.
     expect(find.text('Einnahme bearbeiten'), findsNothing);
-    expect(find.text('Einnahmen · 9'), findsOneWidget);
-    expect(find.text(_altersrente), findsNWidgets(2));
-    expect(find.text('01.06.2025 – 31.10.2026'), findsOneWidget);
-    expect(find.text('ab 01.11.2026'), findsOneWidget);
-    expect(find.text('beendet'), findsNWidgets(2));
+    expect(find.text('Einnahmen · 8'), findsOneWidget);
+    expect(find.text(_altersrente), findsOneWidget);
+    expect(find.text('ab 01.06.2025'), findsOneWidget);
+    expect(find.text('01.06.2025 – 31.10.2026'), findsNothing);
+    expect(find.text('ab 01.11.2026'), findsNothing);
+    expect(find.text('beendet'), findsOneWidget);
     // 40,65 € mehr im Monat als die 6.664,19 € zuvor.
     expect(find.textContaining('Einnahmen 6.704,84'), findsOneWidget);
     // Der Eingang passt jetzt zum Plan – auch für das Dashboard.
@@ -269,10 +329,10 @@ void main() {
     );
     await tester.tap(aendern);
     await tester.pumpAndSettle();
-    expect(find.text('Kindergeld'), findsNWidgets(2));
-    expect(find.text('bis 31.01.2027'), findsOneWidget);
-    expect(find.text('ab 01.02.2027'), findsOneWidget);
-    expect(find.text('ab 02/2027'), findsOneWidget);
+    expect(find.text('Kindergeld'), findsOneWidget);
+    expect(find.text('bis 31.01.2027'), findsNothing);
+    expect(find.text('ab 01.02.2027'), findsNothing);
+    expect(find.text('ab 02/2027: ${euro(255)}'), findsOneWidget);
     // Zum Stichtag im Dezember zählt weiter der bisherige Betrag.
     expect(find.textContaining('Einnahmen 6.664,19'), findsOneWidget);
 
@@ -291,7 +351,428 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Beginnt erst am 01.06.2025 – Betrag dort ändern'), findsOneWidget);
     await schliesse();
-    expect(find.text('Einnahmen · 9'), findsOneWidget);
+    expect(find.text('Einnahmen · 8'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Spalte „Betrag“ zeigt den Betrag am Stichtag und die nächste Änderung',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      // Vor dem Stichtag: gilt schon. Danach: steht als zweite Zeile da.
+      await _einnahmestand(db, 'Kindergeld', DateTime.utc(2026, 11, 1), 270);
+      await _einnahmestand(db, 'Kindergeld', DateTime.utc(2027, 2, 1), 255);
+      // Der Nebenjob endet im Juni; eine Änderung danach zählt nicht.
+      await _einnahmestand(db, 'Nebenjob', DateTime.utc(2027, 1, 1), 500);
+    });
+    await _oeffnePosten(tester);
+
+    // Betrag und Monatswert sind die vom November, die Kopfsumme 11 € höher.
+    expect(find.text(euro(270)), findsNWidgets(2));
+    expect(find.text('ab 02/2027: ${euro(255)}'), findsOneWidget);
+    expect(find.textContaining('Einnahmen 6.675,19'), findsOneWidget);
+    expect(find.text('ab 01/2027: ${euro(500)}'), findsNothing);
+    expect(find.text('Einnahmen · 8'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Zelle „Betrag“ ist nur mit einer künftigen Änderung zweizeilig',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await _einnahmestand(db, 'Kindergeld', DateTime.utc(2027, 2, 1), 255);
+    });
+    await _oeffnePosten(tester);
+
+    final zweizeilig = find.byType(Zweizeilig);
+    expect(zweizeilig, findsOneWidget);
+    final zelle = tester.widget<Zweizeilig>(zweizeilig);
+    expect((zelle.oben, zelle.unten), (euro(259), 'ab 02/2027: ${euro(255)}'));
+    expect((zelle.rechts, zelle.ganz), (true, true));
+    // Die übrigen Einnahmen zeigen ihren Betrag als einfachen Text.
+    final weihnachtsgeld = find.text(euro(1400));
+    expect(weihnachtsgeld, findsOneWidget);
+    expect(find.ancestor(of: weihnachtsgeld, matching: find.byType(Zweizeilig)), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein großer nächster Betrag steht ganz in der Spalte „Betrag“', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await _einnahmestand(db, 'Kindergeld', DateTime.utc(2027, 11, 1), 12345.67);
+    });
+    await _oeffnePosten(tester);
+
+    final zeile = find.text('ab 11/2027: ${euro(12345.67)}');
+    expect(zeile, findsOneWidget);
+    // Nicht gekürzt – und nicht breiter als die Spalte.
+    expect(tester.renderObject<RenderParagraph>(zeile).didExceedMaxLines, isFalse);
+    expect(tester.getSize(find.byType(Zweizeilig)).width, lessThanOrEqualTo(132));
+    await beendeApp(tester);
+  });
+
+  testWidgets('nach „Betrag ändern ab …“ zeigt der Dialog den Betragsverlauf', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _bearbeite(tester, 'Kindergeld');
+    expect(find.byType(Verlaufskarte), findsNothing);
+    expect(_feld('Betrag'), findsOneWidget);
+
+    await _tippe(tester, find.text(_nebenaktion));
+    await tester.enterText(_feld('Neuer Betrag'), '270');
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Betrag ändern'));
+    // Über die Nebenaktion schließen beide Dialoge.
+    expect(find.text('Neuer Betrag'), findsNothing);
+    expect(find.text('Einnahme bearbeiten'), findsNothing);
+
+    await _tippe(tester, find.text('Kindergeld'));
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    expect(find.text('Betragsverlauf'), findsOneWidget);
+    expect(_inKarte('ab 01/2027'), findsOneWidget);
+    expect(_feld('Betrag ab Beginn'), findsOneWidget);
+    expect(find.textContaining('Monatswert ab Beginn ${euro(259)}'), findsOneWidget);
+    expect(find.text('Solange es Betragsänderungen gibt, bleibt das Intervall fest.'),
+        findsOneWidget);
+    final intervall = find.descendant(
+      of: find.widgetWithText(DropdownButtonFormField<String>, 'Intervall'),
+      matching: find.byType(DropdownButton<String>),
+    );
+    expect(tester.widget<DropdownButton<String>>(intervall).onChanged, isNull);
+    // Die Aktion steht nur noch in der Karte, nicht mehr als Nebenaktion.
+    expect(find.text(_nebenaktion), findsOneWidget);
+    expect(_inKarte(_nebenaktion), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Änderung über die Karte lässt den Dialog offen; Ungespeichertes sperrt',
+      (tester) async {
+    await starteApp(tester, vorbereiten: _mappeMitKindergeldstand);
+    await _bearbeite(tester, 'Kindergeld');
+    expect(_inKarte('ab 02/2027'), findsOneWidget);
+
+    await _tippe(tester, _inKarte(_nebenaktion));
+    expect(find.text('Neuer Betrag'), findsOneWidget);
+    await tester.enterText(_feld('Neuer Betrag'), '265');
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Betrag ändern'));
+    expect(find.text('Neuer Betrag'), findsNothing);
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    expect(_inKarte('ab 01/2027'), findsOneWidget);
+    expect(_inKarte(euro(265)), findsOneWidget);
+    expect(_inKarte('gilt jeweils ab dem Monatsersten'), findsOneWidget);
+    expect(find.text(_sperrsatz), findsNothing);
+
+    // Ein geänderter Betrag ist noch nicht gespeichert: Die Karte sperrt.
+    await tester.enterText(_feld('Betrag ab Beginn'), '260');
+    await tester.pumpAndSettle();
+    expect(_inKarte(_sperrsatz), findsOneWidget);
+    expect(find.text(_sperrsatz), findsOneWidget);
+    await _tippe(tester, _inKarte(_nebenaktion));
+    expect(find.text('Neuer Betrag'), findsNothing);
+    await _tippe(tester, _inKarte('ab 01/2027'));
+    expect(find.text('Betrag ab 01/2027'), findsNothing);
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('verschobene Laufzeit fragt nach Betragsänderungen, die nicht mehr zählen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mappeMitKindergeldstand);
+    Future<DateTime?> beginn() async {
+      final zeile = await tester.runAsync(() =>
+          (db.select(db.einnahmen)..where((e) => e.bezeichnung.equals('Kindergeld'))).getSingle());
+      return zeile!.beginn;
+    }
+    final speichern = find.widgetWithText(FilledButton, 'Speichern');
+    final ruhend = '1 Betragsänderung liegt dann am oder vor dem Beginn oder nach dem Ende. '
+        'Sie bleibt gespeichert, zählt aber nicht, solange Beginn und Ende so bleiben.';
+    const wieder = '1 Betragsänderung, die bisher nicht zählte, zählt dann wieder.';
+
+    await _bearbeite(tester, 'Kindergeld');
+    await tester.enterText(_feld('Beginn (optional)'), '01.03.2027');
+    await _tippe(tester, speichern);
+    expect(find.text('Einnahme trotzdem speichern?'), findsOneWidget);
+    expect(find.text(ruhend), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen').last);
+    expect(find.text('Einnahme trotzdem speichern?'), findsNothing);
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    expect(await beginn(), isNull);
+
+    await _tippe(tester, speichern);
+    await _tippe(tester, find.text('Trotzdem speichern'));
+    expect(find.text('Einnahme bearbeiten'), findsNothing);
+    expect(await beginn(), DateTime.utc(2027, 3, 1));
+
+    // Die Änderung zählt schon nicht und bleibt so: keine Rückfrage.
+    await _tippe(tester, find.text('Kindergeld'));
+    expect(_inKarte('zählt nicht – außerhalb der Laufzeit'), findsOneWidget);
+    await tester.enterText(_feld('Beginn (optional)'), '01.04.2027');
+    await _tippe(tester, speichern);
+    expect(find.text('Einnahme trotzdem speichern?'), findsNothing);
+    expect(find.text('Einnahme bearbeiten'), findsNothing);
+    expect(await beginn(), DateTime.utc(2027, 4, 1));
+
+    // Ohne Beginn zählt sie wieder.
+    await _tippe(tester, find.text('Kindergeld'));
+    await tester.enterText(_feld('Beginn (optional)'), '');
+    await _tippe(tester, speichern);
+    expect(find.text('Einnahme trotzdem speichern?'), findsOneWidget);
+    expect(find.text(wieder), findsOneWidget);
+    await _tippe(tester, find.text('Trotzdem speichern'));
+    expect(find.text('Einnahme bearbeiten'), findsNothing);
+    expect(await beginn(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein abweichender Eingang auf dem Monat einer Änderung ersetzt sie',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _mappeMitRenteneingang(db);
+      await _einnahmestand(db, _altersrente, DateTime.utc(2026, 11, 1), 1100);
+    });
+    await _bearbeite(tester, _altersrente);
+    expect(find.text(_nebenaktion), findsOneWidget);
+
+    await _tippe(tester, _inKarte(_nebenaktion));
+    expect(find.widgetWithText(TextFormField, '1.127,51'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, '01.11.2026'), findsOneWidget);
+    expect(
+      find.text('Bis 31.10.2026 gelten ${euro(1086.86)}, ab 01.11.2026 ${euro(1127.51)}. '
+          'Ersetzt die Betragsänderung ab 11/2026 (${euro(1100)}).'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Betrag ändern'));
+
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    final staende = await tester.runAsync(() => _einnahmestaende(db, _altersrente));
+    expect(staende, hasLength(1));
+    expect(staende!.single.$1, DateTime.utc(2026, 11, 1));
+    expect(staende.single.$2, closeTo(1127.51, 0.001));
+    await beendeApp(tester);
+  });
+
+  testWidgets('scheitert das Speichern, bleibt der Dialog offen, nennt den Fehler und gibt frei',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    await _bearbeite(tester, 'Kindergeld');
+    await tester.enterText(_feld('Notiz'), 'neu');
+    await tester.runAsync(() => db.customStatement(
+          'CREATE TRIGGER sperre BEFORE UPDATE ON einnahmen '
+          "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END",
+        ));
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern'));
+
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    expect(
+      find.textContaining('Die Einnahme konnte nicht gespeichert werden. ('),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Speichern')).onPressed,
+      isNotNull,
+    );
+    expect(find.text(_sperrsatz), findsNothing);
+    expect(_nebenaktionFrei(tester), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('nach einer Änderung über die Karte folgen Hinweis und Vorbelegung dem Eingang',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _mappeMitRenteneingang(db);
+      await _einnahmestand(db, _altersrente, DateTime.utc(2026, 11, 1), 1100);
+    });
+    await _bearbeite(tester, _altersrente);
+    // 1.127,51 € gegen 1.100,00 € ab November.
+    expect(
+      find.text('Eingang November 2026: ${euro(1127.51)} – ${euro(27.51)} mehr als geplant.'),
+      findsOneWidget,
+    );
+
+    await _tippe(tester, _inKarte(_nebenaktion));
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Betrag ändern'));
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    // Der Eingang passt jetzt zum Plan: kein Hinweis mehr im offenen Dialog.
+    expect(find.textContaining('als geplant'), findsNothing);
+
+    // Eine weitere Änderung ist nicht mehr mit dem Eingang vorbelegt.
+    await _tippe(tester, _inKarte(_nebenaktion));
+    expect(find.widgetWithText(TextFormField, '1.127,51'), findsNothing);
+    expect(find.widgetWithText(TextFormField, '01.01.2027'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('beim Löschen nennt die Rückfrage die Betragsänderungen', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _mappeMitKindergeldstand(db);
+      await _einnahmestand(db, 'Kindergeld', DateTime.utc(2027, 3, 1), 260);
+      await _einnahmestand(db, 'Nebenjob', DateTime.utc(2026, 3, 1), 480);
+    });
+    await _bearbeite(tester, 'Kindergeld');
+    await _tippe(tester, find.text('Löschen'));
+    expect(find.text('Einnahme löschen?'), findsOneWidget);
+    expect(
+      find.text('„Kindergeld“ wird gelöscht und zählt dann in keinem Monat mehr. Die 2 '
+          'Betragsänderungen werden mitgelöscht. Soll der Posten nur enden, trage stattdessen '
+          'ein Ende ein.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Abbrechen').last);
+    await _tippe(tester, find.text('Abbrechen').last);
+
+    await _tippe(tester, find.text('Nebenjob'));
+    await _tippe(tester, find.text('Löschen'));
+    expect(
+      find.text('„Nebenjob“ wird gelöscht und zählt dann in keinem Monat mehr. Die '
+          'Betragsänderung wird mitgelöscht. Soll der Posten nur enden, trage stattdessen ein '
+          'Ende ein.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Löschen').last);
+    expect(find.text('Nebenjob'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Änderung in einem abgeschlossenen Jahr zeigt den Hinweis', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _bearbeite(tester, _altersrente);
+    await _tippe(tester, find.text(_nebenaktion));
+    const satz = 'Das Jahr 2025 ist schon abgeschlossen; seine archivierten Werte rechnet die '
+        'App nicht neu.';
+    expect(find.text(satz), findsNothing);
+
+    await tester.enterText(_feld('Gültig ab'), '01.07.2025');
+    await tester.pumpAndSettle();
+    expect(find.text(satz), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Nebenaktion gibt es nur ohne Betragsänderungen und nur ohne Ungespeichertes',
+      (tester) async {
+    await starteApp(tester, vorbereiten: _mappeMitKindergeldstand);
+    await _bearbeite(tester, 'Kindergeld');
+    // Mit Betragsänderung trägt allein die Karte die Aktion.
+    expect(find.text(_nebenaktion), findsOneWidget);
+    expect(_inKarte(_nebenaktion), findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen'));
+
+    await _tippe(tester, find.text('Weihnachtsgeld (netto)'));
+    expect(find.byType(Verlaufskarte), findsNothing);
+    expect(_nebenaktionFrei(tester), isTrue);
+    expect(find.text(_sperrsatz), findsNothing);
+
+    await tester.enterText(_feld('Betrag'), '1500');
+    await tester.pumpAndSettle();
+    expect(_nebenaktionFrei(tester), isFalse);
+    expect(find.text(_sperrsatz), findsOneWidget);
+
+    // Zurück auf den gespeicherten Betrag: wieder frei.
+    await tester.enterText(_feld('Betrag'), '1400');
+    await tester.pumpAndSettle();
+    expect(_nebenaktionFrei(tester), isTrue);
+    expect(find.text(_sperrsatz), findsNothing);
+
+    // Die Notiz rechnet nicht mit, der Beginn schon.
+    await tester.enterText(_feld('Notiz'), 'mit dem Novembergehalt');
+    await tester.pumpAndSettle();
+    expect(_nebenaktionFrei(tester), isTrue);
+    // Ein anderes Intervall sperrt, das gespeicherte gibt wieder frei.
+    Future<void> intervall(String wert) async {
+      await tester.tap(find.widgetWithText(DropdownButtonFormField<String>, 'Intervall'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(wert).last);
+      await tester.pumpAndSettle();
+    }
+
+    await intervall('monatlich');
+    expect(_nebenaktionFrei(tester), isFalse);
+    expect(find.text(_sperrsatz), findsOneWidget);
+    await intervall('jährlich');
+    expect(_nebenaktionFrei(tester), isTrue);
+    await tester.enterText(_feld('Beginn (optional)'), '01.01.2026');
+    await tester.pumpAndSettle();
+    expect(_nebenaktionFrei(tester), isFalse);
+    expect(find.text(_sperrsatz), findsOneWidget);
+    // Ein Datum, das sich nicht lesen lässt, gilt ebenfalls als geändert.
+    await tester.enterText(_feld('Beginn (optional)'), '99.99.');
+    await tester.pumpAndSettle();
+    expect(_nebenaktionFrei(tester), isFalse);
+    await tester.enterText(_feld('Beginn (optional)'), '');
+    await tester.pumpAndSettle();
+    expect(_nebenaktionFrei(tester), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('wird der Posten gelöscht, während eine Änderung offen ist, sagt der Dialog es',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    await _bearbeite(tester, 'Kindergeld');
+    await _tippe(tester, find.text(_nebenaktion));
+    await tester.enterText(_feld('Neuer Betrag'), '270');
+
+    await tester.runAsync(() async {
+      final id = await _einnahmeId(db, 'Kindergeld');
+      await (db.delete(db.einnahmen)..where((e) => e.id.equals(id))).go();
+    });
+    await tester.pumpAndSettle();
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Betrag ändern'));
+
+    expect(find.text('Neuer Betrag'), findsNothing);
+    expect(find.text('Den Eintrag „Kindergeld“ gibt es nicht mehr.'), findsOneWidget);
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    // Ohne gespeicherten Posten bleibt die Nebenaktion stehen, lässt sich aber
+    // nicht wählen.
+    expect(_nebenaktionFrei(tester), isFalse);
+    expect(find.byType(Verlaufskarte), findsNothing);
+    expect(await tester.runAsync(() => db.select(db.einnahmenstaende).get()), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„ab Beginn“ in der Karte markiert das Betragsfeld', (tester) async {
+    await starteApp(tester, vorbereiten: _mappeMitKindergeldstand);
+    await _bearbeite(tester, 'Kindergeld');
+
+    await _tippe(tester, _inKarte('ab Beginn'));
+    final feld = find.descendant(
+      of: _feld('Betrag ab Beginn'),
+      matching: find.byType(EditableText),
+    );
+    final eingabe = tester.widget<EditableText>(feld);
+    expect(eingabe.focusNode.hasFocus, isTrue);
+    expect(eingabe.controller.text, '259,00');
+    expect(
+      eingabe.controller.selection,
+      const TextSelection(baseOffset: 0, extentOffset: 6),
+    );
+    // Es öffnet sich kein weiterer Dialog.
+    expect(find.text('Neuer Betrag'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Betragsänderung lässt sich über ihre Zeile ändern und löschen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mappeMitKindergeldstand);
+    await _bearbeite(tester, 'Kindergeld');
+
+    await _tippe(tester, _inKarte('ab 02/2027'));
+    expect(find.text('Betrag ab 02/2027'), findsOneWidget);
+    expect(find.text('Löschen'), findsNWidgets(2));
+    await tester.enterText(_feld('Neuer Betrag'), '250');
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+    expect(find.text('Betrag ab 02/2027'), findsNothing);
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    expect(_inKarte(euro(250)), findsOneWidget);
+    expect(_inKarte(euro(255)), findsNothing);
+
+    await _tippe(tester, _inKarte('ab 02/2027'));
+    await _tippe(tester, find.text('Löschen').last);
+    expect(find.text('Betragsänderung löschen?'), findsOneWidget);
+    await _tippe(tester, find.text('Löschen').last);
+
+    expect(find.text('Betrag ab 02/2027'), findsNothing);
+    expect(find.text('Einnahme bearbeiten'), findsOneWidget);
+    expect(find.byType(Verlaufskarte), findsNothing);
+    expect(_nebenaktionFrei(tester), isTrue);
+    expect(_feld('Betrag'), findsOneWidget);
+    expect(await tester.runAsync(() => _einnahmestaende(db, 'Kindergeld')), isEmpty);
     await beendeApp(tester);
   });
 }

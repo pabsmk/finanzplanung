@@ -41,6 +41,7 @@ class DatumFeld extends ConsumerStatefulWidget {
     this.pflicht = false,
     this.pruefen,
     this.hilfe,
+    this.hilfeZeilen,
   });
 
   /// Mit einem [DatumController] gilt dessen Art, sonst [Datumsart.frei].
@@ -57,6 +58,10 @@ class DatumFeld extends ConsumerStatefulWidget {
 
   /// Erklärung unter dem Feld.
   final String? hilfe;
+
+  /// Zeilen, über die die Erklärung umbrechen darf – für schmale Felder;
+  /// ohne Angabe eine Zeile.
+  final int? hilfeZeilen;
 
   @override
   ConsumerState<DatumFeld> createState() => _DatumFeldState();
@@ -118,6 +123,9 @@ class _DatumFeldState extends ConsumerState<DatumFeld> {
         labelText: widget.bezeichnung,
         hintText: 'TT.MM.JJJJ',
         helperText: widget.hilfe,
+        helperMaxLines: widget.hilfeZeilen,
+        // Ein langer Fehler bricht in einem schmalen Feld um, statt mit „…“ zu enden.
+        errorMaxLines: 2,
         suffixIcon: IconButton(
           tooltip: 'Kalender öffnen',
           icon: const Icon(Icons.calendar_month_outlined, size: 20),

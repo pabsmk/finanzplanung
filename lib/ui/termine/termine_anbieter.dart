@@ -5,6 +5,7 @@ import '../../data/db/datenbank.dart';
 import '../../data/termine_repository.dart';
 import '../../domain/kredite/kreditrechner.dart';
 import '../../domain/termine/termine.dart';
+import '../../domain/verlauf/verlauf.dart';
 import '../../domain/zaehler/preise.dart';
 import '../baufinanzierung/baufinanzierung_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
@@ -32,9 +33,11 @@ final terminVorschauProvider = Provider<int?>((ref) {
   return int.tryParse(einstellungen[e.schluessel] ?? '') ?? int.parse(e.vorgabe!);
 });
 
-/// Alle Termine und Fristen der Vorschau: Kündigungsfristen, Zählerablesungen
-/// samt Preiswechseln, Preisgarantien und Vorräten, letzte Kreditraten,
-/// Sparziele, Abrechnungen, Zinsbindung, Steuererklärung und eigene Termine.
+/// Alle Termine und Fristen der Vorschau: offene Kündigungsfristen,
+/// Vertragsenden und Sonderkündigungen nach einer Erhöhung durch den
+/// Anbieter, Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten,
+/// letzte Kreditraten, Sparziele, Abrechnungen, Zinsbindung, Steuererklärung
+/// und eigene Termine.
 final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final vertraege = ref.watch(vertragsuebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
@@ -56,17 +59,36 @@ final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
   }
   if (vorschau == null) return const AsyncLoading();
   final bau = baufinanzierung.requireValue;
+  final stichtag = ref.watch(stichtagProvider);
 
   return AsyncData(berechneTermine(
-    stichtag: ref.watch(stichtagProvider),
+    stichtag: stichtag,
     horizontMonate: vorschau,
     eintraege: [
+      // Erst alle Kündigungsfristen, dann alle Vertragsenden, dann die
+      // Sonderkündigungen: Am selben Tag bleibt diese Reihenfolge stehen.
       for (final v in vertraege.requireValue)
         Termineintrag.kuendigungsfrist(
           vertrag: v.vertrag.name,
-          aktiv: v.aktiv,
+          aktiv: v.fristen.fristOffen,
           kuendigenBis: v.fristen.kuendigenBis,
         ),
+      for (final v in vertraege.requireValue)
+        if (v.vertrag.endetAm != null)
+          Termineintrag.vertragsende(
+            vertrag: v.vertrag.name,
+            datum: vertragsendetag(endetAm: v.vertrag.endetAm, stichtag: stichtag),
+          ),
+      for (final v in vertraege.requireValue)
+        if (v.lauf.zaehlt)
+          for (final b in v.beitraege)
+            // Nur eine Erhöhung, die auch zählt, gibt ein Sonderkündigungsrecht.
+            if (b.erhoehungDurchAnbieter &&
+                !v.lauf.zerlegung.istRuhend(Stand(gueltigAb: b.gueltigAb, wert: b.betrag)))
+              Termineintrag.sonderkuendigungVertrag(
+                vertrag: v.vertrag.name,
+                datum: sonderkuendigungstag(gueltigAb: b.gueltigAb, stichtag: stichtag),
+              ),
       for (final z in zaehler.requireValue) ...[
         if (z.zeile.istVorrat)
           Termineintrag.bestandsablesung(

@@ -6,7 +6,7 @@ import '../posten/monatswert.dart';
 typedef PlanPosten = ({double monatlich, DateTime? beginn, DateTime? ende});
 
 /// Vertrag mit Monatswert; gekündigte Verträge tragen den Monatswert 0.
-typedef PlanVertrag = ({double monatlich, DateTime? beginn});
+typedef PlanVertrag = ({double monatlich, DateTime? beginn, DateTime? ende});
 
 /// Kredit mit vereinbarter Rate und planmäßiger Laufzeit.
 typedef PlanKredit = ({double monatsrate, DateTime ersteRate, DateTime letzteRate});
@@ -117,9 +117,10 @@ Jahresplan berechneJahresplan({
     final erster = DateTime.utc(planjahr, m);
     final letzter = eomonth(erster);
 
-    // Verträge zählen ab dem Monat ihres Beginns; ohne Beginn von Anfang an.
+    // Verträge zählen vom Monat ihres Beginns bis zum Monat ihres Endes; fehlt
+    // eines davon, nach dieser Seite unbegrenzt.
     final vertragssumme = vertraege
-        .where((v) => v.beginn == null || !v.beginn!.isAfter(letzter))
+        .where((v) => aktivImMonat(beginn: v.beginn, ende: v.ende, monat: erster))
         .fold<double>(0, (summe, v) => summe + v.monatlich);
     // Kreditraten zählen von der ersten bis zur planmäßig letzten Rate.
     final kreditsumme = kredite

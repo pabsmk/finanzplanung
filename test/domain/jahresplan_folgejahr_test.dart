@@ -17,7 +17,7 @@ void main() {
         (monatlich: 450, beginn: null, ende: tag(2026, 6, 30)),
       ],
       ausgaben: [(monatlich: 1200, beginn: null, ende: null)],
-      vertraege: [(monatlich: 50, beginn: tag(2027, 4, 1))],
+      vertraege: [(monatlich: 50, beginn: tag(2027, 4, 1), ende: null)],
       kredite: [
         (monatsrate: 300, ersteRate: tag(2024, 1, 1), letzteRate: tag(2027, 5, 31)),
       ],

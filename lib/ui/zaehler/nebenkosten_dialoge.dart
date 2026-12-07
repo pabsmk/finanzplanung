@@ -6,6 +6,7 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/nebenkosten/nebenkosten.dart';
+import '../widgets/betragsfeld.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -48,7 +49,12 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
     art: Datumsart.vergangen,
     text: widget.bisher?.erhaltenAm == null ? '' : datumText(widget.bisher!.erhaltenAm!),
   );
-  late final _vorauszahlung = _zahl(widget.bisher?.vorauszahlungMonat);
+  late final _vorauszahlung = BetragController(
+    wert: widget.bisher?.vorauszahlungMonat,
+    gespeichert: Betragseinheit.monat,
+    leerBeiNull: true,
+    format: zahlGenau,
+  );
   late final _wohnflaeche = _zahl(widget.bisher?.wohnflaeche);
   late final _wohnflaecheHaus = _zahl(widget.bisher?.wohnflaecheHaus);
   late final _personen = TextEditingController(text: '${widget.bisher?.personen ?? 1}');
@@ -82,7 +88,7 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
             von: Value(datumAusFeld(ref, _von.text)),
             bis: Value(datumAusFeld(ref, _bis.text)),
             erhaltenAm: Value(_erhalten.datum(ref)),
-            vorauszahlungMonat: Value(zahlAusText(_vorauszahlung.text) ?? 0),
+            vorauszahlungMonat: Value(Betragsfeld.wert(_vorauszahlung) ?? 0),
             wohnflaeche: Value(zahlAusText(_wohnflaeche.text) ?? 0),
             wohnflaecheHaus: Value(zahlAusText(_wohnflaecheHaus.text) ?? 0),
             personen: Value(int.parse(_personen.text.trim())),
@@ -113,6 +119,8 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
     return Dialograhmen(
       titel: 'Eckdaten ändern',
       formular: _formular,
+      // Breit genug, dass neben dem Umschalter der Vorauszahlung auch ein langer Betrag Platz hat.
+      breite: 608,
       onSpeichern: _speichert ? null : _speichern,
       kinder: [
         Formularzeile(felder: [
@@ -146,7 +154,11 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
             bezeichnung: 'Abrechnung erhalten am',
             kalenderStart: stichtag,
           ),
-          zahl(_vorauszahlung, 'Vorauszahlung pro Monat', einheit: '€'),
+          Betragsfeld(
+            controller: _vorauszahlung,
+            bezeichnung: 'Vorauszahlung pro Monat',
+            leerErlaubt: true,
+          ),
         ]),
         Formularzeile(felder: [
           zahl(_wohnflaeche, 'Meine Wohnfläche', einheit: 'm²'),

@@ -320,6 +320,116 @@ void main() {
       expect(vorschlag('Unbekannter Empfänger'), isNull);
       expect(zuordnungsvorschlag('Strom', const []), isNull);
     });
+
+    /// Die Ziele der Mappe, bei denen der Vertrag [name] am [ende] endet.
+    List<Zahlungsziel> mitEnde(String name, DateTime ende) => [
+          for (final z in ziele)
+            z.name == name
+                ? Zahlungsziel(
+                    name: z.name,
+                    anbieter: z.anbieter,
+                    kredit: z.kredit,
+                    endetAm: ende,
+                    nummer: z.nummer,
+                  )
+                : z,
+        ];
+
+    test('nach seinem Ende schlägt die App einen Vertrag nicht mehr vor', () {
+      final beendet = mitEnde('Strom', DateTime.utc(2026, 10, 31));
+      String? am(DateTime buchungstag) => zuordnungsvorschlag(
+            'Stadtwerke Musterstadt Abschlag Strom',
+            beendet,
+            buchungstag: buchungstag,
+          )?.name;
+
+      expect(am(DateTime.utc(2026, 10, 31)), 'Strom');
+      expect(am(DateTime.utc(2026, 11, 15)), isNull);
+      // Ohne Buchungstag wird nicht gefiltert.
+      expect(
+        zuordnungsvorschlag('Stadtwerke Musterstadt Abschlag Strom', beendet)?.name,
+        'Strom',
+      );
+    });
+
+    test('ist einer von zwei Verträgen desselben Anbieters beendet, gilt der andere', () {
+      final beendet = mitEnde('Hausratversicherung', DateTime.utc(2026, 6, 30));
+      expect(zuordnungsvorschlag('Sicher Versicherung AG Beitrag', beendet), isNull);
+      expect(
+        zuordnungsvorschlag(
+          'Sicher Versicherung AG Beitrag',
+          beendet,
+          buchungstag: DateTime.utc(2026, 12, 3),
+        )?.name,
+        'Privathaftpflicht',
+      );
+    });
+
+    test('ohne Name und Anbieter entscheidet die Vertragsnummer – sie überstimmt beide nie', () {
+      expect(vorschlag('Abbuchung ST-48213'), 'Strom');
+      expect(vorschlag('Fitnessstudio ST-48213'), 'Fitnessstudio');
+      expect(vorschlag('NetSpeed DSL ST-48213'), 'Internet & Festnetz');
+    });
+
+    test('die Nummer trifft nur als eigenes Wort und nur mit genug Zeichen', () {
+      expect(vorschlag('Lastschrift ST-48213 Dez'), 'Strom');
+      expect(vorschlag('Lastschrift st-48213 Dez'), 'Strom');
+      expect(vorschlag('Lastschrift XST-48213'), isNull);
+      expect(vorschlag('Lastschrift ÄST-48213'), isNull);
+      expect(vorschlag('Lastschrift ST-482130'), isNull);
+
+      Zahlungsziel ziel(String name, String nummer) =>
+          Zahlungsziel(name: name, kredit: false, nummer: nummer);
+      String? mit(String text, List<Zahlungsziel> liste) =>
+          zuordnungsvorschlag(text, liste)?.name;
+
+      final ziffern = [ziel('Gas', '123456')];
+      expect(mit('Vertrag 123456', ziffern), 'Gas');
+      expect(mit('IBAN DE89123456780', ziffern), isNull);
+      expect(mit('Kunde 12345', [ziel('Gas', '12345')]), isNull);
+      expect(mit('Jahr 2024', [ziel('Gas', '2024')]), isNull);
+      expect(mit('Beitrag SF1 Januar', [ziel('Verein', 'SF1')]), isNull);
+      expect(mit('Beitrag SF-1 Januar', [ziel('Verein', 'SF-1')]), 'Verein');
+      expect(mit('Beitrag SF-1 Januar', [ziel('Verein', ' SF-1 ')]), 'Verein');
+      // Treffen zwei Ziele, gibt es keinen Vorschlag – gleich ob mit gleicher
+      // oder verschiedener Nummer.
+      expect(mit('Vertrag 123456', [ziel('Gas', '123456'), ziel('Wasser', '123456')]), isNull);
+      expect(
+        mit('Vertrag 123456 und AB-1234', [ziel('Gas', '123456'), ziel('Wasser', 'AB-1234')]),
+        isNull,
+      );
+      // Kredite haben keine Nummer.
+      expect([for (final z in ziele) if (z.kredit) z.nummer], everyElement(''));
+      expect([for (final z in ziele) if (z.kredit) z], isNotEmpty);
+    });
+
+    test('mit den Nummern der Mappe bleibt jeder Vorschlag der Importzeilen gleich', () {
+      final ohneNummer = [
+        for (final z in ziele)
+          Zahlungsziel(name: z.name, anbieter: z.anbieter, kredit: z.kredit, endetAm: z.endetAm),
+      ];
+      expect([for (final z in ziele) if (!z.kredit) z.nummer], contains('ST-48213'));
+      final umsaetze = umsaetzeAus(mappe);
+      expect(umsaetze, hasLength(sollZeilen.length));
+      for (final u in umsaetze) {
+        for (final tag in [null, u.buchungstag]) {
+          expect(
+            zuordnungsvorschlag(u.text, ziele, buchungstag: tag)?.name,
+            zuordnungsvorschlag(u.text, ohneNummer, buchungstag: tag)?.name,
+            reason: u.text,
+          );
+        }
+      }
+    });
+
+    test('ein beendeter Vertrag kommt auch über seine Nummer nicht', () {
+      final beendet = mitEnde('Strom', DateTime.utc(2026, 10, 31));
+      String? am(DateTime buchungstag) =>
+          zuordnungsvorschlag('Abbuchung ST-48213', beendet, buchungstag: buchungstag)?.name;
+
+      expect(am(DateTime.utc(2026, 10, 31)), 'Strom');
+      expect(am(DateTime.utc(2026, 11, 15)), isNull);
+    });
   });
 
   group('Startliste', () {

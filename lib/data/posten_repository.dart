@@ -1,6 +1,10 @@
 import 'package:drift/drift.dart';
 
+import '../core/excel/datum.dart';
+import '../domain/datenpruefung/datenpruefung.dart' show Prueftabelle;
 import '../domain/posten/betragsaenderung.dart';
+import '../domain/posten/zusammenfuehren.dart';
+import '../domain/verlauf/verlauf.dart';
 import 'db/datenbank.dart';
 
 /// Einnahme oder Ausgabe – beide sind wiederkehrende Posten und unterscheiden
@@ -45,6 +49,37 @@ class PostenRepository {
 
   /// Vorgabe für [Ausgaben.art], wenn ein Posten keine Kostenart trägt.
   static const _kostenartVorgabe = 'Fix';
+
+  /// Die Betragsänderungen je Posten-id, je Posten die früheste zuerst.
+  /// Posten ohne Betragsänderungen fehlen in der Map.
+  Stream<Map<int, List<Stand<double>>>> beobachteStaende(Postenart art) {
+    Map<int, List<Stand<double>>> gruppiert(Iterable<(int, DateTime, double)> zeilen) {
+      final staende = <int, List<Stand<double>>>{};
+      for (final (id, gueltigAb, betrag) in zeilen) {
+        (staende[id] ??= []).add(Stand(gueltigAb: gueltigAb, wert: betrag));
+      }
+      return staende;
+    }
+
+    return switch (art) {
+      Postenart.einnahme => (_db.select(_db.einnahmenstaende)
+            ..orderBy([
+              (s) => OrderingTerm(expression: s.einnahmeId),
+              (s) => OrderingTerm(expression: s.gueltigAb),
+            ]))
+          .watch()
+          .map((zeilen) =>
+              gruppiert([for (final z in zeilen) (z.einnahmeId, z.gueltigAb, z.betrag)])),
+      Postenart.ausgabe => (_db.select(_db.ausgabenstaende)
+            ..orderBy([
+              (s) => OrderingTerm(expression: s.ausgabeId),
+              (s) => OrderingTerm(expression: s.gueltigAb),
+            ]))
+          .watch()
+          .map((zeilen) =>
+              gruppiert([for (final z in zeilen) (z.ausgabeId, z.gueltigAb, z.betrag)])),
+    };
+  }
 
   Stream<List<Posten>> beobachte(Postenart art) => switch (art) {
         Postenart.einnahme => (_db.select(_db.einnahmen)
@@ -122,39 +157,273 @@ class PostenRepository {
     }
   }
 
-  /// Gibt dem gespeicherten Posten ab [ab] einen neuen Betrag: Der bisherige
-  /// Eintrag endet am Tag davor, ein neuer mit [betrag] beginnt an [ab] und
-  /// übernimmt Bezeichnung, Kategorie, Intervall und ein späteres Ende.
-  Future<void> betragAendern(Posten bisher, {required double betrag, required DateTime ab}) {
-    final teile = teileZeitraum(ende: bisher.ende, ab: ab);
-    Posten mit({int? id, required double betrag, DateTime? beginn, DateTime? ende}) => Posten(
-          id: id,
-          art: bisher.art,
-          bezeichnung: bisher.bezeichnung,
-          kategorie: bisher.kategorie,
-          kostenart: bisher.kostenart,
-          betrag: betrag,
-          intervall: bisher.intervall,
-          beginn: beginn,
-          ende: ende,
-          notiz: bisher.notiz,
-        );
+  /// Speichert für den Posten [postenId] eine Betragsänderung: [betrag] gilt
+  /// ab dem Monatsersten von [gueltigAb]. Eine Änderung, die schon in diesem
+  /// Monat liegt, wird ersetzt; mit [bisherAb] wird die Änderung an diesem
+  /// Tag verschoben. Beginn und Ende prüft das nicht – eine Änderung außerhalb
+  /// der Laufzeit bleibt gespeichert und zählt nur nicht. Gibt es den Posten
+  /// nicht (mehr), wirft es einen [StateError] und schreibt nichts, damit keine
+  /// Änderung ohne Posten zurückbleibt.
+  Future<void> standSpeichern(
+    Postenart art,
+    int postenId, {
+    required DateTime gueltigAb,
+    required double betrag,
+    DateTime? bisherAb,
+  }) {
+    final ab = aenderungstag(gueltigAb);
+    // Die Tage stehen als JJJJ-MM-TT in der Datenbank; als Text verglichen
+    // liegt so jeder Tag des Monats zwischen dem ersten und dem letzten.
+    const tage = DatumConverter();
+    final von = tage.toSql(ab);
+    final bis = tage.toSql(eomonth(ab));
     return _db.transaction(() async {
-      await speichern(
-        mit(id: bisher.id, betrag: bisher.betrag, beginn: bisher.beginn, ende: teile.endeBisher),
-      );
-      await speichern(mit(betrag: betrag, beginn: teile.beginnNeu, ende: teile.endeNeu));
+      switch (art) {
+        case Postenart.einnahme:
+          final zeile = _db.select(_db.einnahmen)..where((e) => e.id.equals(postenId));
+          if (await zeile.getSingleOrNull() == null) {
+            throw StateError('Die Einnahme $postenId gibt es nicht.');
+          }
+          final staende = _db.einnahmenstaende;
+          if (bisherAb != null) {
+            await (_db.delete(staende)
+                  ..where((s) => s.einnahmeId.equals(postenId))
+                  ..where((s) => s.gueltigAb.equalsValue(nurDatum(bisherAb))))
+                .go();
+          }
+          await (_db.delete(staende)
+                ..where((s) => s.einnahmeId.equals(postenId))
+                ..where((s) => s.gueltigAb.isBetweenValues(von, bis)))
+              .go();
+          await _db.into(staende).insert(EinnahmenstaendeCompanion.insert(
+                einnahmeId: postenId,
+                gueltigAb: ab,
+                betrag: betrag,
+              ));
+        case Postenart.ausgabe:
+          final zeile = _db.select(_db.ausgaben)..where((a) => a.id.equals(postenId));
+          if (await zeile.getSingleOrNull() == null) {
+            throw StateError('Die Ausgabe $postenId gibt es nicht.');
+          }
+          final staende = _db.ausgabenstaende;
+          if (bisherAb != null) {
+            await (_db.delete(staende)
+                  ..where((s) => s.ausgabeId.equals(postenId))
+                  ..where((s) => s.gueltigAb.equalsValue(nurDatum(bisherAb))))
+                .go();
+          }
+          await (_db.delete(staende)
+                ..where((s) => s.ausgabeId.equals(postenId))
+                ..where((s) => s.gueltigAb.isBetweenValues(von, bis)))
+              .go();
+          await _db.into(staende).insert(AusgabenstaendeCompanion.insert(
+                ausgabeId: postenId,
+                gueltigAb: ab,
+                betrag: betrag,
+              ));
+      }
     });
   }
 
+  /// Löscht die Betragsänderung des Postens [postenId] am Tag [gueltigAb];
+  /// gibt es dort keine, geschieht nichts.
+  Future<void> standLoeschen(Postenart art, int postenId, DateTime gueltigAb) async {
+    final tag = nurDatum(gueltigAb);
+    switch (art) {
+      case Postenart.einnahme:
+        await (_db.delete(_db.einnahmenstaende)
+              ..where((s) => s.einnahmeId.equals(postenId))
+              ..where((s) => s.gueltigAb.equalsValue(tag)))
+            .go();
+      case Postenart.ausgabe:
+        await (_db.delete(_db.ausgabenstaende)
+              ..where((s) => s.ausgabeId.equals(postenId))
+              ..where((s) => s.gueltigAb.equalsValue(tag)))
+            .go();
+    }
+  }
+
+  /// Gibt dem gespeicherten Posten ab dem Monat von [ab] einen neuen Betrag:
+  /// Er bekommt dort eine Betragsänderung, die Zeile des Postens selbst bleibt,
+  /// wie sie ist. Ein Posten ohne id wirft einen [ArgumentError].
+  Future<void> betragAendern(
+    Posten bisher, {
+    required double betrag,
+    required DateTime ab,
+  }) async {
+    final id = bisher.id;
+    if (id == null) {
+      throw ArgumentError.value(bisher.bezeichnung, 'bisher', 'Der Posten hat noch keine id.');
+    }
+    await standSpeichern(bisher.art, id, gueltigAb: ab, betrag: betrag);
+  }
+
+  /// Löscht den Posten samt seinen Betragsänderungen – in einem Zug.
   Future<void> loeschen(Posten p) async {
     final id = p.id;
     if (id == null) return;
-    switch (p.art) {
+    await _db.transaction(() async {
+      switch (p.art) {
+        case Postenart.einnahme:
+          await (_db.delete(_db.einnahmenstaende)..where((s) => s.einnahmeId.equals(id))).go();
+          await (_db.delete(_db.einnahmen)..where((e) => e.id.equals(id))).go();
+        case Postenart.ausgabe:
+          await (_db.delete(_db.ausgabenstaende)..where((s) => s.ausgabeId.equals(id))).go();
+          await (_db.delete(_db.ausgaben)..where((a) => a.id.equals(id))).go();
+      }
+    });
+  }
+
+  /// Führt die früher geteilten Einträge [ids] – in Kettenreihenfolge, wie
+  /// „Daten prüfen“ sie meldet – zu einem Eintrag mit Betragsverlauf zusammen
+  /// und gibt zurück, wie viele Zeilen dabei wegfallen.
+  ///
+  /// Das erste Glied bleibt mit allem, was es trägt, bekommt das Ende des
+  /// letzten und die Notizen aller Glieder. Jedes weitere Glied wird zu einer
+  /// Betragsänderung ab seinem Beginn – auch bei gleichem Betrag, damit die
+  /// Rechnung genau dieselbe bleibt –, seine eigenen Betragsänderungen hängen
+  /// am ersten. Sind die Einträge keine zusammenführbare Kette mehr, wirft es
+  /// [PostenketteGeaendert] und ändert nichts.
+  Future<int> zusammenfuehren(Postenart art, List<int> ids) => _db.transaction(() async {
+        final (posten, staende) = await _postenMitStaenden(art);
+        final ketten = zusammenfuehrbareKetten([
+          for (final p in posten) _pruefposten(p, staende[p.id] ?? const []),
+        ]);
+        bool gleich(List<Pruefposten> kette) =>
+            kette.length == ids.length &&
+            [for (final (i, g) in kette.indexed) g.id == ids[i]].every((ja) => ja);
+        if (!ketten.any(gleich)) throw const PostenketteGeaendert();
+
+        final glieder = [for (final id in ids) posten.firstWhere((p) => p.id == id)];
+        final erstesId = ids.first;
+        final notizen = <String>[];
+        for (final g in glieder) {
+          final notiz = g.notiz.trim();
+          if (notiz.isNotEmpty && !notizen.contains(notiz)) notizen.add(notiz);
+        }
+        final ende = Value(glieder.last.ende);
+        final notiz = Value(notizen.join(' · '));
+        var geloescht = 0;
+        switch (art) {
+          case Postenart.einnahme:
+            await (_db.update(_db.einnahmen)..where((e) => e.id.equals(erstesId)))
+                .write(EinnahmenCompanion(ende: ende, notiz: notiz));
+            for (final g in glieder.skip(1)) {
+              await (_db.update(_db.einnahmenstaende)..where((s) => s.einnahmeId.equals(g.id!)))
+                  .write(EinnahmenstaendeCompanion(einnahmeId: Value(erstesId)));
+              await _db.into(_db.einnahmenstaende).insert(EinnahmenstaendeCompanion.insert(
+                    einnahmeId: erstesId,
+                    gueltigAb: nurDatum(g.beginn!),
+                    betrag: g.betrag,
+                  ));
+              geloescht +=
+                  await (_db.delete(_db.einnahmen)..where((e) => e.id.equals(g.id!))).go();
+            }
+          case Postenart.ausgabe:
+            await (_db.update(_db.ausgaben)..where((a) => a.id.equals(erstesId)))
+                .write(AusgabenCompanion(ende: ende, notiz: notiz));
+            for (final g in glieder.skip(1)) {
+              await (_db.update(_db.ausgabenstaende)..where((s) => s.ausgabeId.equals(g.id!)))
+                  .write(AusgabenstaendeCompanion(ausgabeId: Value(erstesId)));
+              await _db.into(_db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+                    ausgabeId: erstesId,
+                    gueltigAb: nurDatum(g.beginn!),
+                    betrag: g.betrag,
+                  ));
+              geloescht +=
+                  await (_db.delete(_db.ausgaben)..where((a) => a.id.equals(g.id!))).go();
+            }
+        }
+        return geloescht;
+      });
+
+  /// Alle Posten der [art] nach id samt ihren Betragsänderungen – direkt aus
+  /// den Tabellen gelesen, damit es auch in einer Transaktion den Stand darin
+  /// sieht.
+  Future<(List<Posten>, Map<int, List<Stand<double>>>)> _postenMitStaenden(
+    Postenart art,
+  ) async {
+    final staende = <int, List<Stand<double>>>{};
+    void merke(int id, DateTime gueltigAb, double betrag) =>
+        (staende[id] ??= []).add(Stand(gueltigAb: gueltigAb, wert: betrag));
+    switch (art) {
       case Postenart.einnahme:
-        await (_db.delete(_db.einnahmen)..where((e) => e.id.equals(id))).go();
+        for (final s in await _db.select(_db.einnahmenstaende).get()) {
+          merke(s.einnahmeId, s.gueltigAb, s.betrag);
+        }
+        final zeilen = await (_db.select(_db.einnahmen)
+              ..orderBy([(e) => OrderingTerm(expression: e.id)]))
+            .get();
+        return (
+          [
+            for (final z in zeilen)
+              Posten(
+                id: z.id,
+                art: art,
+                bezeichnung: z.bezeichnung,
+                kategorie: z.kategorie,
+                betrag: z.betrag,
+                intervall: z.intervall,
+                beginn: z.beginn,
+                ende: z.ende,
+                notiz: z.notiz,
+              ),
+          ],
+          staende,
+        );
       case Postenart.ausgabe:
-        await (_db.delete(_db.ausgaben)..where((a) => a.id.equals(id))).go();
+        for (final s in await _db.select(_db.ausgabenstaende).get()) {
+          merke(s.ausgabeId, s.gueltigAb, s.betrag);
+        }
+        final zeilen = await (_db.select(_db.ausgaben)
+              ..orderBy([(a) => OrderingTerm(expression: a.id)]))
+            .get();
+        return (
+          [
+            for (final z in zeilen)
+              Posten(
+                id: z.id,
+                art: art,
+                bezeichnung: z.bezeichnung,
+                kategorie: z.kategorie,
+                kostenart: z.art,
+                betrag: z.betrag,
+                intervall: z.intervall,
+                beginn: z.beginn,
+                ende: z.ende,
+                notiz: z.notiz,
+              ),
+          ],
+          staende,
+        );
     }
   }
+
+  /// Der Posten [p] so, wie „Daten prüfen“ ihn ansieht – dieselbe Rechnung
+  /// wie dort, damit beide dieselben Ketten finden.
+  static Pruefposten _pruefposten(Posten p, List<Stand<double>> staende) => (
+        tabelle: p.art == Postenart.einnahme ? Prueftabelle.einnahmen : Prueftabelle.ausgaben,
+        id: p.id!,
+        bezeichnung: p.bezeichnung,
+        kategorie: p.kategorie,
+        kostenart: p.kostenart,
+        intervall: p.intervall,
+        betrag: p.betrag,
+        beginn: p.beginn,
+        ende: p.ende,
+        staende: staende.length,
+        ruhend: Verlauf(ausgangswert: p.betrag, staende: staende)
+            .zerlege(beginn: p.beginn, ende: p.ende)
+            .ruhend
+            .isNotEmpty,
+      );
+}
+
+/// Die Einträge, die zusammengeführt werden sollten, sind inzwischen keine
+/// zusammenführbare Kette mehr – etwa weil einer geändert oder gelöscht wurde.
+class PostenketteGeaendert implements Exception {
+  const PostenketteGeaendert();
+
+  @override
+  String toString() => 'Die Einträge haben sich geändert – es wurde nichts zusammengeführt.';
 }

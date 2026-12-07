@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../core/excel/datum.dart';
 import '../../core/excel/runden.dart';
 
@@ -37,12 +39,14 @@ class Zahlungsstand {
   /// Summe aller Zahlungen am Tag der letzten Zahlung.
   final double? letzterBetrag;
 
-  /// Letzter Betrag minus vereinbarter Betrag, auf Cent gerundet.
+  /// Letzter Betrag minus dem vereinbarten Betrag, auf Cent gerundet; bei
+  /// Beitragsänderungen nach `Vertragslauf.abweichungFuerZahlung`.
   final double? abweichung;
   final double gezahltImPlanjahr;
 
   /// Letzte Zahlung plus ein Zahlungsintervall; `null` ohne Zahlung, bei
-  /// gekündigtem Vertrag oder unbekanntem Intervall.
+  /// gekündigtem oder schon beendetem Vertrag, bei unbekanntem Intervall und
+  /// wenn sie nach dem Ende des Vertrags läge.
   final DateTime? naechsteFaelligkeit;
   final Zahlungscheck check;
 }
@@ -50,7 +54,10 @@ class Zahlungsstand {
 /// Prüft die [zahlungen] eines Vertrags gegen Betrag und Intervall.
 ///
 /// Überfällig ist ein Vertrag, wenn die nächste Fälligkeit mehr als
-/// [toleranzTage] vor dem [stichtag] liegt.
+/// [toleranzTage] vor dem [stichtag] liegt. Nach seinem [ende] gilt ein
+/// Vertrag als nicht mehr aktiv. Die Abweichung der letzten Zahlung nennt
+/// [abweichungFuerZahlung] (ohne: der Unterschied zu [betrag]); sie weicht ab,
+/// wenn der Unterschied die [betragstoleranz] übersteigt.
 Zahlungsstand berechneZahlungsstand({
   required double betrag,
   required int? zahlungenProJahr,
@@ -59,7 +66,12 @@ Zahlungsstand berechneZahlungsstand({
   required DateTime stichtag,
   required int planjahr,
   required int toleranzTage,
+  DateTime? ende,
+  double Function(double betrag, DateTime zahlungstag)? abweichungFuerZahlung,
+  double? betragstoleranz,
 }) {
+  final laeuft = aktiv && (ende == null || !nurDatum(stichtag).isAfter(nurDatum(ende)));
+
   DateTime? letzte;
   for (final z in zahlungen) {
     if (letzte == null || z.datum.isAfter(letzte)) letzte = z.datum;
@@ -71,7 +83,8 @@ Zahlungsstand berechneZahlungsstand({
     letzterBetrag = zahlungen
         .where((z) => z.datum == letzte)
         .fold<double>(0, (summe, z) => summe + z.betrag);
-    abweichung = round(letzterBetrag - betrag, 2);
+    abweichung = abweichungFuerZahlung?.call(letzterBetrag, letzte) ??
+        round(letzterBetrag - betrag, 2);
   }
 
   final gezahltImPlanjahr = zahlungen
@@ -80,18 +93,21 @@ Zahlungsstand berechneZahlungsstand({
 
   // Excel: EDATE(Letzte Zahlung; 12 / Zahlungen pro Jahr) – EDATE schneidet
   // Nachkommastellen der Monatszahl ab.
-  final naechste = (letzte == null || !aktiv || zahlungenProJahr == null || zahlungenProJahr <= 0)
+  final faellig = (letzte == null || !laeuft || zahlungenProJahr == null || zahlungenProJahr <= 0)
       ? null
       : edate(letzte, 12 ~/ zahlungenProJahr);
+  // Nach dem Ende ist nichts mehr fällig – und damit auch nichts überfällig.
+  final naechste =
+      faellig != null && ende != null && nurDatum(faellig).isAfter(nurDatum(ende)) ? null : faellig;
 
   final Zahlungscheck check;
-  if (!aktiv) {
+  if (!laeuft) {
     check = Zahlungscheck.nichtAktiv;
   } else if (letzte == null) {
     check = Zahlungscheck.keineZahlung;
   } else if (naechste != null && naechste.isBefore(plusTage(stichtag, -toleranzTage))) {
     check = Zahlungscheck.ueberfaellig;
-  } else if (abweichung!.abs() > 0.009) {
+  } else if (weichtAb(abweichung!, toleranz: betragstoleranz)) {
     check = Zahlungscheck.betragWeichtAb;
   } else {
     check = Zahlungscheck.ok;
@@ -106,3 +122,9 @@ Zahlungsstand berechneZahlungsstand({
     check: check,
   );
 }
+
+/// Ob eine [abweichung] vom vereinbarten Betrag zählt: wenn sie die
+/// [toleranz] um mehr als einen Rundungsrest übersteigt. Ohne Toleranz oder
+/// mit einer negativen zählt jeder volle Cent.
+bool weichtAb(double abweichung, {double? toleranz}) =>
+    abweichung.abs() > math.max(toleranz ?? 0, 0) + 0.009;

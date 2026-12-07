@@ -3,7 +3,7 @@
 // unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
 // Aufruf aus dem Projektordner:
 //
-//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v18.sqlite"
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v19.sqlite"
 //   flutter test tool\altstand_test.dart
 import 'dart:io';
 
@@ -238,4 +238,50 @@ Future<void> _ergaenze(AppDatenbank db) async {
       abgeschlossenAm: tag(2026, 2, 14),
     ).alsJson(),
   );
+
+  // Betrags- und Beitragsverlauf (Stand 18) und die neuen Angaben am Vertrag – je Spalte ein Wert.
+  final gehalt = await (db.select(db.einnahmen)
+        ..where((e) => e.bezeichnung.equals('Nettogehalt Person 1')))
+      .getSingle();
+  await db.into(db.einnahmenstaende).insert(EinnahmenstaendeCompanion.insert(
+        einnahmeId: gehalt.id,
+        gueltigAb: tag(2026, 7, 1),
+        betrag: 3320,
+      ));
+  final miete = await (db.select(db.ausgaben)..where((a) => a.bezeichnung.equals('Warmmiete')))
+      .getSingle();
+  await db.into(db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+        ausgabeId: miete.id,
+        gueltigAb: tag(2027, 1, 1),
+        betrag: 1190,
+      ));
+  final stromvertrag =
+      await (db.select(db.vertraege)..where((v) => v.name.equals('Strom'))).getSingle();
+  await db.into(db.beitragsaenderungen).insert(BeitragsaenderungenCompanion.insert(
+        vertragId: stromvertrag.id,
+        gueltigAb: tag(2027, 1, 1),
+        betrag: 105,
+        erhoehungDurchAnbieter: const Value(true),
+      ));
+  Future<void> vertrag(String name, VertraegeCompanion werte) async {
+    final geschrieben =
+        await (db.update(db.vertraege)..where((v) => v.name.equals(name))).write(werte);
+    expect(geschrieben, 1, reason: name);
+  }
+
+  await vertrag(
+    'Zeitschriften-Abo',
+    VertraegeCompanion(
+      endetAm: Value(tag(2026, 12, 31)),
+      notiz: const Value('Kündigung bestätigt am 28.11.2026'),
+    ),
+  );
+  await vertrag('Streaming-Abo', const VertraegeCompanion(jederzeitKuendbar: Value(true)));
+  await vertrag(
+    'Internet & Festnetz',
+    VertraegeCompanion(fristGeprueftBis: Value(tag(2027, 1, 31))),
+  );
+  await vertrag('Strom', const VertraegeCompanion(kuendigungsfristTage: Value(14)));
+  await vertrag('Privathaftpflicht', VertraegeCompanion(laufzeitAb: Value(tag(2024, 1, 1))));
+  await vertrag('Mobilfunk Person 1', const VertraegeCompanion(betragstoleranz: Value(5)));
 }

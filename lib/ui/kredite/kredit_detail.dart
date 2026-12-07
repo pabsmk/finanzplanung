@@ -5,26 +5,33 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
+import '../../data/db/datenbank.dart';
+import '../../data/kredite_repository.dart';
 import '../../domain/kredite/tilgungsplan.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellung_dialoge.dart' show anzahlText;
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
+import '../widgets/suche_und_filter.dart' show AuswahlChip;
 import 'kredit_status.dart';
 import 'kredite_anbieter.dart';
 import 'restschuld_diagramm.dart';
 
 /// Detailansicht eines Kredits nach dem Figma-Screen „Kredit · Detail“:
-/// Kennzahlen, Verlauf der Restschuld, Zahlungsstand und Tilgungsplan.
-class KreditDetail extends ConsumerWidget {
+/// Kennzahlen, Verlauf der Restschuld, Zahlungsstand und darunter wahlweise
+/// der Tilgungsplan oder die erfassten Zahlungen (Figma: „Kredit · Detail ·
+/// Zahlungen“).
+class KreditDetail extends ConsumerStatefulWidget {
   const KreditDetail({
     super.key,
     required this.kredit,
     required this.onZurueck,
     required this.onBearbeiten,
     required this.onZahlung,
+    required this.onZahlungBearbeiten,
   });
 
   final KreditMitStand kredit;
@@ -32,12 +39,27 @@ class KreditDetail extends ConsumerWidget {
   final VoidCallback onBearbeiten;
   final VoidCallback onZahlung;
 
+  /// Eine Zeile der Zahlungstabelle wurde angetippt.
+  final ValueChanged<ZahlungZeile> onZahlungBearbeiten;
+
+  @override
+  ConsumerState<KreditDetail> createState() => _KreditDetailState();
+}
+
+class _KreditDetailState extends ConsumerState<KreditDetail> {
   /// Höhe der Karten mit Diagramm und Zahlungsstand: Titel, fünf Kennzahlen
   /// und der Innenabstand der Karte.
   static const double _hoeheVerlauf = 268;
 
+  /// Die Zahlungen statt des Tilgungsplans. Lebt hier, damit die Wahl nach
+  /// dem Speichern oder Löschen einer Zahlung bleibt; eine neu geöffnete
+  /// Detailansicht beginnt beim Tilgungsplan.
+  bool _zahlungen = false;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final kredit = widget.kredit;
+    final onZahlung = widget.onZahlung;
     final plan = ref.watch(tilgungsplanProvider(kredit.zeile.id));
     if (plan == null) return const Center(child: CircularProgressIndicator());
 
@@ -59,7 +81,7 @@ class KreditDetail extends ConsumerWidget {
             padding: const EdgeInsets.only(right: Mass.abstand12),
             minimumSize: const Size(0, 36),
           ),
-          onPressed: onZurueck,
+          onPressed: widget.onZurueck,
           icon: const Icon(Icons.chevron_left, size: 20),
           label: const Text('Kredite'),
         ),
@@ -77,7 +99,7 @@ class KreditDetail extends ConsumerWidget {
             'erste Rate ${datumText(z.ersteRate)}',
           ].join(' · '),
           aktionen: [
-            OutlinedButton(onPressed: onBearbeiten, child: const Text('Bearbeiten')),
+            OutlinedButton(onPressed: widget.onBearbeiten, child: const Text('Bearbeiten')),
             FilledButton.icon(
               onPressed: onZahlung,
               icon: const Icon(Icons.add, size: 20),
@@ -191,22 +213,39 @@ class KreditDetail extends ConsumerWidget {
       const SizedBox(height: Mass.abstand16),
     ];
 
-    final tabelle = _Tilgungstabelle(
-      plan: plan,
-      zusammenfassung: [
-        '${plan.zeilen.length} Raten',
-        '$faellig fällig',
-        plan.fehlendeRaten == 1 ? '1 fehlt' : '${plan.fehlendeRaten} fehlen',
-      ].join(' · '),
-      // Beim Öffnen stehen die zuletzt fälligen Raten oben, nicht der Kreditbeginn.
-      ersteSichtbareZeile: math.max(0, faellig - 4),
+    // Immer nur eine der beiden Tabellen: Zwei verschiedene Klassen bekommen
+    // beim Umschalten jede einen neuen State, so steht der Tilgungsplan
+    // danach wieder bei den zuletzt fälligen Raten.
+    final wahl = _Tabellenwahl(
+      zahlungen: _zahlungen,
+      onWahl: (zahlungen) => setState(() => _zahlungen = zahlungen),
     );
+    final Widget tabelle;
+    if (_zahlungen) {
+      tabelle = _Zahlungstabelle(
+        zeilen: ref.watch(kreditzahlungszeilenProvider(kredit.zeile.id)),
+        wahl: wahl,
+        onTap: widget.onZahlungBearbeiten,
+      );
+    } else {
+      tabelle = _Tilgungstabelle(
+        plan: plan,
+        wahl: wahl,
+        zusammenfassung: [
+          '${plan.zeilen.length} Raten',
+          '$faellig fällig',
+          plan.fehlendeRaten == 1 ? '1 fehlt' : '${plan.fehlendeRaten} fehlen',
+        ].join(' · '),
+        // Beim Öffnen stehen die zuletzt fälligen Raten oben, nicht der Kreditbeginn.
+        ersteSichtbareZeile: math.max(0, faellig - 4),
+      );
+    }
 
     return LayoutBuilder(
       builder: (context, grenzen) {
         const rand = EdgeInsets.all(Mass.abstand24);
-        // In niedrigen Fenstern rollt die ganze Seite; sonst füllt der
-        // Tilgungsplan den Rest und rollt für sich.
+        // In niedrigen Fenstern rollt die ganze Seite; sonst füllt die
+        // Tabelle den Rest und rollt für sich.
         if (grenzen.maxHeight < 820) {
           return SingleChildScrollView(
             padding: rand,
@@ -250,14 +289,58 @@ class _Legende extends StatelessWidget {
   }
 }
 
+/// Kopf der Tabellenkarte: die Wahl zwischen Tilgungsplan und Zahlungen,
+/// rechts die Zusammenfassung der gezeigten Tabelle.
+class _Tabellenwahl {
+  const _Tabellenwahl({required this.zahlungen, required this.onWahl});
+
+  final bool zahlungen;
+  final ValueChanged<bool> onWahl;
+
+  Widget kopf(BuildContext context, String zusammenfassung) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      // Mit den 32 hohen Chips bleibt der Kopf so hoch wie mit einem Titel.
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand20, vertical: Mass.abstand12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Wrap(
+              spacing: Mass.abstand8,
+              children: [
+                AuswahlChip(
+                  text: 'Tilgungsplan',
+                  ausgewaehlt: !zahlungen,
+                  onTap: () => onWahl(false),
+                ),
+                AuswahlChip(
+                  text: 'Zahlungen',
+                  ausgewaehlt: zahlungen,
+                  onTap: () => onWahl(true),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            zusammenfassung,
+            style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Tilgungstabelle extends StatelessWidget {
   const _Tilgungstabelle({
     required this.plan,
+    required this.wahl,
     required this.zusammenfassung,
     required this.ersteSichtbareZeile,
   });
 
   final Tilgungsplan plan;
+  final _Tabellenwahl wahl;
   final String zusammenfassung;
   final int ersteSichtbareZeile;
 
@@ -272,23 +355,7 @@ class _Tilgungstabelle extends StatelessWidget {
       zeilenhoehe: 44,
       kopfhoehe: 40,
       ersteSichtbareZeile: ersteSichtbareZeile,
-      kopf: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Mass.abstand20, vertical: Mass.abstand16),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Tilgungsplan',
-                style: text.titleMedium?.copyWith(color: AppFarben.textPrimaer),
-              ),
-            ),
-            Text(
-              zusammenfassung,
-              style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
-            ),
-          ],
-        ),
-      ),
+      kopf: wahl.kopf(context, zusammenfassung),
       spalten: const [
         Tabellenspalte('Nr.', breite: 32),
         Tabellenspalte('Fälligkeit', breite: 92),
@@ -316,6 +383,62 @@ class _Tilgungstabelle extends StatelessWidget {
           Text(euro(r.tilgung), style: normal),
           Text(euro(r.restschuld), style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer)),
           StatusChip(typ: typ, text: chiptext),
+        ];
+      },
+    );
+  }
+}
+
+/// Die erfassten Zahlungen des Kredits, neueste zuerst; eine Zeile öffnet
+/// „Zahlung bearbeiten“.
+class _Zahlungstabelle extends ConsumerWidget {
+  const _Zahlungstabelle({required this.zeilen, required this.wahl, required this.onTap});
+
+  /// `null`, solange die Zahlungen laden.
+  final List<ZahlungZeile>? zeilen;
+  final _Tabellenwahl wahl;
+  final ValueChanged<ZahlungZeile> onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final zeilen = this.zeilen;
+    if (zeilen == null) return const Center(child: CircularProgressIndicator());
+
+    final text = Theme.of(context).textTheme;
+    final normal = text.bodyMedium?.copyWith(color: AppFarben.textPrimaer);
+    final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+    final (name1, name2) = ref.watch(personennamenProvider);
+    String person(String gezahltVon) => switch (gezahltVon) {
+          gezahltVonPerson1 => name1,
+          gezahltVonPerson2 => name2,
+          _ => gezahltVon,
+        };
+
+    return Datentabelle(
+      zeilenhoehe: 44,
+      kopfhoehe: 40,
+      // Schmaler als der Tilgungsplan: Auch in einem kleineren Fenster bleibt
+      // die Anzahl rechts im Kopf zu sehen.
+      mindestbreite: 800,
+      kopf: wahl.kopf(context, anzahlText(zeilen.length, 'Zahlung', 'Zahlungen')),
+      leerText: 'Für diesen Kredit ist noch keine Zahlung erfasst.',
+      spalten: const [
+        Tabellenspalte('Datum', breite: 92),
+        Tabellenspalte('Art', breite: 120),
+        Tabellenspalte('Betrag', breite: 100, rechts: true),
+        Tabellenspalte('Gezahlt von', breite: 160),
+        Tabellenspalte('Notiz'),
+      ],
+      zeilen: zeilen.length,
+      onTap: (i) => onTap(zeilen[i]),
+      zellen: (context, i) {
+        final z = zeilen[i];
+        return [
+          Text(datumText(z.datum), style: normal),
+          Text(z.zahlungsart, maxLines: 1, overflow: TextOverflow.ellipsis, style: normal),
+          Text(euro(z.betrag), style: betont),
+          Text(person(z.gezahltVon), maxLines: 1, overflow: TextOverflow.ellipsis, style: normal),
+          Text(z.notiz, maxLines: 1, overflow: TextOverflow.ellipsis, style: normal),
         ];
       },
     );

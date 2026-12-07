@@ -6,6 +6,7 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/rente/rentenplanung.dart';
 import '../steuer/steuer_anbieter.dart';
+import '../widgets/betragsfeld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 
@@ -46,7 +47,11 @@ class VersorgungslueckeDialog extends ConsumerStatefulWidget {
 
 class _VersorgungslueckeDialogState extends ConsumerState<VersorgungslueckeDialog> {
   final _formular = GlobalKey<FormState>();
-  late final _wunsch = _betrag(widget.eingaben.wunscheinkommen);
+  late final _wunsch = BetragController(
+    wert: widget.eingaben.wunscheinkommen,
+    gespeichert: Betragseinheit.monat,
+    leerBeiNull: true,
+  );
   late final _angespart = _betrag(widget.eingaben.angespart);
   late final _dauer = TextEditingController(text: '${widget.eingaben.rentendauerJahre}');
   late final _rendite = TextEditingController(text: zahlKurz(widget.eingaben.rendite * 100));
@@ -70,7 +75,7 @@ class _VersorgungslueckeDialogState extends ConsumerState<VersorgungslueckeDialo
     // Nur die Annahmen: Die Renten derselben Zeile bleiben, wie sie sind.
     await ref.read(steuerRepositoryProvider).speichereRentenangaben(RentenangabenCompanion(
           person: Value(widget.person),
-          wunscheinkommen: Value(zahlAusText(_wunsch.text) ?? 0),
+          wunscheinkommen: Value(Betragsfeld.wert(_wunsch) ?? 0),
           rentendauerJahre: Value(int.parse(_dauer.text.trim())),
           rendite: Value(zahlAusText(_rendite.text)! / 100),
           angespart: Value(zahlAusText(_angespart.text) ?? 0),
@@ -91,16 +96,12 @@ class _VersorgungslueckeDialogState extends ConsumerState<VersorgungslueckeDialo
           'Annahmen zur Versorgungslücke – gemessen an der Rente netto vor Steuern.',
         ),
         Formularzeile(felder: [
-          TextFormField(
+          Betragsfeld(
             controller: _wunsch,
+            bezeichnung: 'Wunscheinkommen im Alter',
+            hilfe: 'im Monat, etwa 70–80 % vom Netto',
             autofocus: true,
-            keyboardType: dezimal,
-            decoration: const InputDecoration(
-              labelText: 'Wunscheinkommen im Alter',
-              suffixText: '€',
-              helperText: 'im Monat, etwa 70–80 % vom Netto',
-            ),
-            validator: _betragPruefen,
+            leerErlaubt: true,
           ),
           TextFormField(
             controller: _angespart,

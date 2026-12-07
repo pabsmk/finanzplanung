@@ -82,6 +82,86 @@ class Vertraege extends Table {
   IntColumn get mindestlaufzeitMonate => integer().withDefault(const Constant(0))();
   IntColumn get verlaengerungMonate => integer().withDefault(const Constant(0))();
   IntColumn get kuendigungsfristMonate => integer().withDefault(const Constant(0))();
+
+  // Die Spalten ab hier kamen mit Stand 18 dazu. `NULL` heißt „nicht
+  // angegeben“, beim Kennzeichen „nein“, bei der Notiz „leer“.
+
+  /// Letzter Tag, an dem der Vertrag läuft; unabhängig vom Status.
+  TextColumn get endetAm => text().map(const DatumConverter()).nullable()();
+
+  /// Freitext zum Vertrag.
+  TextColumn get notiz => text().nullable()();
+
+  /// Nach der Mindestlaufzeit jederzeit kündbar.
+  BoolColumn get jederzeitKuendbar => boolean().nullable()();
+
+  /// Kündbares Ende, für das entschieden ist: Der Vertrag läuft weiter.
+  TextColumn get fristGeprueftBis => text().map(const DatumConverter()).nullable()();
+
+  /// Kündigungsfrist in Tagen (Wochen werden als Tage × 7 gespeichert). Ist
+  /// sie gesetzt, zählt sie statt [kuendigungsfristMonate]; die Monate bleiben
+  /// gespeichert.
+  IntColumn get kuendigungsfristTage => integer().nullable()();
+
+  /// Erster Tag des Vertragsjahrs, ab dem Mindestlaufzeit und Verlängerung
+  /// zählen, wenn das nicht der Beginn ist.
+  TextColumn get laufzeitAb => text().map(const DatumConverter()).nullable()();
+
+  /// Erlaubte Abweichung des gezahlten Betrags in Euro; „Betrag weicht ab“
+  /// erst darüber. Ohne Angabe gilt die feste Schwelle des Zahlungschecks.
+  RealColumn get betragstoleranz => real().nullable()();
+}
+
+/// Betragsverlauf einer Einnahme: der Betrag je Zahlung ab einem Monatsersten.
+/// Bis zur ersten Zeile gilt [Einnahmen.betrag].
+@DataClassName('EinnahmenstandZeile')
+class Einnahmenstaende extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get einnahmeId => integer().references(Einnahmen, #id)();
+
+  /// Monatserster, ab dem [betrag] gilt.
+  TextColumn get gueltigAb => text().map(const DatumConverter())();
+
+  /// Betrag je Zahlung im Intervall der Einnahme.
+  RealColumn get betrag => real()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {einnahmeId, gueltigAb},
+      ];
+}
+
+/// Betragsverlauf einer Ausgabe; wie [Einnahmenstaende].
+@DataClassName('AusgabenstandZeile')
+class Ausgabenstaende extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get ausgabeId => integer().references(Ausgaben, #id)();
+  TextColumn get gueltigAb => text().map(const DatumConverter())();
+  RealColumn get betrag => real()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {ausgabeId, gueltigAb},
+      ];
+}
+
+/// Beitragsverlauf eines Vertrags: der Beitrag je Zahlung ab einem
+/// Monatsersten. Bis zur ersten Zeile gilt [Vertraege.betrag].
+@DataClassName('BeitragsaenderungZeile')
+class Beitragsaenderungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get vertragId => integer().references(Vertraege, #id)();
+  TextColumn get gueltigAb => text().map(const DatumConverter())();
+  RealColumn get betrag => real()();
+
+  /// Der Anbieter hat erhöht – nur dann gibt es den Termin
+  /// „Sonderkündigung prüfen“.
+  BoolColumn get erhoehungDurchAnbieter => boolean().withDefault(const Constant(false))();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {vertragId, gueltigAb},
+      ];
 }
 
 /// tblKredite – Ratenkredite.
@@ -966,6 +1046,9 @@ class NeuereDatenbank implements Exception {
   Einnahmen,
   Ausgaben,
   Vertraege,
+  Einnahmenstaende,
+  Ausgabenstaende,
+  Beitragsaenderungen,
   Kredite,
   Zahlungen,
   Buchungen,
@@ -1021,7 +1104,7 @@ class AppDatenbank extends _$AppDatenbank {
         }));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 17;
+  static const schema = 18;
 
   @override
   int get schemaVersion => schema;
@@ -1042,7 +1125,7 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
-        // Regeln für jeden neuen Schritt (die Schritte bis Stand 17 sind
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 18 sind
         // veröffentlicht und bleiben, wie sie sind):
         // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
         //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
@@ -1174,6 +1257,23 @@ class AppDatenbank extends _$AppDatenbank {
               await spalteAnlegen(m, t, t.steuerVorlaeufig);
               await spalteAnlegen(m, t, t.nebenkostenSchaetzung);
               await spalteAnlegen(m, t, t.nebenkostenVorlaeufig);
+            }
+            // Version 18: Betragsverlauf der Einnahmen und Ausgaben, Beitragsverlauf
+            // der Verträge; am Vertrag Ende, Notiz, „jederzeit kündbar“, „Frist
+            // geprüft bis“, Kündigungsfrist in Tagen, Beginn des Vertragsjahrs und
+            // erlaubte Abweichung beim Betrag.
+            if (von < 18) {
+              await tabelleAnlegen(m, einnahmenstaende);
+              await tabelleAnlegen(m, ausgabenstaende);
+              await tabelleAnlegen(m, beitragsaenderungen);
+              final t = vertraege;
+              await spalteAnlegen(m, t, t.endetAm);
+              await spalteAnlegen(m, t, t.notiz);
+              await spalteAnlegen(m, t, t.jederzeitKuendbar);
+              await spalteAnlegen(m, t, t.fristGeprueftBis);
+              await spalteAnlegen(m, t, t.kuendigungsfristTage);
+              await spalteAnlegen(m, t, t.laufzeitAb);
+              await spalteAnlegen(m, t, t.betragstoleranz);
             }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);

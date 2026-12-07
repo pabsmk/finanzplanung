@@ -1,4 +1,5 @@
 import '../budget/budget.dart' show kategorieKreditraten;
+import '../posten/zusammenfuehren.dart';
 import '../versicherungen/versicherungscheck.dart' show kategorieVersicherungen;
 import '../zuschuesse/zuschuesse.dart' show kategorieKindergeld, kategorienNettoeinkommen;
 
@@ -39,6 +40,9 @@ abstract final class Prueftabelle {
   static const zaehlergutschriften = 'zaehlergutschriften';
   static const lieferungen = 'lieferungen';
   static const zaehlerabrechnungen = 'zaehlerabrechnungen';
+  static const einnahmenstaende = 'einnahmenstaende';
+  static const ausgabenstaende = 'ausgabenstaende';
+  static const beitragsaenderungen = 'beitragsaenderungen';
 }
 
 /// Was „Daten prüfen“ finden kann – in der Reihenfolge, in der es gemeldet wird.
@@ -62,7 +66,7 @@ enum Befundart {
   /// sind, den es nicht gibt.
   handwahlOhneZiel,
 
-  /// Zeilen der Zähler-Tabellen, deren Zähler oder Preisstand fehlt.
+  /// Zeilen, deren Haupteintrag fehlt: Zähler, Preisstand, Einnahme, Ausgabe oder Vertrag.
   unterzeileOhneHaupteintrag,
 
   /// Mehrere Verträge oder mehrere Kredite tragen denselben Namen.
@@ -70,6 +74,12 @@ enum Befundart {
 
   /// Eine der festen Kategorien steht nicht in ihrer Liste.
   festeKategorieFehlt,
+
+  /// Eine Einnahme oder Ausgabe steht als mehrere Einträge da, weil „Betrag
+  /// ändern ab …“ sie früher geteilt hat; sie lässt sich zu einem Eintrag mit
+  /// Betragsverlauf zusammenführen. Das ist keine Auffälligkeit, nur ein
+  /// Angebot.
+  postenGeteilt,
 }
 
 /// Was sich gegen einen Befund tun lässt.
@@ -83,6 +93,9 @@ enum Abhilfe {
 
   /// Die fehlende Kategorie wieder in ihre Liste aufnehmen.
   wiederAnlegen,
+
+  /// Früher geteilte Einträge zu einem Eintrag mit Betragsverlauf zusammenführen.
+  zusammenfuehren,
 }
 
 /// Eine Zeile der Datenbank, die zu einem Befund gehört.
@@ -108,7 +121,8 @@ class Befundzeile {
   /// beschädigten Datei die Meldung von SQLite.
   final String bezeichnung;
 
-  /// Bei Zahlungen und Importzeilen mit Handwahl: Tag und Betrag.
+  /// Bei Zahlungen und Importzeilen mit Handwahl: Tag und Betrag; bei
+  /// geteilten Einträgen Beginn und Betrag des Eintrags.
   final DateTime? datum;
   final double? betrag;
 }
@@ -122,16 +136,19 @@ class Befund {
     this.kredit,
     required this.zeilen,
     required this.abhilfen,
+    this.staende,
   });
 
   final Befundart art;
 
   /// Der Name, der ins Leere zeigt: Vertrag, Kredit, Kategorie oder
-  /// Zahlungsart; bei Zeilen ohne Haupteintrag die Tabelle der Zeilen.
+  /// Zahlungsart; bei Zeilen ohne Haupteintrag die Tabelle der Zeilen, bei
+  /// geteilten Einträgen ihre Bezeichnung.
   final String bezug;
 
   /// Bei Kategorien: ob die Liste der Einnahmen (`true`) oder die der
-  /// Ausgaben (`false`) gemeint ist.
+  /// Ausgaben (`false`) gemeint ist; bei geteilten Einträgen ebenso deren
+  /// Tabelle.
   final bool? einnahmen;
 
   /// Bei Zahlungen, Handwahlen und doppelten Namen: ob es um einen Kredit
@@ -139,8 +156,13 @@ class Befund {
   /// Zahlungsart.
   final bool? kredit;
 
+  /// Die Zeilen; bei geteilten Einträgen in der Reihenfolge der Kette.
   final List<Befundzeile> zeilen;
   final Set<Abhilfe> abhilfen;
+
+  /// Nur bei geteilten Einträgen: wie viele Betragsänderungen der Eintrag
+  /// nach dem Zusammenführen hat.
+  final int? staende;
 }
 
 /// Eine erfasste Zahlung. [kredit] sagt, wohin die Zahlungsart zeigt: auf
@@ -191,6 +213,7 @@ class Datenbestand {
     required this.handwahlen,
     required this.verwaist,
     required this.dateifehler,
+    this.posten = const [],
   });
 
   /// Die Namen aller Verträge bzw. Kredite; ein mehrfach vergebener Name
@@ -208,6 +231,9 @@ class Datenbestand {
 
   /// Was SQLite an der Datei bemängelt; leer, wenn sie in Ordnung ist.
   final List<String> dateifehler;
+
+  /// Alle Einnahmen und Ausgaben – um früher geteilte Einträge zu finden.
+  final List<Pruefposten> posten;
 }
 
 /// Der Befund für eine Datei, an der SQLite die [meldungen] bemängelt.
@@ -235,6 +261,7 @@ List<Befund> pruefeDaten(Datenbestand b) => [
       ..._doppelteNamen(b.vertraege, kredit: false),
       ..._doppelteNamen(b.kredite, kredit: true),
       ..._fehlendeFesteKategorien(b),
+      ..._geteiltePosten(b),
     ];
 
 /// Einnahmen vor Ausgaben, Verträge vor Krediten – wie die App sie aufführt.
@@ -444,4 +471,42 @@ List<Befund> _fehlendeFesteKategorien(Datenbestand b) {
         abhilfen: const {Abhilfe.wiederAnlegen},
       ),
   ];
+}
+
+/// Früher geteilte Einträge, die sich zusammenführen lassen – Einnahmen vor
+/// Ausgaben, dann nach Bezeichnung.
+List<Befund> _geteiltePosten(Datenbestand b) {
+  final befunde = <Befund>[];
+  for (final tabelle in const [Prueftabelle.einnahmen, Prueftabelle.ausgaben]) {
+    final ketten = zusammenfuehrbareKetten([
+      for (final p in b.posten)
+        if (p.tabelle == tabelle) p,
+    ])
+      ..sort((x, y) {
+        final nachName = x.first.bezeichnung.compareTo(y.first.bezeichnung);
+        return nachName != 0 ? nachName : x.first.id.compareTo(y.first.id);
+      });
+    for (final kette in ketten) {
+      befunde.add(Befund(
+        art: Befundart.postenGeteilt,
+        bezug: kette.first.bezeichnung,
+        einnahmen: tabelle == Prueftabelle.einnahmen,
+        // Jedes weitere Glied wird eine Betragsänderung; die eigenen aller
+        // Glieder kommen dazu.
+        staende: kette.length - 1 + kette.fold(0, (summe, g) => summe + g.staende),
+        zeilen: [
+          for (final g in kette)
+            Befundzeile(
+              tabelle: g.tabelle,
+              kennung: '${g.id}',
+              bezeichnung: g.bezeichnung,
+              datum: g.beginn,
+              betrag: g.betrag,
+            ),
+        ],
+        abhilfen: const {Abhilfe.zusammenfuehren},
+      ));
+    }
+  }
+  return befunde;
 }

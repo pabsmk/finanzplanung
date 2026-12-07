@@ -58,17 +58,17 @@ final _planeingabenProvider = Provider<AsyncValue<_Planeingaben>>((ref) {
   if (offen != null) return offen;
 
   return AsyncData((
+    // Je Abschnitt eines Betragsverlaufs ein Eintrag: Jeder Monat rechnet mit
+    // dem Betrag, der in ihm gilt, nie mit dem vom Stichtag.
     einnahmen: [
       for (final p in einnahmen.requireValue)
-        (monatlich: p.monatlich, beginn: p.posten.beginn, ende: p.posten.ende),
+        for (final a in p.abschnitte) (monatlich: a.monatlich, beginn: a.beginn, ende: a.ende),
     ],
     ausgaben: [
       for (final p in ausgaben.requireValue)
-        (monatlich: p.monatlich, beginn: p.posten.beginn, ende: p.posten.ende),
+        for (final a in p.abschnitte) (monatlich: a.monatlich, beginn: a.beginn, ende: a.ende),
     ],
-    vertraege: [
-      for (final v in vertraege.requireValue) (monatlich: v.monatlich, beginn: v.vertrag.beginn),
-    ],
+    vertraege: [for (final v in vertraege.requireValue) ...v.lauf.abschnitte],
     kredite: [
       for (final k in kredite.requireValue)
         (
@@ -135,7 +135,7 @@ final folgejahrplanProvider = Provider<AsyncValue<Jahresplan>>((ref) {
 
 /// Ob der Jahresplan die Vorschau anbietet: nicht für ein abgeschlossenes
 /// Planjahr und nicht für ein Folgejahr, das schon vorbei ist – mit den
-/// Beträgen von heute wäre das irreführend.
+/// heute bekannten Beträgen wäre das irreführend.
 ///
 /// `null`, solange Planjahr oder abgeschlossene Jahre laden, neu laden oder
 /// einen Fehler haben: Ein Strom behält beim Neuaufbau seinen alten Wert, der

@@ -246,8 +246,8 @@ class _Blatt extends ConsumerWidget {
           if (b.versicherungsbeitraege case final beitraege?)
             Kennzahlzeile(
               bezeichnung: b.abgeschlossenAm == null
-                  ? 'Versicherungsbeiträge pro Jahr'
-                  : 'Versicherungsbeiträge pro Jahr (Stand ${datumText(b.abgeschlossenAm!)})',
+                  ? 'Versicherungsbeiträge im Jahr'
+                  : 'Versicherungsbeiträge im Jahr (Stand ${datumText(b.abgeschlossenAm!)})',
               wert: euro(beitraege),
             ),
         ]),

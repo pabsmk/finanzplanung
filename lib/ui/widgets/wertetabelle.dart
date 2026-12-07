@@ -42,6 +42,7 @@ class Wertetabelle extends StatelessWidget {
     this.positionTitel = 'Position',
     this.leerText = 'Keine Einträge',
     this.onTap,
+    this.mindestbreite = 1000,
   });
 
   final String titel;
@@ -50,8 +51,9 @@ class Wertetabelle extends StatelessWidget {
   final List<Wertezeile> zeilen;
   final double hinweisbreite;
 
-  /// Buttons im Kartenkopf: Beschriftung und Aktion.
-  final List<(String, VoidCallback)> aktionen;
+  /// Buttons im Kartenkopf: Beschriftung und Aktion; ohne Aktion ist der
+  /// Button ausgegraut.
+  final List<(String, VoidCallback?)> aktionen;
 
   /// Kopf der ersten Spalte.
   final String positionTitel;
@@ -61,6 +63,10 @@ class Wertetabelle extends StatelessWidget {
 
   /// Macht die Zeilen antippbar, z. B. zum Bearbeiten.
   final ValueChanged<int>? onTap;
+
+  /// Breite, unter der sich die Tabelle waagerecht verschieben lässt; 0 in
+  /// einem Dialog, in dem sie so breit wird wie der Platz.
+  final double mindestbreite;
 
   @override
   Widget build(BuildContext context) {
@@ -79,7 +85,7 @@ class Wertetabelle extends StatelessWidget {
     return Datentabelle(
       rollend: false,
       zeilenhoehe: 40,
-      mindestbreite: 1000,
+      mindestbreite: mindestbreite,
       hervorgehoben: (i) => zeilen[i].summe,
       leerText: leerText,
       onTap: onTap,

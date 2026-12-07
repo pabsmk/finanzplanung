@@ -1,6 +1,7 @@
 // „Daten prüfen“: was in einem Bestand ins Leere zeigt – ohne Datenbank.
 import 'package:finanzplanung/data/seed/listen.dart' as listen;
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
+import 'package:finanzplanung/domain/posten/zusammenfuehren.dart';
 import 'package:finanzplanung/domain/szenarien/szenarien.dart' show kategorieGehalt;
 import 'package:finanzplanung/domain/versicherungen/versicherungscheck.dart'
     show kategorieVersicherungen;
@@ -21,6 +22,7 @@ void main() {
     List<Pruefhandwahl> handwahlen = const [],
     List<Pruefverweis> verwaist = const [],
     List<String> dateifehler = const [],
+    List<Pruefposten> posten = const [],
   }) =>
       Datenbestand(
         vertraege: vertraege,
@@ -32,6 +34,32 @@ void main() {
         handwahlen: handwahlen,
         verwaist: verwaist,
         dateifehler: dateifehler,
+        posten: posten,
+      );
+
+  /// Ein Glied eines früher geteilten Eintrags.
+  Pruefposten glied(
+    String tabelle,
+    int id,
+    String bezeichnung,
+    double betrag,
+    DateTime beginn, {
+    DateTime? ende,
+    String kategorie = 'Wohnen',
+    int staende = 0,
+  }) =>
+      (
+        tabelle: tabelle,
+        id: id,
+        bezeichnung: bezeichnung,
+        kategorie: kategorie,
+        kostenart: tabelle == Prueftabelle.ausgaben ? 'Fix' : null,
+        intervall: 'monatlich',
+        betrag: betrag,
+        beginn: beginn,
+        ende: ende,
+        staende: staende,
+        ruhend: false,
       );
 
   Pruefzahlung zahlung(
@@ -423,8 +451,57 @@ void main() {
       traeger: [traeger(Prueftabelle.ausgaben, '1', 'Hobby', false)],
       handwahlen: [handwahl(1, 'Fitness')],
       verwaist: [(tabelle: Prueftabelle.lieferungen, id: 1, haupttabelle: Prueftabelle.zaehler)],
+      posten: [
+        glied(Prueftabelle.einnahmen, 1, 'Gehalt', 3000, DateTime.utc(2025),
+            ende: DateTime.utc(2025, 12, 31), kategorie: 'Gehalt'),
+        glied(Prueftabelle.einnahmen, 2, 'Gehalt', 3100, DateTime.utc(2026), kategorie: 'Gehalt'),
+      ],
     ));
 
     expect(befunde.map((b) => b.art), Befundart.values);
+  });
+
+  test('früher geteilte Einträge kommen als Angebot, Einnahmen zuerst, dann nach Bezeichnung',
+      () {
+    final befunde = pruefeDaten(bestand(posten: [
+      // Absichtlich durcheinander und mit überschneidenden ids.
+      glied(Prueftabelle.ausgaben, 3, 'Warmmiete', 1127.51, DateTime.utc(2026, 11), staende: 1),
+      glied(Prueftabelle.ausgaben, 1, 'Warmmiete', 1050, DateTime.utc(2024),
+          ende: DateTime.utc(2025, 6, 30)),
+      glied(Prueftabelle.ausgaben, 4, 'Strom', 80, DateTime.utc(2025),
+          ende: DateTime.utc(2025, 12, 31), kategorie: 'Energie'),
+      glied(Prueftabelle.ausgaben, 2, 'Warmmiete', 1086.86, DateTime.utc(2025, 7),
+          ende: DateTime.utc(2026, 10, 31), staende: 2),
+      glied(Prueftabelle.ausgaben, 5, 'Strom', 95, DateTime.utc(2026), kategorie: 'Energie'),
+      glied(Prueftabelle.einnahmen, 1, 'Zinsen', 10, DateTime.utc(2025),
+          ende: DateTime.utc(2025, 12, 31), kategorie: 'Kapitalerträge'),
+      glied(Prueftabelle.einnahmen, 2, 'Zinsen', 12, DateTime.utc(2026),
+          kategorie: 'Kapitalerträge'),
+      // Ein Eintrag für sich ist nicht geteilt.
+      glied(Prueftabelle.einnahmen, 3, 'Gehalt', 3000, DateTime.utc(2026), kategorie: 'Gehalt'),
+    ]));
+
+    expect(befunde.map((b) => b.art), List.filled(3, Befundart.postenGeteilt));
+    expect(befunde.map((b) => (b.einnahmen, b.bezug, b.staende)), [
+      (true, 'Zinsen', 1),
+      (false, 'Strom', 1),
+      // Zwei weitere Glieder und ihre drei eigenen Betragsänderungen.
+      (false, 'Warmmiete', 5),
+    ]);
+    final miete = befunde.last;
+    expect(miete.abhilfen, {Abhilfe.zusammenfuehren});
+    expect(miete.kredit, isNull);
+    expect(
+      miete.zeilen.map((z) => (z.tabelle, z.kennung, z.bezeichnung, z.datum, z.betrag)),
+      [
+        (Prueftabelle.ausgaben, '1', 'Warmmiete', DateTime.utc(2024), 1050.0),
+        (Prueftabelle.ausgaben, '2', 'Warmmiete', DateTime.utc(2025, 7), 1086.86),
+        (Prueftabelle.ausgaben, '3', 'Warmmiete', DateTime.utc(2026, 11), 1127.51),
+      ],
+    );
+    expect(befunde.first.zeilen.map((z) => (z.tabelle, z.kennung)), [
+      (Prueftabelle.einnahmen, '1'),
+      (Prueftabelle.einnahmen, '2'),
+    ]);
   });
 }

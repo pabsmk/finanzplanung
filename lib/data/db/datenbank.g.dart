@@ -1199,6 +1199,77 @@ class $VertraegeTable extends Vertraege
     defaultValue: const Constant(0),
   );
   @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> endetAm =
+      GeneratedColumn<String>(
+        'endet_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($VertraegeTable.$converterendetAmn);
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _jederzeitKuendbarMeta = const VerificationMeta(
+    'jederzeitKuendbar',
+  );
+  @override
+  late final GeneratedColumn<bool> jederzeitKuendbar = GeneratedColumn<bool>(
+    'jederzeit_kuendbar',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("jederzeit_kuendbar" IN (0, 1))',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  fristGeprueftBis = GeneratedColumn<String>(
+    'frist_geprueft_bis',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<DateTime?>($VertraegeTable.$converterfristGeprueftBisn);
+  static const VerificationMeta _kuendigungsfristTageMeta =
+      const VerificationMeta('kuendigungsfristTage');
+  @override
+  late final GeneratedColumn<int> kuendigungsfristTage = GeneratedColumn<int>(
+    'kuendigungsfrist_tage',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> laufzeitAb =
+      GeneratedColumn<String>(
+        'laufzeit_ab',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($VertraegeTable.$converterlaufzeitAbn);
+  static const VerificationMeta _betragstoleranzMeta = const VerificationMeta(
+    'betragstoleranz',
+  );
+  @override
+  late final GeneratedColumn<double> betragstoleranz = GeneratedColumn<double>(
+    'betragstoleranz',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
   List<GeneratedColumn> get $columns => [
     id,
     name,
@@ -1212,6 +1283,13 @@ class $VertraegeTable extends Vertraege
     mindestlaufzeitMonate,
     verlaengerungMonate,
     kuendigungsfristMonate,
+    endetAm,
+    notiz,
+    jederzeitKuendbar,
+    fristGeprueftBis,
+    kuendigungsfristTage,
+    laufzeitAb,
+    betragstoleranz,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1308,6 +1386,39 @@ class $VertraegeTable extends Vertraege
         ),
       );
     }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    if (data.containsKey('jederzeit_kuendbar')) {
+      context.handle(
+        _jederzeitKuendbarMeta,
+        jederzeitKuendbar.isAcceptableOrUnknown(
+          data['jederzeit_kuendbar']!,
+          _jederzeitKuendbarMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kuendigungsfrist_tage')) {
+      context.handle(
+        _kuendigungsfristTageMeta,
+        kuendigungsfristTage.isAcceptableOrUnknown(
+          data['kuendigungsfrist_tage']!,
+          _kuendigungsfristTageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('betragstoleranz')) {
+      context.handle(
+        _betragstoleranzMeta,
+        betragstoleranz.isAcceptableOrUnknown(
+          data['betragstoleranz']!,
+          _betragstoleranzMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1367,6 +1478,40 @@ class $VertraegeTable extends Vertraege
         DriftSqlType.int,
         data['${effectivePrefix}kuendigungsfrist_monate'],
       )!,
+      endetAm: $VertraegeTable.$converterendetAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}endet_am'],
+        ),
+      ),
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      ),
+      jederzeitKuendbar: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}jederzeit_kuendbar'],
+      ),
+      fristGeprueftBis: $VertraegeTable.$converterfristGeprueftBisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}frist_geprueft_bis'],
+        ),
+      ),
+      kuendigungsfristTage: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}kuendigungsfrist_tage'],
+      ),
+      laufzeitAb: $VertraegeTable.$converterlaufzeitAbn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}laufzeit_ab'],
+        ),
+      ),
+      betragstoleranz: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betragstoleranz'],
+      ),
     );
   }
 
@@ -1379,6 +1524,18 @@ class $VertraegeTable extends Vertraege
       const DatumConverter();
   static TypeConverter<DateTime?, String?> $converterbeginnn =
       NullAwareTypeConverter.wrap($converterbeginn);
+  static TypeConverter<DateTime, String> $converterendetAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterendetAmn =
+      NullAwareTypeConverter.wrap($converterendetAm);
+  static TypeConverter<DateTime, String> $converterfristGeprueftBis =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterfristGeprueftBisn =
+      NullAwareTypeConverter.wrap($converterfristGeprueftBis);
+  static TypeConverter<DateTime, String> $converterlaufzeitAb =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterlaufzeitAbn =
+      NullAwareTypeConverter.wrap($converterlaufzeitAb);
 }
 
 class VertragZeile extends DataClass implements Insertable<VertragZeile> {
@@ -1396,6 +1553,31 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
   final int mindestlaufzeitMonate;
   final int verlaengerungMonate;
   final int kuendigungsfristMonate;
+
+  /// Letzter Tag, an dem der Vertrag läuft; unabhängig vom Status.
+  final DateTime? endetAm;
+
+  /// Freitext zum Vertrag.
+  final String? notiz;
+
+  /// Nach der Mindestlaufzeit jederzeit kündbar.
+  final bool? jederzeitKuendbar;
+
+  /// Kündbares Ende, für das entschieden ist: Der Vertrag läuft weiter.
+  final DateTime? fristGeprueftBis;
+
+  /// Kündigungsfrist in Tagen (Wochen werden als Tage × 7 gespeichert). Ist
+  /// sie gesetzt, zählt sie statt [kuendigungsfristMonate]; die Monate bleiben
+  /// gespeichert.
+  final int? kuendigungsfristTage;
+
+  /// Erster Tag des Vertragsjahrs, ab dem Mindestlaufzeit und Verlängerung
+  /// zählen, wenn das nicht der Beginn ist.
+  final DateTime? laufzeitAb;
+
+  /// Erlaubte Abweichung des gezahlten Betrags in Euro; „Betrag weicht ab“
+  /// erst darüber. Ohne Angabe gilt die feste Schwelle des Zahlungschecks.
+  final double? betragstoleranz;
   const VertragZeile({
     required this.id,
     required this.name,
@@ -1409,6 +1591,13 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     required this.mindestlaufzeitMonate,
     required this.verlaengerungMonate,
     required this.kuendigungsfristMonate,
+    this.endetAm,
+    this.notiz,
+    this.jederzeitKuendbar,
+    this.fristGeprueftBis,
+    this.kuendigungsfristTage,
+    this.laufzeitAb,
+    this.betragstoleranz,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1429,6 +1618,33 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     map['mindestlaufzeit_monate'] = Variable<int>(mindestlaufzeitMonate);
     map['verlaengerung_monate'] = Variable<int>(verlaengerungMonate);
     map['kuendigungsfrist_monate'] = Variable<int>(kuendigungsfristMonate);
+    if (!nullToAbsent || endetAm != null) {
+      map['endet_am'] = Variable<String>(
+        $VertraegeTable.$converterendetAmn.toSql(endetAm),
+      );
+    }
+    if (!nullToAbsent || notiz != null) {
+      map['notiz'] = Variable<String>(notiz);
+    }
+    if (!nullToAbsent || jederzeitKuendbar != null) {
+      map['jederzeit_kuendbar'] = Variable<bool>(jederzeitKuendbar);
+    }
+    if (!nullToAbsent || fristGeprueftBis != null) {
+      map['frist_geprueft_bis'] = Variable<String>(
+        $VertraegeTable.$converterfristGeprueftBisn.toSql(fristGeprueftBis),
+      );
+    }
+    if (!nullToAbsent || kuendigungsfristTage != null) {
+      map['kuendigungsfrist_tage'] = Variable<int>(kuendigungsfristTage);
+    }
+    if (!nullToAbsent || laufzeitAb != null) {
+      map['laufzeit_ab'] = Variable<String>(
+        $VertraegeTable.$converterlaufzeitAbn.toSql(laufzeitAb),
+      );
+    }
+    if (!nullToAbsent || betragstoleranz != null) {
+      map['betragstoleranz'] = Variable<double>(betragstoleranz);
+    }
     return map;
   }
 
@@ -1448,6 +1664,27 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       mindestlaufzeitMonate: Value(mindestlaufzeitMonate),
       verlaengerungMonate: Value(verlaengerungMonate),
       kuendigungsfristMonate: Value(kuendigungsfristMonate),
+      endetAm: endetAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(endetAm),
+      notiz: notiz == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notiz),
+      jederzeitKuendbar: jederzeitKuendbar == null && nullToAbsent
+          ? const Value.absent()
+          : Value(jederzeitKuendbar),
+      fristGeprueftBis: fristGeprueftBis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fristGeprueftBis),
+      kuendigungsfristTage: kuendigungsfristTage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kuendigungsfristTage),
+      laufzeitAb: laufzeitAb == null && nullToAbsent
+          ? const Value.absent()
+          : Value(laufzeitAb),
+      betragstoleranz: betragstoleranz == null && nullToAbsent
+          ? const Value.absent()
+          : Value(betragstoleranz),
     );
   }
 
@@ -1475,6 +1712,17 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       kuendigungsfristMonate: serializer.fromJson<int>(
         json['kuendigungsfristMonate'],
       ),
+      endetAm: serializer.fromJson<DateTime?>(json['endetAm']),
+      notiz: serializer.fromJson<String?>(json['notiz']),
+      jederzeitKuendbar: serializer.fromJson<bool?>(json['jederzeitKuendbar']),
+      fristGeprueftBis: serializer.fromJson<DateTime?>(
+        json['fristGeprueftBis'],
+      ),
+      kuendigungsfristTage: serializer.fromJson<int?>(
+        json['kuendigungsfristTage'],
+      ),
+      laufzeitAb: serializer.fromJson<DateTime?>(json['laufzeitAb']),
+      betragstoleranz: serializer.fromJson<double?>(json['betragstoleranz']),
     );
   }
   @override
@@ -1493,6 +1741,13 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       'mindestlaufzeitMonate': serializer.toJson<int>(mindestlaufzeitMonate),
       'verlaengerungMonate': serializer.toJson<int>(verlaengerungMonate),
       'kuendigungsfristMonate': serializer.toJson<int>(kuendigungsfristMonate),
+      'endetAm': serializer.toJson<DateTime?>(endetAm),
+      'notiz': serializer.toJson<String?>(notiz),
+      'jederzeitKuendbar': serializer.toJson<bool?>(jederzeitKuendbar),
+      'fristGeprueftBis': serializer.toJson<DateTime?>(fristGeprueftBis),
+      'kuendigungsfristTage': serializer.toJson<int?>(kuendigungsfristTage),
+      'laufzeitAb': serializer.toJson<DateTime?>(laufzeitAb),
+      'betragstoleranz': serializer.toJson<double?>(betragstoleranz),
     };
   }
 
@@ -1509,6 +1764,13 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     int? mindestlaufzeitMonate,
     int? verlaengerungMonate,
     int? kuendigungsfristMonate,
+    Value<DateTime?> endetAm = const Value.absent(),
+    Value<String?> notiz = const Value.absent(),
+    Value<bool?> jederzeitKuendbar = const Value.absent(),
+    Value<DateTime?> fristGeprueftBis = const Value.absent(),
+    Value<int?> kuendigungsfristTage = const Value.absent(),
+    Value<DateTime?> laufzeitAb = const Value.absent(),
+    Value<double?> betragstoleranz = const Value.absent(),
   }) => VertragZeile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -1523,6 +1785,21 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     verlaengerungMonate: verlaengerungMonate ?? this.verlaengerungMonate,
     kuendigungsfristMonate:
         kuendigungsfristMonate ?? this.kuendigungsfristMonate,
+    endetAm: endetAm.present ? endetAm.value : this.endetAm,
+    notiz: notiz.present ? notiz.value : this.notiz,
+    jederzeitKuendbar: jederzeitKuendbar.present
+        ? jederzeitKuendbar.value
+        : this.jederzeitKuendbar,
+    fristGeprueftBis: fristGeprueftBis.present
+        ? fristGeprueftBis.value
+        : this.fristGeprueftBis,
+    kuendigungsfristTage: kuendigungsfristTage.present
+        ? kuendigungsfristTage.value
+        : this.kuendigungsfristTage,
+    laufzeitAb: laufzeitAb.present ? laufzeitAb.value : this.laufzeitAb,
+    betragstoleranz: betragstoleranz.present
+        ? betragstoleranz.value
+        : this.betragstoleranz,
   );
   VertragZeile copyWithCompanion(VertraegeCompanion data) {
     return VertragZeile(
@@ -1546,6 +1823,23 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       kuendigungsfristMonate: data.kuendigungsfristMonate.present
           ? data.kuendigungsfristMonate.value
           : this.kuendigungsfristMonate,
+      endetAm: data.endetAm.present ? data.endetAm.value : this.endetAm,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      jederzeitKuendbar: data.jederzeitKuendbar.present
+          ? data.jederzeitKuendbar.value
+          : this.jederzeitKuendbar,
+      fristGeprueftBis: data.fristGeprueftBis.present
+          ? data.fristGeprueftBis.value
+          : this.fristGeprueftBis,
+      kuendigungsfristTage: data.kuendigungsfristTage.present
+          ? data.kuendigungsfristTage.value
+          : this.kuendigungsfristTage,
+      laufzeitAb: data.laufzeitAb.present
+          ? data.laufzeitAb.value
+          : this.laufzeitAb,
+      betragstoleranz: data.betragstoleranz.present
+          ? data.betragstoleranz.value
+          : this.betragstoleranz,
     );
   }
 
@@ -1563,7 +1857,14 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
           ..write('beginn: $beginn, ')
           ..write('mindestlaufzeitMonate: $mindestlaufzeitMonate, ')
           ..write('verlaengerungMonate: $verlaengerungMonate, ')
-          ..write('kuendigungsfristMonate: $kuendigungsfristMonate')
+          ..write('kuendigungsfristMonate: $kuendigungsfristMonate, ')
+          ..write('endetAm: $endetAm, ')
+          ..write('notiz: $notiz, ')
+          ..write('jederzeitKuendbar: $jederzeitKuendbar, ')
+          ..write('fristGeprueftBis: $fristGeprueftBis, ')
+          ..write('kuendigungsfristTage: $kuendigungsfristTage, ')
+          ..write('laufzeitAb: $laufzeitAb, ')
+          ..write('betragstoleranz: $betragstoleranz')
           ..write(')'))
         .toString();
   }
@@ -1582,6 +1883,13 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     mindestlaufzeitMonate,
     verlaengerungMonate,
     kuendigungsfristMonate,
+    endetAm,
+    notiz,
+    jederzeitKuendbar,
+    fristGeprueftBis,
+    kuendigungsfristTage,
+    laufzeitAb,
+    betragstoleranz,
   );
   @override
   bool operator ==(Object other) =>
@@ -1598,7 +1906,14 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
           other.beginn == this.beginn &&
           other.mindestlaufzeitMonate == this.mindestlaufzeitMonate &&
           other.verlaengerungMonate == this.verlaengerungMonate &&
-          other.kuendigungsfristMonate == this.kuendigungsfristMonate);
+          other.kuendigungsfristMonate == this.kuendigungsfristMonate &&
+          other.endetAm == this.endetAm &&
+          other.notiz == this.notiz &&
+          other.jederzeitKuendbar == this.jederzeitKuendbar &&
+          other.fristGeprueftBis == this.fristGeprueftBis &&
+          other.kuendigungsfristTage == this.kuendigungsfristTage &&
+          other.laufzeitAb == this.laufzeitAb &&
+          other.betragstoleranz == this.betragstoleranz);
 }
 
 class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
@@ -1614,6 +1929,13 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
   final Value<int> mindestlaufzeitMonate;
   final Value<int> verlaengerungMonate;
   final Value<int> kuendigungsfristMonate;
+  final Value<DateTime?> endetAm;
+  final Value<String?> notiz;
+  final Value<bool?> jederzeitKuendbar;
+  final Value<DateTime?> fristGeprueftBis;
+  final Value<int?> kuendigungsfristTage;
+  final Value<DateTime?> laufzeitAb;
+  final Value<double?> betragstoleranz;
   const VertraegeCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
@@ -1627,6 +1949,13 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     this.mindestlaufzeitMonate = const Value.absent(),
     this.verlaengerungMonate = const Value.absent(),
     this.kuendigungsfristMonate = const Value.absent(),
+    this.endetAm = const Value.absent(),
+    this.notiz = const Value.absent(),
+    this.jederzeitKuendbar = const Value.absent(),
+    this.fristGeprueftBis = const Value.absent(),
+    this.kuendigungsfristTage = const Value.absent(),
+    this.laufzeitAb = const Value.absent(),
+    this.betragstoleranz = const Value.absent(),
   });
   VertraegeCompanion.insert({
     this.id = const Value.absent(),
@@ -1641,6 +1970,13 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     this.mindestlaufzeitMonate = const Value.absent(),
     this.verlaengerungMonate = const Value.absent(),
     this.kuendigungsfristMonate = const Value.absent(),
+    this.endetAm = const Value.absent(),
+    this.notiz = const Value.absent(),
+    this.jederzeitKuendbar = const Value.absent(),
+    this.fristGeprueftBis = const Value.absent(),
+    this.kuendigungsfristTage = const Value.absent(),
+    this.laufzeitAb = const Value.absent(),
+    this.betragstoleranz = const Value.absent(),
   }) : name = Value(name),
        kategorie = Value(kategorie),
        betrag = Value(betrag),
@@ -1658,6 +1994,13 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     Expression<int>? mindestlaufzeitMonate,
     Expression<int>? verlaengerungMonate,
     Expression<int>? kuendigungsfristMonate,
+    Expression<String>? endetAm,
+    Expression<String>? notiz,
+    Expression<bool>? jederzeitKuendbar,
+    Expression<String>? fristGeprueftBis,
+    Expression<int>? kuendigungsfristTage,
+    Expression<String>? laufzeitAb,
+    Expression<double>? betragstoleranz,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1675,6 +2018,14 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
         'verlaengerung_monate': verlaengerungMonate,
       if (kuendigungsfristMonate != null)
         'kuendigungsfrist_monate': kuendigungsfristMonate,
+      if (endetAm != null) 'endet_am': endetAm,
+      if (notiz != null) 'notiz': notiz,
+      if (jederzeitKuendbar != null) 'jederzeit_kuendbar': jederzeitKuendbar,
+      if (fristGeprueftBis != null) 'frist_geprueft_bis': fristGeprueftBis,
+      if (kuendigungsfristTage != null)
+        'kuendigungsfrist_tage': kuendigungsfristTage,
+      if (laufzeitAb != null) 'laufzeit_ab': laufzeitAb,
+      if (betragstoleranz != null) 'betragstoleranz': betragstoleranz,
     });
   }
 
@@ -1691,6 +2042,13 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     Value<int>? mindestlaufzeitMonate,
     Value<int>? verlaengerungMonate,
     Value<int>? kuendigungsfristMonate,
+    Value<DateTime?>? endetAm,
+    Value<String?>? notiz,
+    Value<bool?>? jederzeitKuendbar,
+    Value<DateTime?>? fristGeprueftBis,
+    Value<int?>? kuendigungsfristTage,
+    Value<DateTime?>? laufzeitAb,
+    Value<double?>? betragstoleranz,
   }) {
     return VertraegeCompanion(
       id: id ?? this.id,
@@ -1707,6 +2065,13 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
       verlaengerungMonate: verlaengerungMonate ?? this.verlaengerungMonate,
       kuendigungsfristMonate:
           kuendigungsfristMonate ?? this.kuendigungsfristMonate,
+      endetAm: endetAm ?? this.endetAm,
+      notiz: notiz ?? this.notiz,
+      jederzeitKuendbar: jederzeitKuendbar ?? this.jederzeitKuendbar,
+      fristGeprueftBis: fristGeprueftBis ?? this.fristGeprueftBis,
+      kuendigungsfristTage: kuendigungsfristTage ?? this.kuendigungsfristTage,
+      laufzeitAb: laufzeitAb ?? this.laufzeitAb,
+      betragstoleranz: betragstoleranz ?? this.betragstoleranz,
     );
   }
 
@@ -1755,6 +2120,35 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
         kuendigungsfristMonate.value,
       );
     }
+    if (endetAm.present) {
+      map['endet_am'] = Variable<String>(
+        $VertraegeTable.$converterendetAmn.toSql(endetAm.value),
+      );
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    if (jederzeitKuendbar.present) {
+      map['jederzeit_kuendbar'] = Variable<bool>(jederzeitKuendbar.value);
+    }
+    if (fristGeprueftBis.present) {
+      map['frist_geprueft_bis'] = Variable<String>(
+        $VertraegeTable.$converterfristGeprueftBisn.toSql(
+          fristGeprueftBis.value,
+        ),
+      );
+    }
+    if (kuendigungsfristTage.present) {
+      map['kuendigungsfrist_tage'] = Variable<int>(kuendigungsfristTage.value);
+    }
+    if (laufzeitAb.present) {
+      map['laufzeit_ab'] = Variable<String>(
+        $VertraegeTable.$converterlaufzeitAbn.toSql(laufzeitAb.value),
+      );
+    }
+    if (betragstoleranz.present) {
+      map['betragstoleranz'] = Variable<double>(betragstoleranz.value);
+    }
     return map;
   }
 
@@ -1772,7 +2166,1011 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
           ..write('beginn: $beginn, ')
           ..write('mindestlaufzeitMonate: $mindestlaufzeitMonate, ')
           ..write('verlaengerungMonate: $verlaengerungMonate, ')
-          ..write('kuendigungsfristMonate: $kuendigungsfristMonate')
+          ..write('kuendigungsfristMonate: $kuendigungsfristMonate, ')
+          ..write('endetAm: $endetAm, ')
+          ..write('notiz: $notiz, ')
+          ..write('jederzeitKuendbar: $jederzeitKuendbar, ')
+          ..write('fristGeprueftBis: $fristGeprueftBis, ')
+          ..write('kuendigungsfristTage: $kuendigungsfristTage, ')
+          ..write('laufzeitAb: $laufzeitAb, ')
+          ..write('betragstoleranz: $betragstoleranz')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $EinnahmenstaendeTable extends Einnahmenstaende
+    with TableInfo<$EinnahmenstaendeTable, EinnahmenstandZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $EinnahmenstaendeTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _einnahmeIdMeta = const VerificationMeta(
+    'einnahmeId',
+  );
+  @override
+  late final GeneratedColumn<int> einnahmeId = GeneratedColumn<int>(
+    'einnahme_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES einnahmen (id)',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> gueltigAb =
+      GeneratedColumn<String>(
+        'gueltig_ab',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($EinnahmenstaendeTable.$convertergueltigAb);
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, einnahmeId, gueltigAb, betrag];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'einnahmenstaende';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<EinnahmenstandZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('einnahme_id')) {
+      context.handle(
+        _einnahmeIdMeta,
+        einnahmeId.isAcceptableOrUnknown(data['einnahme_id']!, _einnahmeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_einnahmeIdMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {einnahmeId, gueltigAb},
+  ];
+  @override
+  EinnahmenstandZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return EinnahmenstandZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      einnahmeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}einnahme_id'],
+      )!,
+      gueltigAb: $EinnahmenstaendeTable.$convertergueltigAb.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}gueltig_ab'],
+        )!,
+      ),
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+    );
+  }
+
+  @override
+  $EinnahmenstaendeTable createAlias(String alias) {
+    return $EinnahmenstaendeTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertergueltigAb =
+      const DatumConverter();
+}
+
+class EinnahmenstandZeile extends DataClass
+    implements Insertable<EinnahmenstandZeile> {
+  final int id;
+  final int einnahmeId;
+
+  /// Monatserster, ab dem [betrag] gilt.
+  final DateTime gueltigAb;
+
+  /// Betrag je Zahlung im Intervall der Einnahme.
+  final double betrag;
+  const EinnahmenstandZeile({
+    required this.id,
+    required this.einnahmeId,
+    required this.gueltigAb,
+    required this.betrag,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['einnahme_id'] = Variable<int>(einnahmeId);
+    {
+      map['gueltig_ab'] = Variable<String>(
+        $EinnahmenstaendeTable.$convertergueltigAb.toSql(gueltigAb),
+      );
+    }
+    map['betrag'] = Variable<double>(betrag);
+    return map;
+  }
+
+  EinnahmenstaendeCompanion toCompanion(bool nullToAbsent) {
+    return EinnahmenstaendeCompanion(
+      id: Value(id),
+      einnahmeId: Value(einnahmeId),
+      gueltigAb: Value(gueltigAb),
+      betrag: Value(betrag),
+    );
+  }
+
+  factory EinnahmenstandZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return EinnahmenstandZeile(
+      id: serializer.fromJson<int>(json['id']),
+      einnahmeId: serializer.fromJson<int>(json['einnahmeId']),
+      gueltigAb: serializer.fromJson<DateTime>(json['gueltigAb']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'einnahmeId': serializer.toJson<int>(einnahmeId),
+      'gueltigAb': serializer.toJson<DateTime>(gueltigAb),
+      'betrag': serializer.toJson<double>(betrag),
+    };
+  }
+
+  EinnahmenstandZeile copyWith({
+    int? id,
+    int? einnahmeId,
+    DateTime? gueltigAb,
+    double? betrag,
+  }) => EinnahmenstandZeile(
+    id: id ?? this.id,
+    einnahmeId: einnahmeId ?? this.einnahmeId,
+    gueltigAb: gueltigAb ?? this.gueltigAb,
+    betrag: betrag ?? this.betrag,
+  );
+  EinnahmenstandZeile copyWithCompanion(EinnahmenstaendeCompanion data) {
+    return EinnahmenstandZeile(
+      id: data.id.present ? data.id.value : this.id,
+      einnahmeId: data.einnahmeId.present
+          ? data.einnahmeId.value
+          : this.einnahmeId,
+      gueltigAb: data.gueltigAb.present ? data.gueltigAb.value : this.gueltigAb,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('EinnahmenstandZeile(')
+          ..write('id: $id, ')
+          ..write('einnahmeId: $einnahmeId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, einnahmeId, gueltigAb, betrag);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is EinnahmenstandZeile &&
+          other.id == this.id &&
+          other.einnahmeId == this.einnahmeId &&
+          other.gueltigAb == this.gueltigAb &&
+          other.betrag == this.betrag);
+}
+
+class EinnahmenstaendeCompanion extends UpdateCompanion<EinnahmenstandZeile> {
+  final Value<int> id;
+  final Value<int> einnahmeId;
+  final Value<DateTime> gueltigAb;
+  final Value<double> betrag;
+  const EinnahmenstaendeCompanion({
+    this.id = const Value.absent(),
+    this.einnahmeId = const Value.absent(),
+    this.gueltigAb = const Value.absent(),
+    this.betrag = const Value.absent(),
+  });
+  EinnahmenstaendeCompanion.insert({
+    this.id = const Value.absent(),
+    required int einnahmeId,
+    required DateTime gueltigAb,
+    required double betrag,
+  }) : einnahmeId = Value(einnahmeId),
+       gueltigAb = Value(gueltigAb),
+       betrag = Value(betrag);
+  static Insertable<EinnahmenstandZeile> custom({
+    Expression<int>? id,
+    Expression<int>? einnahmeId,
+    Expression<String>? gueltigAb,
+    Expression<double>? betrag,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (einnahmeId != null) 'einnahme_id': einnahmeId,
+      if (gueltigAb != null) 'gueltig_ab': gueltigAb,
+      if (betrag != null) 'betrag': betrag,
+    });
+  }
+
+  EinnahmenstaendeCompanion copyWith({
+    Value<int>? id,
+    Value<int>? einnahmeId,
+    Value<DateTime>? gueltigAb,
+    Value<double>? betrag,
+  }) {
+    return EinnahmenstaendeCompanion(
+      id: id ?? this.id,
+      einnahmeId: einnahmeId ?? this.einnahmeId,
+      gueltigAb: gueltigAb ?? this.gueltigAb,
+      betrag: betrag ?? this.betrag,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (einnahmeId.present) {
+      map['einnahme_id'] = Variable<int>(einnahmeId.value);
+    }
+    if (gueltigAb.present) {
+      map['gueltig_ab'] = Variable<String>(
+        $EinnahmenstaendeTable.$convertergueltigAb.toSql(gueltigAb.value),
+      );
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('EinnahmenstaendeCompanion(')
+          ..write('id: $id, ')
+          ..write('einnahmeId: $einnahmeId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AusgabenstaendeTable extends Ausgabenstaende
+    with TableInfo<$AusgabenstaendeTable, AusgabenstandZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AusgabenstaendeTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _ausgabeIdMeta = const VerificationMeta(
+    'ausgabeId',
+  );
+  @override
+  late final GeneratedColumn<int> ausgabeId = GeneratedColumn<int>(
+    'ausgabe_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES ausgaben (id)',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> gueltigAb =
+      GeneratedColumn<String>(
+        'gueltig_ab',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($AusgabenstaendeTable.$convertergueltigAb);
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, ausgabeId, gueltigAb, betrag];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ausgabenstaende';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AusgabenstandZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('ausgabe_id')) {
+      context.handle(
+        _ausgabeIdMeta,
+        ausgabeId.isAcceptableOrUnknown(data['ausgabe_id']!, _ausgabeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ausgabeIdMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {ausgabeId, gueltigAb},
+  ];
+  @override
+  AusgabenstandZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AusgabenstandZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      ausgabeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ausgabe_id'],
+      )!,
+      gueltigAb: $AusgabenstaendeTable.$convertergueltigAb.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}gueltig_ab'],
+        )!,
+      ),
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+    );
+  }
+
+  @override
+  $AusgabenstaendeTable createAlias(String alias) {
+    return $AusgabenstaendeTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertergueltigAb =
+      const DatumConverter();
+}
+
+class AusgabenstandZeile extends DataClass
+    implements Insertable<AusgabenstandZeile> {
+  final int id;
+  final int ausgabeId;
+  final DateTime gueltigAb;
+  final double betrag;
+  const AusgabenstandZeile({
+    required this.id,
+    required this.ausgabeId,
+    required this.gueltigAb,
+    required this.betrag,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['ausgabe_id'] = Variable<int>(ausgabeId);
+    {
+      map['gueltig_ab'] = Variable<String>(
+        $AusgabenstaendeTable.$convertergueltigAb.toSql(gueltigAb),
+      );
+    }
+    map['betrag'] = Variable<double>(betrag);
+    return map;
+  }
+
+  AusgabenstaendeCompanion toCompanion(bool nullToAbsent) {
+    return AusgabenstaendeCompanion(
+      id: Value(id),
+      ausgabeId: Value(ausgabeId),
+      gueltigAb: Value(gueltigAb),
+      betrag: Value(betrag),
+    );
+  }
+
+  factory AusgabenstandZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AusgabenstandZeile(
+      id: serializer.fromJson<int>(json['id']),
+      ausgabeId: serializer.fromJson<int>(json['ausgabeId']),
+      gueltigAb: serializer.fromJson<DateTime>(json['gueltigAb']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'ausgabeId': serializer.toJson<int>(ausgabeId),
+      'gueltigAb': serializer.toJson<DateTime>(gueltigAb),
+      'betrag': serializer.toJson<double>(betrag),
+    };
+  }
+
+  AusgabenstandZeile copyWith({
+    int? id,
+    int? ausgabeId,
+    DateTime? gueltigAb,
+    double? betrag,
+  }) => AusgabenstandZeile(
+    id: id ?? this.id,
+    ausgabeId: ausgabeId ?? this.ausgabeId,
+    gueltigAb: gueltigAb ?? this.gueltigAb,
+    betrag: betrag ?? this.betrag,
+  );
+  AusgabenstandZeile copyWithCompanion(AusgabenstaendeCompanion data) {
+    return AusgabenstandZeile(
+      id: data.id.present ? data.id.value : this.id,
+      ausgabeId: data.ausgabeId.present ? data.ausgabeId.value : this.ausgabeId,
+      gueltigAb: data.gueltigAb.present ? data.gueltigAb.value : this.gueltigAb,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AusgabenstandZeile(')
+          ..write('id: $id, ')
+          ..write('ausgabeId: $ausgabeId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, ausgabeId, gueltigAb, betrag);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AusgabenstandZeile &&
+          other.id == this.id &&
+          other.ausgabeId == this.ausgabeId &&
+          other.gueltigAb == this.gueltigAb &&
+          other.betrag == this.betrag);
+}
+
+class AusgabenstaendeCompanion extends UpdateCompanion<AusgabenstandZeile> {
+  final Value<int> id;
+  final Value<int> ausgabeId;
+  final Value<DateTime> gueltigAb;
+  final Value<double> betrag;
+  const AusgabenstaendeCompanion({
+    this.id = const Value.absent(),
+    this.ausgabeId = const Value.absent(),
+    this.gueltigAb = const Value.absent(),
+    this.betrag = const Value.absent(),
+  });
+  AusgabenstaendeCompanion.insert({
+    this.id = const Value.absent(),
+    required int ausgabeId,
+    required DateTime gueltigAb,
+    required double betrag,
+  }) : ausgabeId = Value(ausgabeId),
+       gueltigAb = Value(gueltigAb),
+       betrag = Value(betrag);
+  static Insertable<AusgabenstandZeile> custom({
+    Expression<int>? id,
+    Expression<int>? ausgabeId,
+    Expression<String>? gueltigAb,
+    Expression<double>? betrag,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (ausgabeId != null) 'ausgabe_id': ausgabeId,
+      if (gueltigAb != null) 'gueltig_ab': gueltigAb,
+      if (betrag != null) 'betrag': betrag,
+    });
+  }
+
+  AusgabenstaendeCompanion copyWith({
+    Value<int>? id,
+    Value<int>? ausgabeId,
+    Value<DateTime>? gueltigAb,
+    Value<double>? betrag,
+  }) {
+    return AusgabenstaendeCompanion(
+      id: id ?? this.id,
+      ausgabeId: ausgabeId ?? this.ausgabeId,
+      gueltigAb: gueltigAb ?? this.gueltigAb,
+      betrag: betrag ?? this.betrag,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (ausgabeId.present) {
+      map['ausgabe_id'] = Variable<int>(ausgabeId.value);
+    }
+    if (gueltigAb.present) {
+      map['gueltig_ab'] = Variable<String>(
+        $AusgabenstaendeTable.$convertergueltigAb.toSql(gueltigAb.value),
+      );
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AusgabenstaendeCompanion(')
+          ..write('id: $id, ')
+          ..write('ausgabeId: $ausgabeId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $BeitragsaenderungenTable extends Beitragsaenderungen
+    with TableInfo<$BeitragsaenderungenTable, BeitragsaenderungZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BeitragsaenderungenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _vertragIdMeta = const VerificationMeta(
+    'vertragId',
+  );
+  @override
+  late final GeneratedColumn<int> vertragId = GeneratedColumn<int>(
+    'vertrag_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES vertraege (id)',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> gueltigAb =
+      GeneratedColumn<String>(
+        'gueltig_ab',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($BeitragsaenderungenTable.$convertergueltigAb);
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _erhoehungDurchAnbieterMeta =
+      const VerificationMeta('erhoehungDurchAnbieter');
+  @override
+  late final GeneratedColumn<bool> erhoehungDurchAnbieter =
+      GeneratedColumn<bool>(
+        'erhoehung_durch_anbieter',
+        aliasedName,
+        false,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("erhoehung_durch_anbieter" IN (0, 1))',
+        ),
+        defaultValue: const Constant(false),
+      );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    vertragId,
+    gueltigAb,
+    betrag,
+    erhoehungDurchAnbieter,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'beitragsaenderungen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<BeitragsaenderungZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('vertrag_id')) {
+      context.handle(
+        _vertragIdMeta,
+        vertragId.isAcceptableOrUnknown(data['vertrag_id']!, _vertragIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_vertragIdMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    if (data.containsKey('erhoehung_durch_anbieter')) {
+      context.handle(
+        _erhoehungDurchAnbieterMeta,
+        erhoehungDurchAnbieter.isAcceptableOrUnknown(
+          data['erhoehung_durch_anbieter']!,
+          _erhoehungDurchAnbieterMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {vertragId, gueltigAb},
+  ];
+  @override
+  BeitragsaenderungZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BeitragsaenderungZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      vertragId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}vertrag_id'],
+      )!,
+      gueltigAb: $BeitragsaenderungenTable.$convertergueltigAb.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}gueltig_ab'],
+        )!,
+      ),
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+      erhoehungDurchAnbieter: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}erhoehung_durch_anbieter'],
+      )!,
+    );
+  }
+
+  @override
+  $BeitragsaenderungenTable createAlias(String alias) {
+    return $BeitragsaenderungenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertergueltigAb =
+      const DatumConverter();
+}
+
+class BeitragsaenderungZeile extends DataClass
+    implements Insertable<BeitragsaenderungZeile> {
+  final int id;
+  final int vertragId;
+  final DateTime gueltigAb;
+  final double betrag;
+
+  /// Der Anbieter hat erhöht – nur dann gibt es den Termin
+  /// „Sonderkündigung prüfen“.
+  final bool erhoehungDurchAnbieter;
+  const BeitragsaenderungZeile({
+    required this.id,
+    required this.vertragId,
+    required this.gueltigAb,
+    required this.betrag,
+    required this.erhoehungDurchAnbieter,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['vertrag_id'] = Variable<int>(vertragId);
+    {
+      map['gueltig_ab'] = Variable<String>(
+        $BeitragsaenderungenTable.$convertergueltigAb.toSql(gueltigAb),
+      );
+    }
+    map['betrag'] = Variable<double>(betrag);
+    map['erhoehung_durch_anbieter'] = Variable<bool>(erhoehungDurchAnbieter);
+    return map;
+  }
+
+  BeitragsaenderungenCompanion toCompanion(bool nullToAbsent) {
+    return BeitragsaenderungenCompanion(
+      id: Value(id),
+      vertragId: Value(vertragId),
+      gueltigAb: Value(gueltigAb),
+      betrag: Value(betrag),
+      erhoehungDurchAnbieter: Value(erhoehungDurchAnbieter),
+    );
+  }
+
+  factory BeitragsaenderungZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BeitragsaenderungZeile(
+      id: serializer.fromJson<int>(json['id']),
+      vertragId: serializer.fromJson<int>(json['vertragId']),
+      gueltigAb: serializer.fromJson<DateTime>(json['gueltigAb']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+      erhoehungDurchAnbieter: serializer.fromJson<bool>(
+        json['erhoehungDurchAnbieter'],
+      ),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'vertragId': serializer.toJson<int>(vertragId),
+      'gueltigAb': serializer.toJson<DateTime>(gueltigAb),
+      'betrag': serializer.toJson<double>(betrag),
+      'erhoehungDurchAnbieter': serializer.toJson<bool>(erhoehungDurchAnbieter),
+    };
+  }
+
+  BeitragsaenderungZeile copyWith({
+    int? id,
+    int? vertragId,
+    DateTime? gueltigAb,
+    double? betrag,
+    bool? erhoehungDurchAnbieter,
+  }) => BeitragsaenderungZeile(
+    id: id ?? this.id,
+    vertragId: vertragId ?? this.vertragId,
+    gueltigAb: gueltigAb ?? this.gueltigAb,
+    betrag: betrag ?? this.betrag,
+    erhoehungDurchAnbieter:
+        erhoehungDurchAnbieter ?? this.erhoehungDurchAnbieter,
+  );
+  BeitragsaenderungZeile copyWithCompanion(BeitragsaenderungenCompanion data) {
+    return BeitragsaenderungZeile(
+      id: data.id.present ? data.id.value : this.id,
+      vertragId: data.vertragId.present ? data.vertragId.value : this.vertragId,
+      gueltigAb: data.gueltigAb.present ? data.gueltigAb.value : this.gueltigAb,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+      erhoehungDurchAnbieter: data.erhoehungDurchAnbieter.present
+          ? data.erhoehungDurchAnbieter.value
+          : this.erhoehungDurchAnbieter,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BeitragsaenderungZeile(')
+          ..write('id: $id, ')
+          ..write('vertragId: $vertragId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag, ')
+          ..write('erhoehungDurchAnbieter: $erhoehungDurchAnbieter')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, vertragId, gueltigAb, betrag, erhoehungDurchAnbieter);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BeitragsaenderungZeile &&
+          other.id == this.id &&
+          other.vertragId == this.vertragId &&
+          other.gueltigAb == this.gueltigAb &&
+          other.betrag == this.betrag &&
+          other.erhoehungDurchAnbieter == this.erhoehungDurchAnbieter);
+}
+
+class BeitragsaenderungenCompanion
+    extends UpdateCompanion<BeitragsaenderungZeile> {
+  final Value<int> id;
+  final Value<int> vertragId;
+  final Value<DateTime> gueltigAb;
+  final Value<double> betrag;
+  final Value<bool> erhoehungDurchAnbieter;
+  const BeitragsaenderungenCompanion({
+    this.id = const Value.absent(),
+    this.vertragId = const Value.absent(),
+    this.gueltigAb = const Value.absent(),
+    this.betrag = const Value.absent(),
+    this.erhoehungDurchAnbieter = const Value.absent(),
+  });
+  BeitragsaenderungenCompanion.insert({
+    this.id = const Value.absent(),
+    required int vertragId,
+    required DateTime gueltigAb,
+    required double betrag,
+    this.erhoehungDurchAnbieter = const Value.absent(),
+  }) : vertragId = Value(vertragId),
+       gueltigAb = Value(gueltigAb),
+       betrag = Value(betrag);
+  static Insertable<BeitragsaenderungZeile> custom({
+    Expression<int>? id,
+    Expression<int>? vertragId,
+    Expression<String>? gueltigAb,
+    Expression<double>? betrag,
+    Expression<bool>? erhoehungDurchAnbieter,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (vertragId != null) 'vertrag_id': vertragId,
+      if (gueltigAb != null) 'gueltig_ab': gueltigAb,
+      if (betrag != null) 'betrag': betrag,
+      if (erhoehungDurchAnbieter != null)
+        'erhoehung_durch_anbieter': erhoehungDurchAnbieter,
+    });
+  }
+
+  BeitragsaenderungenCompanion copyWith({
+    Value<int>? id,
+    Value<int>? vertragId,
+    Value<DateTime>? gueltigAb,
+    Value<double>? betrag,
+    Value<bool>? erhoehungDurchAnbieter,
+  }) {
+    return BeitragsaenderungenCompanion(
+      id: id ?? this.id,
+      vertragId: vertragId ?? this.vertragId,
+      gueltigAb: gueltigAb ?? this.gueltigAb,
+      betrag: betrag ?? this.betrag,
+      erhoehungDurchAnbieter:
+          erhoehungDurchAnbieter ?? this.erhoehungDurchAnbieter,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (vertragId.present) {
+      map['vertrag_id'] = Variable<int>(vertragId.value);
+    }
+    if (gueltigAb.present) {
+      map['gueltig_ab'] = Variable<String>(
+        $BeitragsaenderungenTable.$convertergueltigAb.toSql(gueltigAb.value),
+      );
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    if (erhoehungDurchAnbieter.present) {
+      map['erhoehung_durch_anbieter'] = Variable<bool>(
+        erhoehungDurchAnbieter.value,
+      );
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BeitragsaenderungenCompanion(')
+          ..write('id: $id, ')
+          ..write('vertragId: $vertragId, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag, ')
+          ..write('erhoehungDurchAnbieter: $erhoehungDurchAnbieter')
           ..write(')'))
         .toString();
   }
@@ -20541,6 +21939,14 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
   late final $EinnahmenTable einnahmen = $EinnahmenTable(this);
   late final $AusgabenTable ausgaben = $AusgabenTable(this);
   late final $VertraegeTable vertraege = $VertraegeTable(this);
+  late final $EinnahmenstaendeTable einnahmenstaende = $EinnahmenstaendeTable(
+    this,
+  );
+  late final $AusgabenstaendeTable ausgabenstaende = $AusgabenstaendeTable(
+    this,
+  );
+  late final $BeitragsaenderungenTable beitragsaenderungen =
+      $BeitragsaenderungenTable(this);
   late final $KrediteTable kredite = $KrediteTable(this);
   late final $ZahlungenTable zahlungen = $ZahlungenTable(this);
   late final $BuchungenTable buchungen = $BuchungenTable(this);
@@ -20599,6 +22005,9 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
     einnahmen,
     ausgaben,
     vertraege,
+    einnahmenstaende,
+    ausgabenstaende,
+    beitragsaenderungen,
     kredite,
     zahlungen,
     buchungen,
@@ -20659,6 +22068,32 @@ typedef $$EinnahmenTableUpdateCompanionBuilder = EinnahmenCompanion Function({
   Value<String> notiz,
 });
 
+final class $$EinnahmenTableReferences
+    extends BaseReferences<_$AppDatenbank, $EinnahmenTable, EinnahmeZeile> {
+  $$EinnahmenTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<$EinnahmenstaendeTable, List<EinnahmenstandZeile>>
+  _einnahmenstaendeRefsTable(_$AppDatenbank db) =>
+      MultiTypedResultKey.fromTable(
+        db.einnahmenstaende,
+        aliasName: 'einnahmen__id__einnahmenstaende__einnahme_id',
+      );
+
+  $$EinnahmenstaendeTableProcessedTableManager get einnahmenstaendeRefs {
+    final manager = $$EinnahmenstaendeTableTableManager(
+      $_db,
+      $_db.einnahmenstaende,
+    ).filter((f) => f.einnahmeId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _einnahmenstaendeRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
 class $$EinnahmenTableFilterComposer
     extends Composer<_$AppDatenbank, $EinnahmenTable> {
   $$EinnahmenTableFilterComposer({
@@ -20709,6 +22144,31 @@ class $$EinnahmenTableFilterComposer
     column: $table.notiz,
     builder: (column) => ColumnFilters(column),
   );
+
+  Expression<bool> einnahmenstaendeRefs(
+    Expression<bool> Function($$EinnahmenstaendeTableFilterComposer f) f,
+  ) {
+    final $$EinnahmenstaendeTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.einnahmenstaende,
+      getReferencedColumn: (t) => t.einnahmeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EinnahmenstaendeTableFilterComposer(
+            $db: $db,
+            $table: $db.einnahmenstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$EinnahmenTableOrderingComposer
@@ -20795,6 +22255,31 @@ class $$EinnahmenTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  Expression<T> einnahmenstaendeRefs<T extends Object>(
+    Expression<T> Function($$EinnahmenstaendeTableAnnotationComposer a) f,
+  ) {
+    final $$EinnahmenstaendeTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.einnahmenstaende,
+      getReferencedColumn: (t) => t.einnahmeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EinnahmenstaendeTableAnnotationComposer(
+            $db: $db,
+            $table: $db.einnahmenstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$EinnahmenTableTableManager
@@ -20808,12 +22293,9 @@ class $$EinnahmenTableTableManager
           $$EinnahmenTableAnnotationComposer,
           $$EinnahmenTableCreateCompanionBuilder,
           $$EinnahmenTableUpdateCompanionBuilder,
-          (
-            EinnahmeZeile,
-            BaseReferences<_$AppDatenbank, $EinnahmenTable, EinnahmeZeile>,
-          ),
+          (EinnahmeZeile, $$EinnahmenTableReferences),
           EinnahmeZeile,
-          PrefetchHooks Function()
+          PrefetchHooks Function({bool einnahmenstaendeRefs})
         > {
   $$EinnahmenTableTableManager(_$AppDatenbank db, $EinnahmenTable table)
     : super(
@@ -20870,15 +22352,43 @@ class $$EinnahmenTableTableManager
               .map(
                 (e) => (
                   e.readTable<$EinnahmenTable, EinnahmeZeile>(table),
-                  BaseReferences<
-                    _$AppDatenbank,
-                    $EinnahmenTable,
-                    EinnahmeZeile
-                  >(db, table, e),
+                  $$EinnahmenTableReferences(db, table, e),
                 ),
               )
               .toList(),
-          prefetchHooksCallback: null,
+          prefetchHooksCallback: ({einnahmenstaendeRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (einnahmenstaendeRefs) db.einnahmenstaende,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (einnahmenstaendeRefs)
+                    await $_getPrefetchedDataByColumns<
+                      EinnahmeZeile,
+                      $EinnahmenTable,
+                      EinnahmenstandZeile,
+                      $EinnahmenstaendeTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$EinnahmenTableReferences
+                          ._einnahmenstaendeRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$EinnahmenTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).einnahmenstaendeRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'einnahme_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
         ),
       );
 }
@@ -20893,12 +22403,9 @@ typedef $$EinnahmenTableProcessedTableManager =
       $$EinnahmenTableAnnotationComposer,
       $$EinnahmenTableCreateCompanionBuilder,
       $$EinnahmenTableUpdateCompanionBuilder,
-      (
-        EinnahmeZeile,
-        BaseReferences<_$AppDatenbank, $EinnahmenTable, EinnahmeZeile>,
-      ),
+      (EinnahmeZeile, $$EinnahmenTableReferences),
       EinnahmeZeile,
-      PrefetchHooks Function()
+      PrefetchHooks Function({bool einnahmenstaendeRefs})
     >;
 typedef $$AusgabenTableCreateCompanionBuilder = AusgabenCompanion Function({
   Value<int> id,
@@ -20922,6 +22429,31 @@ typedef $$AusgabenTableUpdateCompanionBuilder = AusgabenCompanion Function({
   Value<DateTime?> ende,
   Value<String> notiz,
 });
+
+final class $$AusgabenTableReferences
+    extends BaseReferences<_$AppDatenbank, $AusgabenTable, AusgabeZeile> {
+  $$AusgabenTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<$AusgabenstaendeTable, List<AusgabenstandZeile>>
+  _ausgabenstaendeRefsTable(_$AppDatenbank db) => MultiTypedResultKey.fromTable(
+    db.ausgabenstaende,
+    aliasName: 'ausgaben__id__ausgabenstaende__ausgabe_id',
+  );
+
+  $$AusgabenstaendeTableProcessedTableManager get ausgabenstaendeRefs {
+    final manager = $$AusgabenstaendeTableTableManager(
+      $_db,
+      $_db.ausgabenstaende,
+    ).filter((f) => f.ausgabeId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _ausgabenstaendeRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
 
 class $$AusgabenTableFilterComposer
     extends Composer<_$AppDatenbank, $AusgabenTable> {
@@ -20978,6 +22510,31 @@ class $$AusgabenTableFilterComposer
     column: $table.notiz,
     builder: (column) => ColumnFilters(column),
   );
+
+  Expression<bool> ausgabenstaendeRefs(
+    Expression<bool> Function($$AusgabenstaendeTableFilterComposer f) f,
+  ) {
+    final $$AusgabenstaendeTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.ausgabenstaende,
+      getReferencedColumn: (t) => t.ausgabeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AusgabenstaendeTableFilterComposer(
+            $db: $db,
+            $table: $db.ausgabenstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$AusgabenTableOrderingComposer
@@ -21072,6 +22629,31 @@ class $$AusgabenTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  Expression<T> ausgabenstaendeRefs<T extends Object>(
+    Expression<T> Function($$AusgabenstaendeTableAnnotationComposer a) f,
+  ) {
+    final $$AusgabenstaendeTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.ausgabenstaende,
+      getReferencedColumn: (t) => t.ausgabeId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AusgabenstaendeTableAnnotationComposer(
+            $db: $db,
+            $table: $db.ausgabenstaende,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$AusgabenTableTableManager
@@ -21085,12 +22667,9 @@ class $$AusgabenTableTableManager
           $$AusgabenTableAnnotationComposer,
           $$AusgabenTableCreateCompanionBuilder,
           $$AusgabenTableUpdateCompanionBuilder,
-          (
-            AusgabeZeile,
-            BaseReferences<_$AppDatenbank, $AusgabenTable, AusgabeZeile>,
-          ),
+          (AusgabeZeile, $$AusgabenTableReferences),
           AusgabeZeile,
-          PrefetchHooks Function()
+          PrefetchHooks Function({bool ausgabenstaendeRefs})
         > {
   $$AusgabenTableTableManager(_$AppDatenbank db, $AusgabenTable table)
     : super(
@@ -21151,15 +22730,42 @@ class $$AusgabenTableTableManager
               .map(
                 (e) => (
                   e.readTable<$AusgabenTable, AusgabeZeile>(table),
-                  BaseReferences<_$AppDatenbank, $AusgabenTable, AusgabeZeile>(
-                    db,
-                    table,
-                    e,
-                  ),
+                  $$AusgabenTableReferences(db, table, e),
                 ),
               )
               .toList(),
-          prefetchHooksCallback: null,
+          prefetchHooksCallback: ({ausgabenstaendeRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (ausgabenstaendeRefs) db.ausgabenstaende,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (ausgabenstaendeRefs)
+                    await $_getPrefetchedDataByColumns<
+                      AusgabeZeile,
+                      $AusgabenTable,
+                      AusgabenstandZeile,
+                      $AusgabenstaendeTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$AusgabenTableReferences
+                          ._ausgabenstaendeRefsTable(db),
+                      managerFromTypedResult: (p0) => $$AusgabenTableReferences(
+                        db,
+                        table,
+                        p0,
+                      ).ausgabenstaendeRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'ausgabe_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
         ),
       );
 }
@@ -21174,12 +22780,9 @@ typedef $$AusgabenTableProcessedTableManager =
       $$AusgabenTableAnnotationComposer,
       $$AusgabenTableCreateCompanionBuilder,
       $$AusgabenTableUpdateCompanionBuilder,
-      (
-        AusgabeZeile,
-        BaseReferences<_$AppDatenbank, $AusgabenTable, AusgabeZeile>,
-      ),
+      (AusgabeZeile, $$AusgabenTableReferences),
       AusgabeZeile,
-      PrefetchHooks Function()
+      PrefetchHooks Function({bool ausgabenstaendeRefs})
     >;
 typedef $$VertraegeTableCreateCompanionBuilder = VertraegeCompanion Function({
   Value<int> id,
@@ -21194,6 +22797,13 @@ typedef $$VertraegeTableCreateCompanionBuilder = VertraegeCompanion Function({
   Value<int> mindestlaufzeitMonate,
   Value<int> verlaengerungMonate,
   Value<int> kuendigungsfristMonate,
+  Value<DateTime?> endetAm,
+  Value<String?> notiz,
+  Value<bool?> jederzeitKuendbar,
+  Value<DateTime?> fristGeprueftBis,
+  Value<int?> kuendigungsfristTage,
+  Value<DateTime?> laufzeitAb,
+  Value<double?> betragstoleranz,
 });
 typedef $$VertraegeTableUpdateCompanionBuilder = VertraegeCompanion Function({
   Value<int> id,
@@ -21208,7 +22818,43 @@ typedef $$VertraegeTableUpdateCompanionBuilder = VertraegeCompanion Function({
   Value<int> mindestlaufzeitMonate,
   Value<int> verlaengerungMonate,
   Value<int> kuendigungsfristMonate,
+  Value<DateTime?> endetAm,
+  Value<String?> notiz,
+  Value<bool?> jederzeitKuendbar,
+  Value<DateTime?> fristGeprueftBis,
+  Value<int?> kuendigungsfristTage,
+  Value<DateTime?> laufzeitAb,
+  Value<double?> betragstoleranz,
 });
+
+final class $$VertraegeTableReferences
+    extends BaseReferences<_$AppDatenbank, $VertraegeTable, VertragZeile> {
+  $$VertraegeTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static MultiTypedResultKey<
+    $BeitragsaenderungenTable,
+    List<BeitragsaenderungZeile>
+  >
+  _beitragsaenderungenRefsTable(_$AppDatenbank db) =>
+      MultiTypedResultKey.fromTable(
+        db.beitragsaenderungen,
+        aliasName: 'vertraege__id__beitragsaenderungen__vertrag_id',
+      );
+
+  $$BeitragsaenderungenTableProcessedTableManager get beitragsaenderungenRefs {
+    final manager = $$BeitragsaenderungenTableTableManager(
+      $_db,
+      $_db.beitragsaenderungen,
+    ).filter((f) => f.vertragId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _beitragsaenderungenRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
 
 class $$VertraegeTableFilterComposer
     extends Composer<_$AppDatenbank, $VertraegeTable> {
@@ -21279,6 +22925,69 @@ class $$VertraegeTableFilterComposer
     column: $table.kuendigungsfristMonate,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get endetAm =>
+      $composableBuilder(
+        column: $table.endetAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get jederzeitKuendbar => $composableBuilder(
+    column: $table.jederzeitKuendbar,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get fristGeprueftBis => $composableBuilder(
+    column: $table.fristGeprueftBis,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get kuendigungsfristTage => $composableBuilder(
+    column: $table.kuendigungsfristTage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get laufzeitAb =>
+      $composableBuilder(
+        column: $table.laufzeitAb,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get betragstoleranz => $composableBuilder(
+    column: $table.betragstoleranz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> beitragsaenderungenRefs(
+    Expression<bool> Function($$BeitragsaenderungenTableFilterComposer f) f,
+  ) {
+    final $$BeitragsaenderungenTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.beitragsaenderungen,
+      getReferencedColumn: (t) => t.vertragId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BeitragsaenderungenTableFilterComposer(
+            $db: $db,
+            $table: $db.beitragsaenderungen,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$VertraegeTableOrderingComposer
@@ -21349,6 +23058,41 @@ class $$VertraegeTableOrderingComposer
     column: $table.kuendigungsfristMonate,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get endetAm => $composableBuilder(
+    column: $table.endetAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get jederzeitKuendbar => $composableBuilder(
+    column: $table.jederzeitKuendbar,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fristGeprueftBis => $composableBuilder(
+    column: $table.fristGeprueftBis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get kuendigungsfristTage => $composableBuilder(
+    column: $table.kuendigungsfristTage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get laufzeitAb => $composableBuilder(
+    column: $table.laufzeitAb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betragstoleranz => $composableBuilder(
+    column: $table.betragstoleranz,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$VertraegeTableAnnotationComposer
@@ -21403,6 +23147,65 @@ class $$VertraegeTableAnnotationComposer
     column: $table.kuendigungsfristMonate,
     builder: (column) => column,
   );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get endetAm =>
+      $composableBuilder(column: $table.endetAm, builder: (column) => column);
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<bool> get jederzeitKuendbar => $composableBuilder(
+    column: $table.jederzeitKuendbar,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get fristGeprueftBis =>
+      $composableBuilder(
+        column: $table.fristGeprueftBis,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get kuendigungsfristTage => $composableBuilder(
+    column: $table.kuendigungsfristTage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get laufzeitAb =>
+      $composableBuilder(
+        column: $table.laufzeitAb,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<double> get betragstoleranz => $composableBuilder(
+    column: $table.betragstoleranz,
+    builder: (column) => column,
+  );
+
+  Expression<T> beitragsaenderungenRefs<T extends Object>(
+    Expression<T> Function($$BeitragsaenderungenTableAnnotationComposer a) f,
+  ) {
+    final $$BeitragsaenderungenTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.beitragsaenderungen,
+          getReferencedColumn: (t) => t.vertragId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$BeitragsaenderungenTableAnnotationComposer(
+                $db: $db,
+                $table: $db.beitragsaenderungen,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
 }
 
 class $$VertraegeTableTableManager
@@ -21416,12 +23219,9 @@ class $$VertraegeTableTableManager
           $$VertraegeTableAnnotationComposer,
           $$VertraegeTableCreateCompanionBuilder,
           $$VertraegeTableUpdateCompanionBuilder,
-          (
-            VertragZeile,
-            BaseReferences<_$AppDatenbank, $VertraegeTable, VertragZeile>,
-          ),
+          (VertragZeile, $$VertraegeTableReferences),
           VertragZeile,
-          PrefetchHooks Function()
+          PrefetchHooks Function({bool beitragsaenderungenRefs})
         > {
   $$VertraegeTableTableManager(_$AppDatenbank db, $VertraegeTable table)
     : super(
@@ -21448,6 +23248,13 @@ class $$VertraegeTableTableManager
                 Value<int> mindestlaufzeitMonate = const Value.absent(),
                 Value<int> verlaengerungMonate = const Value.absent(),
                 Value<int> kuendigungsfristMonate = const Value.absent(),
+                Value<DateTime?> endetAm = const Value.absent(),
+                Value<String?> notiz = const Value.absent(),
+                Value<bool?> jederzeitKuendbar = const Value.absent(),
+                Value<DateTime?> fristGeprueftBis = const Value.absent(),
+                Value<int?> kuendigungsfristTage = const Value.absent(),
+                Value<DateTime?> laufzeitAb = const Value.absent(),
+                Value<double?> betragstoleranz = const Value.absent(),
               }) => VertraegeCompanion(
                 id: id,
                 name: name,
@@ -21461,6 +23268,13 @@ class $$VertraegeTableTableManager
                 mindestlaufzeitMonate: mindestlaufzeitMonate,
                 verlaengerungMonate: verlaengerungMonate,
                 kuendigungsfristMonate: kuendigungsfristMonate,
+                endetAm: endetAm,
+                notiz: notiz,
+                jederzeitKuendbar: jederzeitKuendbar,
+                fristGeprueftBis: fristGeprueftBis,
+                kuendigungsfristTage: kuendigungsfristTage,
+                laufzeitAb: laufzeitAb,
+                betragstoleranz: betragstoleranz,
               ),
           createCompanionCallback:
               ({
@@ -21476,6 +23290,13 @@ class $$VertraegeTableTableManager
                 Value<int> mindestlaufzeitMonate = const Value.absent(),
                 Value<int> verlaengerungMonate = const Value.absent(),
                 Value<int> kuendigungsfristMonate = const Value.absent(),
+                Value<DateTime?> endetAm = const Value.absent(),
+                Value<String?> notiz = const Value.absent(),
+                Value<bool?> jederzeitKuendbar = const Value.absent(),
+                Value<DateTime?> fristGeprueftBis = const Value.absent(),
+                Value<int?> kuendigungsfristTage = const Value.absent(),
+                Value<DateTime?> laufzeitAb = const Value.absent(),
+                Value<double?> betragstoleranz = const Value.absent(),
               }) => VertraegeCompanion.insert(
                 id: id,
                 name: name,
@@ -21489,20 +23310,55 @@ class $$VertraegeTableTableManager
                 mindestlaufzeitMonate: mindestlaufzeitMonate,
                 verlaengerungMonate: verlaengerungMonate,
                 kuendigungsfristMonate: kuendigungsfristMonate,
+                endetAm: endetAm,
+                notiz: notiz,
+                jederzeitKuendbar: jederzeitKuendbar,
+                fristGeprueftBis: fristGeprueftBis,
+                kuendigungsfristTage: kuendigungsfristTage,
+                laufzeitAb: laufzeitAb,
+                betragstoleranz: betragstoleranz,
               ),
           withReferenceMapper: (p0) => p0
               .map(
                 (e) => (
                   e.readTable<$VertraegeTable, VertragZeile>(table),
-                  BaseReferences<_$AppDatenbank, $VertraegeTable, VertragZeile>(
-                    db,
-                    table,
-                    e,
-                  ),
+                  $$VertraegeTableReferences(db, table, e),
                 ),
               )
               .toList(),
-          prefetchHooksCallback: null,
+          prefetchHooksCallback: ({beitragsaenderungenRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (beitragsaenderungenRefs) db.beitragsaenderungen,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (beitragsaenderungenRefs)
+                    await $_getPrefetchedDataByColumns<
+                      VertragZeile,
+                      $VertraegeTable,
+                      BeitragsaenderungZeile,
+                      $BeitragsaenderungenTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$VertraegeTableReferences
+                          ._beitragsaenderungenRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$VertraegeTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).beitragsaenderungenRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'vertrag_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
         ),
       );
 }
@@ -21517,12 +23373,947 @@ typedef $$VertraegeTableProcessedTableManager =
       $$VertraegeTableAnnotationComposer,
       $$VertraegeTableCreateCompanionBuilder,
       $$VertraegeTableUpdateCompanionBuilder,
-      (
-        VertragZeile,
-        BaseReferences<_$AppDatenbank, $VertraegeTable, VertragZeile>,
-      ),
+      (VertragZeile, $$VertraegeTableReferences),
       VertragZeile,
-      PrefetchHooks Function()
+      PrefetchHooks Function({bool beitragsaenderungenRefs})
+    >;
+typedef $$EinnahmenstaendeTableCreateCompanionBuilder =
+    EinnahmenstaendeCompanion Function({
+      Value<int> id,
+      required int einnahmeId,
+      required DateTime gueltigAb,
+      required double betrag,
+    });
+typedef $$EinnahmenstaendeTableUpdateCompanionBuilder =
+    EinnahmenstaendeCompanion Function({
+      Value<int> id,
+      Value<int> einnahmeId,
+      Value<DateTime> gueltigAb,
+      Value<double> betrag,
+    });
+
+final class $$EinnahmenstaendeTableReferences
+    extends
+        BaseReferences<
+          _$AppDatenbank,
+          $EinnahmenstaendeTable,
+          EinnahmenstandZeile
+        > {
+  $$EinnahmenstaendeTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $EinnahmenTable _einnahmeIdTable(_$AppDatenbank db) =>
+      db.einnahmen.createAlias('einnahmenstaende__einnahme_id__einnahmen__id');
+
+  $$EinnahmenTableProcessedTableManager get einnahmeId {
+    final $_column = $_itemColumn<int>('einnahme_id')!;
+
+    final manager = $$EinnahmenTableTableManager(
+      $_db,
+      $_db.einnahmen,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_einnahmeIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$EinnahmenstaendeTableFilterComposer
+    extends Composer<_$AppDatenbank, $EinnahmenstaendeTable> {
+  $$EinnahmenstaendeTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get gueltigAb =>
+      $composableBuilder(
+        column: $table.gueltigAb,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$EinnahmenTableFilterComposer get einnahmeId {
+    final $$EinnahmenTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.einnahmeId,
+      referencedTable: $db.einnahmen,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EinnahmenTableFilterComposer(
+            $db: $db,
+            $table: $db.einnahmen,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$EinnahmenstaendeTableOrderingComposer
+    extends Composer<_$AppDatenbank, $EinnahmenstaendeTable> {
+  $$EinnahmenstaendeTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gueltigAb => $composableBuilder(
+    column: $table.gueltigAb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$EinnahmenTableOrderingComposer get einnahmeId {
+    final $$EinnahmenTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.einnahmeId,
+      referencedTable: $db.einnahmen,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EinnahmenTableOrderingComposer(
+            $db: $db,
+            $table: $db.einnahmen,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$EinnahmenstaendeTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $EinnahmenstaendeTable> {
+  $$EinnahmenstaendeTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get gueltigAb =>
+      $composableBuilder(column: $table.gueltigAb, builder: (column) => column);
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  $$EinnahmenTableAnnotationComposer get einnahmeId {
+    final $$EinnahmenTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.einnahmeId,
+      referencedTable: $db.einnahmen,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$EinnahmenTableAnnotationComposer(
+            $db: $db,
+            $table: $db.einnahmen,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$EinnahmenstaendeTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $EinnahmenstaendeTable,
+          EinnahmenstandZeile,
+          $$EinnahmenstaendeTableFilterComposer,
+          $$EinnahmenstaendeTableOrderingComposer,
+          $$EinnahmenstaendeTableAnnotationComposer,
+          $$EinnahmenstaendeTableCreateCompanionBuilder,
+          $$EinnahmenstaendeTableUpdateCompanionBuilder,
+          (EinnahmenstandZeile, $$EinnahmenstaendeTableReferences),
+          EinnahmenstandZeile,
+          PrefetchHooks Function({bool einnahmeId})
+        > {
+  $$EinnahmenstaendeTableTableManager(
+    _$AppDatenbank db,
+    $EinnahmenstaendeTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$EinnahmenstaendeTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$EinnahmenstaendeTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$EinnahmenstaendeTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> einnahmeId = const Value.absent(),
+                Value<DateTime> gueltigAb = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+              }) => EinnahmenstaendeCompanion(
+                id: id,
+                einnahmeId: einnahmeId,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int einnahmeId,
+                required DateTime gueltigAb,
+                required double betrag,
+              }) => EinnahmenstaendeCompanion.insert(
+                id: id,
+                einnahmeId: einnahmeId,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$EinnahmenstaendeTable, EinnahmenstandZeile>(
+                    table,
+                  ),
+                  $$EinnahmenstaendeTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({einnahmeId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (einnahmeId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.einnahmeId,
+                        referencedTable: $$EinnahmenstaendeTableReferences
+                            ._einnahmeIdTable(db),
+                        referencedColumn: $$EinnahmenstaendeTableReferences
+                            ._einnahmeIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$EinnahmenstaendeTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $EinnahmenstaendeTable,
+      EinnahmenstandZeile,
+      $$EinnahmenstaendeTableFilterComposer,
+      $$EinnahmenstaendeTableOrderingComposer,
+      $$EinnahmenstaendeTableAnnotationComposer,
+      $$EinnahmenstaendeTableCreateCompanionBuilder,
+      $$EinnahmenstaendeTableUpdateCompanionBuilder,
+      (EinnahmenstandZeile, $$EinnahmenstaendeTableReferences),
+      EinnahmenstandZeile,
+      PrefetchHooks Function({bool einnahmeId})
+    >;
+typedef $$AusgabenstaendeTableCreateCompanionBuilder =
+    AusgabenstaendeCompanion Function({
+      Value<int> id,
+      required int ausgabeId,
+      required DateTime gueltigAb,
+      required double betrag,
+    });
+typedef $$AusgabenstaendeTableUpdateCompanionBuilder =
+    AusgabenstaendeCompanion Function({
+      Value<int> id,
+      Value<int> ausgabeId,
+      Value<DateTime> gueltigAb,
+      Value<double> betrag,
+    });
+
+final class $$AusgabenstaendeTableReferences
+    extends
+        BaseReferences<
+          _$AppDatenbank,
+          $AusgabenstaendeTable,
+          AusgabenstandZeile
+        > {
+  $$AusgabenstaendeTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $AusgabenTable _ausgabeIdTable(_$AppDatenbank db) =>
+      db.ausgaben.createAlias('ausgabenstaende__ausgabe_id__ausgaben__id');
+
+  $$AusgabenTableProcessedTableManager get ausgabeId {
+    final $_column = $_itemColumn<int>('ausgabe_id')!;
+
+    final manager = $$AusgabenTableTableManager(
+      $_db,
+      $_db.ausgaben,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_ausgabeIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$AusgabenstaendeTableFilterComposer
+    extends Composer<_$AppDatenbank, $AusgabenstaendeTable> {
+  $$AusgabenstaendeTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get gueltigAb =>
+      $composableBuilder(
+        column: $table.gueltigAb,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$AusgabenTableFilterComposer get ausgabeId {
+    final $$AusgabenTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.ausgabeId,
+      referencedTable: $db.ausgaben,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AusgabenTableFilterComposer(
+            $db: $db,
+            $table: $db.ausgaben,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AusgabenstaendeTableOrderingComposer
+    extends Composer<_$AppDatenbank, $AusgabenstaendeTable> {
+  $$AusgabenstaendeTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gueltigAb => $composableBuilder(
+    column: $table.gueltigAb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$AusgabenTableOrderingComposer get ausgabeId {
+    final $$AusgabenTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.ausgabeId,
+      referencedTable: $db.ausgaben,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AusgabenTableOrderingComposer(
+            $db: $db,
+            $table: $db.ausgaben,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AusgabenstaendeTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $AusgabenstaendeTable> {
+  $$AusgabenstaendeTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get gueltigAb =>
+      $composableBuilder(column: $table.gueltigAb, builder: (column) => column);
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  $$AusgabenTableAnnotationComposer get ausgabeId {
+    final $$AusgabenTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.ausgabeId,
+      referencedTable: $db.ausgaben,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$AusgabenTableAnnotationComposer(
+            $db: $db,
+            $table: $db.ausgaben,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$AusgabenstaendeTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $AusgabenstaendeTable,
+          AusgabenstandZeile,
+          $$AusgabenstaendeTableFilterComposer,
+          $$AusgabenstaendeTableOrderingComposer,
+          $$AusgabenstaendeTableAnnotationComposer,
+          $$AusgabenstaendeTableCreateCompanionBuilder,
+          $$AusgabenstaendeTableUpdateCompanionBuilder,
+          (AusgabenstandZeile, $$AusgabenstaendeTableReferences),
+          AusgabenstandZeile,
+          PrefetchHooks Function({bool ausgabeId})
+        > {
+  $$AusgabenstaendeTableTableManager(
+    _$AppDatenbank db,
+    $AusgabenstaendeTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AusgabenstaendeTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AusgabenstaendeTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AusgabenstaendeTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> ausgabeId = const Value.absent(),
+                Value<DateTime> gueltigAb = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+              }) => AusgabenstaendeCompanion(
+                id: id,
+                ausgabeId: ausgabeId,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int ausgabeId,
+                required DateTime gueltigAb,
+                required double betrag,
+              }) => AusgabenstaendeCompanion.insert(
+                id: id,
+                ausgabeId: ausgabeId,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AusgabenstaendeTable, AusgabenstandZeile>(table),
+                  $$AusgabenstaendeTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({ausgabeId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (ausgabeId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.ausgabeId,
+                        referencedTable: $$AusgabenstaendeTableReferences
+                            ._ausgabeIdTable(db),
+                        referencedColumn: $$AusgabenstaendeTableReferences
+                            ._ausgabeIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$AusgabenstaendeTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $AusgabenstaendeTable,
+      AusgabenstandZeile,
+      $$AusgabenstaendeTableFilterComposer,
+      $$AusgabenstaendeTableOrderingComposer,
+      $$AusgabenstaendeTableAnnotationComposer,
+      $$AusgabenstaendeTableCreateCompanionBuilder,
+      $$AusgabenstaendeTableUpdateCompanionBuilder,
+      (AusgabenstandZeile, $$AusgabenstaendeTableReferences),
+      AusgabenstandZeile,
+      PrefetchHooks Function({bool ausgabeId})
+    >;
+typedef $$BeitragsaenderungenTableCreateCompanionBuilder =
+    BeitragsaenderungenCompanion Function({
+      Value<int> id,
+      required int vertragId,
+      required DateTime gueltigAb,
+      required double betrag,
+      Value<bool> erhoehungDurchAnbieter,
+    });
+typedef $$BeitragsaenderungenTableUpdateCompanionBuilder =
+    BeitragsaenderungenCompanion Function({
+      Value<int> id,
+      Value<int> vertragId,
+      Value<DateTime> gueltigAb,
+      Value<double> betrag,
+      Value<bool> erhoehungDurchAnbieter,
+    });
+
+final class $$BeitragsaenderungenTableReferences
+    extends
+        BaseReferences<
+          _$AppDatenbank,
+          $BeitragsaenderungenTable,
+          BeitragsaenderungZeile
+        > {
+  $$BeitragsaenderungenTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $VertraegeTable _vertragIdTable(_$AppDatenbank db) => db.vertraege
+      .createAlias('beitragsaenderungen__vertrag_id__vertraege__id');
+
+  $$VertraegeTableProcessedTableManager get vertragId {
+    final $_column = $_itemColumn<int>('vertrag_id')!;
+
+    final manager = $$VertraegeTableTableManager(
+      $_db,
+      $_db.vertraege,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_vertragIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$BeitragsaenderungenTableFilterComposer
+    extends Composer<_$AppDatenbank, $BeitragsaenderungenTable> {
+  $$BeitragsaenderungenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get gueltigAb =>
+      $composableBuilder(
+        column: $table.gueltigAb,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get erhoehungDurchAnbieter => $composableBuilder(
+    column: $table.erhoehungDurchAnbieter,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$VertraegeTableFilterComposer get vertragId {
+    final $$VertraegeTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.vertragId,
+      referencedTable: $db.vertraege,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$VertraegeTableFilterComposer(
+            $db: $db,
+            $table: $db.vertraege,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$BeitragsaenderungenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $BeitragsaenderungenTable> {
+  $$BeitragsaenderungenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gueltigAb => $composableBuilder(
+    column: $table.gueltigAb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get erhoehungDurchAnbieter => $composableBuilder(
+    column: $table.erhoehungDurchAnbieter,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$VertraegeTableOrderingComposer get vertragId {
+    final $$VertraegeTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.vertragId,
+      referencedTable: $db.vertraege,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$VertraegeTableOrderingComposer(
+            $db: $db,
+            $table: $db.vertraege,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$BeitragsaenderungenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $BeitragsaenderungenTable> {
+  $$BeitragsaenderungenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get gueltigAb =>
+      $composableBuilder(column: $table.gueltigAb, builder: (column) => column);
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  GeneratedColumn<bool> get erhoehungDurchAnbieter => $composableBuilder(
+    column: $table.erhoehungDurchAnbieter,
+    builder: (column) => column,
+  );
+
+  $$VertraegeTableAnnotationComposer get vertragId {
+    final $$VertraegeTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.vertragId,
+      referencedTable: $db.vertraege,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$VertraegeTableAnnotationComposer(
+            $db: $db,
+            $table: $db.vertraege,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$BeitragsaenderungenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $BeitragsaenderungenTable,
+          BeitragsaenderungZeile,
+          $$BeitragsaenderungenTableFilterComposer,
+          $$BeitragsaenderungenTableOrderingComposer,
+          $$BeitragsaenderungenTableAnnotationComposer,
+          $$BeitragsaenderungenTableCreateCompanionBuilder,
+          $$BeitragsaenderungenTableUpdateCompanionBuilder,
+          (BeitragsaenderungZeile, $$BeitragsaenderungenTableReferences),
+          BeitragsaenderungZeile,
+          PrefetchHooks Function({bool vertragId})
+        > {
+  $$BeitragsaenderungenTableTableManager(
+    _$AppDatenbank db,
+    $BeitragsaenderungenTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BeitragsaenderungenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BeitragsaenderungenTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$BeitragsaenderungenTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> vertragId = const Value.absent(),
+                Value<DateTime> gueltigAb = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+                Value<bool> erhoehungDurchAnbieter = const Value.absent(),
+              }) => BeitragsaenderungenCompanion(
+                id: id,
+                vertragId: vertragId,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+                erhoehungDurchAnbieter: erhoehungDurchAnbieter,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int vertragId,
+                required DateTime gueltigAb,
+                required double betrag,
+                Value<bool> erhoehungDurchAnbieter = const Value.absent(),
+              }) => BeitragsaenderungenCompanion.insert(
+                id: id,
+                vertragId: vertragId,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+                erhoehungDurchAnbieter: erhoehungDurchAnbieter,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $BeitragsaenderungenTable,
+                    BeitragsaenderungZeile
+                  >(table),
+                  $$BeitragsaenderungenTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({vertragId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (vertragId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.vertragId,
+                        referencedTable: $$BeitragsaenderungenTableReferences
+                            ._vertragIdTable(db),
+                        referencedColumn: $$BeitragsaenderungenTableReferences
+                            ._vertragIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$BeitragsaenderungenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $BeitragsaenderungenTable,
+      BeitragsaenderungZeile,
+      $$BeitragsaenderungenTableFilterComposer,
+      $$BeitragsaenderungenTableOrderingComposer,
+      $$BeitragsaenderungenTableAnnotationComposer,
+      $$BeitragsaenderungenTableCreateCompanionBuilder,
+      $$BeitragsaenderungenTableUpdateCompanionBuilder,
+      (BeitragsaenderungZeile, $$BeitragsaenderungenTableReferences),
+      BeitragsaenderungZeile,
+      PrefetchHooks Function({bool vertragId})
     >;
 typedef $$KrediteTableCreateCompanionBuilder = KrediteCompanion Function({
   Value<int> id,
@@ -32631,6 +35422,12 @@ class $AppDatenbankManager {
       $$AusgabenTableTableManager(_db, _db.ausgaben);
   $$VertraegeTableTableManager get vertraege =>
       $$VertraegeTableTableManager(_db, _db.vertraege);
+  $$EinnahmenstaendeTableTableManager get einnahmenstaende =>
+      $$EinnahmenstaendeTableTableManager(_db, _db.einnahmenstaende);
+  $$AusgabenstaendeTableTableManager get ausgabenstaende =>
+      $$AusgabenstaendeTableTableManager(_db, _db.ausgabenstaende);
+  $$BeitragsaenderungenTableTableManager get beitragsaenderungen =>
+      $$BeitragsaenderungenTableTableManager(_db, _db.beitragsaenderungen);
   $$KrediteTableTableManager get kredite =>
       $$KrediteTableTableManager(_db, _db.kredite);
   $$ZahlungenTableTableManager get zahlungen =>

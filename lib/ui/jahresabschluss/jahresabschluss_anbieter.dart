@@ -6,17 +6,20 @@ import '../../core/excel/datum.dart';
 import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
+import '../../data/posten_repository.dart';
 import '../../domain/jahresabschluss/abschlusswerte.dart';
 import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/vermoegen/jahresendstand.dart';
+import '../../domain/versicherungen/versicherungscheck.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
+import '../posten/posten_anbieter.dart';
 import '../steuer/steuer_anbieter.dart';
-import '../versicherungen/versicherungen_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
+import '../vertraege/vertraege_anbieter.dart';
 import '../zaehler/nebenkosten_anbieter.dart';
 
 // Die Checkliste steht in einer eigenen Datei; wer diese hier importiert,
@@ -39,8 +42,16 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
   final kredite = ref.watch(kredituebersichtProvider);
   final sparziele = ref.watch(sparzieluebersichtProvider);
   final nebenkosten = ref.watch(nebenkostenProvider);
+  final vertraege = ref.watch(vertragsuebersichtProvider);
 
-  for (final quelle in <AsyncValue<Object?>>[plan, vermoegen, kredite, sparziele, nebenkosten]) {
+  for (final quelle in <AsyncValue<Object?>>[
+    plan,
+    vermoegen,
+    kredite,
+    sparziele,
+    nebenkosten,
+    vertraege,
+  ]) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
@@ -49,8 +60,6 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
   final nk = nebenkosten.requireValue;
   // Die Steuerschätzung des Planjahres – ohne Lohn und Renten sagt sie nichts aus.
   final planjahr = ref.watch(planjahrProvider);
-  // Der Versicherungscheck hält den Abschluss nicht auf.
-  final versicherungen = ref.watch(versicherungsuebersichtProvider).value;
   final steuer =
       planjahr == null ? null : ref.watch(steueruebersichtFuerProvider(planjahr)).value;
   return AsyncData(berechneJahresabschluss(
@@ -60,7 +69,12 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
     schulden: v.verbindlichkeiten,
     zinskosten: kredite.requireValue.fold(0, (summe, k) => summe + k.stand.zinsenImPlanjahr),
     tilgung: kredite.requireValue.fold(0, (summe, k) => summe + k.stand.tilgungImPlanjahr),
-    versicherungsbeitraege: versicherungen?.check.beitraegeJahr,
+    // Was die Versicherungen im Planjahr kosten, Monat für Monat: Eine, die
+    // im Jahr beginnt oder endet, zählt nur mit ihren Monaten darin.
+    versicherungsbeitraege: versicherungsbeitraegeImJahr([
+      for (final v in vertraege.requireValue)
+        (kategorie: v.vertrag.kategorie, imJahr: v.lauf.sollImPlanjahr),
+    ]),
     steuerErgebnis: steuer != null && steuer.hatEinkuenfte ? steuer.schaetzung.erstattung : null,
     nebenkostenErgebnis: nk.positionen.isEmpty ? null : nk.ergebnis.ergebnis,
     sparzieleAngespart:
@@ -151,10 +165,10 @@ class Abschlusseingabe {
 }
 
 /// Die Vorlage des Abschlussdialogs für das Planjahr. Sie wartet, bis jede
-/// Quelle einen Wert hat – auch Steuer und Versicherungen, die der
-/// Jahresabschluss sonst ohne sie rechnet: Öffnet der Dialog vorher, fehlte
-/// sonst still ein Wert. Scheitern diese beiden, bleibt ihr Wert leer; scheitert
-/// eine andere Quelle, die ganze Vorlage.
+/// Quelle einen Wert hat – auch die Steuer, die der Jahresabschluss sonst ohne
+/// sie rechnet: Öffnet der Dialog vorher, fehlte sonst still ein Wert.
+/// Scheitert die Steuer, bleibt ihr Wert leer; scheitert eine andere Quelle,
+/// die ganze Vorlage.
 final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final stichtag = ref.watch(stichtagProvider);
   final planjahr = ref.watch(planjahrProvider);
@@ -171,7 +185,6 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final sparziele = ref.watch(sparzieluebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
   final steuer = ref.watch(steueruebersichtFuerProvider(planjahr));
-  final versicherungen = ref.watch(versicherungsuebersichtProvider);
 
   final pflicht = <AsyncValue<Object?>>[
     abschluss, plan, staende, heute, schulden, nebenkosten, archiv, positionen, sparziele,
@@ -181,9 +194,7 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
-  for (final quelle in [steuer, versicherungen]) {
-    if (!quelle.hasValue && !quelle.hasError) return const AsyncLoading();
-  }
+  if (!steuer.hasValue && !steuer.hasError) return const AsyncLoading();
 
   final a = abschluss.requireValue;
   final p = plan.requireValue;
@@ -223,7 +234,9 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     ref.watch(alleZahlungenProvider),
     ref.watch(abrechnungenProvider),
     steuer,
-    versicherungen,
+    ref.watch(betragsstaendeProvider(Postenart.einnahme)),
+    ref.watch(betragsstaendeProvider(Postenart.ausgabe)),
+    ref.watch(beitragsaenderungenProvider),
   ];
 
   return AsyncData(Abschlussvorlage(

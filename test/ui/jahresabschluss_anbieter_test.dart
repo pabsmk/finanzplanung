@@ -17,10 +17,14 @@ import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
+import 'package:finanzplanung/ui/versicherungen/versicherungen_anbieter.dart';
+import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
+
+import 'mappe_daten.dart';
 
 void main() {
   late AppDatenbank db;
@@ -534,6 +538,93 @@ void main() {
       strom.addError(StateError('kaputt'));
       expect(await sobald(ruecknahmeProvider, (r) => r == null), isNull);
       expect(container!.read(archivjahreProvider).hasError, isTrue);
+    });
+  });
+
+  group('Versicherungsbeiträge im Planjahr', () {
+    Future<void> versicherung({
+      String kategorie = 'Versicherungen',
+      double betrag = 20,
+      String status = 'Aktiv',
+      DateTime? beginn,
+      DateTime? endetAm,
+    }) =>
+        db.into(db.vertraege).insert(VertraegeCompanion.insert(
+              name: 'Privathaftpflicht',
+              kategorie: kategorie,
+              betrag: betrag,
+              intervall: 'monatlich',
+              status: Value(status),
+              beginn: Value(beginn),
+              endetAm: Value(endetAm),
+            ));
+
+    Future<double?> beitraege(DateTime stichtag) async {
+      anbieter(stichtag);
+      final abschluss = await sobald(jahresabschlussProvider, (a) => a.hasValue);
+      return abschluss.requireValue.versicherungsbeitraege;
+    }
+
+    test('eine Versicherung, die erst nach dem Planjahr beginnt, kostet darin nichts', () async {
+      await versicherung(beginn: DateTime.utc(2027, 2, 1));
+      expect(await beitraege(DateTime.utc(2027, 1, 7)), closeTo(0, 0.001));
+    });
+
+    test('eine, die im Planjahr beginnt, zählt ihre Monate darin', () async {
+      await versicherung(beginn: DateTime.utc(2026, 7, 1));
+      expect(await beitraege(DateTime.utc(2027, 1, 7)), closeTo(120, 0.001));
+    });
+
+    test('eine gekündigte mit Ende am 31.12. zählt das ganze Planjahr', () async {
+      await versicherung(status: 'Gekündigt', endetAm: DateTime.utc(2026, 12, 31));
+      expect(await beitraege(DateTime.utc(2027, 1, 7)), closeTo(240, 0.001));
+    });
+
+    test('die Kategorie zählt ohne Rücksicht auf Groß- und Kleinschreibung', () async {
+      await versicherung(kategorie: 'versicherungen', betrag: 10);
+      expect(await beitraege(DateTime.utc(2027, 1, 7)), closeTo(120, 0.001));
+    });
+
+    test('ohne Versicherungsverträge ist der Wert 0, nicht leer', () async {
+      expect(await beitraege(DateTime.utc(2027, 1, 7)), 0);
+    });
+
+    test('die Mappe: genau die Summe der Monate, Vertrag für Vertrag', () async {
+      await ladeMappe(db);
+      await db.setzeEinstellung(Einstellung.planjahr, '2026');
+      expect(await beitraege(DateTime.utc(2026, 12, 3)), equals(1723.0));
+    });
+
+    test('die Vorlage wartet nicht auf den Versicherungscheck', () async {
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        versicherungsuebersichtProvider.overrideWithValue(const AsyncLoading()),
+      ]);
+      final v = await vorlage();
+      expect(v.abschluss.versicherungsbeitraege, 0);
+    });
+
+    test('lädt der Strom der Beitragsänderungen neu, meldet die Vorlage laedtNeu', () async {
+      final strom = StreamController<List<BeitragsaenderungZeile>>.broadcast();
+      addTearDown(strom.close);
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        beitragsaenderungenProvider.overrideWith((ref) => strom.stream),
+      ]);
+      container!.listen(abschlussvorlageProvider, (_, _) {});
+      // Ohne Beitragsänderungen fehlt die Vertragsübersicht und mit ihr die Vorlage.
+      await sobald(archivjahreProvider, (a) => a.hasValue);
+      expect(container!.read(abschlussvorlageProvider).hasValue, isFalse);
+
+      final fertig = sobald(abschlussvorlageProvider, (v) => v.hasValue);
+      strom.add(const []);
+      expect((await fertig).requireValue.laedtNeu, isFalse);
+
+      container!.invalidate(beitragsaenderungenProvider);
+      final neu = await sobald(abschlussvorlageProvider, (v) => v.value?.laedtNeu ?? false);
+      expect(neu.requireValue.abschluss.jahr, 2026);
+
+      final wieder = sobald(abschlussvorlageProvider, (v) => v.value?.laedtNeu == false);
+      strom.add(const []);
+      await wieder;
     });
   });
 }

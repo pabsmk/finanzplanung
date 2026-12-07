@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/drift.dart' show OrderingTerm, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
@@ -18,7 +18,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// `finanzplanung-v15.sqlite` aus Version 1.1.0, `finanzplanung-v16.sqlite`
 /// mit liquiden Mitteln, Kontostand und Sparzielen am Monatsstand,
 /// `finanzplanung-v17.sqlite` mit den neuen Spalten der archivierten Jahre –
-/// mit dem Jahresblatt in `Jahre` und den Werten 2027.
+/// mit dem Jahresblatt in `Jahre` und den Werten 2027,
+/// `finanzplanung-v18.sqlite` mit Betrags- und Beitragsänderungen und den neuen
+/// Angaben am Vertrag.
 /// Mit jedem neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der
 /// Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
@@ -663,6 +665,153 @@ void main() {
       '${parameterlieferungen.last.nummer}',
     );
     expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+  });
+
+  for (final stand in [14, 15, 16, 17]) {
+    test('Stand $stand: Die Verträge bleiben, die neuen Spalten und Tabellen stehen leer',
+        () async {
+      late _Zeilen vorher;
+      final db = AppDatenbank(NativeDatabase(lege(stand), setup: (roh) {
+        vorher = [for (final z in roh.select('SELECT * FROM vertraege ORDER BY id')) Map.of(z)];
+        // Ein schon geteilter Posten, wie ihn „Betrag ändern ab …“ bisher
+        // hinterließ: zwei Zeilen, die eine endet am Tag vor der anderen.
+        roh.execute(
+          'INSERT INTO einnahmen (bezeichnung, kategorie, betrag, intervall, beginn, ende, notiz) '
+          "VALUES ('Altersrente', 'Rente', 1086.86, 'monatlich', '2025-06-01', '2026-06-30', ''), "
+          "('Altersrente', 'Rente', 1100, 'monatlich', '2026-07-01', NULL, '')",
+        );
+      }));
+      addTearDown(db.close);
+
+      // Die Datenbank öffnet sich – und stellt sich um – mit der ersten Abfrage.
+      await db.customSelect('SELECT 1').get();
+      expect(vorher, isNotEmpty);
+      final nachher = [
+        for (final z in await db.customSelect('SELECT * FROM vertraege ORDER BY id').get())
+          Map.of(z.data),
+      ];
+      expect(nachher, hasLength(vorher.length));
+      for (final (i, alt) in vorher.indexed) {
+        expect({for (final s in alt.keys) s: nachher[i][s]}, alt, reason: '${alt['name']}');
+        final neu = {
+          for (final e in nachher[i].entries)
+            if (!alt.containsKey(e.key)) e.key: e.value,
+        };
+        expect(neu.keys, [
+          'endet_am',
+          'notiz',
+          'jederzeit_kuendbar',
+          'frist_geprueft_bis',
+          'kuendigungsfrist_tage',
+          'laufzeit_ab',
+          'betragstoleranz',
+        ]);
+        expect(neu.values, everyElement(isNull), reason: '${alt['name']}');
+      }
+      final vertraege = await db.select(db.vertraege).get();
+      expect(vertraege, hasLength(vorher.length));
+      for (final v in vertraege) {
+        expect(
+          [
+            v.endetAm,
+            v.notiz,
+            v.jederzeitKuendbar,
+            v.fristGeprueftBis,
+            v.kuendigungsfristTage,
+            v.laufzeitAb,
+            v.betragstoleranz,
+          ],
+          everyElement(isNull),
+          reason: v.name,
+        );
+      }
+
+      expect(await db.select(db.einnahmenstaende).get(), isEmpty);
+      expect(await db.select(db.ausgabenstaende).get(), isEmpty);
+      expect(await db.select(db.beitragsaenderungen).get(), isEmpty);
+      // Aus dem geteilten Posten wird kein Stand: Es bleiben zwei Zeilen.
+      final renten = await (db.select(db.einnahmen)
+            ..where((e) => e.bezeichnung.equals('Altersrente'))
+            ..orderBy([(e) => OrderingTerm.asc(e.id)]))
+          .get();
+      expect(
+        [for (final e in renten) (e.kategorie, e.betrag, e.intervall, e.beginn, e.ende, e.notiz)],
+        [
+          ('Rente', 1086.86, 'monatlich', DateTime.utc(2025, 6, 1), DateTime.utc(2026, 6, 30), ''),
+          ('Rente', 1100.0, 'monatlich', DateTime.utc(2026, 7, 1), null, ''),
+        ],
+      );
+      expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+      expect(AppDatenbank.schema, 18);
+    });
+  }
+
+  test('Stand 18: Verläufe und Vertragsangaben kommen zurück', () async {
+    final db = AppDatenbank(NativeDatabase(lege(18)));
+    addTearDown(db.close);
+
+    final gehalt = await (db.select(db.einnahmen)
+          ..where((e) => e.bezeichnung.equals('Nettogehalt Person 1')))
+        .getSingle();
+    expect(
+      [
+        for (final s in await db.select(db.einnahmenstaende).get())
+          (s.einnahmeId, s.gueltigAb, s.betrag),
+      ],
+      [(gehalt.id, DateTime.utc(2026, 7, 1), 3320.0)],
+    );
+    final miete = await (db.select(db.ausgaben)..where((a) => a.bezeichnung.equals('Warmmiete')))
+        .getSingle();
+    expect(
+      [
+        for (final s in await db.select(db.ausgabenstaende).get())
+          (s.ausgabeId, s.gueltigAb, s.betrag),
+      ],
+      [(miete.id, DateTime.utc(2027, 1, 1), 1190.0)],
+    );
+    final vertraege = {for (final v in await db.select(db.vertraege).get()) v.name: v};
+    expect(
+      [
+        for (final b in await db.select(db.beitragsaenderungen).get())
+          (b.vertragId, b.gueltigAb, b.betrag, b.erhoehungDurchAnbieter),
+      ],
+      [(vertraege['Strom']!.id, DateTime.utc(2027, 1, 1), 105.0, true)],
+    );
+
+    List<Object?> angaben(VertragZeile v) => [
+          v.endetAm,
+          v.notiz,
+          v.jederzeitKuendbar,
+          v.fristGeprueftBis,
+          v.kuendigungsfristTage,
+          v.laufzeitAb,
+          v.betragstoleranz,
+        ];
+    final erwartet = <String, List<Object?>>{
+      'Zeitschriften-Abo': [
+        DateTime.utc(2026, 12, 31),
+        'Kündigung bestätigt am 28.11.2026',
+        null,
+        null,
+        null,
+        null,
+        null,
+      ],
+      'Streaming-Abo': [null, null, true, null, null, null, null],
+      'Internet & Festnetz': [null, null, null, DateTime.utc(2027, 1, 31), null, null, null],
+      'Strom': [null, null, null, null, 14, null, null],
+      'Privathaftpflicht': [null, null, null, null, null, DateTime.utc(2024, 1, 1), null],
+      'Mobilfunk Person 1': [null, null, null, null, null, null, 5.0],
+    };
+    expect(vertraege.keys, containsAll(erwartet.keys));
+    for (final v in vertraege.values) {
+      expect(
+        angaben(v),
+        erwartet[v.name] ?? List<Object?>.filled(7, null),
+        reason: v.name,
+      );
+    }
+    expect(_stand(File((await db.dateipfad())!)), 18);
   });
 
   test('nach der Umstellung schreibt das nächste Öffnen nichts', () async {

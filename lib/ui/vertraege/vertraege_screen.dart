@@ -2,15 +2,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../data/db/datenbank.dart';
+import '../../data/vertraege_repository.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
-import '../../domain/vertraege/zahlungscheck.dart';
 import '../design/tokens.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
+import '../widgets/verlaufstexte.dart';
+import '../widgets/zweizeilig.dart';
+import 'vertrag_detail.dart';
 import 'vertrag_dialog.dart';
+import 'vertrag_status.dart';
 import 'vertraege_anbieter.dart';
 import 'zahlung_dialog.dart';
 
@@ -23,41 +28,22 @@ enum _Filter {
   const _Filter(this.bezeichnung);
   final String bezeichnung;
 
+  // Ein befristeter Vertrag nach seinem Ende läuft nicht mehr; er steht
+  // deshalb unter „Gekündigt“, auch wenn sein Status noch „Aktiv“ ist. So
+  // steht jeder Vertrag in genau einem der beiden Filter.
   bool passt(VertragMitStand v) => switch (this) {
         _Filter.alle => true,
-        _Filter.aktiv => v.aktiv,
-        _Filter.gekuendigt => !v.aktiv,
+        _Filter.aktiv => _laeuft(v),
+        _Filter.gekuendigt => !_laeuft(v),
         _Filter.fristBald => v.fristen.hinweis == VertragsHinweis.fristLaeuftBaldAb,
       };
-}
 
-/// Chip der Spalte „Kündigungsfrist“.
-(StatusTyp, String) _fristChip(VertragMitStand v) {
-  final tage = v.fristen.tageBisFrist;
-  return switch (v.fristen.hinweis) {
-    VertragsHinweis.gekuendigt => (StatusTyp.neutral, 'Gekündigt'),
-    VertragsHinweis.abgelaufen => (StatusTyp.kritisch, 'Abgelaufen – prüfen'),
-    VertragsHinweis.fristLaeuftBaldAb => (
-        StatusTyp.warnung,
-        tage == 0 ? 'Frist endet heute' : 'Frist in $tage ${tage == 1 ? 'Tag' : 'Tagen'}',
-      ),
-    VertragsHinweis.ok => tage == null
-        ? (StatusTyp.neutral, 'Kein Beginn erfasst')
-        : (StatusTyp.positiv, 'OK · $tage Tage'),
-  };
+  static bool _laeuft(VertragMitStand v) => v.statusAktiv && v.lauf.laeuftAmStichtag;
 }
-
-/// Chip der Spalte „Zahlungscheck“.
-(StatusTyp, String) _zahlungChip(Zahlungscheck check) => switch (check) {
-      Zahlungscheck.nichtAktiv => (StatusTyp.neutral, '–'),
-      Zahlungscheck.keineZahlung => (StatusTyp.neutral, 'Keine Zahlung erfasst'),
-      Zahlungscheck.ueberfaellig => (StatusTyp.kritisch, 'Zahlung überfällig'),
-      Zahlungscheck.betragWeichtAb => (StatusTyp.warnung, 'Betrag weicht ab'),
-      Zahlungscheck.ok => (StatusTyp.positiv, 'OK'),
-    };
 
 /// Modul Verträge nach dem Figma-Screen „Verträge“: alle Verträge mit
-/// Kündigungsfrist und Zahlungscheck, Suche, Filter, Anlegen und Bearbeiten.
+/// Kündigungsfrist und Zahlungscheck, Suche, Filter und Anlegen; nach Klick
+/// auf eine Zeile die Ansicht des Vertrags (Figma-Screen „Vertrag · Detail“).
 class VertraegeScreen extends ConsumerStatefulWidget {
   const VertraegeScreen({super.key});
 
@@ -69,6 +55,10 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
   final _suche = TextEditingController();
   final _suchfokus = FocusNode();
   _Filter _filter = _Filter.alle;
+
+  /// id des Vertrags, dessen Ansicht offen ist. Suche und Filter bleiben
+  /// dabei stehen, damit „Alle Verträge“ die Liste wie vorher zeigt.
+  int? _geoeffnet;
 
   @override
   void dispose() {
@@ -93,16 +83,23 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
         },
         gekuendigteNamen: {
           for (final v in alle)
-            if (v.vertrag.id != vertrag?.vertrag.id && !v.aktiv) v.vertrag.name,
+            if (v.vertrag.id != vertrag?.vertrag.id && !v.statusAktiv) v.vertrag.name,
         },
       ),
     );
   }
 
-  void _zahlungErfassen(List<VertragMitStand> alle) {
+  void _zahlungErfassen(List<VertragMitStand> alle, [VertragMitStand? vertrag]) {
     showDialog<void>(
       context: context,
-      builder: (_) => ZahlungDialog(vertraege: [for (final v in alle) v.vertrag]),
+      builder: (_) => ZahlungDialog(vertraege: alle, vorauswahl: vertrag),
+    );
+  }
+
+  void _zahlungBearbeiten(List<VertragMitStand> alle, ZahlungZeile zeile) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => ZahlungDialog(vertraege: alle, bisher: zeile),
     );
   }
 
@@ -112,7 +109,20 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (fehler, _) =>
               Center(child: Text('Verträge konnten nicht geladen werden: $fehler')),
-          data: (alle) => _inhalt(context, alle),
+          data: (alle) {
+            // Wird der geöffnete Vertrag gelöscht, erscheint wieder die Liste.
+            final offen = alle.where((v) => v.vertrag.id == _geoeffnet).firstOrNull;
+            if (offen != null) {
+              return VertragDetail(
+                vertrag: offen,
+                onZurueck: () => setState(() => _geoeffnet = null),
+                onBearbeiten: () => _vertragOeffnen(alle, offen),
+                onZahlung: () => _zahlungErfassen(alle, offen),
+                onZahlungBearbeiten: (zeile) => _zahlungBearbeiten(alle, zeile),
+              );
+            }
+            return _inhalt(context, alle);
+          },
         );
   }
 
@@ -123,7 +133,9 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
         if (_filter.passt(v) &&
             (suchtext.isEmpty ||
                 v.vertrag.name.toLowerCase().contains(suchtext) ||
-                v.vertrag.anbieter.toLowerCase().contains(suchtext)))
+                v.vertrag.anbieter.toLowerCase().contains(suchtext) ||
+                v.vertrag.vertragsnummer.toLowerCase().contains(suchtext) ||
+                v.vertrag.notizText.toLowerCase().contains(suchtext)))
           v,
     ];
 
@@ -173,7 +185,7 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
                 Suchfeld(
                   controller: _suche,
                   focusNode: _suchfokus,
-                  hinweis: 'Vertrag oder Anbieter suchen',
+                  hinweis: 'Vertrag, Nummer oder Notiz suchen',
                   onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(width: Mass.abstand16),
@@ -191,7 +203,7 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
             Expanded(
               child: _Vertragstabelle(
                 vertraege: sichtbar,
-                onTap: (v) => _vertragOeffnen(alle, v),
+                onTap: (v) => setState(() => _geoeffnet = v.vertrag.id),
               ),
             ),
           ],
@@ -204,7 +216,7 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
 /// Zusammenfassung über allen Verträgen für die Kopfzeile.
 String _zusammenfassung(List<VertragMitStand> alle) {
   if (alle.isEmpty) return 'Noch keine Verträge erfasst';
-  final summe = alle.fold<double>(0, (s, v) => s + v.monatlich);
+  final summe = alle.fold<double>(0, (s, v) => s + v.lauf.monatlichAmStichtag);
   final baldFaellig =
       alle.where((v) => v.fristen.hinweis == VertragsHinweis.fristLaeuftBaldAb).length;
   return [
@@ -230,13 +242,14 @@ class _Vertragstabelle extends StatelessWidget {
 
     return Datentabelle(
       leerText: 'Kein Vertrag passt zu Suche und Filter.',
+      mindestbreite: 1120,
       spalten: const [
         Tabellenspalte('Vertrag'),
-        Tabellenspalte('Kategorie', breite: 172),
-        Tabellenspalte('Betrag', breite: 92, rechts: true),
+        Tabellenspalte('Kategorie', breite: 168),
+        Tabellenspalte('Betrag', breite: 132, rechts: true),
         Tabellenspalte('Intervall', breite: 88),
-        Tabellenspalte('Kündigen bis', breite: 96),
-        Tabellenspalte('Kündigungsfrist', breite: 160),
+        Tabellenspalte('Kündigen bis', breite: 88),
+        Tabellenspalte('Kündigungsfrist', breite: 184),
         Tabellenspalte('Zahlungscheck', breite: 172),
       ],
       zeilen: vertraege.length,
@@ -244,9 +257,13 @@ class _Vertragstabelle extends StatelessWidget {
       zellen: (context, i) {
         final vertrag = vertraege[i];
         final v = vertrag.vertrag;
-        final (fristTyp, fristText) = _fristChip(vertrag);
-        final (zahlungTyp, zahlungText) = _zahlungChip(vertrag.zahlungen.check);
-        final kuendigenBis = vertrag.fristen.kuendigenBis;
+        final (fristTyp, fristText) = fristChip(vertrag);
+        final (zahlungTyp, zahlungText) = zahlungChip(vertrag.zahlungen.check);
+        final betrag = euro(vertrag.lauf.betragAmStichtag);
+        final naechste = vertrag.lauf.naechsteAenderung;
+        // Ein Datum steht nur da, solange noch eine Kündigungsfrist offen ist –
+        // dieselbe Frage, nach der sich auch die Termine richten.
+        final kuendigenBis = vertrag.fristen.fristOffen ? vertrag.fristen.kuendigenBis : null;
         return [
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -263,7 +280,11 @@ class _Vertragstabelle extends StatelessWidget {
             ],
           ),
           Text(v.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
-          Text(euro(v.betrag), style: betont),
+          if (naechste == null)
+            Text(betrag, style: betont)
+          else
+            // Auch ein großer nächster Beitrag bleibt ganz zu lesen.
+            Zweizeilig(betrag, naechsteAenderungText(naechste), rechts: true, ganz: true),
           Text(v.intervall, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
           Text(
             kuendigenBis == null ? '–' : datumText(kuendigenBis),
