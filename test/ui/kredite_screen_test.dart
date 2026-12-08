@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:fl_chart/fl_chart.dart';
+import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/kontoimport_repository.dart' show KontoimportRepository;
 import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/kontoimport_anbieter.dart'
+    show kontoimportRepositoryProvider;
 import 'package:finanzplanung/ui/kredite/kredite_anbieter.dart';
 import 'package:finanzplanung/ui/kredite/kredite_screen.dart';
 import 'package:finanzplanung/ui/kredite/kreditzahlung_dialog.dart';
@@ -76,6 +80,15 @@ Future<ZahlungZeile> _novemberrate(WidgetTester tester, AppDatenbank db) async =
 const _artsatzSondertilgung = 'Als Sondertilgung zählt die Zahlung nicht mehr als Rate – der '
     'Kredit kann dann eine fehlende Rate melden –, und im Budget zählt sie nicht mehr. Die '
     'Restschuld bleibt gleich.';
+
+/// Ein Kontoimport, der die Stichwörter zu einem Kredit nicht zählen kann.
+class _OhneZaehlung extends KontoimportRepository {
+  _OhneZaehlung(super.db);
+
+  @override
+  Future<int> stichwoerterAuf({required bool kredit, required String name}) =>
+      Future.error(StateError('gesperrt'));
+}
 
 void main() {
   testWidgets('Übersicht zeigt die Kredite der Finanzmappe mit den Werten aus Excel',
@@ -266,6 +279,96 @@ void main() {
     expect(zahlungen!.where((z) => z.zuordnung == 'Autokredit'), isEmpty);
     // Zahlungen auf Verträge bleiben erhalten.
     expect(zahlungen.where((z) => z.zahlungsart == 'Vertragszahlung'), isNotEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Rückfrage zum Löschen nennt die Stichwörter, die sich den Kredit merken',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneAutokredit(tester);
+    await tester.tap(find.text('Bearbeiten'));
+    await tester.pumpAndSettle();
+
+    // Ohne Stichwort lautet die Rückfrage wie bisher.
+    await tester.tap(find.text('Löschen'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('„Autokredit“ und alle dazu erfassten Raten und Sondertilgungen werden '
+          'gelöscht. Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Abbrechen').last);
+    await tester.pumpAndSettle();
+
+    // Zwei Stichwörter haben sich den Kredit gemerkt; eine Sondertilgung zählt nicht.
+    await tester.runAsync(() async {
+      for (final (position, stichwort, zahlungsart) in [
+        (1, 'Musterbank', zahlungsartKreditrate),
+        (2, 'Darlehen', zahlungsartKreditrate),
+        (3, 'Sonderzahlung', zahlungsartSondertilgung),
+      ]) {
+        await db.into(db.stichworte).insert(StichworteCompanion.insert(
+              position: position,
+              stichwort: stichwort,
+              kategorie: 'Kreditraten',
+              ziel: const Value('Zahlungen'),
+              zahlungsart: Value(zahlungsart),
+              zuordnung: const Value('Autokredit'),
+            ));
+      }
+    });
+    await tester.tap(find.text('Löschen'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('„Autokredit“ und alle dazu erfassten Raten und Sondertilgungen werden '
+          'gelöscht. 2 Stichwörter verlieren ihre Zuordnung; der Kontoimport schlägt dann '
+          'selbst vor. Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Löschen').last);
+    await tester.pumpAndSettle();
+
+    final stichworte = (await tester.runAsync(() => db.select(db.stichworte).get()))!;
+    final gemerkt = {for (final s in stichworte) s.stichwort: (s.zahlungsart, s.zuordnung)};
+    expect(gemerkt['Musterbank'], (null, null));
+    expect(gemerkt['Darlehen'], (null, null));
+    expect(gemerkt['Sonderzahlung'], (zahlungsartSondertilgung, 'Autokredit'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('lassen sich die Stichwörter nicht zählen, fragt „Kredit löschen?“ wie bisher',
+      (tester) async {
+    await starteApp(
+      tester,
+      vorbereiten: (db) async {
+        await ladeMappe(db);
+        await db.into(db.stichworte).insert(StichworteCompanion.insert(
+              position: 1,
+              stichwort: 'Musterbank',
+              kategorie: 'Kreditraten',
+              ziel: const Value('Zahlungen'),
+              zahlungsart: const Value(zahlungsartKreditrate),
+              zuordnung: const Value('Autokredit'),
+            ));
+      },
+      ueberschreiben: [
+        kontoimportRepositoryProvider
+            .overrideWith((ref) => _OhneZaehlung(ref.watch(datenbankProvider))),
+      ],
+    );
+    await _oeffneAutokredit(tester);
+    await tester.tap(find.text('Bearbeiten'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Löschen'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('„Autokredit“ und alle dazu erfassten Raten und Sondertilgungen werden '
+          'gelöscht. Das lässt sich nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Abbrechen').last);
+    await tester.pumpAndSettle();
     await beendeApp(tester);
   });
 

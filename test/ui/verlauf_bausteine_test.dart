@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/domain/verlauf/verlauf.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/design/thema.dart';
 import 'package:finanzplanung/ui/widgets/archivhinweis.dart';
 import 'package:finanzplanung/ui/widgets/betragsfeld.dart';
@@ -14,6 +17,7 @@ import 'package:finanzplanung/ui/widgets/verlaufskarte.dart';
 import 'package:finanzplanung/ui/widgets/verlaufsstand_dialog.dart';
 import 'package:finanzplanung/ui/widgets/verlaufstexte.dart';
 import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
+import 'package:finanzplanung/ui/widgets/zeitraumwahl.dart';
 import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -587,6 +591,27 @@ void main() {
       expect(euro(255), contains('255,00'));
     });
 
+    test('ein sächliches Wort ohne Fugen-s, ein Text für den Wert 0', () {
+      expect(aenderungWort('Budget', saechlich: true), 'Budgetänderung');
+      expect(aenderungWort('Budget', mehrzahl: true, saechlich: true), 'Budgetänderungen');
+      expect(aenderungWort('Betrag', saechlich: false), 'Betragsänderung');
+      expect(
+        naechsteAenderungText(Stand(gueltigAb: tag(2027, 4, 1), wert: 0), nullText: 'kein Budget'),
+        'ab 04/2027: kein Budget',
+      );
+      expect(
+        naechsteAenderungText(
+          Stand(gueltigAb: tag(2027, 4, 1), wert: 210),
+          nullText: 'kein Budget',
+        ),
+        'ab 04/2027: ${euro(210)}',
+      );
+      expect(
+        naechsteAenderungText(Stand(gueltigAb: tag(2027, 4, 1), wert: 0)),
+        'ab 04/2027: ${euro(0)}',
+      );
+    });
+
     test('Gründe zu ruhenden Ständen', () {
       expect(ruhendGruende('Betrag', neuRuhend: 0, wiederWirksam: 0), isEmpty);
       expect(ruhendGruende('Betrag', neuRuhend: 1, wiederWirksam: 0), [
@@ -950,6 +975,60 @@ void main() {
             findsOneWidget);
       });
     }
+
+    testWidgets('mit Text für 0: Wertspalte und Hinweise', (tester) async {
+      await _zeige(
+        tester,
+        Verlaufskarte(
+          titel: 'Budgetverlauf',
+          zerlegung: Verlauf(ausgangswert: 0.0, staende: [
+            Stand(gueltigAb: tag(2026, 11, 1), wert: 120.0),
+            Stand(gueltigAb: tag(2027, 1, 1), wert: 0.0),
+            Stand(gueltigAb: tag(2027, 3, 1), wert: 0.0),
+            Stand(gueltigAb: tag(2027, 5, 1), wert: 132.0),
+          ]).zerlege(),
+          aktionText: aenderungAktion('Budget'),
+          spaltentitel: 'Budget',
+          nullText: 'kein Budget',
+        ),
+        breite: 560,
+      );
+      final tabelle = tester.widget<Wertetabelle>(find.byType(Wertetabelle));
+      expect([for (final z in tabelle.zeilen) z.position],
+          ['ab Beginn', 'ab 11/2026', 'ab 01/2027', 'ab 03/2027', 'ab 05/2027']);
+      expect([for (final z in tabelle.zeilen) z.werte.single],
+          ['kein Budget', euro(120), 'kein Budget', 'kein Budget', euro(132)]);
+      expect([for (final z in tabelle.zeilen) z.hinweis],
+          ['', euroMitVorzeichen(120), 'kein Budget mehr', 'unverändert', euroMitVorzeichen(132)]);
+      expect(euroMitVorzeichen(120), startsWith('+120,00'));
+      expect(find.text('Budget ändern ab …'), findsOneWidget);
+      expect(find.text('Budget'), findsOneWidget);
+    });
+
+    testWidgets('mit Text für 0: Veränderungen zwischen Beträgen wie ohne', (tester) async {
+      await _zeige(
+        tester,
+        Verlaufskarte(
+          titel: 'Budgetverlauf',
+          zerlegung: Verlauf(ausgangswert: 180.0, staende: [
+            Stand(gueltigAb: tag(2027, 1, 1), wert: 190.0),
+            Stand(gueltigAb: tag(2027, 4, 1), wert: 210.0),
+          ]).zerlege(),
+          aktionText: aenderungAktion('Budget'),
+          nullText: 'kein Budget',
+        ),
+        breite: 560,
+      );
+      final tabelle = tester.widget<Wertetabelle>(find.byType(Wertetabelle));
+      expect([for (final z in tabelle.zeilen) z.werte.single], [euro(180), euro(190), euro(210)]);
+      expect([for (final z in tabelle.zeilen) z.hinweis], [
+        '',
+        '${euroMitVorzeichen(10)} (${prozentMitVorzeichen(10 / 180)})',
+        '${euroMitVorzeichen(20)} (${prozentMitVorzeichen(20 / 190)})',
+      ]);
+      expect(tabelle.zeilen[1].hinweis, contains('+5,6'));
+      expect(tabelle.zeilen[2].hinweis, contains('+10,5'));
+    });
   });
 
   group('Dialog für einen Stand', () {
@@ -1064,7 +1143,8 @@ void main() {
       await speichern(tester, 'Betrag ändern');
       expect(find.text('Betrag angeben, z. B. 120,00'), findsOneWidget);
       await _eingeben(tester, 'Neuer Betrag', '-5');
-      expect(vorschau(tester), startsWith('Bis 31.12.2026'));
+      // Den negativen Wert lehnt das Feld ab; die Vorschau nennt ihn nicht.
+      expect(vorschau(tester), startsWith('Neuer Betrag und Datum'));
       await speichern(tester, 'Betrag ändern');
       expect(find.text('Betrag darf nicht negativ sein'), findsOneWidget);
       await _eingeben(tester, 'Neuer Betrag', '1127,51');
@@ -1280,6 +1360,375 @@ void main() {
       expect(gespeichert, isEmpty);
     });
 
+    group('Budget', () {
+      const budgetHinweis = '„Geschenke“ bekommt ab dem Monat des Datums ein neues Monatsbudget. '
+          'Die Monate davor zählen weiter mit dem bisherigen Budget. 0 bedeutet: ab diesem Monat '
+          'kein Budget.';
+      const neuesBudget = 'Budget und Ansicht „Ganzes Jahr“ zeigen das neue Budget trotzdem '
+          'sofort.';
+      const geloeschteAenderung = 'Budget und Ansicht „Ganzes Jahr“ zeigen die Änderung '
+          'trotzdem sofort.';
+      const jahr2026 = 'Das Jahr 2026 ist schon abgeschlossen; seine archivierten Werte rechnet '
+          'die App nicht neu.';
+
+      VerlaufsstandDialog budgetDialog(
+        Zerlegung<double> zerlegung, {
+        Stand<double>? bisher,
+        Iterable<int> archivjahre = const [],
+        bool mitZusatz = true,
+        List<Standeingabe>? gespeichert,
+        List<String>? geloescht,
+      }) =>
+          VerlaufsstandDialog(
+            zerlegung: zerlegung,
+            bisher: bisher,
+            wort: 'Budget',
+            saechlich: true,
+            nullText: 'kein Budget',
+            hinweis: budgetHinweis,
+            beispiel: '150,00',
+            archivjahre: archivjahre,
+            archivZusatz: mitZusatz ? neuesBudget : null,
+            archivZusatzLoeschen: mitZusatz ? geloeschteAenderung : null,
+            onSpeichern: (e) async => gespeichert?.add(e),
+            onLoeschen: bisher == null ? null : () async => geloescht?.add('gelöscht'),
+          );
+
+      /// Die Vorschau unter den Feldern, auch die leere „Neues Budget …“.
+      String budgetvorschau(WidgetTester tester) => [
+            for (final t in tester.widgetList<Text>(find.descendant(
+              of: find.byType(Dialograhmen),
+              matching: find.byType(Text),
+            )))
+              t.data ?? '',
+          ].firstWhere((t) => t.startsWith('Bis ') || t.startsWith('Neues Budget und'));
+
+      final energie = Verlauf(ausgangswert: 180.0, staende: [
+        Stand(gueltigAb: tag(2027, 1, 1), wert: 190.0),
+        Stand(gueltigAb: tag(2027, 4, 1), wert: 210.0),
+        Stand(gueltigAb: tag(2027, 6, 1), wert: 0.0),
+      ]).zerlege();
+
+      testWidgets('neu: sächliche Texte, Feldfehler und Vorschau', (tester) async {
+        final gespeichert = <Standeingabe>[];
+        await _oeffne(
+          tester,
+          budgetDialog(Verlauf(ausgangswert: 650.0).zerlege(), gespeichert: gespeichert),
+        );
+        final r = rahmen(tester);
+        expect(r.titel, 'Budget ändern');
+        expect(r.speichernText, 'Budget ändern');
+        expect(r.onLoeschen, isNull);
+        expect(find.text(budgetHinweis), findsOneWidget);
+        expect(_feldtext(tester, 'Neues Budget'), '');
+        expect(find.text('bisher ${euro(650)}'), findsOneWidget);
+        expect(
+          budgetvorschau(tester),
+          'Neues Budget und Datum ergeben, bis wann das bisherige Budget zählt.',
+        );
+
+        await speichern(tester, 'Budget ändern');
+        expect(find.text('Budget angeben, z. B. 150,00'), findsOneWidget);
+        await _eingeben(tester, 'Neues Budget', '-5');
+        await speichern(tester, 'Budget ändern');
+        expect(find.text('Budget darf nicht negativ sein'), findsOneWidget);
+        // Einen negativen Wert lehnt das Feld ab; die Vorschau nennt ihn nicht.
+        expect(
+          budgetvorschau(tester),
+          'Neues Budget und Datum ergeben, bis wann das bisherige Budget zählt.',
+        );
+
+        await _eingeben(tester, 'Gültig ab', '01.04.2027');
+        await _eingeben(tester, 'Neues Budget', '700');
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.03.2027 gelten ${euro(650)}, ab 01.04.2027 ${euro(700)}.',
+        );
+        // Gleicher Wert: Feldfehler, die Vorschau bleibt stehen.
+        await _eingeben(tester, 'Neues Budget', '650');
+        await speichern(tester, 'Budget ändern');
+        expect(find.text('Das ist das bisherige Budget'), findsOneWidget);
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.03.2027 gelten ${euro(650)}, ab 01.04.2027 ${euro(650)}.',
+        );
+        expect(gespeichert, isEmpty);
+
+        await _eingeben(tester, 'Gültig ab', '01.01.2027');
+        await _eingeben(tester, 'Neues Budget', '0');
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.12.2026 gelten ${euro(650)}, ab 01.01.2027 gibt es kein Budget.',
+        );
+        await speichern(tester, 'Budget ändern');
+        expect(gespeichert, [
+          (gueltigAb: tag(2027, 1, 1), betrag: 0.0, bisherAb: null, kennzeichen: false),
+        ]);
+      });
+
+      testWidgets('neu: ohne bisheriges Budget heißt es „kein Budget“', (tester) async {
+        await _oeffne(tester, budgetDialog(Verlauf(ausgangswert: 0.0).zerlege()));
+        expect(find.text('bisher kein Budget'), findsOneWidget);
+        await _eingeben(tester, 'Gültig ab', '01.11.2026');
+        await _eingeben(tester, 'Neues Budget', '120');
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.10.2026 gibt es kein Budget, ab 01.11.2026 gelten ${euro(120)}.',
+        );
+        await _eingeben(tester, 'Neues Budget', '0');
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.10.2026 gibt es kein Budget, ab 01.11.2026 gibt es kein Budget.',
+        );
+        await speichern(tester, 'Budget ändern');
+        expect(find.text('Das ist das bisherige Budget'), findsOneWidget);
+      });
+
+      testWidgets('neu: Ersetzen und schon erfasste Budgetänderungen', (tester) async {
+        await _oeffne(tester, budgetDialog(energie));
+        await _eingeben(tester, 'Neues Budget', '220');
+        await _eingeben(tester, 'Gültig ab', '15.04.2027');
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.03.2027 gelten ${euro(190)}, ab 01.04.2027 ${euro(220)}. '
+          'Ersetzt die Budgetänderung ab 04/2027 (${euro(210)}). '
+          'Ab 01.06.2027 gibt es laut einer schon erfassten Budgetänderung kein Budget.',
+        );
+        await _eingeben(tester, 'Gültig ab', '01.06.2027');
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.05.2027 gelten ${euro(210)}, ab 01.06.2027 ${euro(220)}. '
+          'Ersetzt die Budgetänderung ab 06/2027 (kein Budget).',
+        );
+        await _eingeben(tester, 'Gültig ab', '01.01.2027');
+        expect(
+          budgetvorschau(tester),
+          'Bis 31.12.2026 gelten ${euro(180)}, ab 01.01.2027 ${euro(220)}. '
+          'Ersetzt die Budgetänderung ab 01/2027 (${euro(190)}). '
+          'Ab 01.04.2027 gilt das schon erfasste Budget von ${euro(210)}.',
+        );
+      });
+
+      testWidgets('ändern: Knöpfe und Löschrückfrage mit dem Wert davor', (tester) async {
+        final januar = Stand(gueltigAb: tag(2027, 1, 1), wert: 190.0);
+        final geloescht = <String>[];
+        final lauf = await _oeffne(
+          tester,
+          budgetDialog(energie, bisher: januar, geloescht: geloescht),
+        );
+        final r = rahmen(tester);
+        expect(r.titel, 'Budget ab 01/2027');
+        expect(r.speichernText, 'Speichern');
+        expect(find.text('Löschen'), findsOneWidget);
+        expect(find.text('Abbrechen'), findsOneWidget);
+        expect(_feldtext(tester, 'Neues Budget'), '190,00');
+
+        await _tippe(tester, find.text('Löschen'));
+        expect(find.text('Budgetänderung löschen?'), findsOneWidget);
+        expect(
+          find.text('Die Budgetänderung ab 01/2027 wird gelöscht. Ab dann gilt wieder '
+              '${euro(180)}.'),
+          findsOneWidget,
+        );
+        expect(find.byType(Hinweisband), findsNothing);
+        await _tippe(tester, find.text('Löschen').last);
+        expect(geloescht, ['gelöscht']);
+        expect((lauf.geschlossen, lauf.ergebnis), (true, true));
+      });
+
+      testWidgets('ändern: gilt davor kein Budget, gibt es wieder keines', (tester) async {
+        final november = Stand(gueltigAb: tag(2026, 11, 1), wert: 120.0);
+        await _oeffne(
+          tester,
+          budgetDialog(
+            Verlauf(ausgangswert: 0.0, staende: [november]).zerlege(),
+            bisher: november,
+          ),
+        );
+        expect(find.text('bisher kein Budget'), findsOneWidget);
+        await _tippe(tester, find.text('Löschen'));
+        expect(
+          find.text('Die Budgetänderung ab 11/2026 wird gelöscht. Ab dann gibt es wieder kein '
+              'Budget.'),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('abgeschlossene Jahre: der Zusatz steht hinter dem Archivsatz', (tester) async {
+        final november = Stand(gueltigAb: tag(2026, 11, 1), wert: 150.0);
+        final zerlegung = Verlauf(ausgangswert: 120.0, staende: [november]).zerlege();
+        await _oeffne(tester, budgetDialog(zerlegung, archivjahre: [2025, 2026]));
+        await _eingeben(tester, 'Gültig ab', '01.11.2026');
+        expect(
+          tester.widget<Hinweisband>(find.byType(Hinweisband)).text,
+          '$jahr2026 $neuesBudget',
+        );
+        await _eingeben(tester, 'Gültig ab', '01.06.2025');
+        expect(
+          tester.widget<Hinweisband>(find.byType(Hinweisband)).text,
+          'Die Jahre 2025 und 2026 sind schon abgeschlossen; ihre archivierten Werte rechnet '
+          'die App nicht neu. $neuesBudget',
+        );
+      });
+
+      testWidgets('abgeschlossene Jahre: die Löschrückfrage bekommt ihren Zusatz',
+          (tester) async {
+        final november = Stand(gueltigAb: tag(2026, 11, 1), wert: 150.0);
+        final zerlegung = Verlauf(ausgangswert: 120.0, staende: [november]).zerlege();
+        await _oeffne(
+          tester,
+          budgetDialog(zerlegung, bisher: november, archivjahre: [2026]),
+        );
+        expect(
+          tester.widget<Hinweisband>(find.byType(Hinweisband)).text,
+          '$jahr2026 $neuesBudget',
+        );
+        await _tippe(tester, find.text('Löschen'));
+        expect(
+          find.text('Die Budgetänderung ab 11/2026 wird gelöscht. Ab dann gilt wieder '
+              '${euro(120)}.'),
+          findsOneWidget,
+        );
+        final band = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(Hinweisband),
+        );
+        expect(tester.widget<Hinweisband>(band).text, '$jahr2026 $geloeschteAenderung');
+      });
+
+      testWidgets('ohne Zusätze bleibt der Archivsatz allein', (tester) async {
+        final november = Stand(gueltigAb: tag(2026, 11, 1), wert: 150.0);
+        final zerlegung = Verlauf(ausgangswert: 120.0, staende: [november]).zerlege();
+        await _oeffne(
+          tester,
+          budgetDialog(zerlegung, bisher: november, archivjahre: [2026], mitZusatz: false),
+        );
+        expect(tester.widget<Hinweisband>(find.byType(Hinweisband)).text, jahr2026);
+        await _tippe(tester, find.text('Löschen'));
+        final band = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(Hinweisband),
+        );
+        expect(tester.widget<Hinweisband>(band).text, jahr2026);
+      });
+    });
+
+    group('Fehler beim Speichern und Löschen', () {
+      /// Der rote Satz über den Knöpfen, falls es einen gibt – nicht der
+      /// Fehlertext eines Felds.
+      Finder roteZeile() => find.byWidgetPredicate(
+            (w) =>
+                w is Text &&
+                w.style?.color == AppFarben.statusKritisch &&
+                (w.data ?? '').startsWith('Die '),
+          );
+
+      VerlaufsstandDialog dialog(
+        String wort, {
+        bool saechlich = false,
+        Stand<double>? bisher,
+        required bool Function() wirft,
+        List<Standeingabe>? gespeichert,
+        Future<void>? warten,
+      }) =>
+          VerlaufsstandDialog(
+            zerlegung: _warmmiete(),
+            bisher: bisher,
+            wort: wort,
+            saechlich: saechlich,
+            hinweis: _hinweis,
+            onSpeichern: (e) async {
+              if (wirft()) throw Exception('database is locked');
+              await warten;
+              gespeichert?.add(e);
+            },
+            onLoeschen: () async {
+              if (wirft()) throw Exception('database is locked');
+            },
+          );
+
+      for (final (wort, saechlich, aenderung, knopf) in [
+        ('Betrag', false, 'Betragsänderung', 'Betrag ändern'),
+        ('Beitrag', false, 'Beitragsänderung', 'Beitrag ändern'),
+        ('Budget', true, 'Budgetänderung', 'Budget ändern'),
+      ]) {
+        testWidgets('$aenderung: der Speicherfehler steht rot, ein neuer Versuch leert ihn',
+            (tester) async {
+          var wirft = true;
+          final gespeichert = <Standeingabe>[];
+          final fertig = Completer<void>();
+          final lauf = await _oeffne(
+            tester,
+            dialog(
+              wort,
+              saechlich: saechlich,
+              wirft: () => wirft,
+              gespeichert: gespeichert,
+              warten: fertig.future,
+            ),
+          );
+          final feld = saechlich ? 'Neues $wort' : 'Neuer $wort';
+          await _eingeben(tester, feld, '1140');
+          await speichern(tester, knopf);
+          expect(lauf.geschlossen, isFalse);
+          final satz = tester.widget<Text>(roteZeile()).data!;
+          expect(satz, startsWith('Die $aenderung konnte nicht gespeichert werden. ('));
+          expect(satz, endsWith('(Exception: database is locked)'));
+          // Die Knöpfe sind wieder frei.
+          expect(rahmen(tester).onSpeichern, isNotNull);
+          expect(
+            tester.widget<FilledButton>(find.widgetWithText(FilledButton, knopf)).onPressed,
+            isNotNull,
+          );
+          // Die Zeile steht als letztes Kind 20 über den Knöpfen.
+          expect(
+            tester.getRect(find.widgetWithText(FilledButton, knopf)).top -
+                tester.getRect(roteZeile()).bottom,
+            greaterThanOrEqualTo(20),
+          );
+
+          // Ein Versuch, der an der Feldprüfung scheitert, lässt den Satz stehen.
+          await _eingeben(tester, feld, '');
+          await speichern(tester, knopf);
+          expect(roteZeile(), findsOneWidget);
+
+          // Besteht ein neuer Versuch die Feldprüfung, ist der Satz schon
+          // weg, während gespeichert wird.
+          wirft = false;
+          await _eingeben(tester, feld, '1140');
+          await tester.tap(find.widgetWithText(FilledButton, knopf));
+          await tester.pump();
+          expect(roteZeile(), findsNothing);
+          expect(lauf.geschlossen, isFalse);
+          fertig.complete();
+          await tester.pumpAndSettle();
+          expect(gespeichert, hasLength(1));
+          expect((lauf.geschlossen, lauf.ergebnis), (true, true));
+        });
+
+        testWidgets('$aenderung: der Löschfehler steht rot, der Dialog bleibt offen',
+            (tester) async {
+          var wirft = true;
+          final lauf = await _oeffne(
+            tester,
+            dialog(wort, saechlich: saechlich, bisher: _nov2026, wirft: () => wirft),
+          );
+          await _tippe(tester, find.text('Löschen'));
+          await _tippe(tester, find.text('Löschen').last);
+          expect(lauf.geschlossen, isFalse);
+          final satz = tester.widget<Text>(roteZeile()).data!;
+          expect(satz, startsWith('Die $aenderung konnte nicht gelöscht werden. ('));
+          expect(satz, endsWith('(Exception: database is locked)'));
+
+          wirft = false;
+          await _tippe(tester, find.text('Löschen'));
+          await _tippe(tester, find.text('Löschen').last);
+          expect(roteZeile(), findsNothing);
+          expect((lauf.geschlossen, lauf.ergebnis), (true, true));
+        });
+      }
+    });
+
     group('Beitrag', () {
       VerlaufsstandDialog beitragDialog({
         Stand<double>? bisher,
@@ -1410,6 +1859,47 @@ void main() {
         expect(geloescht, isEmpty);
         expect(lauf.ergebnis, isTrue);
       });
+    });
+  });
+
+  group('Zeitraumwahl', () {
+    IconButton pfeil(WidgetTester tester, String tooltip) => tester.widget<IconButton>(
+          find.ancestor(of: find.byTooltip(tooltip), matching: find.byType(IconButton)),
+        );
+    Color? farbe(WidgetTester tester, String tooltip) =>
+        (pfeil(tester, tooltip).icon as Icon).color;
+
+    testWidgets('ohne Rückruf ist der Pfeil ausgegraut, der Tooltip bleibt', (tester) async {
+      var weiter = 0;
+      await _zeige(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: Zeitraumwahl(text: '2027', onZurueck: null, onWeiter: () => weiter++),
+        ),
+      );
+      expect(find.text('2027'), findsOneWidget);
+      expect(find.byTooltip('Zurück'), findsOneWidget);
+      expect(pfeil(tester, 'Zurück').onPressed, isNull);
+      expect(farbe(tester, 'Zurück'), AppFarben.textTertiaer);
+      expect(pfeil(tester, 'Weiter').onPressed, isNotNull);
+      expect(farbe(tester, 'Weiter'), AppFarben.textSekundaer);
+      await _tippe(tester, find.byTooltip('Weiter'));
+      expect(weiter, 1);
+    });
+
+    testWidgets('mit beiden Rückrufen sind beide Pfeile aktiv', (tester) async {
+      await _zeige(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: Zeitraumwahl(text: 'März 2027', onZurueck: () {}, onWeiter: () {}),
+        ),
+      );
+      for (final tooltip in ['Zurück', 'Weiter']) {
+        expect(pfeil(tester, tooltip).onPressed, isNotNull);
+        expect(farbe(tester, tooltip), AppFarben.textSekundaer);
+      }
     });
   });
 }

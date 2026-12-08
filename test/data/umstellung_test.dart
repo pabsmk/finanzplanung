@@ -9,6 +9,7 @@ import 'package:finanzplanung/data/seed/parameter_seed.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2027.dart';
 import 'package:finanzplanung/data/umstellungspruefung.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart' show zahlungsartVertrag;
 import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,7 +21,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// `finanzplanung-v17.sqlite` mit den neuen Spalten der archivierten Jahre –
 /// mit dem Jahresblatt in `Jahre` und den Werten 2027,
 /// `finanzplanung-v18.sqlite` mit Betrags- und Beitragsänderungen und den neuen
-/// Angaben am Vertrag.
+/// Angaben am Vertrag,
+/// `finanzplanung-v19.sqlite` mit einer Budgetänderung und einem Stichwort mit
+/// gemerktem Vertrag.
 /// Mit jedem neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der
 /// Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
@@ -742,7 +745,6 @@ void main() {
         ],
       );
       expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
-      expect(AppDatenbank.schema, 18);
     });
   }
 
@@ -811,7 +813,61 @@ void main() {
         reason: v.name,
       );
     }
-    expect(_stand(File((await db.dateipfad())!)), 18);
+    expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+  });
+
+  for (final stand in [14, 15, 16, 17, 18]) {
+    test('Stand $stand: Stichwörter bleiben, ihre neuen Spalten stehen leer, '
+        'Budgetänderungen gibt es keine', () async {
+      late _Zeilen vorher;
+      final db = AppDatenbank(NativeDatabase(lege(stand), setup: (roh) {
+        vorher = [for (final z in roh.select('SELECT * FROM stichworte ORDER BY id')) Map.of(z)];
+      }));
+      addTearDown(db.close);
+
+      // Die Datenbank öffnet sich – und stellt sich um – mit der ersten Abfrage.
+      await db.customSelect('SELECT 1').get();
+      expect(vorher, isNotEmpty);
+      final nachher = [
+        for (final z in await db.customSelect('SELECT * FROM stichworte ORDER BY id').get())
+          Map.of(z.data),
+      ];
+      expect(nachher, hasLength(vorher.length));
+      for (final (i, alt) in vorher.indexed) {
+        expect({for (final s in alt.keys) s: nachher[i][s]}, alt, reason: '${alt['stichwort']}');
+      }
+      final stichworte = await db.select(db.stichworte).get();
+      expect(stichworte, hasLength(vorher.length));
+      for (final s in stichworte) {
+        expect((s.zahlungsart, s.zuordnung), (null, null), reason: s.stichwort);
+      }
+      expect(await db.select(db.budgetstaende).get(), isEmpty);
+      expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+      expect(AppDatenbank.schema, 19);
+    });
+  }
+
+  test('Stand 19: Budgetänderung und Zuordnung am Stichwort kommen zurück', () async {
+    final db = AppDatenbank(NativeDatabase(lege(19)));
+    addTearDown(db.close);
+
+    expect(
+      [
+        for (final b in await db.select(db.budgetstaende).get())
+          (b.kategorie, b.gueltigAb, b.betrag),
+      ],
+      [('Lebensmittel', DateTime.utc(2027, 1, 1), 750.0)],
+    );
+    final stichworte = await db.select(db.stichworte).get();
+    expect(stichworte.where((s) => s.stichwort == 'Stadtwerke'), hasLength(1));
+    for (final s in stichworte) {
+      expect(
+        (s.zahlungsart, s.zuordnung),
+        s.stichwort == 'Stadtwerke' ? (zahlungsartVertrag, 'Strom') : (null, null),
+        reason: s.stichwort,
+      );
+    }
+    expect(_stand(File((await db.dateipfad())!)), 19);
   });
 
   test('nach der Umstellung schreibt das nächste Öffnen nichts', () async {

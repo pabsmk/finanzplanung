@@ -7,15 +7,21 @@ class Zeitraumwahl extends StatelessWidget {
   const Zeitraumwahl({super.key, required this.text, required this.onZurueck, required this.onWeiter});
 
   final String text;
-  final VoidCallback onZurueck;
-  final VoidCallback onWeiter;
+
+  /// Ohne Rückruf ist der Pfeil ausgegraut, etwa am ersten wählbaren Jahr.
+  final VoidCallback? onZurueck;
+  final VoidCallback? onWeiter;
 
   @override
   Widget build(BuildContext context) {
-    Widget pfeil(IconData icon, String hinweis, VoidCallback onTap) => IconButton(
+    Widget pfeil(IconData icon, String hinweis, VoidCallback? onTap) => IconButton(
           tooltip: hinweis,
           visualDensity: VisualDensity.compact,
-          icon: Icon(icon, size: 20, color: AppFarben.textSekundaer),
+          icon: Icon(
+            icon,
+            size: 20,
+            color: onTap == null ? AppFarben.textTertiaer : AppFarben.textSekundaer,
+          ),
           onPressed: onTap,
         );
     return Container(

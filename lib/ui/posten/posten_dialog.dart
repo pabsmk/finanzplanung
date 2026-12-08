@@ -5,6 +5,7 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/posten_repository.dart';
+import '../../domain/posten/abbuchungscheck.dart';
 import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
 import '../../domain/verlauf/verlauf.dart';
@@ -33,9 +34,10 @@ class PostenDialog extends ConsumerStatefulWidget {
   /// Der zu bearbeitende Posten; `null` legt einen neuen an.
   final Posten? bisher;
 
-  /// Der jüngste Eingang zu dieser Einnahme im Haushaltsbuch; weicht er vom
-  /// Plan ab, weist der Dialog darauf hin (Figma: „Dialog · Einnahme
-  /// bearbeiten (Abgleich)“).
+  /// Der jüngste Eingang zu dieser Einnahme im Haushaltsbuch, bei einer
+  /// festen Ausgabe ihre jüngste Abbuchung ([Abbuchung]); weicht er vom Plan
+  /// ab, weist der Dialog darauf hin (Figma: „Dialog · Einnahme bearbeiten
+  /// (Abgleich)“).
   final Eingang? eingang;
 
   @override
@@ -102,16 +104,22 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
     if (ungespeichert != _ungespeichert) setState(() => _ungespeichert = ungespeichert);
   }
 
-  /// Der jüngste Eingang zu einer gespeicherten Einnahme. Er folgt dem
-  /// Abgleich, damit Hinweis und Vorbelegung nach einer Betragsänderung im
-  /// offenen Dialog stimmen; solange der Abgleich lädt, gilt der übergebene.
-  /// Fehlt die Einnahme im geladenen Abgleich, gibt es keinen Eingang.
+  /// Der jüngste Eingang zu einer gespeicherten Einnahme bzw. die jüngste
+  /// Abbuchung einer gespeicherten Ausgabe. Er folgt dem Abgleich der Art,
+  /// damit Hinweis und Vorbelegung nach einer Betragsänderung im offenen
+  /// Dialog stimmen; solange der Abgleich lädt oder fehlschlägt, gilt der
+  /// übergebene. Fehlt der Posten im geladenen Abgleich, gibt es keinen.
   Eingang? _eingang({required bool beobachten}) {
     final id = widget.bisher?.id;
-    if (widget.art != Postenart.einnahme || id == null) return widget.eingang;
-    final abgleich = beobachten
-        ? ref.watch(einnahmenabgleichProvider)
-        : ref.read(einnahmenabgleichProvider);
+    if (id == null) return widget.eingang;
+    final AsyncValue<Map<int, Eingang>> abgleich = switch (widget.art) {
+      Postenart.einnahme => beobachten
+          ? ref.watch(einnahmenabgleichProvider)
+          : ref.read(einnahmenabgleichProvider),
+      Postenart.ausgabe => beobachten
+          ? ref.watch(ausgabenabgleichProvider)
+          : ref.read(ausgabenabgleichProvider),
+    };
     return switch (abgleich.value) {
       final eingaenge? => eingaenge[id],
       null => widget.eingang,
@@ -189,7 +197,7 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
       setState(() {
         _speichert = false;
         _fehler = 'Die ${_istAusgabe ? 'Ausgabe' : 'Einnahme'} konnte nicht gespeichert '
-            'werden. ($fehler)';
+            'werden. (${fehlerKurz(fehler)})';
       });
       return;
     }
@@ -338,7 +346,10 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
           ? null
           : () => _standOeffnen(gespeichert, nebenaktion: true),
       kinder: [
-        if (eingang != null && eingang.abweichend) ...[
+        if (eingang case final Abbuchung a when a.abweichend) ...[
+          Hinweisband(typ: StatusTyp.warnung, text: abbuchungBandText(a)),
+          const SizedBox(height: Mass.abstand20),
+        ] else if (eingang != null && eingang.abweichend) ...[
           Hinweisband(
             typ: StatusTyp.warnung,
             text: 'Eingang ${monatLang(eingang.monat)}: ${euro(eingang.betrag)} – '

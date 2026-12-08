@@ -57,9 +57,10 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Szenario, mit Verträgen die Zahl der fehlenden wichtigen Versicherungen, mit
   eingelesenen Kontoumsätzen die Zahl der Buchungen ohne Kategorie, mit
   gebuchten Einnahmen die Zahl der Einnahmen, deren Eingang vom Plan abweicht,
-  mit einem zweiten Ordner für Sicherungen das Alter der jüngsten Sicherung
-  dort – ab 15 Tagen oder ohne Sicherung als Warnung –, bei Schäden an der
-  Datenbank ein Hinweis mit Weg zu den Sicherungen)
+  mit festen monatlichen Ausgaben die Zahl der Ausgaben, deren Abbuchung vom
+  Plan abweicht, mit einem zweiten Ordner für Sicherungen das Alter der
+  jüngsten Sicherung dort – ab 15 Tagen oder ohne Sicherung als Warnung –, bei
+  Schäden an der Datenbank ein Hinweis mit Weg zu den Sicherungen)
 - **Termine & Fristen** – Kündigungsfristen, Vertragsenden („Vertrag endet“),
   Sonderkündigungen („Sonderkündigung prüfen“), Zählerablesungen, letzte
   Kreditraten, Sparziele, Abrechnungen, Einwendungsfrist, Ende der Zinsbindung,
@@ -78,11 +79,12 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   oder in den Einstellungen
 - **Jahresplan** – Plan je Monat (Einnahmen, laufende Ausgaben, Verträge,
   Kreditraten, Abrechnungen, Saldo, Kontostand) und Ist aus Haushaltsbuch und
-  Zahlungen mit Abweichung; einmalige Abrechnungen und Anfangssaldo pflegen.
-  Abrechnungen, die vor dem gezeigten Jahr fällig waren, sind ausgeblendet
-  („Frühere anzeigen“). Bis das Planjahr abgeschlossen ist, zeigt eine
-  Vorschau das nächste Jahr mit den Beträgen, die dann gelten – auch mit schon
-  erfassten Betragsänderungen –, ohne etwas zu speichern
+  Zahlungen mit Abweichung der Einnahmen und der Ausgaben; einmalige
+  Abrechnungen und Anfangssaldo pflegen. Abrechnungen, die vor dem gezeigten
+  Jahr fällig waren, sind ausgeblendet („Frühere anzeigen“). Bis das Planjahr
+  abgeschlossen ist, zeigt eine Vorschau das nächste Jahr mit den Beträgen,
+  die dann gelten – auch mit schon erfassten Betragsänderungen –, ohne etwas
+  zu speichern
 - **Einnahmen & Ausgaben** – wiederkehrende Posten mit Intervall, Monatswert
   und Laufzeit; Suche, Filter, Anlegen, Bearbeiten, Löschen. **Betrag ändern
   ab …** gibt einem Posten ab einem Monatsersten einen neuen Betrag: Der Posten
@@ -99,7 +101,13 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   in Warnfarbe, dazu im Dialog und als Hinweis im Dashboard; „Betrag ändern“
   ist dann mit dem eingegangenen Betrag und seinem Monat vorbelegt. Buchungen,
   die mehr als 25 % vom Plan abweichen, gelten als Sonderzahlung und zählen
-  nicht; ein fehlender Eingang ist kein Befund
+  nicht; ein fehlender Eingang ist kein Befund. **Abgleich fester Ausgaben**:
+  Monatliche Ausgaben der Kostenart „Fix“ vergleicht die App nach denselben
+  Regeln mit den Ausgabe-Buchungen derselben Kategorie; unter der Ausgabe
+  steht „Abbuchung \<Monat Jahr> wie geplant“ oder der abweichende Betrag, der
+  Tooltip nennt die Buchung, das Dashboard zählt die abweichenden Ausgaben.
+  Erstattungen und Umbuchungen zählen dabei nicht; eine fehlende Abbuchung ist
+  kein Befund
 - **Verträge** – Liste mit Kündigungsfrist und Zahlungscheck, Ende
   („Endet am“), Beitragsverlauf in der Vertragsansicht, Kündigungsfristen in
   Monaten, Wochen oder Tagen, „Vertragsjahr beginnt am“, „jederzeit kündbar“
@@ -114,32 +122,49 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Personen, Detailansicht mit Kennzahlen, Restschuld-Diagramm und wahlweise
   Tilgungsplan (Plan und Ist) oder allen Zahlungen; Raten und Sondertilgungen
   erfassen, ändern und löschen
-- **Haushaltsbuch** – Ist-Buchungen je Monat oder Jahr mit Summen, Filter,
-  Suche, Anlegen, Bearbeiten, Löschen. **Kontoimport** wie im Blatt
-  „Kontoimport“ der Mappe: CSV-Datei der Bank wählen (sie wird nur auf diesem
-  Rechner gelesen), Spalten für Buchungstag, Betrag, Empfänger und
-  Verwendungszweck prüfen und einlesen. Erkannt werden Trennzeichen (Semikolon,
-  Komma, Tabulator), Zeichensatz (UTF-8, Windows-1252), Vorspann vor der
-  Kopfzeile, deutsche und englische Zahlen und getrennte Spalten für Soll und
-  Haben. Jede Buchung bekommt die Kategorie des ersten Stichworts, das in ihrem
-  Text steht (Groß-/Kleinschreibung egal, `*` und `?` wie in Excel), sonst
-  „zuordnen“; das Ziel ist das Haushaltsbuch oder – über das Stichwort oder die
-  Kategorie „Kreditraten“ – die Zahlungen auf Verträge und Kredite. Als
-  „bereits erfasst“ gilt, was mit gleichem Datum und gleichem Betrag schon im
-  Haushaltsbuch oder bei den Zahlungen steht; der Dialog der Zeile nennt diese
-  Einträge, und ist es doch eine andere Buchung, bucht „Trotzdem übernehmen“
-  sie sofort und nimmt sie aus der Importliste. Kategorie, Ziel und der Vertrag
-  oder Kredit einer Zahlung lassen sich je Buchung von Hand wählen (der Vertrag
-  oder Kredit wird vorgeschlagen, wenn sein Name, sonst sein Anbieter, sonst –
-  bei Verträgen – seine Vertragsnummer eindeutig im Text steht (als eigenes
-  Wort; reine Ziffernfolgen ab sechs Zeichen, andere ab vier); ein Vertrag, der
-  vor dem Buchungstag geendet hat, wird nicht vorgeschlagen), ein Stichwort
-  lässt sich dabei gleich merken. „Übernehmen“ schreibt alles Zugeordnete ins
+- **Haushaltsbuch** – Ist-Buchungen je Monat oder Jahr mit Summen, Filter nach
+  Typ („Alle“, „Einnahmen“, „Ausgaben“, „Umbuchungen“), Suche, Anlegen,
+  Bearbeiten, Löschen. Neben „Ausgabe“ und „Einnahme“ gibt es die Typen
+  „Erstattung“ – sie mindert die Ausgaben ihrer Kategorie im Monat des Datums
+  und steht in der Liste mit Minus – und „Umbuchung (Abgang)“ bzw. „Umbuchung
+  (Zugang)“ für Geld zwischen eigenen Konten unter der Kategorie „Umbuchung“;
+  Umbuchungen zählen weder als Einnahme noch als Ausgabe. Ein unbekannter Typ
+  zählt wie eine Ausgabe, steht in der Liste mit Warnung und wird in „Daten
+  prüfen“ gemeldet. **Kontoimport** wie im Blatt „Kontoimport“ der Mappe:
+  CSV-Datei der Bank wählen (sie wird nur auf diesem Rechner gelesen), Spalten
+  für Buchungstag, Betrag, Empfänger und Verwendungszweck prüfen und einlesen.
+  Erkannt werden Trennzeichen (Semikolon, Komma, Tabulator), Zeichensatz
+  (UTF-8, Windows-1252), Vorspann vor der Kopfzeile, deutsche und englische
+  Zahlen und getrennte Spalten für Soll und Haben. Jede Buchung bekommt die
+  Kategorie des ersten Stichworts, das in ihrem Text steht
+  (Groß-/Kleinschreibung egal, `*` und `?` wie in Excel), sonst „zuordnen“;
+  Abbuchungen gehen ins Haushaltsbuch oder – über das Stichwort oder die
+  Kategorie „Kreditraten“ – zu den Zahlungen auf Verträge und Kredite. Ein
+  Eingang geht von selbst immer ins Haushaltsbuch: als Einnahme, als
+  Erstattung (bei einer Kategorie, die nur in der Liste der Ausgaben steht)
+  oder als Umbuchung; ein Eingang zu einem Stichwort mit Ziel „Zahlungen“ wird
+  eine Einnahme unter „Sonstiges“, einer zu einem Stichwort mit „Kreditraten“
+  bekommt keine Kategorie, und zur Zahlung wird ein Eingang nur, wenn an der
+  Zeile von Hand das Ziel „Zahlungen“ gewählt ist. Als „bereits erfasst“ gilt,
+  was mit gleichem Datum und gleichem Betrag schon im Haushaltsbuch oder bei
+  den Zahlungen steht; der Dialog der Zeile nennt diese Einträge, und ist es
+  doch eine andere Buchung, bucht „Trotzdem übernehmen“ sie sofort und nimmt
+  sie aus der Importliste. Kategorie, Ziel und der Vertrag oder Kredit einer
+  Zahlung lassen sich je Buchung von Hand wählen (der Vertrag oder Kredit wird
+  vorgeschlagen, wenn sein Name, sonst sein Anbieter, sonst – bei Verträgen –
+  seine Vertragsnummer eindeutig im Text steht (als eigenes Wort; reine
+  Ziffernfolgen ab sechs Zeichen, andere ab vier); ein Vertrag, der vor dem
+  Buchungstag geendet hat, wird nicht vorgeschlagen), ein Stichwort lässt sich
+  dabei gleich merken. Ein Stichwort kann sich für Abbuchungen einen Vertrag
+  oder Kredit merken; es gilt die Wahl an der Zeile, dann das Stichwort, dann
+  der Vorschlag, bei Verträgen nur bis zum Vertragsende. Wird der Vertrag oder
+  Kredit umbenannt, zieht das Stichwort mit; wird er gelöscht, verliert das
+  Stichwort die Zuordnung. „Übernehmen“ schreibt alles Zugeordnete ins
   Haushaltsbuch und zu den Zahlungen; der Rest bleibt in der Importliste.
   Dieselbe Datei ein zweites Mal einzulesen nimmt nichts doppelt auf. Die
-  Stichwortliste startet mit der Liste der Mappe (ohne deren Beispiel-Anbieter)
-  und lässt sich ändern, ergänzen und umsortieren – das erste passende
-  Stichwort zählt
+  Stichwortliste startet mit der Liste der Mappe (ohne deren
+  Beispiel-Anbieter) und lässt sich ändern, ergänzen und umsortieren – das
+  erste passende Stichwort zählt
 - **Einstellungen** – Planjahr, Anfangssaldo, Sparziel, Warnfrist, Toleranz,
   Vorschau, angenommene Inflation und Benachrichtigungen; Personen; Kategorien
   für Einnahmen und Ausgaben (Umbenennen zieht alle Einträge, die Stichwörter
@@ -157,10 +182,15 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Ordner, Wiederherstellen (siehe „Speicherort der Daten“ unten). **Daten
   prüfen** sucht nach Einträgen, die ins Leere zeigen – Zahlungen ohne Vertrag
   oder Kredit, Kategorien, die es nicht mehr gibt, doppelte Namen, Zeilen ohne
-  Haupteintrag – und bietet, wo es geht, eine Abhilfe an (zuordnen, löschen,
-  wieder anlegen, ersetzen, Handwahl verwerfen); früher mit
-  „Betrag ändern ab …“ geteilte Einträge zeigt es unter „Geteilte Einträge“ und
-  führt sie auf Wunsch zu einem Eintrag mit Betragsverlauf zusammen; meldet
+  Haupteintrag, Buchungen mit einem unbekannten Typ, eine Kategorie
+  „Umbuchung“ in einer Liste, Stichwörter, deren Vertrag oder Kredit es nicht
+  mehr gibt – und bietet, wo es geht, eine Abhilfe an (zuordnen, löschen,
+  wieder anlegen, ersetzen, Handwahl verwerfen, Zuordnung verwerfen); früher
+  mit „Betrag ändern ab …“ geteilte Einträge zeigt es unter „Geteilte
+  Einträge“ und führt sie auf Wunsch zu einem Eintrag mit Betragsverlauf
+  zusammen; Buchungen vom Typ „Einnahme“ unter einer Kategorie, die nur in der
+  Liste der Ausgaben steht, führt es auf Wunsch mit „Als Erstattung führen“
+  als Erstattung; „Umbuchung“ ist als Name einer Kategorie reserviert; meldet
   SQLite einen Schaden an der Datei, rät der Dialog, eine ältere Kopie
   zurückzuholen. Lassen sich die Daten gerade nicht lesen, sagt er das, ohne
   einen Schaden zu behaupten
@@ -171,11 +201,14 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Speicherort der Daten mit „Ordner öffnen“, „Speicherort ändern“ und
   „Sicherungen“. Gibt es eine neue Version, trägt der Eintrag in der
   Seitenleiste einen Punkt
-- **Budget** – Monatsbudget je Kategorie gegen die Ist-Ausgaben aus
-  Haushaltsbuch und Zahlungen (Rest, Anteil, Status), Monat wählbar; dazu die
-  Ist-Ausgaben je Kategorie und Monat des Planjahres. Ein Vertrag zählt im
-  Budget und im Dashboard erst ab dem Monat seines Beginns: Ein Vertrag, der am
-  01.04. beginnt, fehlt im Budget von Januar bis März
+- **Budget** – Monatsbudget je Kategorie mit Verlauf („Budget ändern ab …“,
+  auch rückwirkend) gegen die Ist-Ausgaben aus Haushaltsbuch und Zahlungen
+  (Rest, Anteil, Status), Monat wählbar; mit „Ganzes Jahr“ Budget und Ist seit
+  Januar und Rest fürs Jahr je Kategorie, vom ersten Jahr mit Daten bis zum
+  Planjahr; dazu die Ist-Ausgaben je Kategorie und Monat. Erstattungen mindern
+  das Ist, Umbuchungen zählen nicht. Ein Vertrag zählt im Budget und im
+  Dashboard erst ab dem Monat seines Beginns: Ein Vertrag, der am 01.04.
+  beginnt, fehlt im Budget von Januar bis März
 - **Vermögen & Sparziele** – Konten, Depots und Sachwerte mit Gesamt- und
   Nettovermögen, Notgroschen, Vermögen nach Art und festgehaltenen
   Monatsständen – Vermögen und Schulden zum Monatsende (die Schulden gerechnet
@@ -218,22 +251,26 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   keine gibt); Mehrjahresübersicht mit Diagrammen, Tabelle der Jahre (frühere
   Jahre nachtragen, ein Klick öffnet das Jahresblatt) und Kennzahlen wie
   Sparquote, Einkommens- und Ausgabenwachstum, reales Einkommenswachstum und
-  Wachstum des Nettovermögens. „Jahr abschließen“ schreibt die Jahreswerte in
-  die Mehrjahresübersicht, legt eine Archivkopie der Datenbank ab und stellt das
-  Planjahr mit neuem Anfangssaldo eins weiter – gelöscht wird dabei nichts. Im
-  Dialog stehen die Wahl der Quelle (Plan, Ist oder Ist + Plan; eine
-  Monatsleiste zeigt, welche Monate Buchungen haben), Kontostand laut Auszug,
-  Steuer und Nebenkosten (vorläufig, laut Bescheid bzw. Abrechnung oder keine)
-  und der Anfangssaldo des neuen Jahres; Vermögen, Schulden, liquide Mittel
-  und Sparziele kommen aus dem Stand zum 31.12., fehlt er, von heute (die
-  Schulden dann zum 31.12. gerechnet). Danach schlägt die App die Abrechnungen
-  des alten Jahres mit demselben Tag ein Jahr später zum Übernehmen vor. Das
-  Jahresblatt eines archivierten Jahres zeigt Plan, Ist, Kontostand und die
-  Werte zum Jahresende; dort trägt man das Ergebnis laut Bescheid oder
-  Abrechnung ein, bearbeitet das Jahr (auch Löschen), rechnet es aus dem Ist
-  neu oder nimmt den letzten Abschluss zurück, solange das Planjahr auf dem
-  Jahr danach steht und der Abschluss mit 1.4.0 oder neuer gemacht wurde (die
-  Archivkopie und die Haken der Checkliste bleiben)
+  Wachstum des Nettovermögens. Dazu kommen das Diagramm „Ausgaben je
+  Kategorie“ (die fünf größten Kategorien und „Übrige“) und die Tabelle
+  „Ausgaben je Kategorie und Jahr“ aus Haushaltsbuch und Zahlungen mit der
+  Veränderung zum Vorjahr, vom ersten Jahr mit Daten bis zum Planjahr. „Jahr
+  abschließen“ schreibt die Jahreswerte in die Mehrjahresübersicht, legt eine
+  Archivkopie der Datenbank ab und stellt das Planjahr mit neuem Anfangssaldo
+  eins weiter – gelöscht wird dabei nichts. Im Dialog stehen die Wahl der
+  Quelle (Plan, Ist oder Ist + Plan; eine Monatsleiste zeigt, welche Monate
+  Buchungen haben), Kontostand laut Auszug, Steuer und Nebenkosten (vorläufig,
+  laut Bescheid bzw. Abrechnung oder keine) und der Anfangssaldo des neuen
+  Jahres; Vermögen, Schulden, liquide Mittel und Sparziele kommen aus dem
+  Stand zum 31.12., fehlt er, von heute (die Schulden dann zum 31.12.
+  gerechnet). Danach schlägt die App die Abrechnungen des alten Jahres mit
+  demselben Tag ein Jahr später zum Übernehmen vor. Das Jahresblatt eines
+  archivierten Jahres zeigt Plan, Ist, Kontostand und die Werte zum
+  Jahresende; dort trägt man das Ergebnis laut Bescheid oder Abrechnung ein,
+  bearbeitet das Jahr (auch Löschen), rechnet es aus dem Ist neu oder nimmt
+  den letzten Abschluss zurück, solange das Planjahr auf dem Jahr danach steht
+  und der Abschluss mit 1.4.0 oder neuer gemacht wurde (die Archivkopie und
+  die Haken der Checkliste bleiben)
 - **Steuer** – grobe Schätzung der Einkommensteuer eines Steuerjahres wie im
   Blatt „Steuer“ der Mappe, ersetzt keine Steuerberatung: Arbeitslohn aus der
   Lohnsteuerbescheinigung mit Aktivrente und Werbungskosten (Entfernungs- und
@@ -356,6 +393,33 @@ früher abgeschlossene Jahre behalten ihren Wert. Die Datenbank hat Stand 18
 (drei neue Tabellen für Betrags- und Beitragsänderungen, sieben neue Spalten in
 `Vertraege`).
 
+**Neu in 1.6.0.** Das Haushaltsbuch kennt neben Ausgabe und Einnahme die Typen
+„Erstattung“ und „Umbuchung“: Eine Erstattung mindert die Ausgaben ihrer
+Kategorie im Monat des Datums, eine Umbuchung zwischen eigenen Konten zählt
+weder als Einnahme noch als Ausgabe. Der Kontoimport macht aus einem Eingang
+eine Einnahme, eine Erstattung oder eine Umbuchung und nie mehr von selbst
+eine Zahlung; ein Stichwort kann sich einen Vertrag oder Kredit merken. Bisher
+konnte ein Eingang als Zahlung übernommen werden; das senkte die Restschuld
+eines Kredits und konnte im Zahlungscheck eine ausgebliebene Zahlung
+verdecken. Solche vorhandenen Zahlungen bleiben; neue entstehen nicht mehr von
+selbst. Für Zeilen, die noch in der Importliste stehen, gilt ab jetzt: Ein
+Eingang auf ein Stichwort mit Ziel „Zahlungen“ wird eine Einnahme „Sonstiges“;
+einer auf ein Stichwort mit „Kreditraten“ oder mit der von Hand gewählten
+Kategorie „Kreditraten“ braucht eine Kategorie, deshalb kann die Zahl der
+Buchungen ohne Kategorie im Dashboard steigen; ein Eingang mit von Hand
+gewählter Kategorie, aber ohne von Hand gewähltes Ziel wird keine Zahlung
+mehr, auch wenn sein Stichwort zu den Zahlungen führt; führt ein Stichwort
+oder die Zeile die Kategorie „Umbuchung“, werden Abbuchungen Umbuchungen
+(Abgang) und Eingänge Umbuchungen (Zugang); ein an der Zeile gespeichertes
+Ziel „Zahlungen“ bleibt. Das Budget hat mit „Budget ändern ab …“ einen
+Budgetverlauf und die Ansicht „Ganzes Jahr“. Unter jeder festen monatlichen
+Ausgabe steht, ob die letzte Abbuchung zum Plan passt; der Jahresplan zeigt
+die Zeile „Abweichung Einnahmen“, und die Mehrjahresübersicht zeigt die
+Ausgaben je Kategorie über die Jahre. „Daten prüfen“ bietet an, frühere
+Einnahme-Buchungen unter einer Kategorie, die nur in der Liste der Ausgaben
+steht, als Erstattung zu führen. Die Datenbank hat Stand 19 (eine neue Tabelle
+für Budgetänderungen, zwei neue Spalten in `Stichworte`).
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
 Zahlung), Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
@@ -384,18 +448,19 @@ Aufbau des Codes:
   ZÄHLENWENNS) mit Excel-gleichem Ergebnis
 - `lib/domain` – Fachlogik: Einkommensteuer-Tarif, Parameter je Jahr,
   Monatswerte, Kündigungsfristen, Zahlungscheck, Kreditrechnung, Tilgungsplan,
-  Aufteilung nach Personen, Ist-Summen, Jahresplan, Terminliste,
-  Dashboard-Kennzahlen, Budgetvergleich, Vermögen und Sparziele, Zähler,
-  Nebenkostenabrechnung, Baufinanzierung, Jahresabschluss,
-  Mehrjahresübersicht, Steuerschätzung mit Belegauswertung,
-  Rentenplanung, Wohngeld und Zuschussprüfung, Szenarien, Versicherungscheck,
-  Kontoimport (CSV lesen, Stichwörter, Dubletten), Erinnerungen an Termine,
-  Betragsänderung ab einem Monat, Betrags- und Beitragsverlauf, Laufzeit eines
-  Vertrags bis zu seinem Ende, Zusammenführen geteilter Einträge, Abgleich der
-  Einnahmen mit dem Haushaltsbuch, Rentenverlauf mit Anpassungen,
-  Versionsnummern und Veröffentlichungen für die Suche nach Updates, Hinweis
-  zum Alter der Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge
-  ohne Ziel
+  Aufteilung nach Personen, Ist-Summen, erstes Jahr mit Daten, Jahresplan mit
+  Abweichung der Einnahmen und Ausgaben, Terminliste, Dashboard-Kennzahlen,
+  Budgetvergleich mit Budgetverlauf und Jahresansicht, Vermögen und Sparziele,
+  Zähler, Nebenkostenabrechnung, Baufinanzierung, Jahresabschluss,
+  Mehrjahresübersicht, Ausgaben je Kategorie und Jahr, Steuerschätzung mit
+  Belegauswertung, Rentenplanung, Wohngeld und Zuschussprüfung, Szenarien,
+  Versicherungscheck, Kontoimport (CSV lesen, Stichwörter, Dubletten),
+  Erinnerungen an Termine, Betragsänderung ab einem Monat, Betrags- und
+  Beitragsverlauf, Laufzeit eines Vertrags bis zu seinem Ende, Zusammenführen
+  geteilter Einträge, Abgleich der Einnahmen und der festen Ausgaben mit dem
+  Haushaltsbuch, Rentenverlauf mit Anpassungen, Versionsnummern und
+  Veröffentlichungen für die Suche nach Updates, Hinweis zum Alter der
+  Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge ohne Ziel
 - `lib/data` – SQLite-Datenbank (drift) für die Tabellen der Module, Grunddaten,
   Datenzugriff je Modul
 - `lib/ui` – Thema, Seitenleiste und Modul-Screens nach dem Figma-Entwurf
@@ -645,11 +710,15 @@ erscheint, falls die App vorher endet. Findet die Prüfung etwas oder lässt
 sich die Datei nicht prüfen, legt die App in dieser Sitzung keine Sicherung von
 selbst an und räumt nichts weg. Sonst behält sie beim Start die letzten drei
 Kopien vor Updates. Beim Wechsel des Datenordners ziehen die Kopien mit.
-Einmal je Stand des Schemas sucht die App
-außerdem nach Einträgen, die ins Leere zeigen, und öffnet „Daten prüfen“ nur
-bei einem Fund. Früher mit „Betrag ändern ab …“ geteilte Einträge bietet
-„Daten prüfen“ an, zu einem Eintrag mit Betragsverlauf zusammenzuführen; dafür
-öffnet es sich nicht von selbst.
+Einmal je Stand des Schemas sucht die App außerdem nach Einträgen, die ins
+Leere zeigen, und öffnet „Daten prüfen“ nur bei einem Fund. Früher mit „Betrag
+ändern ab …“ geteilte Einträge bietet „Daten prüfen“ an, zu einem Eintrag mit
+Betragsverlauf zusammenzuführen, und Buchungen vom Typ „Einnahme“ unter einer
+Kategorie, die nur in der Liste der Ausgaben steht, als Erstattung zu führen;
+dafür öffnet es sich nicht von selbst, ebenso wenig für eine Handwahl oder ein
+Stichwort, deren Vertrag oder Kredit es nicht mehr gibt. Nach dem Update auf
+1.6.0 öffnet es sich von selbst, wenn Buchungen einen unbekannten Typ tragen
+oder eine Liste eine Kategorie „Umbuchung“ führt.
 
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die
@@ -661,7 +730,7 @@ Mit einem neuen Stand kommt eine Datei dazu; die vorhandenen bleiben, wie sie
 sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 
 ```powershell
-$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v19.sqlite"; flutter test tool\altstand_test.dart
+$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v20.sqlite"; flutter test tool\altstand_test.dart
 ```
 
 **Regeln für einen neuen Stand.** Schritte in `onUpgrade`
@@ -674,6 +743,9 @@ einmal. Neue Spalten an vorhandenen Tabellen haben keine Vorgabe;
 `stufenfest_test.dart` verlangt, dass sie in alten Zeilen leer stehen. Neue
 Tabellen dürfen Vorgaben haben – sie haben keine alten Zeilen. Zu jedem Stand
 gehört ein Altstand für `test/data/umstellung_test.dart`.
+Die Auswahlliste `buchungstypen` führt nur die Typen der Mappe (Einnahme,
+Ausgabe); Erstattung und Umbuchung stehen als Konstanten in
+`lib/data/buchungen_repository.dart` und nicht in `festeListen`.
 
 ## Lizenz
 

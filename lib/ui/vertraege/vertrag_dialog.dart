@@ -9,6 +9,7 @@ import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/kontoimport_anbieter.dart' show kontoimportRepositoryProvider;
 import '../jahresabschluss/jahresabschluss_anbieter.dart' show archivjahreProvider;
 import '../widgets/archivhinweis.dart';
 import '../widgets/betragsfeld.dart';
@@ -340,11 +341,26 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
       1 => 'Die ${aenderungWort('Beitrag')} wird mitgelöscht. ',
       _ => 'Die $anzahl ${aenderungWort('Beitrag', mehrzahl: true)} werden mitgelöscht. ',
     };
+    var stichwoerter = '';
+    try {
+      final gemerkt = await ref
+          .read(kontoimportRepositoryProvider)
+          .stichwoerterAuf(kredit: false, name: vertrag.name);
+      stichwoerter = switch (gemerkt) {
+        0 => '',
+        1 => '1 Stichwort verliert seine Zuordnung; der Kontoimport schlägt dann selbst vor. ',
+        _ => '$gemerkt Stichwörter verlieren ihre Zuordnung; der Kontoimport schlägt dann '
+            'selbst vor. ',
+      };
+    } catch (_) {
+      // Lassen sich die Stichwörter nicht zählen, fragt der Dialog wie ohne sie.
+    }
+    if (!mounted) return;
     final bestaetigt = await loeschenBestaetigen(
       context,
       'Vertrag löschen?',
       '„${vertrag.name}“ und alle dazu erfassten Zahlungen werden gelöscht. '
-          '${beitraege}Das lässt sich nicht rückgängig machen.',
+          '$beitraege${stichwoerter}Das lässt sich nicht rückgängig machen.',
     );
     if (!bestaetigt) return;
     await ref.read(vertraegeRepositoryProvider).loeschen(vertrag);

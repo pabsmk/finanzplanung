@@ -50,6 +50,10 @@ class VerlaufsstandDialog extends ConsumerStatefulWidget {
     this.kennzeichenVorgabe = false,
     required this.onSpeichern,
     this.onLoeschen,
+    this.saechlich = false,
+    this.nullText,
+    this.archivZusatz,
+    this.archivZusatzLoeschen,
   });
 
   /// Ausgangswert, Stände und Laufzeit, wie sie gespeichert sind.
@@ -64,7 +68,7 @@ class VerlaufsstandDialog extends ConsumerStatefulWidget {
   /// Vorbelegung des Datums beim Anlegen; ohne sie der Erste des Folgemonats.
   final DateTime? vorgabeAb;
 
-  /// „Betrag“ oder „Beitrag“.
+  /// „Betrag“, „Beitrag“ oder „Budget“.
   final String wort;
 
   /// Erklärung über den Feldern.
@@ -94,6 +98,22 @@ class VerlaufsstandDialog extends ConsumerStatefulWidget {
   /// Löscht den Stand [bisher]; nur beim Ändern.
   final Future<void> Function()? onLoeschen;
 
+  /// Das Wort ist sächlich („Budget“): „Neues …“, „das bisherige …“,
+  /// „das schon erfasste …“, „…änderung“ ohne Fugen-s.
+  final bool saechlich;
+
+  /// Text für den Wert 0, z. B. „kein Budget“; ändert Hilfe, Vorschau und
+  /// Rückfrage.
+  final String? nullText;
+
+  /// Satz, der im Hinweisband zu abgeschlossenen Jahren im Dialog nach dem
+  /// Archivsatz steht.
+  final String? archivZusatz;
+
+  /// Satz, der im Hinweisband der Rückfrage „… löschen?“ nach dem Archivsatz
+  /// steht.
+  final String? archivZusatzLoeschen;
+
   @override
   ConsumerState<VerlaufsstandDialog> createState() => _VerlaufsstandDialogState();
 }
@@ -109,6 +129,10 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
     ),
   );
   late bool _kennzeichen = widget.kennzeichenVorgabe;
+
+  /// Warum das Speichern oder Löschen nicht geklappt hat; steht rot über den
+  /// Knöpfen, bis ein neuer Versuch beginnt.
+  String? _fehler;
 
   /// Der Verlauf ohne den Stand, der geändert wird – daraus kommen der
   /// bisherige Wert und die schon erfassten Stände.
@@ -133,6 +157,28 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
 
   DateTime? get _datum => datumAusFeld(ref, _ab.text);
 
+  /// „Neuer Betrag“ bzw. „Neues Budget“.
+  String get _neuesWort => '${widget.saechlich ? 'Neues' : 'Neuer'} ${widget.wort}';
+
+  /// „der bisherige Betrag“ bzw. „das bisherige Budget“.
+  String get _bisherigesWort =>
+      widget.saechlich ? 'das bisherige ${widget.wort}' : 'der bisherige ${widget.wort}';
+
+  /// „Betragsänderung“ bzw. „Budgetänderung“.
+  String get _aenderungWort => aenderungWort(widget.wort, saechlich: widget.saechlich);
+
+  /// Der Text für den Wert 0, wenn [wert] 0 ist und es einen gibt; sonst null.
+  String? _nullText(double wert) => wert == 0 ? widget.nullText : null;
+
+  /// Ein Wert in Klammern oder als Hilfe: „kein Budget“ für 0, sonst der Betrag.
+  String _wertText(double wert) => _nullText(wert) ?? euro(wert);
+
+  /// Ein Satzteil wie „gelten 650,00 €“ oder „gibt es kein Budget“.
+  String _gilt(double wert) => switch (_nullText(wert)) {
+        null => 'gelten ${euro(wert)}',
+        final text => 'gibt es $text',
+      };
+
   /// Der Wert bis zum Monat vor dem eingegebenen Datum; ist es unlesbar, der
   /// Wert am Stichtag.
   double _bisherWert(DateTime? tag) => tag == null
@@ -152,7 +198,7 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
   String? _betragPruefen(double betrag) {
     final bisher = _bisherWert(_datum);
     return (betrag * 100).round() == (bisher * 100).round()
-        ? 'Das ist der bisherige ${widget.wort}'
+        ? 'Das ist $_bisherigesWort'
         : null;
   }
 
@@ -162,28 +208,38 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
     final wort = widget.wort;
     final betrag = zahlAusText(_betrag.text);
     final tag = _datum;
-    if (betrag == null || tag == null || _datumPruefen(tag) != null) {
-      return 'Neuer $wort und Datum ergeben, bis wann der bisherige $wort zählt.';
+    // Einen negativen Wert lehnt das Feld ab; die Vorschau soll ihn nicht als
+    // geltend nennen.
+    if (betrag == null || betrag < 0 || tag == null || _datumPruefen(tag) != null) {
+      return '$_neuesWort und Datum ergeben, bis wann $_bisherigesWort zählt.';
     }
     final ab = aenderungstag(tag);
+    final bisher = _bisherWert(tag);
+    // Ohne einen Wert 0 mit eigenem Text bleibt der Satz in seiner bisherigen
+    // Form; sonst bekommt jede Hälfte ihr eigenes Verb.
+    final neu = _nullText(bisher) == null && _nullText(betrag) == null
+        ? euro(betrag)
+        : _gilt(betrag);
     final text = StringBuffer(
-      'Bis ${datumText(plusTage(ab, -1))} gelten ${euro(_bisherWert(tag))}, '
-      'ab ${datumText(ab)} ${euro(betrag)}.',
+      'Bis ${datumText(plusTage(ab, -1))} ${_gilt(bisher)}, ab ${datumText(ab)} $neu.',
     );
     for (final s in _ohneDiesen.verlauf.staende) {
       if (s.gueltigAb.year == ab.year && s.gueltigAb.month == ab.month) {
         text.write(
-          ' Ersetzt die ${aenderungWort(wort)} ab ${monatText(s.gueltigAb)} (${euro(s.wert)}).',
+          ' Ersetzt die $_aenderungWort ab ${monatText(s.gueltigAb)} (${_wertText(s.wert)}).',
         );
         break;
       }
     }
     final naechster = _ohneDiesen.naechsterNach(ab);
     if (naechster != null) {
-      text.write(
-        ' Ab ${datumText(naechster.gueltigAb)} gilt der schon erfasste $wort von '
-        '${euro(naechster.wert)}.',
-      );
+      final spaeter = datumText(naechster.gueltigAb);
+      text.write(switch (_nullText(naechster.wert)) {
+        null => ' Ab $spaeter gilt ${widget.saechlich ? 'das' : 'der'} schon erfasste $wort von '
+            '${euro(naechster.wert)}.',
+        final nullText =>
+          ' Ab $spaeter gibt es laut einer schon erfassten $_aenderungWort $nullText.',
+      });
     }
     return text.toString();
   }
@@ -199,35 +255,71 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
         : neu == null || alt.isBefore(neu)
             ? alt
             : neu;
-    return von == null ? null : archivsatz(archivjahreAb(widget.archivjahre, von));
+    return von == null
+        ? null
+        : _mitZusatz(archivsatz(archivjahreAb(widget.archivjahre, von)), widget.archivZusatz);
   }
+
+  /// [satz] mit [zusatz] dahinter, durch ein Leerzeichen getrennt.
+  static String? _mitZusatz(String? satz, String? zusatz) =>
+      satz == null || zusatz == null ? satz : '$satz $zusatz';
 
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
-    await widget.onSpeichern((
-      gueltigAb: aenderungstag(_datum!),
-      betrag: Betragsfeld.wert(_betrag)!,
-      bisherAb: widget.bisher?.gueltigAb,
-      kennzeichen: widget.kennzeichenText != null && _kennzeichen,
-    ));
+    if (_fehler != null) setState(() => _fehler = null);
+    try {
+      await widget.onSpeichern((
+        gueltigAb: aenderungstag(_datum!),
+        betrag: Betragsfeld.wert(_betrag)!,
+        bisherAb: widget.bisher?.gueltigAb,
+        kennzeichen: widget.kennzeichenText != null && _kennzeichen,
+      ));
+    } catch (fehler) {
+      // Der Dialog bleibt offen, nennt den Fehler, und der Rahmen gibt die
+      // Knöpfe wieder frei, weil die Aktion normal endet.
+      if (mounted) {
+        setState(() => _fehler =
+            'Die $_aenderungWort konnte nicht gespeichert werden. (${fehlerKurz(fehler)})');
+      }
+      return;
+    }
     if (mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _loeschen() async {
     final bisher = widget.bisher!;
     final z = widget.zerlegung;
-    final wort = aenderungWort(widget.wort);
+    final wort = _aenderungWort;
     final was = 'Die $wort ab ${monatText(bisher.gueltigAb)} wird gelöscht.';
+    final String folge;
+    if (!z.wirksam.contains(bisher)) {
+      folge = 'Sie zählt derzeit nicht.';
+    } else {
+      final vorher = z.vorgaenger(bisher);
+      folge = switch (_nullText(vorher)) {
+        null => 'Ab dann gilt wieder ${euro(vorher)}.',
+        final text => 'Ab dann gibt es wieder $text.',
+      };
+    }
     final bestaetigt = await loeschenBestaetigen(
       context,
       '$wort löschen?',
-      z.wirksam.contains(bisher)
-          ? '$was Ab dann gilt wieder ${euro(z.vorgaenger(bisher))}.'
-          : '$was Sie zählt derzeit nicht.',
-      hinweis: archivsatz(archivjahreAb(widget.archivjahre, bisher.gueltigAb)),
+      '$was $folge',
+      hinweis: _mitZusatz(
+        archivsatz(archivjahreAb(widget.archivjahre, bisher.gueltigAb)),
+        widget.archivZusatzLoeschen,
+      ),
     );
     if (!bestaetigt || !mounted) return;
-    await widget.onLoeschen!();
+    if (_fehler != null) setState(() => _fehler = null);
+    try {
+      await widget.onLoeschen!();
+    } catch (fehler) {
+      if (mounted) {
+        setState(() => _fehler = 'Die $wort konnte nicht gelöscht werden. (${fehlerKurz(fehler)})');
+      }
+      return;
+    }
     if (mounted) Navigator.of(context).pop(true);
   }
 
@@ -252,12 +344,12 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
           // Der bisherige Wert hängt am eingegebenen Datum.
           listenable: _ab,
           builder: (context, _) {
-            final bisherWert = euro(_bisherWert(_datum));
+            final bisherWert = _wertText(_bisherWert(_datum));
             final zusatz = widget.bisherZusatz;
             return Formularzeile(felder: [
               Betragsfeld(
                 controller: _betrag,
-                bezeichnung: 'Neuer $wort',
+                bezeichnung: _neuesWort,
                 hilfe: zusatz == null ? 'bisher $bisherWert' : 'bisher $bisherWert · $zusatz',
                 autofocus: bisher == null && widget.vorgabeBetrag == null,
                 unlesbarText: '$wort angeben, z. B. ${widget.beispiel}',
@@ -314,6 +406,11 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
             );
           },
         ),
+        if (_fehler case final fehler?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Text(fehler, style: stil.bodySmall?.copyWith(color: AppFarben.statusKritisch)),
+          ),
       ],
     );
   }

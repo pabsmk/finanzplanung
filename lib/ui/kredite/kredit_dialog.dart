@@ -9,6 +9,7 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/kontoimport_anbieter.dart' show kontoimportRepositoryProvider;
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -117,11 +118,26 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
 
   Future<void> _loeschen() async {
     final kredit = widget.bisher!;
+    var stichwoerter = '';
+    try {
+      final gemerkt = await ref
+          .read(kontoimportRepositoryProvider)
+          .stichwoerterAuf(kredit: true, name: kredit.name);
+      stichwoerter = switch (gemerkt) {
+        0 => '',
+        1 => '1 Stichwort verliert seine Zuordnung; der Kontoimport schlägt dann selbst vor. ',
+        _ => '$gemerkt Stichwörter verlieren ihre Zuordnung; der Kontoimport schlägt dann '
+            'selbst vor. ',
+      };
+    } catch (_) {
+      // Lassen sich die Stichwörter nicht zählen, fragt der Dialog wie ohne sie.
+    }
+    if (!mounted) return;
     final bestaetigt = await loeschenBestaetigen(
       context,
       'Kredit löschen?',
       '„${kredit.name}“ und alle dazu erfassten Raten und Sondertilgungen werden gelöscht. '
-          'Das lässt sich nicht rückgängig machen.',
+          '${stichwoerter}Das lässt sich nicht rückgängig machen.',
     );
     if (!bestaetigt) return;
     await ref.read(krediteRepositoryProvider).loeschen(kredit);

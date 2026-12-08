@@ -3,7 +3,7 @@
 // unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
 // Aufruf aus dem Projektordner:
 //
-//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v19.sqlite"
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v20.sqlite"
 //   flutter test tool\altstand_test.dart
 import 'dart:io';
 
@@ -11,6 +11,7 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart' show zahlungsartVertrag;
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -284,4 +285,17 @@ Future<void> _ergaenze(AppDatenbank db) async {
   await vertrag('Strom', const VertraegeCompanion(kuendigungsfristTage: Value(14)));
   await vertrag('Privathaftpflicht', VertraegeCompanion(laufzeitAb: Value(tag(2024, 1, 1))));
   await vertrag('Mobilfunk Person 1', const VertraegeCompanion(betragstoleranz: Value(5)));
+
+  // Budgetverlauf und am Stichwort gemerkter Vertrag (Stand 19) – je Spalte ein Wert.
+  await db.into(db.budgetstaende).insert(BudgetstaendeCompanion.insert(
+        kategorie: 'Lebensmittel',
+        gueltigAb: tag(2027, 1, 1),
+        betrag: 750,
+      ));
+  final gemerkt = await (db.update(db.stichworte)..where((s) => s.stichwort.equals('Stadtwerke')))
+      .write(const StichworteCompanion(
+        zahlungsart: Value(zahlungsartVertrag),
+        zuordnung: Value('Strom'),
+      ));
+  expect(gemerkt, 1, reason: 'Stadtwerke');
 }

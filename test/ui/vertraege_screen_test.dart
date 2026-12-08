@@ -1,13 +1,17 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/kontoimport_repository.dart' show KontoimportRepository;
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/domain/vertraege/vertragsfristen.dart';
 import 'package:finanzplanung/domain/vertraege/vertragslauf.dart';
 import 'package:finanzplanung/domain/vertraege/zahlungscheck.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/kontoimport_anbieter.dart'
+    show kontoimportRepositoryProvider;
 import 'package:finanzplanung/ui/vertraege/beitragsverlauf_karte.dart';
 import 'package:finanzplanung/ui/vertraege/vertrag_dialog.dart';
 import 'package:finanzplanung/ui/vertraege/vertrag_status.dart';
@@ -245,6 +249,15 @@ VertragMitStand _mitStand(VertragZeile v) {
       toleranzTage: 5,
     ),
   );
+}
+
+/// Ein Kontoimport, der die Stichwörter zu einem Vertrag nicht zählen kann.
+class _OhneZaehlung extends KontoimportRepository {
+  _OhneZaehlung(super.db);
+
+  @override
+  Future<int> stichwoerterAuf({required bool kredit, required String name}) =>
+      Future.error(StateError('gesperrt'));
 }
 
 void main() {
@@ -678,6 +691,97 @@ void main() {
     expect(find.textContaining('2 Verträge'), findsOneWidget);
     final zahlungen = await tester.runAsync(() => db.select(db.zahlungen).get());
     expect(zahlungen, isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Rückfrage zum Löschen nennt die Stichwörter, die sich den Vertrag merken',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+    await _oeffneVertraege(tester);
+    await _vertragBearbeiten(tester, 'Strom');
+
+    // Ohne Stichwort lautet die Rückfrage wie bisher.
+    await tester.tap(find.text('Löschen'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('„Strom“ und alle dazu erfassten Zahlungen werden gelöscht. Das lässt sich nicht '
+          'rückgängig machen.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Abbrechen').last);
+    await tester.pumpAndSettle();
+
+    // Ein Stichwort hat sich den Vertrag gemerkt, ein anderes einen gleichnamigen Kredit.
+    await tester.runAsync(() async {
+      for (final (position, stichwort, zahlungsart) in [
+        (1, 'Stadtwerke', zahlungsartVertrag),
+        (2, 'Darlehen', 'Kreditrate'),
+      ]) {
+        await db.into(db.stichworte).insert(StichworteCompanion.insert(
+              position: position,
+              stichwort: stichwort,
+              kategorie: 'Energie',
+              ziel: const Value('Zahlungen'),
+              zahlungsart: Value(zahlungsart),
+              zuordnung: const Value('Strom'),
+            ));
+      }
+    });
+    await tester.tap(find.text('Löschen'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('„Strom“ und alle dazu erfassten Zahlungen werden gelöscht. 1 Stichwort '
+          'verliert seine Zuordnung; der Kontoimport schlägt dann selbst vor. Das lässt sich '
+          'nicht rückgängig machen.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Löschen').last);
+    await tester.pumpAndSettle();
+
+    final stichworte = (await tester.runAsync(() => db.select(db.stichworte).get()))!;
+    expect(
+      {for (final s in stichworte) s.stichwort: (s.zahlungsart, s.zuordnung)},
+      containsPair('Stadtwerke', (null, null)),
+    );
+    expect(
+      {for (final s in stichworte) s.stichwort: (s.zahlungsart, s.zuordnung)},
+      containsPair('Darlehen', ('Kreditrate', 'Strom')),
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('lassen sich die Stichwörter nicht zählen, fragt „Vertrag löschen?“ wie bisher',
+      (tester) async {
+    await starteApp(
+      tester,
+      vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await db.into(db.stichworte).insert(StichworteCompanion.insert(
+              position: 1,
+              stichwort: 'Stadtwerke',
+              kategorie: 'Energie',
+              ziel: const Value('Zahlungen'),
+              zahlungsart: const Value(zahlungsartVertrag),
+              zuordnung: const Value('Strom'),
+            ));
+      },
+      ueberschreiben: [
+        kontoimportRepositoryProvider
+            .overrideWith((ref) => _OhneZaehlung(ref.watch(datenbankProvider))),
+      ],
+    );
+    await _oeffneVertraege(tester);
+    await _vertragBearbeiten(tester, 'Strom');
+
+    await tester.tap(find.text('Löschen'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('„Strom“ und alle dazu erfassten Zahlungen werden gelöscht. Das lässt sich nicht '
+          'rückgängig machen.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Abbrechen').last);
+    await tester.pumpAndSettle();
     await beendeApp(tester);
   });
 

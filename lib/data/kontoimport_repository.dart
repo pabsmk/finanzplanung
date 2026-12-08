@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'db/datenbank.dart';
+import 'kredite_repository.dart';
 import 'vertraege_repository.dart';
 import 'zahlungsziel.dart';
 
@@ -27,12 +28,16 @@ class KontoimportRepository {
 
   /// Legt ein Stichwort an oder ändert das mit [id]. [position] zählt ab 1;
   /// ohne Angabe kommt ein neues Stichwort ans Ende und ein vorhandenes
-  /// bleibt, wo es ist. Die übrigen rücken auf.
+  /// bleibt, wo es ist. Die übrigen rücken auf. [zahlungsart] und
+  /// [zuordnung] – der gemerkte Vertrag oder Kredit – werden immer beide
+  /// geschrieben; ohne Angabe leert eine Änderung sie.
   Future<void> stichwortSpeichern({
     int? id,
     required String stichwort,
     required String kategorie,
     required String ziel,
+    String? zahlungsart,
+    String? zuordnung,
     int? position,
   }) =>
       _db.transaction(() async {
@@ -44,6 +49,8 @@ class KontoimportRepository {
                 stichwort: stichwort,
                 kategorie: kategorie,
                 ziel: Value(ziel),
+                zahlungsart: Value(zahlungsart),
+                zuordnung: Value(zuordnung),
               ));
         } else {
           await (_db.update(_db.stichworte)..where((s) => s.id.equals(id))).write(
@@ -51,6 +58,8 @@ class KontoimportRepository {
               stichwort: Value(stichwort),
               kategorie: Value(kategorie),
               ziel: Value(ziel),
+              zahlungsart: Value(zahlungsart),
+              zuordnung: Value(zuordnung),
             ),
           );
           eigene = id;
@@ -63,6 +72,17 @@ class KontoimportRepository {
         reihenfolge.insert(stelle, eigene);
         await _nummeriere(reihenfolge);
       });
+
+  /// So viele Stichwörter haben sich den Vertrag ([kredit] false) bzw. den
+  /// Kredit ([kredit] true) mit dem Namen [name] gemerkt.
+  Future<int> stichwoerterAuf({required bool kredit, required String name}) async {
+    final anzahl = _db.stichworte.id.count();
+    final abfrage = _db.selectOnly(_db.stichworte)
+      ..addColumns([anzahl])
+      ..where(_db.stichworte.zuordnung.equals(name) &
+          _db.stichworte.zahlungsart.equals(kredit ? zahlungsartKreditrate : zahlungsartVertrag));
+    return (await abfrage.getSingle()).read(anzahl)!;
+  }
 
   /// Löscht ein Stichwort; die folgenden rücken auf.
   Future<void> stichwortLoeschen(int id) => _db.transaction(() async {

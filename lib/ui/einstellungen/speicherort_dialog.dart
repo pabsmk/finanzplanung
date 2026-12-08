@@ -114,7 +114,7 @@ class _SpeicherortDialogState extends ConsumerState<SpeicherortDialog> {
       setState(() {
         _laeuft = false;
         _fehler = 'Der Wechsel ist nicht gelungen; die App arbeitet weiter mit dem '
-            'bisherigen Ordner. ($fehler)';
+            'bisherigen Ordner. (${fehlerKurz(fehler)})';
       });
       return;
     }

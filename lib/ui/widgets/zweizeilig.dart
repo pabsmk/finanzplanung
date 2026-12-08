@@ -10,6 +10,7 @@ class Zweizeilig extends StatelessWidget {
     super.key,
     this.rechts = false,
     this.ganz = false,
+    this.obenFarbe = AppFarben.textPrimaer,
   });
 
   final String oben;
@@ -19,6 +20,9 @@ class Zweizeilig extends StatelessWidget {
   /// Beide Zeilen werden in einer zu schmalen Zelle kleiner, statt mit „…“ zu
   /// enden – für Beträge, die ganz zu lesen sein müssen.
   final bool ganz;
+
+  /// Farbe der oberen Zeile; ohne Angabe wie bisher die Hauptfarbe.
+  final Color obenFarbe;
 
   Widget _zeile(String inhalt, TextStyle? stil) {
     if (!ganz) return Text(inhalt, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
@@ -36,7 +40,7 @@ class Zweizeilig extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: rechts ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
-        _zeile(oben, text.labelLarge?.copyWith(color: AppFarben.textPrimaer)),
+        _zeile(oben, text.labelLarge?.copyWith(color: obenFarbe)),
         _zeile(unten, text.bodySmall?.copyWith(color: AppFarben.textSekundaer)),
       ],
     );

@@ -105,10 +105,7 @@ final jahresplanProvider = Provider<AsyncValue<Jahresplan>>((ref) {
     vertraege: e.vertraege,
     kredite: e.kredite,
     abrechnungen: e.abrechnungen,
-    buchungen: [
-      for (final b in buchungen.requireValue)
-        (datum: b.datum, einnahme: b.typ == buchungstypEinnahme, betrag: b.betrag),
-    ],
+    buchungen: [for (final b in buchungen.requireValue) ?istbuchung(b)],
     zahlungen: [for (final z in zahlungen.requireValue) (datum: z.datum, betrag: z.betrag)],
   ));
 });

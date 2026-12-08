@@ -126,7 +126,7 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
       setState(() {
         _speichert = false;
         _fehler = 'Die Abrechnungen konnten nicht eingetragen werden – es wurde nichts geändert. '
-            '($fehler)';
+            '(${fehlerKurz(fehler)})';
       });
     }
   }

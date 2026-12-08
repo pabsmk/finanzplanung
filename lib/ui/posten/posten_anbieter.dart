@@ -4,6 +4,7 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/buchungen_repository.dart';
 import '../../data/posten_repository.dart';
+import '../../domain/posten/abbuchungscheck.dart';
 import '../../domain/posten/betragsverlauf.dart';
 import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
@@ -143,6 +144,76 @@ String eingangText(Eingang eingang) => eingang.abweichend
     ? 'Eingang ${monatLang(eingang.monat)}: ${euro(eingang.betrag)} '
         '(${euroMitVorzeichen(eingang.abweichung)})'
     : 'Eingang ${monatLang(eingang.monat)} wie geplant';
+
+/// Die jüngste Abbuchung im Haushaltsbuch je fester monatlicher Ausgabe, die
+/// am Stichtag läuft – nach der Kennung der Ausgabe. Ausgaben ohne passende
+/// Buchung fehlen.
+final ausgabenabgleichProvider = Provider<AsyncValue<Map<int, Abbuchung>>>((ref) {
+  final ausgaben = ref.watch(postenuebersichtProvider(Postenart.ausgabe));
+  final buchungen = ref.watch(buchungenProvider);
+  final stichtag = ref.watch(stichtagProvider);
+
+  for (final quelle in <AsyncValue<Object?>>[ausgaben, buchungen]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (!quelle.hasValue) return const AsyncLoading();
+  }
+  return AsyncData(gleicheAusgabenAb(
+    // Nur feste Kosten haben einen verlässlichen Betrag; je Ausgabe zählt der
+    // Abschnitt, der am Stichtag gilt.
+    ausgaben: [
+      for (final p in ausgaben.requireValue)
+        if (p.posten.id != null && p.posten.kostenart == kostenartFix)
+          if (p.abschnittAmStichtag case final a?)
+            (
+              id: p.posten.id!,
+              kategorie: p.posten.kategorie,
+              betrag: a.betrag,
+              zahlungenProJahr: p.verlauf.zahlungenProJahr,
+              beginn: a.beginn,
+              ende: a.ende,
+            ),
+    ],
+    // Nur genau dieser Typ: Eine Erstattung, eine Umbuchung oder ein
+    // unbekannter Typ gleicht keine geplante Ausgabe ab.
+    buchungen: [
+      for (final b in buchungen.requireValue)
+        if (b.typ == buchungstypAusgabe)
+          (datum: b.datum, kategorie: b.kategorie, betrag: b.betrag, beschreibung: b.beschreibung),
+    ],
+    stichtag: stichtag,
+  ));
+});
+
+/// Wie viele feste Ausgaben mit einem anderen Betrag abgebucht werden als
+/// geplant; `null`, solange der Abgleich lädt, fehlschlägt oder leer ist.
+final ausgabenAbweichendProvider = Provider<int?>((ref) {
+  final abgleich = ref.watch(ausgabenabgleichProvider).value;
+  if (abgleich == null || abgleich.isEmpty) return null;
+  return abgleich.values.where((a) => a.abweichend).length;
+});
+
+/// Zweite Zeile in der Liste, z. B. „Abbuchung Dezember 2026: 1.180,00 €
+/// (+30,00 €)“ oder „Abbuchung November 2026 wie geplant“.
+String abbuchungText(Abbuchung a) => a.abweichend
+    ? 'Abbuchung ${monatLang(a.monat)}: ${euro(a.betrag)} '
+        '(${euroMitVorzeichen(a.abweichung)})'
+    : 'Abbuchung ${monatLang(a.monat)} wie geplant';
+
+/// Tooltip der zweiten Zeile: ihr Text und die Beschreibung der Buchung.
+String abbuchungTooltip(Abbuchung a) {
+  final beschreibung = abbuchungsbeschreibung(a.beschreibung);
+  if (beschreibung.isEmpty) return abbuchungText(a);
+  return '${abbuchungText(a)} · Buchung „$beschreibung“';
+}
+
+/// Text des Hinweisbands im Dialog „Ausgabe bearbeiten“.
+String abbuchungBandText(Abbuchung a) {
+  final richtung = a.abweichung > 0 ? 'mehr' : 'weniger';
+  final beschreibung = abbuchungsbeschreibung(a.beschreibung);
+  final zusatz = beschreibung.isEmpty ? '' : ' (Buchung „$beschreibung“)';
+  return 'Abbuchung ${monatLang(a.monat)}: ${euro(a.betrag)} – '
+      '${euro(a.abweichung.abs())} $richtung als geplant$zusatz.';
+}
 
 /// Summe der Monatswerte aller am Stichtag aktiven Posten, jeweils mit dem
 /// Betrag, der am Stichtag gilt. Für Ausgaben ist das die Summe „Ausgaben“

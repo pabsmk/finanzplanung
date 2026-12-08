@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
+import '../../data/buchungen_repository.dart' show buchungskategorieUmbuchung;
 import '../../data/db/datenbank.dart';
 import '../../data/einstellungen_repository.dart';
 import '../../data/seed/parameter_seed.dart';
@@ -212,6 +213,22 @@ String aufzaehlung(List<String> teile) => switch (teile) {
       [...final vordere, final letzter] => '${vordere.join(', ')} und $letzter',
     };
 
+/// Der Satz der Rückfrage „Kategorie löschen?“ zu Budget und
+/// Budgetänderungen, mit führendem Leerzeichen; leer, wenn nichts davon
+/// wegfällt.
+String budgetsatz({required bool budget, required int budgetaenderungen}) {
+  const folge = 'auch vergangene Monate zeigen dann kein Budget mehr.';
+  return switch ((budget, budgetaenderungen)) {
+    (false, 0) => '',
+    (true, 0) => ' Das Budget der Kategorie wird mitgelöscht; $folge',
+    (true, 1) => ' Das Budget der Kategorie und seine Budgetänderung werden mitgelöscht; $folge',
+    (true, final n) =>
+      ' Das Budget der Kategorie und seine $n Budgetänderungen werden mitgelöscht; $folge',
+    (false, 1) => ' Die Budgetänderung der Kategorie wird mitgelöscht; $folge',
+    (false, final n) => ' Die $n Budgetänderungen der Kategorie werden mitgelöscht; $folge',
+  };
+}
+
 /// Der Hinweis im Dialog einer Kategorie: wer sie verwendet und was daraus
 /// für Umbenennen und Löschen folgt.
 String _verwendungstext(Kategorieverwendung v, {required bool ersatzMoeglich}) {
@@ -260,6 +277,9 @@ class _KategorieDialogState extends ConsumerState<KategorieDialog> {
   final _formular = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.bisher);
   String? _vergeben;
+
+  /// Ein Name, den das Repository als fest vergeben abgelehnt hat.
+  String? _reserviert;
   bool _speichert = false;
 
   @override
@@ -276,6 +296,7 @@ class _KategorieDialogState extends ConsumerState<KategorieDialog> {
 
   Future<void> _speichern() async {
     _vergeben = null;
+    _reserviert = null;
     if (_fest || !_formular.currentState!.validate()) return;
     final name = _name.text.trim();
     final repo = ref.read(einstellungenRepositoryProvider);
@@ -295,22 +316,45 @@ class _KategorieDialogState extends ConsumerState<KategorieDialog> {
         _speichert = false;
       });
       _formular.currentState!.validate();
+    } on ListenwertReserviert {
+      if (!mounted) return;
+      setState(() {
+        _reserviert = name;
+        _speichert = false;
+      });
+      _formular.currentState!.validate();
     }
   }
 
   /// Die übrigen Kategorien derselben Liste in ihrer Reihenfolge – eine davon
-  /// tritt im Kontoimport an die Stelle der gelöschten.
+  /// tritt im Kontoimport an die Stelle der gelöschten. „Umbuchung“ meint dort
+  /// immer die Umbuchung und steht deshalb nie zur Wahl.
   List<String> _uebrige(List<String>? alle) => [
         for (final k in alle ?? const <String>[])
-          if (k != widget.bisher) k,
+          if (k != widget.bisher && k != buchungskategorieUmbuchung) k,
       ];
+
+  /// Der Satz der Rückfrage zu Budget und Budgetänderungen; `null`, wenn er
+  /// sich nicht lesen ließ – dann fragt der Dialog nicht und löscht nichts.
+  Future<String?> _budgetsatz() async {
+    try {
+      final b = await ref
+          .read(einstellungenRepositoryProvider)
+          .budgetBeimLoeschen(widget.liste, widget.bisher!);
+      return budgetsatz(budget: b.budget, budgetaenderungen: b.budgetaenderungen);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> _loeschen() async {
     if (widget.verwendung.kontoimport > 0) return _loeschenMitErsatz();
+    final satz = await _budgetsatz();
+    if (satz == null || !mounted) return;
     final bestaetigt = await loeschenBestaetigen(
       context,
       'Kategorie löschen?',
-      '„${widget.bisher}“ wird aus der Liste entfernt.',
+      '„${widget.bisher}“ wird aus der Liste entfernt.$satz',
     );
     if (!bestaetigt) return;
     await ref
@@ -323,12 +367,15 @@ class _KategorieDialogState extends ConsumerState<KategorieDialog> {
   /// welche Kategorie dort an ihre Stelle tritt.
   Future<void> _loeschenMitErsatz() async {
     final kandidaten = _uebrige(ref.read(listenwerteProvider(widget.liste)).value);
+    final satz = await _budgetsatz();
+    if (satz == null || !mounted) return;
     final ersatz = await showDialog<String>(
       context: context,
       builder: (_) => ErsatzkategorieDialog(
         kategorie: widget.bisher!,
         verwendung: widget.verwendung,
         kandidaten: kandidaten,
+        budgetsatz: satz,
       ),
     );
     if (ersatz == null) return;
@@ -367,6 +414,11 @@ class _KategorieDialogState extends ConsumerState<KategorieDialog> {
             validator: (t) {
               final name = (t ?? '').trim();
               if (name.isEmpty) return 'Pflichtfeld';
+              // Eine Kategorie, die schon so heißt, behält ihren Namen.
+              if ((name == buchungskategorieUmbuchung && name != widget.bisher) ||
+                  name == _reserviert) {
+                return '„$name“ ist fest vergeben – wähle einen anderen Namen.';
+              }
               return name == _vergeben ? 'Diese Kategorie gibt es schon' : null;
             },
           ),
@@ -390,6 +442,7 @@ class ErsatzkategorieDialog extends StatefulWidget {
     required this.kategorie,
     required this.verwendung,
     required this.kandidaten,
+    this.budgetsatz = '',
   });
 
   /// Die Kategorie, die gelöscht wird.
@@ -398,6 +451,9 @@ class ErsatzkategorieDialog extends StatefulWidget {
 
   /// Die übrigen Kategorien derselben Liste.
   final List<String> kandidaten;
+
+  /// Was mit Budget und Budgetänderungen wegfällt, siehe [budgetsatz].
+  final String budgetsatz;
 
   @override
   State<ErsatzkategorieDialog> createState() => _ErsatzkategorieDialogState();
@@ -424,8 +480,9 @@ class _ErsatzkategorieDialogState extends State<ErsatzkategorieDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '„${widget.kategorie}“ wird aus der Liste entfernt. Der Kontoimport verwendet '
-              'die Kategorie noch ($wer). Wähle die Kategorie, die dort stattdessen gelten soll.',
+              '„${widget.kategorie}“ wird aus der Liste entfernt.${widget.budgetsatz} Der '
+              'Kontoimport verwendet die Kategorie noch ($wer). Wähle die Kategorie, die dort '
+              'stattdessen gelten soll.',
             ),
             const SizedBox(height: Mass.abstand20),
             DropdownButtonFormField<String>(

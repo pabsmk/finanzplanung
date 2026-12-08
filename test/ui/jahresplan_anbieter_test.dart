@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/domain/jahresplan/jahresplan.dart';
 import 'package:finanzplanung/ui/jahresplan/jahresplan_anbieter.dart';
@@ -254,5 +255,38 @@ void main() {
       await pumpEventQueue();
       expect(container!.read(vorschauMoeglichProvider), isNull);
     });
+  });
+
+  test('Umbuchungen machen keinen Monat mit Buchungen, Erstattungen schon', () async {
+    await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+          bezeichnung: 'Gehalt',
+          kategorie: 'Gehalt',
+          betrag: 3000,
+          intervall: 'monatlich',
+        ));
+    await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: tag(2026, 4, 10),
+          beschreibung: 'Auf das Tagesgeld',
+          kategorie: buchungskategorieUmbuchung,
+          typ: buchungstypUmbuchungAbgang,
+          betrag: 500,
+        ));
+    await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: tag(2026, 5, 12),
+          beschreibung: 'Retoure',
+          kategorie: 'Lebensmittel',
+          typ: buchungstypErstattung,
+          betrag: 20,
+        ));
+    anbieter(tag(2026, 12, 3));
+    final jahresplan = await plan(jahresplanProvider);
+
+    final april = jahresplan.monate[3];
+    expect(april.abweichungEinnahmen, isNull);
+    expect(april.abweichungAusgaben, isNull);
+    final mai = jahresplan.monate[4];
+    expect(mai.abweichungEinnahmen, closeTo(-3000, 0.001));
+    expect(mai.abweichungAusgaben, closeTo(-20, 0.001));
+    expect(jahresplan.abweichungEinnahmen, closeTo(-3000, 0.001));
   });
 }

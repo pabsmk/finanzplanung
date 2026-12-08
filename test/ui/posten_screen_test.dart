@@ -1,6 +1,8 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/widgets/verlaufskarte.dart';
 import 'package:finanzplanung/ui/widgets/verlaufstexte.dart';
 import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
@@ -93,6 +95,30 @@ const _sperrsatz = erstSpeichernText;
 /// Ob die Nebenaktion des Postendialogs sich wählen lässt.
 bool _nebenaktionFrei(WidgetTester tester) =>
     tester.widget<TextButton>(find.widgetWithText(TextButton, _nebenaktion)).onPressed != null;
+
+/// Die Mappe und dazu die Miete im Dezember, 30 € über dem Plan von 1.150 €.
+Future<void> Function(AppDatenbank) _mappeMitMieteDezember({
+  String beschreibung = 'Miete Dezember',
+}) =>
+    (db) async {
+      await ladeMappe(db);
+      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 1),
+            beschreibung: beschreibung,
+            kategorie: 'Wohnen',
+            typ: buchungstypAusgabe,
+            betrag: 1180,
+          ));
+    };
+
+/// Öffnet „Einnahmen & Ausgaben“ im Reiter „Ausgaben“.
+Future<void> _oeffneAusgaben(WidgetTester tester) async {
+  await _oeffnePosten(tester);
+  await _tippe(tester, find.textContaining('Ausgaben · '));
+}
+
+/// Farbe des Texts [finder].
+Color? _farbe(WidgetTester tester, Finder finder) => tester.widget<Text>(finder).style?.color;
 
 void main() {
   testWidgets('Kopfzeile zeigt die Monatssummen der Finanzmappe', (tester) async {
@@ -773,6 +799,204 @@ void main() {
     expect(_nebenaktionFrei(tester), isTrue);
     expect(_feld('Betrag'), findsOneWidget);
     expect(await tester.runAsync(() => _einnahmestaende(db, 'Kindergeld')), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Ausgaben zeigen die jüngste Abbuchung aus dem Haushaltsbuch', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneAusgaben(tester);
+
+    // Miete, Deutschlandticket, Kita und ETF-Sparplan sind im November wie
+    // geplant abgebucht.
+    final geplant = find.text('Abbuchung November 2026 wie geplant', skipOffstage: false);
+    expect(geplant, findsNWidgets(4));
+    for (final e in geplant.evaluate()) {
+      expect((e.widget as Text).style?.color, AppFarben.textSekundaer);
+      expect((e.widget as Text).maxLines, 1);
+    }
+    expect(find.textContaining('Eingang ', skipOffstage: false), findsNothing);
+
+    // Der Reiter „Einnahmen“ zeigt keine Abbuchung.
+    await _tippe(tester, find.textContaining('Einnahmen · '));
+    expect(find.textContaining('Abbuchung', skipOffstage: false), findsNothing);
+    expect(find.text('Eingang November 2026 wie geplant'), findsNWidgets(3));
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine abweichende Abbuchung steht in Warnfarbe mit Tooltip', (tester) async {
+    await starteApp(tester, vorbereiten: _mappeMitMieteDezember());
+    await _oeffneAusgaben(tester);
+
+    final zeile = find.text(
+      'Abbuchung Dezember 2026: ${euro(1180)} (${euroMitVorzeichen(30)})',
+    );
+    expect(zeile, findsOneWidget);
+    expect(_farbe(tester, zeile), AppFarben.statusWarnung);
+    final tooltip =
+        tester.widget<Tooltip>(find.ancestor(of: zeile, matching: find.byType(Tooltip)));
+    expect(
+      tooltip.message,
+      'Abbuchung Dezember 2026: ${euro(1180)} (${euroMitVorzeichen(30)}) '
+      '· Buchung „Miete Dezember“',
+    );
+    expect(tooltip.constraints, isNull);
+    // Die übrigen drei bleiben wie geplant.
+    expect(find.text('Abbuchung November 2026 wie geplant', skipOffstage: false),
+        findsNWidgets(3));
+    // Der Eingang der Einnahmen bekommt keinen Tooltip.
+    await _tippe(tester, find.textContaining('Einnahmen · '));
+    final eingang = find.text('Eingang November 2026 wie geplant').first;
+    expect(find.ancestor(of: eingang, matching: find.byType(Tooltip)), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Abgleich bleibt die Zelle wie bisher', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      Future<int> ausgabe(String name, String art, {String notiz = ''}) =>
+          db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+                bezeichnung: name,
+                kategorie: 'Wohnen',
+                art: art,
+                betrag: 1000,
+                intervall: 'monatlich',
+                notiz: Value(notiz),
+              ));
+      await ausgabe('Miete variabel', 'Variabel', notiz: 'Wocheneinkauf');
+      await ausgabe('Miete ohne Treffer', 'Fix', notiz: 'Dauerauftrag');
+      await ausgabe('Nur der Name', 'Fix');
+      final mitAenderung = await ausgabe('Miete mit Änderung', 'Fix');
+      await db.into(db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+            ausgabeId: mitAenderung,
+            gueltigAb: DateTime.utc(2027, 2, 1),
+            betrag: 1050,
+          ));
+      // Eine Buchung in einer anderen Kategorie passt zu keiner.
+      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 2),
+            beschreibung: 'Miete',
+            kategorie: 'Lebensmittel',
+            typ: buchungstypAusgabe,
+            betrag: 1000,
+          ));
+    });
+    await _oeffneAusgaben(tester);
+
+    expect(find.text('Wocheneinkauf'), findsOneWidget);
+    expect(find.text('Dauerauftrag'), findsOneWidget);
+    expect(find.textContaining('Abbuchung'), findsNothing);
+    final zelle =
+        find.ancestor(of: find.text('Nur der Name'), matching: find.byType(Column)).first;
+    expect(find.descendant(of: zelle, matching: find.byType(Text)), findsOneWidget);
+    expect(find.text('ab 02/2027: ${euro(1050)}'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Zeile der Betragsänderung steht neben der Abbuchung', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      final miete = await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+            bezeichnung: 'Miete',
+            kategorie: 'Wohnen',
+            art: 'Fix',
+            betrag: 1000,
+            intervall: 'monatlich',
+          ));
+      await db.into(db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+            ausgabeId: miete,
+            gueltigAb: DateTime.utc(2027, 2, 1),
+            betrag: 1050,
+          ));
+      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 2),
+            beschreibung: 'Miete November',
+            kategorie: 'Wohnen',
+            typ: buchungstypAusgabe,
+            betrag: 1000,
+          ));
+    });
+    await _oeffneAusgaben(tester);
+
+    expect(find.text('Abbuchung November 2026 wie geplant'), findsOneWidget);
+    expect(find.text('ab 02/2027: ${euro(1050)}'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine abweichende Abbuchung führt im Dialog zum neuen Betrag', (tester) async {
+    await starteApp(tester, vorbereiten: _mappeMitMieteDezember());
+    await _oeffneAusgaben(tester);
+    await _tippe(tester, find.text('Warmmiete'));
+
+    expect(find.text('Ausgabe bearbeiten'), findsOneWidget);
+    expect(
+      find.text('Abbuchung Dezember 2026: ${euro(1180)} – ${euro(30)} mehr als geplant '
+          '(Buchung „Miete Dezember“).'),
+      findsOneWidget,
+    );
+
+    // „Betrag ändern“ ist mit der Abbuchung und ihrem Monat vorbelegt.
+    await _tippe(tester, find.text(_nebenaktion));
+    expect(find.widgetWithText(TextFormField, '1.180,00'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, '01.12.2026'), findsOneWidget);
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Betrag ändern'));
+
+    // Beide Dialoge sind zu, und die Abbuchung passt jetzt zum Plan.
+    expect(find.text('Ausgabe bearbeiten'), findsNothing);
+    expect(find.text('Neuer Betrag'), findsNothing);
+    final geplant = find.text('Abbuchung Dezember 2026 wie geplant');
+    expect(geplant, findsOneWidget);
+    expect(_farbe(tester, geplant), AppFarben.textSekundaer);
+    await beendeApp(tester);
+  });
+
+  testWidgets('das Band kürzt lange Beschreibungen und lässt leere weg', (tester) async {
+    const lang = 'SEPA-Lastschrift Wohnbau Musterstadt GmbH Miete Dezember 2026';
+    expect(lang.length, 61);
+    await starteApp(tester, vorbereiten: _mappeMitMieteDezember(beschreibung: lang));
+    await _oeffneAusgaben(tester);
+    await _tippe(tester, find.text('Warmmiete'));
+    expect(
+      find.text('Abbuchung Dezember 2026: ${euro(1180)} – ${euro(30)} mehr als geplant '
+          '(Buchung „${lang.substring(0, 60)}…“).'),
+      findsOneWidget,
+    );
+    await beendeApp(tester);
+
+    await starteApp(tester, vorbereiten: _mappeMitMieteDezember(beschreibung: '   '));
+    await _oeffneAusgaben(tester);
+    await _tippe(tester, find.text('Warmmiete'));
+    expect(
+      find.text('Abbuchung Dezember 2026: ${euro(1180)} – ${euro(30)} mehr als geplant.'),
+      findsOneWidget,
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Abbuchung wie geplant zeigt im Dialog kein Band', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneAusgaben(tester);
+    await _tippe(tester, find.text('Warmmiete'));
+    expect(find.text('Ausgabe bearbeiten'), findsOneWidget);
+    expect(find.textContaining('als geplant'), findsNothing);
+    expect(find.text(_nebenaktion), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('das Band bleibt, wenn bei offenem Dialog eine Buchung dazukommt', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mappeMitMieteDezember());
+    await _oeffneAusgaben(tester);
+    await _tippe(tester, find.text('Warmmiete'));
+    final band = find.textContaining('${euro(30)} mehr als geplant');
+    expect(band, findsOneWidget);
+
+    await tester.runAsync(() => db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: DateTime.utc(2026, 12, 2),
+          beschreibung: 'Wocheneinkauf',
+          kategorie: 'Lebensmittel',
+          typ: buchungstypAusgabe,
+          betrag: 80,
+        )));
+    await tester.pumpAndSettle();
+    expect(band, findsOneWidget);
+    expect(find.text('Ausgabe bearbeiten'), findsOneWidget);
     await beendeApp(tester);
   });
 }

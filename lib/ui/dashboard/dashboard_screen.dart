@@ -48,6 +48,7 @@ class _Hinweis {
     required this.modul,
     this.kontoimport = false,
     this.sicherungen = false,
+    this.ausgaben = false,
   });
 
   final String text;
@@ -60,6 +61,9 @@ class _Hinweis {
 
   /// Öffnet über dem Dashboard den Dialog „Sicherungen“.
   final bool sicherungen;
+
+  /// Führt in „Einnahmen & Ausgaben“ direkt in den Reiter „Ausgaben“.
+  final bool ausgaben;
 }
 
 String _anzahl(int n, String einzahl, String mehrzahl) => n == 1 ? '1 $einzahl' : '$n $mehrzahl';
@@ -71,6 +75,7 @@ class DashboardScreen extends ConsumerWidget {
     super.key,
     required this.onModulOeffnen,
     required this.onKontoimportOeffnen,
+    required this.onAusgabenOeffnen,
   });
 
   /// Wechselt in das Modul, auf das ein Hinweis verweist.
@@ -78,6 +83,9 @@ class DashboardScreen extends ConsumerWidget {
 
   /// Öffnet das Haushaltsbuch in der Ansicht „Kontoimport“.
   final VoidCallback onKontoimportOeffnen;
+
+  /// Öffnet „Einnahmen & Ausgaben“ mit dem Reiter „Ausgaben“.
+  final VoidCallback onAusgabenOeffnen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -115,6 +123,8 @@ class DashboardScreen extends ConsumerWidget {
                 zeigeSicherungenDialog(context);
               } else if (h.kontoimport) {
                 onKontoimportOeffnen();
+              } else if (h.ausgaben) {
+                onAusgabenOeffnen();
               } else {
                 onModulOeffnen(h.modul);
               }
@@ -255,6 +265,7 @@ class DashboardScreen extends ConsumerWidget {
     final h = daten.hinweise;
     final ausgleich = daten.kreditAusgleich;
     final einnahmen = daten.einnahmenAbweichend;
+    final ausgaben = daten.ausgabenAbweichend;
     final budgetUeber = daten.budgetUeber;
     final vermoegen = daten.vermoegen;
     final sparziele = daten.sparzieleRateZuNiedrig;
@@ -324,6 +335,14 @@ class DashboardScreen extends ConsumerWidget {
           typ: einnahmen == 0 ? StatusTyp.positiv : StatusTyp.warnung,
           status: einnahmen == 0 ? 'keine' : _anzahl(einnahmen, 'Einnahme', 'Einnahmen'),
           modul: Modul.posten,
+        ),
+      if (ausgaben != null)
+        _Hinweis(
+          text: 'Ausgaben: Abbuchung weicht vom Plan ab',
+          typ: ausgaben == 0 ? StatusTyp.positiv : StatusTyp.warnung,
+          status: ausgaben == 0 ? 'keine' : _anzahl(ausgaben, 'Ausgabe', 'Ausgaben'),
+          modul: Modul.posten,
+          ausgaben: true,
         ),
       if (budgetUeber != null)
         _Hinweis(

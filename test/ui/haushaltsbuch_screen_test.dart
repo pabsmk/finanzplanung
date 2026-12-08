@@ -1,4 +1,9 @@
+import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -348,4 +353,318 @@ void main() {
       await beendeApp(tester);
     });
   });
+
+  testWidgets('Kennzahlen mit allen Typen', (tester) async {
+    await starteApp(tester, vorbereiten: _alleTypen);
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.byTooltip('Zurück'));
+    await tester.pumpAndSettle();
+
+    // Erstattungen mindern die Ausgaben, die Umbuchungen über 500 und 200 zählen nicht.
+    expect(
+      find.text('November 2026 · Einnahmen ${euro(4105)} · Ausgaben ${euro(1315.25)} · '
+          'Saldo ${euro(2789.75)}'),
+      findsOneWidget,
+    );
+
+    // Typfilter und Suche ändern die Kennzahlen nicht.
+    await tester.tap(find.text('Umbuchungen'));
+    await tester.enterText(find.byType(TextField).first, 'tagesgeld');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ausgaben ${euro(1315.25)}'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Zurück'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Oktober 2026 · Einnahmen ${euro(0)} · Ausgaben ${euro(-3.10)} · '
+          'Saldo ${euro(3.10)}'),
+      findsOneWidget,
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('Typfilter, Chips und Beträge', (tester) async {
+    await starteApp(tester, vorbereiten: _alleTypen);
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.byTooltip('Zurück'));
+    await tester.pumpAndSettle();
+
+    for (final chip in ['Alle', 'Einnahmen', 'Ausgaben', 'Umbuchungen']) {
+      expect(find.widgetWithText(AuswahlChip, chip), findsOneWidget);
+    }
+    expect(_sichtbar(), _november.map((b) => b.beschreibung).toSet());
+
+    // Der Chip folgt der Wirkung, der Text ist der gespeicherte Typ.
+    for (final b in _november) {
+      final zeile = find.ancestor(
+        of: find.text(b.beschreibung),
+        matching: find.byType(InkWell),
+      );
+      final chip = tester.widget<StatusChip>(
+        find.descendant(of: zeile.first, matching: find.byType(StatusChip)),
+      );
+      expect(chip.text, b.typ, reason: b.beschreibung);
+      expect(chip.typ, b.chip, reason: b.beschreibung);
+    }
+
+    // Eine Erstattung mit Minus, eine Umbuchung gedämpft – nur ihr Betrag.
+    expect(find.text(euro(-59.95)), findsOneWidget);
+    expect(find.text(euro(-3.10)), findsOneWidget);
+    expect(_farbe(tester, euro(500)), AppFarben.textSekundaer);
+    expect(_farbe(tester, euro(200)), AppFarben.textSekundaer);
+    expect(_farbe(tester, 'Übertrag auf Tagesgeld'), AppFarben.textPrimaer);
+    expect(_farbe(tester, euro(-59.95)), AppFarben.textPrimaer);
+    expect(_farbe(tester, euro(86.40)), AppFarben.textPrimaer);
+    expect(find.text(euro(-59.95).replaceAll('-', '−')), findsNothing);
+
+    await tester.tap(find.text('Ausgaben'));
+    await tester.pumpAndSettle();
+    expect(_sichtbar(), {
+      'Supermarkt Musterstadt',
+      'Rücksendung Sporthaus Beispiel',
+      'Sporthaus Beispiel',
+      'Pfand Getränkemarkt',
+      'Tankstelle Musterweg',
+      'Miete Wohnung Lindenstraße',
+    });
+    // Die Zeilen ergeben mit ihren Vorzeichen die Kennzahl „Ausgaben“ im Kopf.
+    final betraege = [
+      for (final b in _november)
+        if (find.text(b.beschreibung).evaluate().isNotEmpty)
+          b.betrag * buchungswirkung(b.typ).ausgabenfaktor,
+    ];
+    expect(betraege.fold(0.0, (a, b) => a + b), closeTo(1315.25, 0.001));
+    expect(find.textContaining('Ausgaben ${euro(1315.25)}'), findsOneWidget);
+
+    await tester.tap(find.text('Einnahmen'));
+    await tester.pumpAndSettle();
+    expect(_sichtbar(), {'Gehalt Muster GmbH', 'Kindergeld'});
+
+    await tester.tap(find.text('Umbuchungen'));
+    await tester.pumpAndSettle();
+    expect(_sichtbar(), {'Übertrag auf Tagesgeld', 'Übertrag vom Tagesgeld'});
+
+    // Im Oktober gibt es nur die Erstattung.
+    await tester.tap(find.byTooltip('Zurück'));
+    await tester.pumpAndSettle();
+    expect(find.text('Keine Buchungen in diesem Zeitraum.'), findsOneWidget);
+    expect(find.widgetWithText(AuswahlChip, 'Umbuchungen'), findsOneWidget);
+
+    // Die Suche sieht nur Beschreibung und Kategorie, nicht den Typ.
+    await tester.tap(find.byTooltip('Weiter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Alle'));
+    await tester.enterText(find.byType(TextField).first, 'Erstattung');
+    await tester.pumpAndSettle();
+    expect(_sichtbar(), isEmpty);
+    expect(find.text('Keine Buchungen in diesem Zeitraum.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'umbuchung');
+    await tester.pumpAndSettle();
+    expect(_sichtbar(), {'Übertrag auf Tagesgeld', 'Übertrag vom Tagesgeld'});
+    await beendeApp(tester);
+  });
+
+  testWidgets('unbekannter Typ', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _eintragen(db, 30, 'Gutschrift Bonusprogramm', 'Sonstiges', 'Bonus', 15);
+      await _eintragen(db, 25, 'Supermarkt Musterstadt', 'Lebensmittel', buchungstypAusgabe,
+          86.40);
+    });
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.byTooltip('Zurück'));
+    await tester.pumpAndSettle();
+
+    final chip = tester.widget<StatusChip>(find.widgetWithText(StatusChip, 'Bonus'));
+    expect(chip.typ, StatusTyp.warnung);
+    // Ein unbekannter Typ zählt wie eine Ausgabe.
+    expect(find.textContaining('Ausgaben ${euro(101.40)}'), findsOneWidget);
+    expect(_farbe(tester, euro(15)), AppFarben.textPrimaer);
+
+    await tester.tap(find.text('Ausgaben'));
+    await tester.pumpAndSettle();
+    expect(_sichtbar(), {'Gutschrift Bonusprogramm', 'Supermarkt Musterstadt'});
+
+    await tester.tap(find.text('Einnahmen'));
+    await tester.pumpAndSettle();
+    expect(_sichtbar(), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Spalte Typ ist 160 breit', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _eintragen(db, 25, 'Supermarkt Musterstadt', 'Lebensmittel', buchungstypAusgabe,
+          86.40);
+    });
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.byTooltip('Zurück'));
+    await tester.pumpAndSettle();
+
+    // 160 für den Typ, 16 Spaltenabstand, 120 für den Betrag.
+    expect(
+      tester.getTopRight(find.text('Betrag')).dx - tester.getTopLeft(find.text('Typ')).dx,
+      296,
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('im Jahresmodus zurückgeblättert folgt die Vorgabe dem Jahreswechsel',
+      (tester) async {
+    var jetzt = DateTime(2026, 12, 31, 23, 59, 30);
+    await starteApp(
+      tester,
+      vorbereiten: (db) => _eintragen(
+          db, 25, 'Supermarkt Musterstadt', 'Lebensmittel', buchungstypAusgabe, 86.40),
+      uhr: () => jetzt,
+    );
+    await _oeffneHaushaltsbuch(tester);
+    await tester.tap(find.text('Ganzes Jahr'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Zurück'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2025 · Einnahmen'), findsOneWidget);
+    await tester.tap(find.byTooltip('Weiter'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2026 · Einnahmen'), findsOneWidget);
+
+    jetzt = DateTime(2027, 1, 1, 0, 0, 1);
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+
+    // Die Ansicht bleibt beim gezeigten Jahr; die Vorgabe ist der neue Tag.
+    expect(find.textContaining('2026 · Einnahmen'), findsOneWidget);
+    await tester.tap(find.text('Neue Buchung').first);
+    await tester.pumpAndSettle();
+    expect(_datumImDialog(tester), '01.01.2027');
+    await beendeApp(tester);
+  });
 }
+
+String _datumImDialog(WidgetTester tester) =>
+    tester.widget<TextFormField>(_feld('Datum')).controller!.text;
+
+/// Eine Buchung am [tag] des Monats [monat] 2026.
+Future<void> _eintragen(AppDatenbank db, int tag, String beschreibung, String kategorie,
+        String typ, double betrag, {int monat = 11}) =>
+    db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: DateTime.utc(2026, monat, tag),
+          beschreibung: beschreibung,
+          kategorie: kategorie,
+          typ: typ,
+          betrag: betrag,
+        ));
+
+typedef _Beispiel = ({
+  int tag,
+  String beschreibung,
+  String kategorie,
+  String typ,
+  double betrag,
+  StatusTyp chip,
+});
+
+/// Zehn Buchungen im November 2026 mit allen bekannten Typen.
+const List<_Beispiel> _november = [
+  (
+    tag: 28,
+    beschreibung: 'Übertrag auf Tagesgeld',
+    kategorie: buchungskategorieUmbuchung,
+    typ: buchungstypUmbuchungAbgang,
+    betrag: 500,
+    chip: StatusTyp.neutral,
+  ),
+  (
+    tag: 27,
+    beschreibung: 'Gehalt Muster GmbH',
+    kategorie: 'Gehalt',
+    typ: buchungstypEinnahme,
+    betrag: 3850,
+    chip: StatusTyp.positiv,
+  ),
+  (
+    tag: 25,
+    beschreibung: 'Supermarkt Musterstadt',
+    kategorie: 'Lebensmittel',
+    typ: buchungstypAusgabe,
+    betrag: 86.40,
+    chip: StatusTyp.neutral,
+  ),
+  (
+    tag: 21,
+    beschreibung: 'Rücksendung Sporthaus Beispiel',
+    kategorie: 'Freizeit & Urlaub',
+    typ: buchungstypErstattung,
+    betrag: 59.95,
+    chip: StatusTyp.info,
+  ),
+  (
+    tag: 18,
+    beschreibung: 'Sporthaus Beispiel',
+    kategorie: 'Freizeit & Urlaub',
+    typ: buchungstypAusgabe,
+    betrag: 129.90,
+    chip: StatusTyp.neutral,
+  ),
+  (
+    tag: 15,
+    beschreibung: 'Übertrag vom Tagesgeld',
+    kategorie: buchungskategorieUmbuchung,
+    typ: buchungstypUmbuchungZugang,
+    betrag: 200,
+    chip: StatusTyp.neutral,
+  ),
+  (
+    tag: 12,
+    beschreibung: 'Pfand Getränkemarkt',
+    kategorie: 'Lebensmittel',
+    typ: buchungstypErstattung,
+    betrag: 3.10,
+    chip: StatusTyp.info,
+  ),
+  (
+    tag: 5,
+    beschreibung: 'Tankstelle Musterweg',
+    kategorie: 'Mobilität',
+    typ: buchungstypAusgabe,
+    betrag: 62,
+    chip: StatusTyp.neutral,
+  ),
+  (
+    tag: 3,
+    beschreibung: 'Miete Wohnung Lindenstraße',
+    kategorie: 'Wohnen',
+    typ: buchungstypAusgabe,
+    betrag: 1100,
+    chip: StatusTyp.neutral,
+  ),
+  (
+    tag: 1,
+    beschreibung: 'Kindergeld',
+    kategorie: 'Kindergeld & Zuschüsse',
+    typ: buchungstypEinnahme,
+    betrag: 255,
+    chip: StatusTyp.positiv,
+  ),
+];
+
+/// Die zehn Novemberbuchungen und im Oktober nur eine Erstattung über 3,10.
+Future<void> _alleTypen(AppDatenbank db) async {
+  for (final b in _november) {
+    await _eintragen(db, b.tag, b.beschreibung, b.kategorie, b.typ, b.betrag);
+  }
+  await _eintragen(db, 9, 'Flaschenpfand Wochenmarkt', 'Lebensmittel', buchungstypErstattung,
+      3.10, monat: 10);
+}
+
+/// Die Beschreibungen der sichtbaren Zeilen.
+Set<String> _sichtbar() => {
+      for (final b in [
+        ..._november.map((b) => b.beschreibung),
+        'Flaschenpfand Wochenmarkt',
+        'Gutschrift Bonusprogramm',
+      ])
+        if (find.text(b).evaluate().isNotEmpty) b,
+    };
+
+Color? _farbe(WidgetTester tester, String text) =>
+    tester.widget<Text>(find.text(text)).style?.color;

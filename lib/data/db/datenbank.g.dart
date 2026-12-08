@@ -4419,7 +4419,8 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
   final String beschreibung;
   final String kategorie;
 
-  /// „Einnahme“ oder „Ausgabe“.
+  /// Einer der Texte aus `bekannteBuchungstypen`
+  /// (lib/data/buchungen_repository.dart); ein anderer Text zählt als Ausgabe.
   final String typ;
   final double betrag;
   const BuchungZeile({
@@ -5548,6 +5549,316 @@ class BudgetsCompanion extends UpdateCompanion<BudgetZeile> {
           ..write('kategorie: $kategorie, ')
           ..write('betrag: $betrag, ')
           ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $BudgetstaendeTable extends Budgetstaende
+    with TableInfo<$BudgetstaendeTable, BudgetstandZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BudgetstaendeTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _kategorieMeta = const VerificationMeta(
+    'kategorie',
+  );
+  @override
+  late final GeneratedColumn<String> kategorie = GeneratedColumn<String>(
+    'kategorie',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> gueltigAb =
+      GeneratedColumn<String>(
+        'gueltig_ab',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($BudgetstaendeTable.$convertergueltigAb);
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, kategorie, gueltigAb, betrag];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'budgetstaende';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<BudgetstandZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('kategorie')) {
+      context.handle(
+        _kategorieMeta,
+        kategorie.isAcceptableOrUnknown(data['kategorie']!, _kategorieMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kategorieMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {kategorie, gueltigAb},
+  ];
+  @override
+  BudgetstandZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BudgetstandZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      kategorie: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kategorie'],
+      )!,
+      gueltigAb: $BudgetstaendeTable.$convertergueltigAb.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}gueltig_ab'],
+        )!,
+      ),
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+    );
+  }
+
+  @override
+  $BudgetstaendeTable createAlias(String alias) {
+    return $BudgetstaendeTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertergueltigAb =
+      const DatumConverter();
+}
+
+class BudgetstandZeile extends DataClass
+    implements Insertable<BudgetstandZeile> {
+  final int id;
+
+  /// Name der Kategorie wie in [Budgets.kategorie]; ohne `references`.
+  final String kategorie;
+
+  /// Monatserster, ab dem [betrag] gilt.
+  final DateTime gueltigAb;
+
+  /// Monatsbudget ab [gueltigAb]; 0 heißt: ab dann kein Budget.
+  final double betrag;
+  const BudgetstandZeile({
+    required this.id,
+    required this.kategorie,
+    required this.gueltigAb,
+    required this.betrag,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['kategorie'] = Variable<String>(kategorie);
+    {
+      map['gueltig_ab'] = Variable<String>(
+        $BudgetstaendeTable.$convertergueltigAb.toSql(gueltigAb),
+      );
+    }
+    map['betrag'] = Variable<double>(betrag);
+    return map;
+  }
+
+  BudgetstaendeCompanion toCompanion(bool nullToAbsent) {
+    return BudgetstaendeCompanion(
+      id: Value(id),
+      kategorie: Value(kategorie),
+      gueltigAb: Value(gueltigAb),
+      betrag: Value(betrag),
+    );
+  }
+
+  factory BudgetstandZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BudgetstandZeile(
+      id: serializer.fromJson<int>(json['id']),
+      kategorie: serializer.fromJson<String>(json['kategorie']),
+      gueltigAb: serializer.fromJson<DateTime>(json['gueltigAb']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'kategorie': serializer.toJson<String>(kategorie),
+      'gueltigAb': serializer.toJson<DateTime>(gueltigAb),
+      'betrag': serializer.toJson<double>(betrag),
+    };
+  }
+
+  BudgetstandZeile copyWith({
+    int? id,
+    String? kategorie,
+    DateTime? gueltigAb,
+    double? betrag,
+  }) => BudgetstandZeile(
+    id: id ?? this.id,
+    kategorie: kategorie ?? this.kategorie,
+    gueltigAb: gueltigAb ?? this.gueltigAb,
+    betrag: betrag ?? this.betrag,
+  );
+  BudgetstandZeile copyWithCompanion(BudgetstaendeCompanion data) {
+    return BudgetstandZeile(
+      id: data.id.present ? data.id.value : this.id,
+      kategorie: data.kategorie.present ? data.kategorie.value : this.kategorie,
+      gueltigAb: data.gueltigAb.present ? data.gueltigAb.value : this.gueltigAb,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BudgetstandZeile(')
+          ..write('id: $id, ')
+          ..write('kategorie: $kategorie, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, kategorie, gueltigAb, betrag);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BudgetstandZeile &&
+          other.id == this.id &&
+          other.kategorie == this.kategorie &&
+          other.gueltigAb == this.gueltigAb &&
+          other.betrag == this.betrag);
+}
+
+class BudgetstaendeCompanion extends UpdateCompanion<BudgetstandZeile> {
+  final Value<int> id;
+  final Value<String> kategorie;
+  final Value<DateTime> gueltigAb;
+  final Value<double> betrag;
+  const BudgetstaendeCompanion({
+    this.id = const Value.absent(),
+    this.kategorie = const Value.absent(),
+    this.gueltigAb = const Value.absent(),
+    this.betrag = const Value.absent(),
+  });
+  BudgetstaendeCompanion.insert({
+    this.id = const Value.absent(),
+    required String kategorie,
+    required DateTime gueltigAb,
+    required double betrag,
+  }) : kategorie = Value(kategorie),
+       gueltigAb = Value(gueltigAb),
+       betrag = Value(betrag);
+  static Insertable<BudgetstandZeile> custom({
+    Expression<int>? id,
+    Expression<String>? kategorie,
+    Expression<String>? gueltigAb,
+    Expression<double>? betrag,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kategorie != null) 'kategorie': kategorie,
+      if (gueltigAb != null) 'gueltig_ab': gueltigAb,
+      if (betrag != null) 'betrag': betrag,
+    });
+  }
+
+  BudgetstaendeCompanion copyWith({
+    Value<int>? id,
+    Value<String>? kategorie,
+    Value<DateTime>? gueltigAb,
+    Value<double>? betrag,
+  }) {
+    return BudgetstaendeCompanion(
+      id: id ?? this.id,
+      kategorie: kategorie ?? this.kategorie,
+      gueltigAb: gueltigAb ?? this.gueltigAb,
+      betrag: betrag ?? this.betrag,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (kategorie.present) {
+      map['kategorie'] = Variable<String>(kategorie.value);
+    }
+    if (gueltigAb.present) {
+      map['gueltig_ab'] = Variable<String>(
+        $BudgetstaendeTable.$convertergueltigAb.toSql(gueltigAb.value),
+      );
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BudgetstaendeCompanion(')
+          ..write('id: $id, ')
+          ..write('kategorie: $kategorie, ')
+          ..write('gueltigAb: $gueltigAb, ')
+          ..write('betrag: $betrag')
           ..write(')'))
         .toString();
   }
@@ -19622,6 +19933,28 @@ class $StichworteTable extends Stichworte
     requiredDuringInsert: false,
     defaultValue: const Constant('Haushaltsbuch'),
   );
+  static const VerificationMeta _zahlungsartMeta = const VerificationMeta(
+    'zahlungsart',
+  );
+  @override
+  late final GeneratedColumn<String> zahlungsart = GeneratedColumn<String>(
+    'zahlungsart',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zuordnungMeta = const VerificationMeta(
+    'zuordnung',
+  );
+  @override
+  late final GeneratedColumn<String> zuordnung = GeneratedColumn<String>(
+    'zuordnung',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -19629,6 +19962,8 @@ class $StichworteTable extends Stichworte
     stichwort,
     kategorie,
     ziel,
+    zahlungsart,
+    zuordnung,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -19675,6 +20010,21 @@ class $StichworteTable extends Stichworte
         ziel.isAcceptableOrUnknown(data['ziel']!, _zielMeta),
       );
     }
+    if (data.containsKey('zahlungsart')) {
+      context.handle(
+        _zahlungsartMeta,
+        zahlungsart.isAcceptableOrUnknown(
+          data['zahlungsart']!,
+          _zahlungsartMeta,
+        ),
+      );
+    }
+    if (data.containsKey('zuordnung')) {
+      context.handle(
+        _zuordnungMeta,
+        zuordnung.isAcceptableOrUnknown(data['zuordnung']!, _zuordnungMeta),
+      );
+    }
     return context;
   }
 
@@ -19704,6 +20054,14 @@ class $StichworteTable extends Stichworte
         DriftSqlType.string,
         data['${effectivePrefix}ziel'],
       )!,
+      zahlungsart: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}zahlungsart'],
+      ),
+      zuordnung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}zuordnung'],
+      ),
     );
   }
 
@@ -19725,12 +20083,23 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
 
   /// „Haushaltsbuch“ oder „Zahlungen“.
   final String ziel;
+
+  /// [zahlungsartVertrag] oder [zahlungsartKreditrate]; mit [zuordnung] immer
+  /// gemeinsam geschrieben. Gebrauch: Kontoimport.
+  final String? zahlungsart;
+
+  /// Name des gemerkten Vertrags bzw. Kredits; leer (`null` oder '') heißt
+  /// „automatisch“. Ohne `references`: Bezug über den Namen wie bei
+  /// [Zahlungen.zuordnung].
+  final String? zuordnung;
   const StichwortZeile({
     required this.id,
     required this.position,
     required this.stichwort,
     required this.kategorie,
     required this.ziel,
+    this.zahlungsart,
+    this.zuordnung,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -19740,6 +20109,12 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
     map['stichwort'] = Variable<String>(stichwort);
     map['kategorie'] = Variable<String>(kategorie);
     map['ziel'] = Variable<String>(ziel);
+    if (!nullToAbsent || zahlungsart != null) {
+      map['zahlungsart'] = Variable<String>(zahlungsart);
+    }
+    if (!nullToAbsent || zuordnung != null) {
+      map['zuordnung'] = Variable<String>(zuordnung);
+    }
     return map;
   }
 
@@ -19750,6 +20125,12 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
       stichwort: Value(stichwort),
       kategorie: Value(kategorie),
       ziel: Value(ziel),
+      zahlungsart: zahlungsart == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlungsart),
+      zuordnung: zuordnung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zuordnung),
     );
   }
 
@@ -19764,6 +20145,8 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
       stichwort: serializer.fromJson<String>(json['stichwort']),
       kategorie: serializer.fromJson<String>(json['kategorie']),
       ziel: serializer.fromJson<String>(json['ziel']),
+      zahlungsart: serializer.fromJson<String?>(json['zahlungsart']),
+      zuordnung: serializer.fromJson<String?>(json['zuordnung']),
     );
   }
   @override
@@ -19775,6 +20158,8 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
       'stichwort': serializer.toJson<String>(stichwort),
       'kategorie': serializer.toJson<String>(kategorie),
       'ziel': serializer.toJson<String>(ziel),
+      'zahlungsart': serializer.toJson<String?>(zahlungsart),
+      'zuordnung': serializer.toJson<String?>(zuordnung),
     };
   }
 
@@ -19784,12 +20169,16 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
     String? stichwort,
     String? kategorie,
     String? ziel,
+    Value<String?> zahlungsart = const Value.absent(),
+    Value<String?> zuordnung = const Value.absent(),
   }) => StichwortZeile(
     id: id ?? this.id,
     position: position ?? this.position,
     stichwort: stichwort ?? this.stichwort,
     kategorie: kategorie ?? this.kategorie,
     ziel: ziel ?? this.ziel,
+    zahlungsart: zahlungsart.present ? zahlungsart.value : this.zahlungsart,
+    zuordnung: zuordnung.present ? zuordnung.value : this.zuordnung,
   );
   StichwortZeile copyWithCompanion(StichworteCompanion data) {
     return StichwortZeile(
@@ -19798,6 +20187,10 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
       stichwort: data.stichwort.present ? data.stichwort.value : this.stichwort,
       kategorie: data.kategorie.present ? data.kategorie.value : this.kategorie,
       ziel: data.ziel.present ? data.ziel.value : this.ziel,
+      zahlungsart: data.zahlungsart.present
+          ? data.zahlungsart.value
+          : this.zahlungsart,
+      zuordnung: data.zuordnung.present ? data.zuordnung.value : this.zuordnung,
     );
   }
 
@@ -19808,13 +20201,23 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
           ..write('position: $position, ')
           ..write('stichwort: $stichwort, ')
           ..write('kategorie: $kategorie, ')
-          ..write('ziel: $ziel')
+          ..write('ziel: $ziel, ')
+          ..write('zahlungsart: $zahlungsart, ')
+          ..write('zuordnung: $zuordnung')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, position, stichwort, kategorie, ziel);
+  int get hashCode => Object.hash(
+    id,
+    position,
+    stichwort,
+    kategorie,
+    ziel,
+    zahlungsart,
+    zuordnung,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -19823,7 +20226,9 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
           other.position == this.position &&
           other.stichwort == this.stichwort &&
           other.kategorie == this.kategorie &&
-          other.ziel == this.ziel);
+          other.ziel == this.ziel &&
+          other.zahlungsart == this.zahlungsart &&
+          other.zuordnung == this.zuordnung);
 }
 
 class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
@@ -19832,12 +20237,16 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
   final Value<String> stichwort;
   final Value<String> kategorie;
   final Value<String> ziel;
+  final Value<String?> zahlungsart;
+  final Value<String?> zuordnung;
   const StichworteCompanion({
     this.id = const Value.absent(),
     this.position = const Value.absent(),
     this.stichwort = const Value.absent(),
     this.kategorie = const Value.absent(),
     this.ziel = const Value.absent(),
+    this.zahlungsart = const Value.absent(),
+    this.zuordnung = const Value.absent(),
   });
   StichworteCompanion.insert({
     this.id = const Value.absent(),
@@ -19845,6 +20254,8 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     required String stichwort,
     required String kategorie,
     this.ziel = const Value.absent(),
+    this.zahlungsart = const Value.absent(),
+    this.zuordnung = const Value.absent(),
   }) : position = Value(position),
        stichwort = Value(stichwort),
        kategorie = Value(kategorie);
@@ -19854,6 +20265,8 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     Expression<String>? stichwort,
     Expression<String>? kategorie,
     Expression<String>? ziel,
+    Expression<String>? zahlungsart,
+    Expression<String>? zuordnung,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -19861,6 +20274,8 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
       if (stichwort != null) 'stichwort': stichwort,
       if (kategorie != null) 'kategorie': kategorie,
       if (ziel != null) 'ziel': ziel,
+      if (zahlungsart != null) 'zahlungsart': zahlungsart,
+      if (zuordnung != null) 'zuordnung': zuordnung,
     });
   }
 
@@ -19870,6 +20285,8 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     Value<String>? stichwort,
     Value<String>? kategorie,
     Value<String>? ziel,
+    Value<String?>? zahlungsart,
+    Value<String?>? zuordnung,
   }) {
     return StichworteCompanion(
       id: id ?? this.id,
@@ -19877,6 +20294,8 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
       stichwort: stichwort ?? this.stichwort,
       kategorie: kategorie ?? this.kategorie,
       ziel: ziel ?? this.ziel,
+      zahlungsart: zahlungsart ?? this.zahlungsart,
+      zuordnung: zuordnung ?? this.zuordnung,
     );
   }
 
@@ -19898,6 +20317,12 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     if (ziel.present) {
       map['ziel'] = Variable<String>(ziel.value);
     }
+    if (zahlungsart.present) {
+      map['zahlungsart'] = Variable<String>(zahlungsart.value);
+    }
+    if (zuordnung.present) {
+      map['zuordnung'] = Variable<String>(zuordnung.value);
+    }
     return map;
   }
 
@@ -19908,7 +20333,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
           ..write('position: $position, ')
           ..write('stichwort: $stichwort, ')
           ..write('kategorie: $kategorie, ')
-          ..write('ziel: $ziel')
+          ..write('ziel: $ziel, ')
+          ..write('zahlungsart: $zahlungsart, ')
+          ..write('zuordnung: $zuordnung')
           ..write(')'))
         .toString();
   }
@@ -21953,6 +22380,7 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
   late final $TermineTable termine = $TermineTable(this);
   late final $AbrechnungenTable abrechnungen = $AbrechnungenTable(this);
   late final $BudgetsTable budgets = $BudgetsTable(this);
+  late final $BudgetstaendeTable budgetstaende = $BudgetstaendeTable(this);
   late final $VermoegenspositionenTable vermoegenspositionen =
       $VermoegenspositionenTable(this);
   late final $SparzieleTable sparziele = $SparzieleTable(this);
@@ -22014,6 +22442,7 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
     termine,
     abrechnungen,
     budgets,
+    budgetstaende,
     vermoegenspositionen,
     sparziele,
     vermoegensstaende,
@@ -25635,6 +26064,195 @@ typedef $$BudgetsTableProcessedTableManager =
       $$BudgetsTableUpdateCompanionBuilder,
       (BudgetZeile, BaseReferences<_$AppDatenbank, $BudgetsTable, BudgetZeile>),
       BudgetZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$BudgetstaendeTableCreateCompanionBuilder =
+    BudgetstaendeCompanion Function({
+      Value<int> id,
+      required String kategorie,
+      required DateTime gueltigAb,
+      required double betrag,
+    });
+typedef $$BudgetstaendeTableUpdateCompanionBuilder =
+    BudgetstaendeCompanion Function({
+      Value<int> id,
+      Value<String> kategorie,
+      Value<DateTime> gueltigAb,
+      Value<double> betrag,
+    });
+
+class $$BudgetstaendeTableFilterComposer
+    extends Composer<_$AppDatenbank, $BudgetstaendeTable> {
+  $$BudgetstaendeTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kategorie => $composableBuilder(
+    column: $table.kategorie,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get gueltigAb =>
+      $composableBuilder(
+        column: $table.gueltigAb,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$BudgetstaendeTableOrderingComposer
+    extends Composer<_$AppDatenbank, $BudgetstaendeTable> {
+  $$BudgetstaendeTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kategorie => $composableBuilder(
+    column: $table.kategorie,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gueltigAb => $composableBuilder(
+    column: $table.gueltigAb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$BudgetstaendeTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $BudgetstaendeTable> {
+  $$BudgetstaendeTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get kategorie =>
+      $composableBuilder(column: $table.kategorie, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get gueltigAb =>
+      $composableBuilder(column: $table.gueltigAb, builder: (column) => column);
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+}
+
+class $$BudgetstaendeTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $BudgetstaendeTable,
+          BudgetstandZeile,
+          $$BudgetstaendeTableFilterComposer,
+          $$BudgetstaendeTableOrderingComposer,
+          $$BudgetstaendeTableAnnotationComposer,
+          $$BudgetstaendeTableCreateCompanionBuilder,
+          $$BudgetstaendeTableUpdateCompanionBuilder,
+          (
+            BudgetstandZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $BudgetstaendeTable,
+              BudgetstandZeile
+            >,
+          ),
+          BudgetstandZeile,
+          PrefetchHooks Function()
+        > {
+  $$BudgetstaendeTableTableManager(_$AppDatenbank db, $BudgetstaendeTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BudgetstaendeTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BudgetstaendeTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$BudgetstaendeTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> kategorie = const Value.absent(),
+                Value<DateTime> gueltigAb = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+              }) => BudgetstaendeCompanion(
+                id: id,
+                kategorie: kategorie,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String kategorie,
+                required DateTime gueltigAb,
+                required double betrag,
+              }) => BudgetstaendeCompanion.insert(
+                id: id,
+                kategorie: kategorie,
+                gueltigAb: gueltigAb,
+                betrag: betrag,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$BudgetstaendeTable, BudgetstandZeile>(table),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $BudgetstaendeTable,
+                    BudgetstandZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$BudgetstaendeTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $BudgetstaendeTable,
+      BudgetstandZeile,
+      $$BudgetstaendeTableFilterComposer,
+      $$BudgetstaendeTableOrderingComposer,
+      $$BudgetstaendeTableAnnotationComposer,
+      $$BudgetstaendeTableCreateCompanionBuilder,
+      $$BudgetstaendeTableUpdateCompanionBuilder,
+      (
+        BudgetstandZeile,
+        BaseReferences<_$AppDatenbank, $BudgetstaendeTable, BudgetstandZeile>,
+      ),
+      BudgetstandZeile,
       PrefetchHooks Function()
     >;
 typedef $$VermoegenspositionenTableCreateCompanionBuilder =
@@ -34013,6 +34631,8 @@ typedef $$StichworteTableCreateCompanionBuilder = StichworteCompanion Function({
   required String stichwort,
   required String kategorie,
   Value<String> ziel,
+  Value<String?> zahlungsart,
+  Value<String?> zuordnung,
 });
 typedef $$StichworteTableUpdateCompanionBuilder = StichworteCompanion Function({
   Value<int> id,
@@ -34020,6 +34640,8 @@ typedef $$StichworteTableUpdateCompanionBuilder = StichworteCompanion Function({
   Value<String> stichwort,
   Value<String> kategorie,
   Value<String> ziel,
+  Value<String?> zahlungsart,
+  Value<String?> zuordnung,
 });
 
 class $$StichworteTableFilterComposer
@@ -34053,6 +34675,16 @@ class $$StichworteTableFilterComposer
 
   ColumnFilters<String> get ziel => $composableBuilder(
     column: $table.ziel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get zahlungsart => $composableBuilder(
+    column: $table.zahlungsart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get zuordnung => $composableBuilder(
+    column: $table.zuordnung,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -34090,6 +34722,16 @@ class $$StichworteTableOrderingComposer
     column: $table.ziel,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get zahlungsart => $composableBuilder(
+    column: $table.zahlungsart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zuordnung => $composableBuilder(
+    column: $table.zuordnung,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$StichworteTableAnnotationComposer
@@ -34115,6 +34757,14 @@ class $$StichworteTableAnnotationComposer
 
   GeneratedColumn<String> get ziel =>
       $composableBuilder(column: $table.ziel, builder: (column) => column);
+
+  GeneratedColumn<String> get zahlungsart => $composableBuilder(
+    column: $table.zahlungsart,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get zuordnung =>
+      $composableBuilder(column: $table.zuordnung, builder: (column) => column);
 }
 
 class $$StichworteTableTableManager
@@ -34153,12 +34803,16 @@ class $$StichworteTableTableManager
                 Value<String> stichwort = const Value.absent(),
                 Value<String> kategorie = const Value.absent(),
                 Value<String> ziel = const Value.absent(),
+                Value<String?> zahlungsart = const Value.absent(),
+                Value<String?> zuordnung = const Value.absent(),
               }) => StichworteCompanion(
                 id: id,
                 position: position,
                 stichwort: stichwort,
                 kategorie: kategorie,
                 ziel: ziel,
+                zahlungsart: zahlungsart,
+                zuordnung: zuordnung,
               ),
           createCompanionCallback:
               ({
@@ -34167,12 +34821,16 @@ class $$StichworteTableTableManager
                 required String stichwort,
                 required String kategorie,
                 Value<String> ziel = const Value.absent(),
+                Value<String?> zahlungsart = const Value.absent(),
+                Value<String?> zuordnung = const Value.absent(),
               }) => StichworteCompanion.insert(
                 id: id,
                 position: position,
                 stichwort: stichwort,
                 kategorie: kategorie,
                 ziel: ziel,
+                zahlungsart: zahlungsart,
+                zuordnung: zuordnung,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -35440,6 +36098,8 @@ class $AppDatenbankManager {
       $$AbrechnungenTableTableManager(_db, _db.abrechnungen);
   $$BudgetsTableTableManager get budgets =>
       $$BudgetsTableTableManager(_db, _db.budgets);
+  $$BudgetstaendeTableTableManager get budgetstaende =>
+      $$BudgetstaendeTableTableManager(_db, _db.budgetstaende);
   $$VermoegenspositionenTableTableManager get vermoegenspositionen =>
       $$VermoegenspositionenTableTableManager(_db, _db.vermoegenspositionen);
   $$SparzieleTableTableManager get sparziele =>

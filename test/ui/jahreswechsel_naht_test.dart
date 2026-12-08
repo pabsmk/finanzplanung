@@ -71,7 +71,7 @@ Future<void> _oeffneJahresblatt(WidgetTester tester, String jahr) async {
   await _bereich(tester, 'Mehrjahresübersicht');
   await _tippe(
     tester,
-    find.descendant(of: find.byType(Datentabelle), matching: find.text(jahr)),
+    find.descendant(of: find.byType(Datentabelle).first, matching: find.text(jahr)),
   );
   expect(find.text('Jahresblatt $jahr'), findsOneWidget);
 }

@@ -42,7 +42,12 @@ const hilfethemen = [
         'Notiz und den Vertrag bzw. Kredit – beim Kredit auch Art und Zahler – oder löschst '
         'sie. Die Vertragsliste findet einen Vertrag auch über seine Vertragsnummer und seine '
         'Notiz. Im Vertragsdialog hältst du eine Notiz fest, und mit „Erlaubte Abweichung“ '
-        'meldet der Zahlungscheck nur Abweichungen über diesem Betrag; leer meldet er jede.',
+        'meldet der Zahlungscheck nur Abweichungen über diesem Betrag; leer meldet er jede.\n\n'
+        'Unter jeder monatlichen Einnahme und jeder festen monatlichen Ausgabe (Kostenart „Fix“) '
+        'zeigt die Liste, ob der letzte Eingang bzw. die letzte Abbuchung im Haushaltsbuch zum '
+        'Plan passt; der Tooltip nennt bei Ausgaben die Buchung. Weicht der Betrag um 1 € oder '
+        'mehr ab, steht die Zeile in Warnfarbe, und im Dialog übernimmst du ihn mit „Betrag ändern '
+        'ab …“. Bleibt ein Eingang oder eine Abbuchung aus, meldet die App nichts.',
     [Modul.posten, Modul.vertraege, Modul.kredite],
   ),
   Hilfethema(
@@ -54,7 +59,22 @@ const hilfethemen = [
         'Anbieter und bei Verträgen zuletzt über die Vertragsnummer im Verwendungszweck. Einen '
         'Vertrag, der vor dem Buchungstag geendet hat, schlägt er nicht vor. '
         'Eine Kategorie, die nur noch der Import nutzt, löschst du mit einer Ersatzkategorie; '
-        'feste wie „Gehalt“ sind gesperrt.',
+        'feste wie „Gehalt“ sind gesperrt.\n\n'
+        'Neben Ausgabe und Einnahme gibt es zwei weitere Typen. Eine Erstattung – Rücksendung, '
+        'Pfand, Kassenleistung – mindert die Ausgaben ihrer Kategorie im Monat des Datums; in der '
+        'Liste steht sie mit Minus. Eine Umbuchung verschiebt Geld zwischen eigenen Konten und '
+        'zählt weder als Einnahme noch als Ausgabe; das andere Konto schreibst du in die '
+        'Beschreibung. Sparraten bleiben Ausgaben unter „Sparen & Vorsorge“. Die Chips über der '
+        'Liste zeigen „Alle“, nur „Einnahmen“, „Ausgaben“ oder „Umbuchungen“. Der Kontoimport '
+        'macht aus einem Eingang nie von selbst eine Zahlung: Er wird eine Einnahme, eine '
+        'Erstattung (unter einer Kategorie, die nur in der Liste der Ausgaben steht) oder eine '
+        'Umbuchung; ein Guthaben vom Vertragspartner wird eine Einnahme „Sonstiges“. Den Typ zeigt '
+        'die Spalte „Ziel“, und im Dialog der Zeile sagt ein Satz, wie sie übernommen wird. Ein '
+        'Stichwort kann sich unter „Vertrag oder Kredit“ einen Vertrag oder Kredit merken; das '
+        'gilt für Abbuchungen, bei Verträgen bis zum Vertragsende. Eine Wahl an der Zeile geht '
+        'vor; „vom Stichwort“ zeigt die gemerkte Zuordnung, „Stichwort-Vertrag beendet“ einen '
+        'Vertrag, der am Buchungstag schon geendet hat, und „Stichwort zeigt ins Leere“ einen '
+        'Vertrag oder Kredit, den es nicht mehr gibt.',
     [Modul.haushaltsbuch, Modul.einstellungen],
   ),
   Hilfethema(
@@ -69,7 +89,17 @@ const hilfethemen = [
         'laufende abschließt – mit den Beträgen, die dann gelten – auch mit schon erfassten '
         'Betragsänderungen – und den Abrechnungen, die dann fällig sind. Gespeichert '
         'wird dabei nichts. Abrechnungen, die vor dem gezeigten Jahr fällig waren, blendet der '
-        'Jahresplan aus; „Frühere anzeigen“ holt sie zurück.',
+        'Jahresplan aus; „Frühere anzeigen“ holt sie zurück.\n\n'
+        'Mit „Budget ändern ab …“ gilt ein neues Monatsbudget ab einem Monatsersten, auch '
+        'rückwirkend; frühere Monate behalten ihr Budget, und die Karte „Budgetverlauf“ zeigt die '
+        'Budgetänderungen. Mit „Ganzes Jahr“ zeigt das Budget je Kategorie Budget und Ist seit '
+        'Januar und den Rest fürs Jahr, vom ersten Jahr mit Buchungen oder Zahlungen bis zum '
+        'Planjahr; jedes Jahr rechnet mit dem Budget seiner Monate. Erstattungen mindern das Ist, '
+        'Umbuchungen zählen nicht. Der Jahresplan vergleicht in „Abweichung Einnahmen“ und '
+        '„Abweichung Ausgaben“ das Ist mit dem Plan, nur in Monaten mit Buchungen. Das Dashboard '
+        'meldet feste Ausgaben, deren Abbuchung vom Plan abweicht, und die Mehrjahresübersicht im '
+        'Jahresabschluss zeigt die Ausgaben je Kategorie über die Jahre mit der Veränderung zum '
+        'Vorjahr.',
     [Modul.dashboard, Modul.jahresplan, Modul.budget],
   ),
   Hilfethema(

@@ -121,6 +121,75 @@ void main() {
     expect(await positionen(), [for (var i = 1; i <= 19; i++) i]);
   });
 
+  test('die Startliste hat keinen Vertrag und keinen Kredit gemerkt', () async {
+    final liste = await repo.beobachteStichworte().first;
+    expect(liste, isNotEmpty);
+    expect([for (final s in liste) (s.zahlungsart, s.zuordnung)], everyElement((null, null)));
+
+    await db.delete(db.stichworte).go();
+    await repo.standardlisteAnlegen();
+    final neu = await repo.beobachteStichworte().first;
+    expect([for (final s in neu) (s.zahlungsart, s.zuordnung)], everyElement((null, null)));
+  });
+
+  test('ein Stichwort merkt sich einen Vertrag; eine Änderung ohne ihn leert beide Spalten',
+      () async {
+    await repo.stichwortSpeichern(
+      stichwort: 'Stadtwerke Muster',
+      kategorie: 'Energie',
+      ziel: 'Zahlungen',
+      zahlungsart: zahlungsartVertrag,
+      zuordnung: 'Strom',
+    );
+    var s = (await repo.beobachteStichworte().first).last;
+    expect((s.stichwort, s.zahlungsart, s.zuordnung),
+        ('Stadtwerke Muster', zahlungsartVertrag, 'Strom'));
+
+    await repo.stichwortSpeichern(
+      id: s.id,
+      stichwort: 'Stadtwerke Muster',
+      kategorie: 'Energie',
+      ziel: 'Zahlungen',
+      zahlungsart: zahlungsartKreditrate,
+      zuordnung: 'Autokredit',
+    );
+    s = (await repo.beobachteStichworte().first).last;
+    expect((s.zahlungsart, s.zuordnung), (zahlungsartKreditrate, 'Autokredit'));
+
+    await repo.stichwortSpeichern(
+      id: s.id,
+      stichwort: 'Stadtwerke Muster',
+      kategorie: 'Energie',
+      ziel: 'Haushaltsbuch',
+    );
+    s = (await repo.beobachteStichworte().first).last;
+    expect((s.ziel, s.zahlungsart, s.zuordnung), ('Haushaltsbuch', null, null));
+  });
+
+  test('stichwoerterAuf zählt nach Art: Vertrag „X“ und Kredit „X“ getrennt', () async {
+    Future<void> anlegen(String text, String? zahlungsart, String? zuordnung) =>
+        db.into(db.stichworte).insert(StichworteCompanion.insert(
+              position: 99,
+              stichwort: text,
+              kategorie: 'Energie',
+              ziel: const Value('Zahlungen'),
+              zahlungsart: Value(zahlungsart),
+              zuordnung: Value(zuordnung),
+            ));
+    await anlegen('Eins', zahlungsartVertrag, 'X');
+    await anlegen('Zwei', zahlungsartVertrag, 'X');
+    await anlegen('Drei', zahlungsartKreditrate, 'X');
+    await anlegen('Vier', null, 'X');
+    await anlegen('Fünf', zahlungsartSondertilgung, 'X');
+    await anlegen('Sechs', zahlungsartVertrag, 'Y');
+
+    expect(await repo.stichwoerterAuf(kredit: false, name: 'X'), 2);
+    expect(await repo.stichwoerterAuf(kredit: true, name: 'X'), 1);
+    expect(await repo.stichwoerterAuf(kredit: false, name: 'Y'), 1);
+    expect(await repo.stichwoerterAuf(kredit: true, name: 'Y'), 0);
+    expect(await repo.stichwoerterAuf(kredit: false, name: 'Z'), 0);
+  });
+
   test('die Standardliste lässt sich in eine leere Liste laden', () async {
     await db.delete(db.stichworte).go();
     expect(await stichworte(), isEmpty);

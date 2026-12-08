@@ -336,13 +336,14 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
         _speichert = false;
         _fehler = switch (fehler) {
           AbschlussGescheitert(zurueckgestellt: true, fehler: final f) =>
-            'Der Jahreswechsel konnte nicht gespeichert werden – es wurde nichts geändert. ($f)',
+            'Der Jahreswechsel konnte nicht gespeichert werden – es wurde nichts geändert. '
+                '(${fehlerKurz(f)})',
           AbschlussGescheitert(fehler: final f) =>
             'Der Abschluss ist nur zum Teil gespeichert: Die Zeile $_jahr steht schon in der '
                 'Mehrjahresübersicht, das Planjahr ist noch $_jahr. Schließ das Jahr noch '
-                'einmal ab. ($f)',
+                'einmal ab. (${fehlerKurz(f)})',
           _ => 'Die Archivkopie konnte nicht angelegt werden – es wurde nichts geändert. '
-              '($fehler)',
+              '(${fehlerKurz(fehler)})',
         };
       });
     }
@@ -903,7 +904,8 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
       // Die Neuberechnung läuft in einer Transaktion – gescheitert bleibt alles.
       if (mounted) {
         setState(() => _fehler =
-            'Das Jahr konnte nicht neu berechnet werden – es wurde nichts geändert. ($fehler)');
+            'Das Jahr konnte nicht neu berechnet werden – es wurde nichts geändert. '
+            '(${fehlerKurz(fehler)})');
       }
     }
   }
@@ -1092,7 +1094,8 @@ Future<bool> abschlussZuruecknehmen(BuildContext context, WidgetRef ref) async {
     // Die Rücknahme läuft in einer Transaktion – gescheitert bleibt alles.
     messenger.showSnackBar(SnackBar(
       content: Text(
-        'Der Abschluss konnte nicht zurückgenommen werden – es wurde nichts geändert. ($fehler)',
+        'Der Abschluss konnte nicht zurückgenommen werden – es wurde nichts geändert. '
+        '(${fehlerKurz(fehler)})',
       ),
     ));
     return false;

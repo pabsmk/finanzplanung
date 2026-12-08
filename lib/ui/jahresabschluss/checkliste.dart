@@ -123,7 +123,8 @@ const checkliste = [
   Checklistenaufgabe(
     'budgets',
     'Budgets für das neue Jahr festlegen',
-    'Monatsbudget je Kategorie anpassen',
+    'Neue Budgets mit „Budget ändern ab …“ zum 01.01. eintragen – '
+        'das alte Jahr behält seine Budgets',
     modul: Modul.budget,
     nachAbschluss: true,
   ),

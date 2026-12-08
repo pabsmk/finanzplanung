@@ -11,6 +11,10 @@ import 'db/datenbank.dart';
 /// sich nur in der Tabelle und der Kostenart.
 enum Postenart { einnahme, ausgabe }
 
+/// Kostenart der festen Ausgaben; nur sie gleicht der Abgleich mit dem
+/// Haushaltsbuch ab (Groß- und Kleinschreibung zählt).
+const kostenartFix = 'Fix';
+
 /// Ein wiederkehrender Posten (Zeile aus tblEinnahmen oder tblAusgaben).
 class Posten {
   const Posten({
@@ -48,7 +52,7 @@ class PostenRepository {
   final AppDatenbank _db;
 
   /// Vorgabe für [Ausgaben.art], wenn ein Posten keine Kostenart trägt.
-  static const _kostenartVorgabe = 'Fix';
+  static const _kostenartVorgabe = kostenartFix;
 
   /// Die Betragsänderungen je Posten-id, je Posten die früheste zuerst.
   /// Posten ohne Betragsänderungen fehlen in der Map.

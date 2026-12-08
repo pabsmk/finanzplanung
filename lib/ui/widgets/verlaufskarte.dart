@@ -25,6 +25,7 @@ class Verlaufskarte extends StatelessWidget {
     this.kennzeichenText,
     this.hinweisbreite = 220,
     this.gesperrt = false,
+    this.nullText,
   });
 
   /// „Betragsverlauf“ oder „Beitragsverlauf“.
@@ -63,6 +64,9 @@ class Verlaufskarte extends StatelessWidget {
   /// gespeicherten Werten, darum öffnen weder Aktion noch Zeilen etwas.
   final bool gesperrt;
 
+  /// Text für den Wert 0, z. B. „kein Budget“; ohne ihn steht 0 als Betrag da.
+  final String? nullText;
+
   /// Platz, den die Karte mit einer Hinweisspalte dieser Breite braucht:
   /// Ränder, Spaltenabstände, die Wertspalte und eine lesbare Spalte
   /// „Gültig ab“. Darunter lässt sie sich waagerecht verschieben.
@@ -73,9 +77,12 @@ class Verlaufskarte extends StatelessWidget {
     if (zerlegung.wirksam.contains(stand)) {
       final vorher = zerlegung.vorgaenger(stand);
       final d = stand.wert - vorher;
+      final nullText = this.nullText;
       veraenderung = d.abs() < 0.005
           ? 'unverändert'
-          : vorher == 0
+          : nullText != null && stand.wert == 0
+              ? '$nullText mehr'
+              : vorher == 0
               ? euroMitVorzeichen(d)
               : '${euroMitVorzeichen(d)} (${prozentMitVorzeichen(d / vorher)})';
     } else {
@@ -87,6 +94,11 @@ class Verlaufskarte extends StatelessWidget {
       return veraenderung;
     }
     return '$veraenderung · $kennzeichen';
+  }
+
+  String _wert(double wert) {
+    final nullText = this.nullText;
+    return nullText != null && wert == 0 ? nullText : euro(wert);
   }
 
   @override
@@ -104,9 +116,9 @@ class Verlaufskarte extends StatelessWidget {
       hinweisbreite: hinweisbreite,
       mindestbreite: mindestbreite(hinweisbreite),
       zeilen: [
-        Wertezeile('ab Beginn', [euro(zerlegung.verlauf.ausgangswert)]),
+        Wertezeile('ab Beginn', [_wert(zerlegung.verlauf.ausgangswert)]),
         for (final s in staende)
-          Wertezeile('ab ${monatText(s.gueltigAb)}', [euro(s.wert)], hinweis: _hinweis(s)),
+          Wertezeile('ab ${monatText(s.gueltigAb)}', [_wert(s.wert)], hinweis: _hinweis(s)),
       ],
       onTap: antippbar
           ? (i) => i == 0 ? onAusgangswert?.call() : onStand?.call(staende[i - 1])

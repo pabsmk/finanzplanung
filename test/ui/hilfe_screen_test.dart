@@ -425,6 +425,38 @@ void main() {
       expect(text, isNot(contains('mit den Beträgen von heute')));
       expect(text, isNot(contains('trägst du die Änderung ab einem Monat ein')));
     });
+
+    test('die Kurzanleitung beschreibt Typen, Stichwörter, Budgetverlauf und Abgleiche', () {
+      Hilfethema thema(String titel) => hilfethemen.singleWhere((t) => t.titel == titel);
+      final planen = thema('Planen: Einnahmen, Ausgaben, Verträge und Kredite');
+      final buchen = thema('Buchen: Haushaltsbuch und Kontoimport');
+      final auswerten = thema('Auswerten: Dashboard, Jahresplan und Budget');
+
+      for (final teil in ['Abbuchung', 'Kostenart „Fix“']) {
+        expect(planen.text, contains(teil));
+      }
+      for (final teil in [
+        'Erstattung',
+        'Umbuchung',
+        'vom Stichwort',
+        'Stichwort zeigt ins Leere',
+      ]) {
+        expect(buchen.text, contains(teil));
+      }
+      for (final teil in ['Ganzes Jahr', 'Budget ändern ab …', 'Abweichung Einnahmen']) {
+        expect(auswerten.text, contains(teil));
+      }
+      for (final text in hilfethemen.map((t) => t.text)) {
+        for (final falsch in ['Ganz Jahr', 'Budgetstand', 'Geldeingang']) {
+          expect(text, isNot(contains(falsch)));
+        }
+      }
+
+      expect(
+        hilfethemen.singleWhere((t) => t.titel.startsWith('Auswerten')).module,
+        [Modul.dashboard, Modul.jahresplan, Modul.budget],
+      );
+    });
   });
 
   group('Über die App und Daten', () {

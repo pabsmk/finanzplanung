@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/einstellungen_repository.dart';
@@ -359,9 +360,9 @@ void main() {
 
     group('kategorieErsetzen', () {
       /// Alles, was die Kategorie „Hobby“ der Ausgaben tragen kann – und eine
-      /// Einnahme-Buchung und ein Eingang gleichen Namens. Der Eingang gehört
-      /// nicht dazu; die Einnahme-Buchung nur, solange „Hobby“ in der Liste
-      /// der Ausgaben steht (eine Erstattung).
+      /// Einnahme-Buchung und ein Eingang gleichen Namens. Beide gehören nur
+      /// dazu, solange „Hobby“ in der Liste der Ausgaben steht und nicht in der
+      /// der Einnahmen: Dann sind sie Erstattungen dieser Kategorie.
       Future<void> hobbyAnlegen() async {
         await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Hobby');
         await db.batch((b) {
@@ -407,7 +408,11 @@ void main() {
         await importzeile(5, 'Hobby');
       }
 
-      Future<void> erwarteUmgezogen(String neu, {String flohmarkt = 'Hobby'}) async {
+      Future<void> erwarteUmgezogen(
+        String neu, {
+        String flohmarkt = 'Hobby',
+        String eingang = 'Hobby',
+      }) async {
         expect((await db.select(db.ausgaben).getSingle()).kategorie, neu);
         expect((await db.select(db.vertraege).getSingle()).kategorie, neu);
         final buchungen = await db.select(db.buchungen).get();
@@ -416,7 +421,7 @@ void main() {
           'Flohmarkt': flohmarkt,
         });
         expect((await stichworte())['Bastelladen'], neu);
-        expect(await handwahl(), {-12: neu, 5: 'Hobby'});
+        expect(await handwahl(), {-12: neu, 5: eingang});
       }
 
       test('zieht alle Träger um, auch Stichwörter und Importliste, und nimmt das Budget mit',
@@ -442,7 +447,11 @@ void main() {
 
         // Stand „Hobby“ noch in der Liste, war die Einnahme-Buchung eine
         // Erstattung – sie zieht mit, statt danach ins Leere zu zeigen.
-        await erwarteUmgezogen('Freizeit & Urlaub', flohmarkt: 'Freizeit & Urlaub');
+        await erwarteUmgezogen(
+          'Freizeit & Urlaub',
+          flohmarkt: 'Freizeit & Urlaub',
+          eingang: 'Freizeit & Urlaub',
+        );
         expect(await budgets(), {'Freizeit & Urlaub': 200});
         // Stand die alte Kategorie noch in der Liste, ist sie jetzt entfernt.
         final liste = await db.listenwerteVon(Listen.kategorienAusgaben);
@@ -450,7 +459,9 @@ void main() {
         expect(liste, isNot(contains('Hobby')));
       });
 
-      test('eine Kategorie der Einnahmen nimmt Einnahmen und Eingänge mit', () async {
+      test(
+          'eine Kategorie der Einnahmen nimmt Einnahmen mit, Eingänge unter '
+          'Ausgaben-Kategorien nicht', () async {
         await hobbyAnlegen();
         await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
               bezeichnung: 'Flohmarktstand',
@@ -469,7 +480,7 @@ void main() {
           // und gehört dorthin, nicht zum Befund der Einnahmen.
           'Flohmarkt': 'Hobby',
         });
-        expect(await handwahl(), {-12: 'Hobby', 5: 'Nebeneinkommen'});
+        expect(await handwahl(), {-12: 'Hobby', 5: 'Hobby'});
         // Ausgaben, Vertrag, Budget und – weil die Ausgaben „Hobby“ führen – das
         // Stichwort bleiben, wo sie sind.
         expect((await db.select(db.ausgaben).getSingle()).kategorie, 'Hobby');
@@ -721,6 +732,357 @@ void main() {
         expect(await budgets(), {'Mieteinnahmen': 50});
         expect(await db.listenwerteVon(Listen.kategorienAusgaben), contains('Mieteinnahmen'));
       });
+    });
+  });
+
+  group('Umbuchung, Budgetänderungen und Buchungstypen', () {
+    Future<void> budget(String kategorie, double betrag) =>
+        db.into(db.budgets).insert(BudgetsCompanion.insert(kategorie: kategorie, betrag: betrag));
+
+    /// Eine Budgetänderung zum Ersten eines Monats 2027.
+    Future<void> budgetaenderung(String kategorie, int monat, {double betrag = 100}) =>
+        db.into(db.budgetstaende).insert(BudgetstaendeCompanion.insert(
+              kategorie: kategorie,
+              gueltigAb: DateTime.utc(2027, monat),
+              betrag: betrag,
+            ));
+
+    /// „Kategorie Monat“ je Budgetänderung, sortiert.
+    Future<List<String>> budgetaenderungen() async => [
+          for (final s in await db.select(db.budgetstaende).get())
+            '${s.kategorie} ${s.gueltigAb.month}',
+        ]..sort();
+
+    Future<int> buchung(String typ, String kategorie) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 11, 5),
+              beschreibung: typ,
+              kategorie: kategorie,
+              typ: typ,
+              betrag: 20,
+            ));
+
+    /// Kategorie je Typ der Buchung.
+    Future<Map<String, String>> buchungen() async =>
+        {for (final b in await db.select(db.buchungen).get()) b.typ: b.kategorie};
+
+    /// Eine Buchung jedes Typs unter [kategorie], dazu ein unbekannter Typ.
+    Future<void> alleTypen(String kategorie) async {
+      for (final typ in [
+        buchungstypEinnahme,
+        buchungstypAusgabe,
+        buchungstypErstattung,
+        buchungstypUmbuchungAbgang,
+        buchungstypUmbuchungZugang,
+        'Bonus',
+      ]) {
+        await buchung(typ, kategorie);
+      }
+    }
+
+    test('ob eine Importzeile mit Handwahl zu einer Liste zählt', () {
+      const einnahmen = ['Gehalt', 'Sonstiges'];
+      // Dieselben Ergebnisse, wenn die Ausgaben „Kreditraten“ und „Umbuchung“ führen.
+      for (final ausgaben in const [
+        ['Lebensmittel', 'Sonstiges'],
+        ['Lebensmittel', 'Sonstiges', 'Kreditraten', 'Umbuchung'],
+      ]) {
+        (bool, bool) zaehlt(double betrag, String kategorie) => (
+              EinstellungenRepository.importzeileZaehltZu(
+                Listen.kategorienEinnahmen,
+                betrag: betrag,
+                kategorie: kategorie,
+                einnahmen: einnahmen,
+                ausgaben: ausgaben,
+              ),
+              EinstellungenRepository.importzeileZaehltZu(
+                Listen.kategorienAusgaben,
+                betrag: betrag,
+                kategorie: kategorie,
+                einnahmen: einnahmen,
+                ausgaben: ausgaben,
+              ),
+            );
+        final faelle = {
+          // Leer heißt „über die Stichwörter“; „Umbuchung“ zählt zu keiner Liste.
+          (30.0, ''): (false, false),
+          (-30.0, ''): (false, false),
+          (30.0, 'Umbuchung'): (false, false),
+          (-30.0, 'Umbuchung'): (false, false),
+          // Eine Abbuchung – auch ein Betrag 0 – zählt zu den Ausgaben.
+          for (final k in ['Gehalt', 'Lebensmittel', 'Sonstiges', 'Nirgends', 'Kreditraten']) ...{
+            (-30.0, k): (false, true),
+            (0.0, k): (false, true),
+          },
+          // Ein Eingang unter einer Kategorie nur der Ausgaben wird eine Erstattung.
+          (30.0, 'Lebensmittel'): (false, true),
+          (30.0, 'Gehalt'): (true, false),
+          (30.0, 'Sonstiges'): (true, false),
+          (30.0, 'Nirgends'): (true, false),
+          (30.0, 'Kreditraten'): (true, false),
+        };
+        for (final MapEntry(key: (betrag, kategorie), value: erwartet) in faelle.entries) {
+          expect(zaehlt(betrag, kategorie), erwartet, reason: '$betrag $kategorie $ausgaben');
+        }
+      }
+    });
+
+    test('„Umbuchung“ lässt sich weder anlegen noch als neuer Name wählen', () async {
+      Matcher reserviert() => throwsA(
+            isA<ListenwertReserviert>().having((f) => f.wert, 'wert', buchungskategorieUmbuchung),
+          );
+      for (final liste in [Listen.kategorienEinnahmen, Listen.kategorienAusgaben]) {
+        await expectLater(repo.listenwertAnlegen(liste, 'Umbuchung'), reserviert());
+      }
+      await expectLater(
+        repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Wohnen', 'Umbuchung'),
+        reserviert(),
+      );
+      await expectLater(
+        repo.listenwertUmbenennen(Listen.kategorienEinnahmen, 'Sonstiges', 'Umbuchung'),
+        reserviert(),
+      );
+
+      expect(await db.listenwerteVon(Listen.kategorienEinnahmen), listen.kategorienEinnahmen);
+      expect(await db.listenwerteVon(Listen.kategorienAusgaben), listen.kategorienAusgaben);
+      expect(
+        '${const ListenwertReserviert('Umbuchung')}',
+        'Der Name „Umbuchung“ ist fest vergeben.',
+      );
+
+      // Andere Schreibungen sind erlaubt.
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Umbuchungen');
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'umbuchung');
+    });
+
+    test('eine vorhandene Kategorie „Umbuchung“ lässt sich umbenennen', () async {
+      await db.listenwertAnhaengen(Listen.kategorienAusgaben, 'Umbuchung');
+      // Unverändert gespeichert ist kein neuer Name.
+      await repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Umbuchung', 'Umbuchung');
+
+      await repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Umbuchung', 'Umlagen');
+
+      final liste = await db.listenwerteVon(Listen.kategorienAusgaben);
+      expect(liste.last, 'Umlagen');
+      expect(liste, isNot(contains('Umbuchung')));
+    });
+
+    test('Umbenennen bei den Ausgaben bringt Budget und Budgetänderungen ganz unter den neuen '
+        'Namen', () async {
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Hobby');
+      await budget('Hobby', 80);
+      await budgetaenderung('Hobby', 1);
+      await budgetaenderung('Hobby', 6);
+      // Was unter dem neuen Namen schon stand, entfällt.
+      await budget('Basteln', 200);
+      await budgetaenderung('Basteln', 3);
+
+      await repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Hobby', 'Basteln');
+
+      expect(await budgets(), {'Basteln': 80});
+      expect(await budgetaenderungen(), ['Basteln 1', 'Basteln 6']);
+    });
+
+    test('Umbenennen bei den Einnahmen zieht Budget und Budgetänderungen nur auf einen Namen '
+        'ohne beides', () async {
+      await repo.listenwertAnlegen(Listen.kategorienEinnahmen, 'Mieteinnahmen');
+      await budget('Mieteinnahmen', 40);
+      await budgetaenderung('Mieteinnahmen', 1);
+      await budgetaenderung('Mieteinnahmen', 4);
+
+      await repo.listenwertUmbenennen(Listen.kategorienEinnahmen, 'Mieteinnahmen', 'Vermietung');
+      expect(await budgets(), {'Vermietung': 40});
+      expect(await budgetaenderungen(), ['Vermietung 1', 'Vermietung 4']);
+
+      // Hat der neue Name schon eine Budgetänderung, bleiben beide beim alten.
+      await budgetaenderung('Pacht', 2);
+      await repo.listenwertUmbenennen(Listen.kategorienEinnahmen, 'Vermietung', 'Pacht');
+      expect(await budgets(), {'Vermietung': 40});
+      expect(await budgetaenderungen(), ['Pacht 2', 'Vermietung 1', 'Vermietung 4']);
+    });
+
+    test('Löschen nimmt die Budgetänderungen mit – mit und ohne Ersatz', () async {
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Hobby');
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Haustier');
+      await budget('Hobby', 80);
+      await budgetaenderung('Hobby', 1);
+      await budgetaenderung('Haustier', 2);
+      await budgetaenderung('Haustier', 5);
+      await stichwort('Fressnapf', 'Haustier');
+      // „Sonstiges“ führen beide Listen: Löschen bei den Einnahmen lässt das
+      // Budget der Ausgaben-Kategorie.
+      await budgetaenderung('Sonstiges', 3);
+
+      await repo.listenwertLoeschen(Listen.kategorienAusgaben, 'Hobby');
+      // Budget und Budgetänderungen gehen nicht auf den Ersatz über.
+      await repo.listenwertLoeschen(Listen.kategorienAusgaben, 'Haustier', ersatz: 'Wohnen');
+      await repo.listenwertLoeschen(Listen.kategorienEinnahmen, 'Sonstiges');
+
+      expect(await budgets(), isEmpty);
+      expect(await budgetaenderungen(), ['Sonstiges 3']);
+      expect((await stichworte())['Fressnapf'], 'Wohnen');
+    });
+
+    test('was beim Löschen am Budget wegfällt', () async {
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Hobby');
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Haustier');
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Garten');
+      await budget('Hobby', 80);
+      await budget('Haustier', 50);
+      await budgetaenderung('Haustier', 1);
+      await budgetaenderung('Haustier', 7);
+      await budgetaenderung('Garten', 4);
+      await budget('Sonstiges', 60);
+      await budgetaenderung('Sonstiges', 2);
+
+      Future<(bool, int)> wegfall(String liste, String wert) async {
+        final b = await repo.budgetBeimLoeschen(liste, wert);
+        return (b.budget, b.budgetaenderungen);
+      }
+
+      expect(await wegfall(Listen.kategorienAusgaben, 'Wohnen'), (false, 0));
+      expect(await wegfall(Listen.kategorienAusgaben, 'Hobby'), (true, 0));
+      expect(await wegfall(Listen.kategorienAusgaben, 'Haustier'), (true, 2));
+      expect(await wegfall(Listen.kategorienAusgaben, 'Garten'), (false, 1));
+      expect(await wegfall(Listen.kategorienAusgaben, 'Sonstiges'), (true, 1));
+      // Das gehört der gleichnamigen Ausgaben-Kategorie.
+      expect(await wegfall(Listen.kategorienEinnahmen, 'Sonstiges'), (false, 0));
+    });
+
+    test('Ersetzen zieht Budgetänderungen mit oder lässt sie entfallen wie das Budget', () async {
+      await budget('Hobby', 80);
+      await budgetaenderung('Hobby', 1);
+      await budgetaenderung('Hobby', 6);
+
+      await repo.kategorieErsetzen(Listen.kategorienAusgaben, 'Hobby', 'Freizeit & Urlaub');
+      expect(await budgets(), {'Freizeit & Urlaub': 80});
+      expect(await budgetaenderungen(), ['Freizeit & Urlaub 1', 'Freizeit & Urlaub 6']);
+
+      // Hat die neue Kategorie nur Budgetänderungen, entfallen die alten.
+      await budget('Basteln', 30);
+      await budgetaenderung('Basteln', 2);
+      await budgetaenderung('Kinder', 9);
+      await repo.kategorieErsetzen(Listen.kategorienAusgaben, 'Basteln', 'Kinder');
+      expect(await budgets(), {'Freizeit & Urlaub': 80});
+      expect(
+        await budgetaenderungen(),
+        ['Freizeit & Urlaub 1', 'Freizeit & Urlaub 6', 'Kinder 9'],
+      );
+    });
+
+    test('„Umbuchung“ ist nie Ersatz und nie neue Kategorie', () async {
+      await db.listenwertAnhaengen(Listen.kategorienAusgaben, 'Umbuchung');
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Hobby');
+      await stichwort('Bastelladen', 'Hobby');
+      await buchung(buchungstypAusgabe, 'Hobby');
+
+      await expectLater(
+        repo.kategorieErsetzen(Listen.kategorienAusgaben, 'Hobby', 'Umbuchung'),
+        throwsArgumentError,
+      );
+      await expectLater(
+        repo.listenwertLoeschen(Listen.kategorienAusgaben, 'Hobby', ersatz: 'Umbuchung'),
+        throwsArgumentError,
+      );
+
+      expect(await db.listenwerteVon(Listen.kategorienAusgaben), contains('Hobby'));
+      expect((await stichworte())['Bastelladen'], 'Hobby');
+      expect(await buchungen(), {buchungstypAusgabe: 'Hobby'});
+    });
+
+    test('Umbenennen und Ersetzen ziehen Buchungen nach ihrer Wirkung mit, Umbuchungen nie',
+        () async {
+      await repo.listenwertAnlegen(Listen.kategorienAusgaben, 'Hobby');
+      await alleTypen('Hobby');
+
+      await repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Hobby', 'Basteln');
+      final umbenannt = {
+        // „Hobby“ führen nur die Ausgaben: Auch die Einnahme gehört dorthin.
+        buchungstypEinnahme: 'Basteln',
+        buchungstypAusgabe: 'Basteln',
+        buchungstypErstattung: 'Basteln',
+        'Bonus': 'Basteln',
+        buchungstypUmbuchungAbgang: 'Hobby',
+        buchungstypUmbuchungZugang: 'Hobby',
+      };
+      expect(await buchungen(), umbenannt);
+
+      await repo.kategorieErsetzen(Listen.kategorienAusgaben, 'Basteln', 'Freizeit & Urlaub');
+      expect(await buchungen(), {
+        for (final MapEntry(key: typ, value: kategorie) in umbenannt.entries)
+          typ: kategorie == 'Basteln' ? 'Freizeit & Urlaub' : kategorie,
+      });
+    });
+
+    test('bei den Einnahmen zieht die Ausgabenseite nur mit, wenn die Ausgaben den Namen nicht '
+        'führen', () async {
+      await repo.listenwertAnlegen(Listen.kategorienEinnahmen, 'Mieteinnahmen');
+      await alleTypen('Mieteinnahmen');
+
+      await repo.listenwertUmbenennen(Listen.kategorienEinnahmen, 'Mieteinnahmen', 'Vermietung');
+
+      expect(await buchungen(), {
+        buchungstypEinnahme: 'Vermietung',
+        // Die Ausgaben führen den Namen nicht: Die Ausgabenseite gehört zu den
+        // Einnahmen wie eine Rückzahlung.
+        buchungstypAusgabe: 'Vermietung',
+        buchungstypErstattung: 'Vermietung',
+        'Bonus': 'Vermietung',
+        buchungstypUmbuchungAbgang: 'Mieteinnahmen',
+        buchungstypUmbuchungZugang: 'Mieteinnahmen',
+      });
+
+      // „Sonstiges“ führen beide Listen: Nur die Einnahme gehört zu den Einnahmen.
+      await db.delete(db.buchungen).go();
+      await alleTypen('Sonstiges');
+      await repo.listenwertUmbenennen(Listen.kategorienEinnahmen, 'Sonstiges', 'Übrige Einnahmen');
+      expect(await buchungen(), {
+        buchungstypEinnahme: 'Übrige Einnahmen',
+        buchungstypAusgabe: 'Sonstiges',
+        buchungstypErstattung: 'Sonstiges',
+        'Bonus': 'Sonstiges',
+        buchungstypUmbuchungAbgang: 'Sonstiges',
+        buchungstypUmbuchungZugang: 'Sonstiges',
+      });
+    });
+
+    test('Umbenennen der Ausgaben-Kategorie „Umbuchung“ lässt Umbuchungen und Kontoimport',
+        () async {
+      await db.listenwertAnhaengen(Listen.kategorienAusgaben, 'Umbuchung');
+      await alleTypen('Umbuchung');
+      await stichwort('Sparkonto', 'Umbuchung');
+      await importzeile(-30, 'Umbuchung');
+      await importzeile(30, 'Umbuchung');
+
+      await repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Umbuchung', 'Umlagen');
+
+      expect(await buchungen(), {
+        buchungstypEinnahme: 'Umlagen',
+        buchungstypAusgabe: 'Umlagen',
+        buchungstypErstattung: 'Umlagen',
+        'Bonus': 'Umlagen',
+        buchungstypUmbuchungAbgang: 'Umbuchung',
+        buchungstypUmbuchungZugang: 'Umbuchung',
+      });
+      // Im Kontoimport meint „Umbuchung“ die Umbuchung, nicht die Kategorie.
+      expect((await stichworte())['Sparkonto'], 'Umbuchung');
+      expect(await handwahl(), {-30: 'Umbuchung', 30: 'Umbuchung'});
+    });
+
+    test('ein Eingang mit Handwahl „Kreditraten“ zieht beim Ersetzen bei den Einnahmen mit',
+        () async {
+      await importzeile(30, 'Kreditraten');
+      await importzeile(-338.86, 'Kreditraten');
+      final pruefung = DatenpruefungRepository(db);
+      final befund = (await pruefung.pruefe()).single;
+      expect((befund.bezug, befund.einnahmen), ('Kreditraten', true));
+
+      await repo.kategorieErsetzen(Listen.kategorienEinnahmen, 'Kreditraten', 'Sonstiges');
+
+      expect(await handwahl(), {30: 'Sonstiges', -338.86: 'Kreditraten'});
+      // Die Stichwörter für „Kreditraten“ gehören zu den Ausgaben.
+      expect((await stichworte())['Tilgung'], 'Kreditraten');
+      expect(await pruefung.pruefe(), isEmpty);
     });
   });
 

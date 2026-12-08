@@ -69,10 +69,13 @@ final kategorieverwendungProvider =
   final listeAusgaben =
       ref.watch(listenwerteProvider(Listen.kategorienAusgaben)).value ?? const <String>[];
   for (final b in ref.watch(buchungenProvider).value ?? const <BuchungZeile>[]) {
-    // Auch Erstattungen: Eingänge unter einer Kategorie, die nur die Ausgaben führen.
+    // Wie beim Umhängen: Eine Umbuchung trägt ihre Kategorie für keine Liste.
+    final wirkung = buchungswirkung(b.typ);
+    if (wirkung == Buchungswirkung.neutral) continue;
+    // Auch Einnahmen unter einer Kategorie, die nur die Ausgaben führen.
     final zaehltZu = EinstellungenRepository.buchungZaehltZu(
       liste,
-      einnahme: b.typ == buchungstypEinnahme,
+      einnahme: wirkung == Buchungswirkung.einnahme,
       kategorie: b.kategorie,
       einnahmen: listeEinnahmen,
       ausgaben: listeAusgaben,
@@ -92,10 +95,16 @@ final kategorieverwendungProvider =
     }
   }
   for (final z in ref.watch(importzeilenProvider).value ?? const <ImportZeile>[]) {
-    // Wie beim Umbenennen: Ein Betrag über 0 ist eine Einnahme.
-    if (z.kategorieManuell.isNotEmpty && (z.betrag > 0) == einnahmen) {
-      zaehle(importzeilen, z.kategorieManuell);
-    }
+    // Wie beim Umbenennen: Ein Eingang unter einer Kategorie, die nur die
+    // Ausgaben führen, zählt zu den Ausgaben.
+    final zaehltZu = EinstellungenRepository.importzeileZaehltZu(
+      liste,
+      betrag: z.betrag,
+      kategorie: z.kategorieManuell,
+      einnahmen: listeEinnahmen,
+      ausgaben: listeAusgaben,
+    );
+    if (zaehltZu) zaehle(importzeilen, z.kategorieManuell);
   }
 
   return {

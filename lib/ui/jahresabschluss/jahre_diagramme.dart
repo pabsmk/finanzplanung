@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/jahresabschluss/kategorienjahre.dart';
 import '../baufinanzierung/verlauf_diagramm.dart' show achsenmaximum;
 import '../design/tokens.dart';
 
@@ -34,7 +35,7 @@ AxisTitles _betragsachse(BuildContext context, double abstand) => AxisTitles(
       ),
     );
 
-AxisTitles _jahresachse(BuildContext context, List<Jahreszeile> jahre) => AxisTitles(
+AxisTitles _jahresachse(BuildContext context, List<int> jahre) => AxisTitles(
       sideTitles: SideTitles(
         showTitles: true,
         reservedSize: 28,
@@ -46,7 +47,7 @@ AxisTitles _jahresachse(BuildContext context, List<Jahreszeile> jahre) => AxisTi
               ? const SizedBox.shrink()
               : SideTitleWidget(
                   meta: meta,
-                  child: Text('${jahre[i].werte.jahr}', style: _achsenstil(context)),
+                  child: Text('${jahre[i]}', style: _achsenstil(context)),
                 );
         },
       ),
@@ -96,7 +97,7 @@ class EinnahmenAusgabenDiagramm extends StatelessWidget {
               topTitles: _ohne,
               rightTitles: _ohne,
               leftTitles: _betragsachse(context, maxY / 2),
-              bottomTitles: _jahresachse(context, jahre),
+              bottomTitles: _jahresachse(context, [for (final j in jahre) j.werte.jahr]),
             ),
             // Die „Tooltips“ stehen dauerhaft über den Säulen und tragen die Sparquote.
             barTouchData: BarTouchData(
@@ -178,7 +179,7 @@ class VermoegenDiagramm extends StatelessWidget {
           topTitles: _ohne,
           rightTitles: _ohne,
           leftTitles: _betragsachse(context, abstand),
-          bottomTitles: _jahresachse(context, jahre),
+          bottomTitles: _jahresachse(context, [for (final j in jahre) j.werte.jahr]),
         ),
         lineTouchData: LineTouchData(
           touchTooltipData: LineTouchTooltipData(
@@ -213,6 +214,104 @@ class VermoegenDiagramm extends StatelessWidget {
                     FlDotCirclePainter(radius: 3.5, color: farbe, strokeWidth: 0),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Ausgaben je Kategorie als Linien (Diagramm „Ausgaben je Kategorie“ der
+/// Mehrjahresübersicht): die fünf größten Kategorien und gestrichelt die
+/// übrigen zusammen.
+class KategorienDiagramm extends StatelessWidget {
+  const KategorienDiagramm({super.key, required this.jahre, required this.linien});
+
+  /// Farben der Linien nach ihrem Rang.
+  static const farben = [
+    AppFarben.diagrammEinnahmen,
+    AppFarben.diagrammAusgaben,
+    AppFarben.statusInfo,
+    AppFarben.diagrammReihe4,
+    AppFarben.diagrammSaldo,
+  ];
+  static const farbeUebrige = AppFarben.textTertiaer;
+
+  final List<int> jahre;
+  final List<Kategorielinie> linien;
+
+  static Color farbe(Kategorielinie linie) =>
+      linie.farbindex == null ? farbeUebrige : farben[linie.farbindex!];
+
+  @override
+  Widget build(BuildContext context) {
+    var hoechst = 0.0, tiefst = 0.0;
+    for (final l in linien) {
+      for (final w in l.werte) {
+        hoechst = math.max(hoechst, w);
+        tiefst = math.min(tiefst, w);
+      }
+    }
+    // Liegt alles unter null, ist null die Obergrenze; eine Erstattung kann
+    // einen Jahreswert negativ machen.
+    final maxY = hoechst > 0 ? achsenmaximum(hoechst) : 0.0;
+    final minY = tiefst < 0 ? -achsenmaximum(-tiefst) : 0.0;
+    final spanne = math.max(maxY, -minY) / 2;
+    final abstand = spanne > 0 ? spanne : 1.0;
+    final tooltipstil =
+        Theme.of(context).textTheme.bodySmall!.copyWith(color: AppFarben.flaecheKarte);
+
+    return LineChart(
+      LineChartData(
+        minX: -0.5,
+        maxX: jahre.length - 0.5,
+        minY: minY,
+        maxY: maxY,
+        borderData: FlBorderData(show: false),
+        gridData: _gitter(abstand),
+        titlesData: FlTitlesData(
+          topTitles: _ohne,
+          rightTitles: _ohne,
+          leftTitles: _betragsachse(context, abstand),
+          bottomTitles: _jahresachse(context, jahre),
+        ),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            getTooltipColor: (_) => AppFarben.textPrimaer,
+            fitInsideHorizontally: true,
+            fitInsideVertically: true,
+            maxContentWidth: 220,
+            // Das Diagramm liefert die berührten Punkte nicht in der Folge der
+            // Legende.
+            getTooltipItems: (punkte) => [
+              for (final p in [...punkte]..sort((a, b) => a.barIndex.compareTo(b.barIndex)))
+                p.spotIndex >= jahre.length || p.barIndex >= linien.length
+                    ? null
+                    : LineTooltipItem(
+                        '${linien[p.barIndex].name} ${jahre[p.spotIndex]}: ${euro(p.y)}',
+                        tooltipstil,
+                      ),
+            ],
+          ),
+        ),
+        lineBarsData: [
+          for (final l in linien)
+            l.farbindex == null
+                ? LineChartBarData(
+                    spots: [for (final (i, w) in l.werte.indexed) FlSpot(i.toDouble(), w)],
+                    color: farbeUebrige,
+                    barWidth: 1.5,
+                    dashArray: [6, 5],
+                    dotData: const FlDotData(show: false),
+                  )
+                : LineChartBarData(
+                    spots: [for (final (i, w) in l.werte.indexed) FlSpot(i.toDouble(), w)],
+                    color: farbe(l),
+                    barWidth: 2,
+                    dotData: FlDotData(
+                      getDotPainter: (_, _, _, _) =>
+                          FlDotCirclePainter(radius: 3.5, color: farbe(l), strokeWidth: 0),
+                    ),
+                  ),
         ],
       ),
     );

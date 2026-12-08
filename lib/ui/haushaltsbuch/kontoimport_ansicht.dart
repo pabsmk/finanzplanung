@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../core/format.dart';
+import '../../data/db/datenbank.dart' show StichwortZeile;
 import '../../data/kontoimport_repository.dart' show ImportzeileFehlt;
 import '../../data/kredite_repository.dart';
 import '../../data/vertraege_repository.dart';
@@ -18,6 +20,7 @@ import '../widgets/status_chip.dart';
 import '../widgets/tabellenkopf.dart';
 import 'dateiwahl.dart';
 import 'importbuchung_dialog.dart';
+import 'importregel.dart';
 import 'kontoauszug_dialog.dart';
 import 'kontoimport_anbieter.dart';
 import 'stichwort_dialog.dart';
@@ -29,7 +32,7 @@ String _buchungen(int n) => _anzahl(n, 'Buchung', 'Buchungen');
 /// Der Status einer eingelesenen Buchung, wie ihn der Status-Chip zeigt.
 (StatusTyp, String) importstatus(ImportierteBuchung b) {
   if (b.zuordnungFehlt) return (StatusTyp.warnung, 'Zuordnung fehlt');
-  return switch (b.pruefung.status) {
+  return switch (b.regel.status) {
     Importstatus.bereitsErfasst => (StatusTyp.neutral, 'bereits erfasst'),
     Importstatus.kategorieFehlt => (StatusTyp.warnung, 'Kategorie fehlt'),
     Importstatus.neuHaushaltsbuch || Importstatus.neuZahlungen => (StatusTyp.info, 'neu'),
@@ -47,7 +50,7 @@ String _zuordnungKurz(Zahlungszuordnung z) => switch (z.zahlungsart) {
 (StatusTyp, String) _hinweis(Kontoimportuebersicht u) {
   final ohneKategorie = [
     for (final z in u.zeilen)
-      if (z.pruefung.status == Importstatus.kategorieFehlt) z,
+      if (z.regel.status == Importstatus.kategorieFehlt) z,
   ];
   if (ohneKategorie.length == 1) {
     final text = ohneKategorie.single.pruefung.umsatz.text;
@@ -76,7 +79,7 @@ String _zuordnungKurz(Zahlungszuordnung z) => switch (z.zahlungsart) {
       'Bei ${ohneZuordnung.length} Zahlungen fehlt noch der Vertrag oder Kredit.',
     );
   }
-  if (u.rechnung.neu > 0) {
+  if (u.neu > 0) {
     return (
       StatusTyp.positiv,
       'Alle neuen Buchungen sind zugeordnet und können übernommen werden.',
@@ -160,7 +163,7 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
     // meldete sonst, die eben übernommenen Zeilen fehlten.
     if (_beschaeftigt) return;
     final zeilen = u.uebernehmbar;
-    final zahlungen = zeilen.where((z) => z.pruefung.status == Importstatus.neuZahlungen).length;
+    final zahlungen = zeilen.where((z) => z.regel.status == Importstatus.neuZahlungen).length;
     final buchungen = zeilen.length - zahlungen;
     setState(() => _beschaeftigt = true);
     String? fehler;
@@ -208,17 +211,26 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
   void _oeffne(Widget dialog) => showDialog<void>(context: context, builder: (_) => dialog);
 
   /// Öffnet den Dialog einer eingelesenen Buchung. Er schließt nur dann mit
-  /// einem Ziel, wenn dort „Trotzdem übernehmen“ gebucht hat.
-  Future<void> _oeffneBuchung(ImportierteBuchung b, List<Zahlungsziel> ziele) async {
-    final ziel = await showDialog<Importziel>(
+  /// einem Ergebnis, wenn dort „Trotzdem übernehmen“ gebucht hat.
+  Future<void> _oeffneBuchung(ImportierteBuchung b, Kontoimportuebersicht u) async {
+    final ergebnis = await showDialog<Importdialogergebnis>(
       context: context,
-      builder: (_) => ImportbuchungDialog(buchung: b, ziele: ziele),
+      builder: (_) => ImportbuchungDialog(
+        buchung: b,
+        ziele: u.ziele,
+        einnahmen: u.einnahmen,
+        ausgaben: u.ausgaben,
+      ),
     );
-    if (ziel == null || !mounted) return;
+    if (ergebnis == null || !mounted) return;
+    final gebucht = ergebnis.ziel == Importziel.zahlungen
+        ? '1 Zahlung gebucht'
+        : '1 Buchung ins Haushaltsbuch übernommen';
+    final stichwort = ergebnis.stichwortFehlt;
     _melde(
-      ziel == Importziel.zahlungen
-          ? '1 Zahlung gebucht.'
-          : '1 Buchung ins Haushaltsbuch übernommen.',
+      stichwort == null
+          ? '$gebucht.'
+          : '$gebucht – das Stichwort „$stichwort“ konnte nicht angelegt werden.',
     );
   }
 
@@ -233,7 +245,6 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
     if (!uebersicht.hasValue) return const Center(child: CircularProgressIndicator());
 
     final u = uebersicht.requireValue;
-    final rechnung = u.rechnung;
     final uebernehmbar = u.uebernehmbar.length;
     final (hinweisTyp, hinweisText) = _hinweis(u);
     const abstand = SizedBox(height: Mass.abstand24);
@@ -274,24 +285,24 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
               for (final (i, (bezeichnung, wert, zusatz)) in [
                 (
                   'Neue Buchungen',
-                  '${rechnung.neu}',
-                  rechnung.neu == 0
+                  '${u.neu}',
+                  u.neu == 0
                       ? 'nichts zu übernehmen'
                       : '${u.insHaushaltsbuch} ins Haushaltsbuch · ${u.zuZahlungen} zu den '
                           'Zahlungen',
                 ),
                 (
                   'Ohne Kategorie',
-                  '${rechnung.ohneKategorie}',
+                  '${u.ohneKategorie}',
                   u.zeilen.isEmpty
                       ? 'noch nichts eingelesen'
-                      : rechnung.ohneKategorie == 0
+                      : u.ohneKategorie == 0
                           ? 'alle Buchungen sind zugeordnet'
                           : 'Zeile anklicken und Kategorie wählen',
                 ),
                 (
                   'Bereits erfasst',
-                  '${rechnung.bereitsErfasst}',
+                  '${u.bereitsErfasst}',
                   'gleicher Tag und gleicher Betrag',
                 ),
               ].indexed) ...[
@@ -315,19 +326,24 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
               ),
             )
           else ...[
-            Hinweisband(
-              typ: hinweisTyp,
-              text: hinweisText,
-              zusatz: uebernehmbar == 0
-                  ? 'nichts zu übernehmen'
-                  : uebernehmbar == 1
-                      ? '1 Buchung kann übernommen werden'
-                      : '$uebernehmbar Buchungen können übernommen werden',
+            // Auf schmaler Seite fehlt dem Satz neben dem Zusatz der Platz.
+            LayoutBuilder(
+              builder: (context, grenzen) => Hinweisband(
+                typ: hinweisTyp,
+                text: hinweisText,
+                zusatz: grenzen.maxWidth < Hinweisband.knopfDaneben
+                    ? null
+                    : uebernehmbar == 0
+                        ? 'nichts zu übernehmen'
+                        : uebernehmbar == 1
+                            ? '1 Buchung kann übernommen werden'
+                            : '$uebernehmbar Buchungen können übernommen werden',
+              ),
             ),
             abstand,
             _Importliste(
               uebersicht: u,
-              onTap: (b) => _oeffneBuchung(b, u.ziele),
+              onTap: (b) => _oeffneBuchung(b, u),
               aktion: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -356,9 +372,14 @@ class _KontoimportAnsichtState extends ConsumerState<KontoimportAnsicht> {
           abstand,
           _Stichwortliste(
             uebersicht: u,
-            onNeu: () => _oeffne(StichwortDialog(anzahl: u.stichworte.length)),
+            stichtag: ref.watch(stichtagProvider),
+            onNeu: () => _oeffne(StichwortDialog(anzahl: u.stichworte.length, ziele: u.ziele)),
             onTap: (i) => _oeffne(
-              StichwortDialog(bisher: u.stichworte[i], anzahl: u.stichworte.length),
+              StichwortDialog(
+                bisher: u.stichworte[i],
+                anzahl: u.stichworte.length,
+                ziele: u.ziele,
+              ),
             ),
             onStandardliste: () => ref.read(kontoimportRepositoryProvider).standardlisteAnlegen(),
           ),
@@ -385,13 +406,16 @@ class _Importliste extends StatelessWidget {
     final klein = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
     final zeilen = uebersicht.zeilen;
 
-    Widget zweizeilig(String oben, TextStyle? stil, String? unten) => Column(
+    final warnung = text.bodySmall?.copyWith(color: AppFarben.statusWarnung);
+
+    Widget zweizeilig(String oben, TextStyle? stil, String? unten, {TextStyle? stilUnten}) =>
+        Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(oben, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil),
             if (unten != null)
-              Text(unten, maxLines: 1, overflow: TextOverflow.ellipsis, style: klein),
+              Text(unten, maxLines: 1, overflow: TextOverflow.ellipsis, style: stilUnten ?? klein),
           ],
         );
 
@@ -416,16 +440,21 @@ class _Importliste extends StatelessWidget {
       zeilen: zeilen.length,
       zellen: (context, i) {
         final b = zeilen[i];
-        final p = b.pruefung;
-        final u = p.umsatz;
+        final u = b.pruefung.umsatz;
+        final regel = b.regel;
         final (typ, status) = importstatus(b);
-        final kategorie = p.kategorie;
-        final woher = u.kategorieManuell.isNotEmpty
-            ? 'von Hand gewählt'
-            : p.stichwort == null
-                ? 'kein Stichwort passt'
-                : 'Stichwort „${p.stichwort!.stichwort.trim()}“';
-        final zuordnung = b.zuordnung;
+        final kategorie = regel.kategorie;
+        final woher = switch (regel.grund) {
+          Kategoriegrund.kreditratenStichwort ||
+          Kategoriegrund.kreditratenHandwahl =>
+            'Eingang, keine Kreditrate',
+          Kategoriegrund.sonstigesFehlt => '„Sonstiges“ fehlt',
+          Kategoriegrund.keiner => u.kategorieManuell.isNotEmpty
+              ? 'von Hand gewählt'
+              : b.stichwort == null
+                  ? 'kein Stichwort passt'
+                  : 'Stichwort „${b.stichwort!.stichwort.trim()}“',
+        };
         return [
           Text(datumText(u.buchungstag), style: sekundaer),
           Text(
@@ -439,15 +468,7 @@ class _Importliste extends StatelessWidget {
             kategorie == null ? betont?.copyWith(color: AppFarben.statusWarnung) : normal,
             woher,
           ),
-          zweizeilig(
-            p.ziel.bezeichnung,
-            normal,
-            p.ziel != Importziel.zahlungen
-                ? null
-                : zuordnung == null
-                    ? 'Vertrag oder Kredit wählen'
-                    : _zuordnungKurz(zuordnung),
-          ),
+          _zielzelle(b, zweizeilig, normal, warnung),
           Text(euroMitVorzeichen(u.betrag), style: normal),
           StatusChip(typ: typ, text: status),
         ];
@@ -456,16 +477,52 @@ class _Importliste extends StatelessWidget {
   }
 }
 
+/// Die Spalte „Ziel“: ohne Kategorie nur das Ziel; im Haushaltsbuch darunter
+/// der Typ; bei einer Zahlung der Vertrag oder Kredit und woher er kommt.
+Widget _zielzelle(
+  ImportierteBuchung b,
+  Widget Function(String oben, TextStyle? stil, String? unten, {TextStyle? stilUnten}) zweizeilig,
+  TextStyle? normal,
+  TextStyle? warnung,
+) {
+  final regel = b.regel;
+  if (regel.kategorie == null) return zweizeilig(regel.ziel.bezeichnung, normal, null);
+  if (regel.ziel == Importziel.haushaltsbuch) {
+    // Der Typ steht, wie er gespeichert wird.
+    return zweizeilig(regel.ziel.bezeichnung, normal, regel.typ);
+  }
+  final zuordnung = b.zuordnung;
+  if (zuordnung == null) {
+    return zweizeilig(regel.ziel.bezeichnung, normal, 'Vertrag oder Kredit wählen');
+  }
+  final herkunft = switch (b.herkunft) {
+    Zuordnungsherkunft.handwahl => 'von Hand gewählt',
+    Zuordnungsherkunft.stichwort => 'vom Stichwort',
+    Zuordnungsherkunft.vorschlag || null => 'vorgeschlagen',
+  };
+  return switch (b.mangel) {
+    Stichwortmangel.beendet => zweizeilig(_zuordnungKurz(zuordnung), normal,
+        'Stichwort-Vertrag beendet', stilUnten: warnung),
+    Stichwortmangel.fehlt => zweizeilig(_zuordnungKurz(zuordnung), normal,
+        'Stichwort zeigt ins Leere', stilUnten: warnung),
+    null => zweizeilig(_zuordnungKurz(zuordnung), normal, herkunft),
+  };
+}
+
 /// Die Stichwörter in ihrer Prüfreihenfolge (Figma: „Tabelle · Stichwörter“).
 class _Stichwortliste extends StatelessWidget {
   const _Stichwortliste({
     required this.uebersicht,
+    required this.stichtag,
     required this.onNeu,
     required this.onTap,
     required this.onStandardliste,
   });
 
   final Kontoimportuebersicht uebersicht;
+
+  /// Bis zu diesem Tag zeigt die Liste einen gemerkten Vertrag als laufend.
+  final DateTime stichtag;
   final VoidCallback onNeu;
   final ValueChanged<int> onTap;
   final VoidCallback onStandardliste;
@@ -476,11 +533,29 @@ class _Stichwortliste extends StatelessWidget {
     final normal = text.bodyMedium?.copyWith(color: AppFarben.textPrimaer);
     final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
     final sekundaer = text.bodyMedium?.copyWith(color: AppFarben.textSekundaer);
+    final klein = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
+    final warnung = text.bodySmall?.copyWith(color: AppFarben.statusWarnung);
     final stichworte = uebersicht.stichworte;
+
+    // Worauf eine Zahlung zu diesem Stichwort geht, und ob das noch stimmt.
+    (String, TextStyle?) gemerkt(StichwortZeile s) {
+      final name = s.zuordnung;
+      if (name == null || name.isEmpty) return ('automatisch', klein);
+      for (final z in uebersicht.ziele) {
+        if (z.name != name) continue;
+        if (s.zahlungsart == zahlungsartKreditrate && z.kredit) return ('Kredit „$name“', klein);
+        if (s.zahlungsart == zahlungsartVertrag && !z.kredit) {
+          return (z.endetAm?.isBefore(stichtag) ?? false)
+              ? ('beendet: $name', warnung)
+              : ('Vertrag „$name“', klein);
+        }
+      }
+      return ('fehlt: $name', warnung);
+    }
 
     return Datentabelle(
       rollend: false,
-      zeilenhoehe: 44,
+      zeilenhoehe: 56,
       mindestbreite: 880,
       leerText: 'Noch keine Stichwörter – ohne sie bekommt keine Buchung von selbst eine '
           'Kategorie.',
@@ -512,11 +587,22 @@ class _Stichwortliste extends StatelessWidget {
       zeilen: stichworte.length,
       zellen: (context, i) {
         final s = stichworte[i];
+        final (unten, stilUnten) = gemerkt(s);
         return [
           Text('${s.position}', style: sekundaer),
           Text(s.stichwort, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
           Text(s.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: normal),
-          Text(s.ziel, style: normal),
+          if (Importziel.von(s.ziel) == Importziel.zahlungen)
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s.ziel, maxLines: 1, overflow: TextOverflow.ellipsis, style: normal),
+                Text(unten, maxLines: 1, overflow: TextOverflow.ellipsis, style: stilUnten),
+              ],
+            )
+          else
+            Text(s.ziel, style: normal),
         ];
       },
     );

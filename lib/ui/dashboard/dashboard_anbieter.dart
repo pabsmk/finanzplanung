@@ -45,6 +45,7 @@ class DashboardDaten {
     required this.warnfristTage,
     required this.kreditAusgleich,
     required this.einnahmenAbweichend,
+    required this.ausgabenAbweichend,
     required this.budgetUeber,
     required this.vermoegen,
     required this.sparzieleRateZuNiedrig,
@@ -76,6 +77,10 @@ class DashboardDaten {
   /// Einnahmen, deren jüngster Eingang im Haushaltsbuch vom Plan abweicht;
   /// `null`, solange sich keine vergleichen lässt.
   final int? einnahmenAbweichend;
+
+  /// Feste Ausgaben, deren jüngste Abbuchung im Haushaltsbuch vom Plan
+  /// abweicht; `null`, solange sich keine vergleichen lässt.
+  final int? ausgabenAbweichend;
 
   /// Kategorien, die im laufenden Monat über ihrem Budget liegen; `null`,
   /// solange kein Budget festgelegt ist.
@@ -163,6 +168,7 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
   final versicherungen = ref.watch(versicherungsuebersichtProvider).value;
   final importOhneKategorie = ref.watch(importOhneKategorieProvider);
   final einnahmenAbweichend = ref.watch(einnahmenAbweichendProvider);
+  final ausgabenAbweichend = ref.watch(ausgabenAbweichendProvider);
 
   for (final quelle in <AsyncValue<Object?>>[
     plan, einnahmen, ausgaben, vertraege, kredite, termine, buchungen, kategorien, einstellungen,
@@ -225,6 +231,7 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
         ? alleKredite.fold<double>(0, (summe, k) => summe + k.aufteilung.ausgleich1)
         : null,
     einnahmenAbweichend: einnahmenAbweichend,
+    ausgabenAbweichend: ausgabenAbweichend,
     budgetUeber: budget.requireValue.hatBudget ? budget.requireValue.ueberBudget : null,
     vermoegen: vermoegen.requireValue.gesamt == 0 ? null : vermoegen.requireValue,
     sparzieleRateZuNiedrig: sparziele.requireValue.ziele.isEmpty

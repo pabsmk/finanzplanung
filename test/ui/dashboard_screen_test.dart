@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
@@ -102,6 +103,7 @@ void main() {
     expect(find.text('Kündigungsfristen in den nächsten 60 Tagen'), findsOneWidget);
     expect(find.text('Kredite: Ausgleich zwischen Markus und Petra'), findsOneWidget);
     expect(find.text('Einnahmen: Eingang weicht vom Plan ab'), findsOneWidget);
+    expect(find.text('Ausgaben: Abbuchung weicht vom Plan ab'), findsOneWidget);
     expect(find.text('Budget Dezember 2026: Kategorien über Budget'), findsOneWidget);
     expect(find.text('Nebenkosten 2025: Ergebnis der Abrechnung'), findsOneWidget);
     expect(find.text('Steuer 2026: Ergebnis der Schätzung'), findsOneWidget);
@@ -116,6 +118,8 @@ void main() {
       '1 Kredit',
       '${soll['termineDringend']} Termine',
       // Gehälter und Kindergeld sind im Haushaltsbuch wie geplant eingegangen.
+      'keine',
+      // Miete, Deutschlandticket, Kita und ETF-Sparplan sind wie geplant abgebucht.
       'keine',
       // Budget im Dezember: Noch liegt keine Kategorie darüber.
       'keine',
@@ -360,4 +364,58 @@ void main() {
       await beendeApp(tester);
     });
   }
+
+  testWidgets('die Zeile zu den Abbuchungen öffnet den Reiter „Ausgaben“', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+
+    await _tippe(tester, find.text('Ausgaben: Abbuchung weicht vom Plan ab'));
+    expect(find.text('Neue Ausgabe'), findsOneWidget);
+    expect(find.text('Warmmiete'), findsOneWidget);
+
+    // Über die Seitenleiste geöffnet, zeigt das Modul wieder die Einnahmen.
+    await _tippe(tester, find.text('Budget'));
+    await _tippe(tester, find.text('Einnahmen & Ausgaben'));
+    expect(find.text('Neue Einnahme'), findsOneWidget);
+
+    // Nach einem weiteren Sprung zu den Ausgaben führt die Zeile zu den
+    // Eingängen wieder zu den Einnahmen.
+    await _tippe(tester, find.text('Dashboard'));
+    await _tippe(tester, find.text('Ausgaben: Abbuchung weicht vom Plan ab'));
+    expect(find.text('Neue Ausgabe'), findsOneWidget);
+    await _tippe(tester, find.text('Dashboard'));
+    await _tippe(tester, find.text('Einnahmen: Eingang weicht vom Plan ab'));
+    expect(find.text('Neue Einnahme'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine abweichende Abbuchung zählt, ohne feste Ausgaben fehlt die Zeile',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 1),
+            beschreibung: 'Miete Dezember',
+            kategorie: 'Wohnen',
+            typ: buchungstypAusgabe,
+            betrag: 1180,
+          ));
+    });
+    final chip = tester.widget<StatusChip>(find.widgetWithText(StatusChip, '1 Ausgabe'));
+    expect(chip.typ, StatusTyp.warnung);
+    await beendeApp(tester);
+
+    await starteApp(tester, vorbereiten: (db) async {
+      await ladeMappe(db);
+      await db.update(db.ausgaben).write(const AusgabenCompanion(art: Value('Variabel')));
+    });
+    expect(find.text('Einnahmen: Eingang weicht vom Plan ab'), findsOneWidget);
+    expect(find.text('Ausgaben: Abbuchung weicht vom Plan ab'), findsNothing);
+    // Auf die Einnahmen folgt direkt das Budget, dann der Notgroschen.
+    expect(_hinweise(tester).sublist(4, 7), ['keine', 'keine', 'reicht 2,3 Monate']);
+    expect(
+      tester.getTopLeft(find.text('Budget Dezember 2026: Kategorien über Budget')).dy,
+      greaterThan(tester.getTopLeft(find.text('Einnahmen: Eingang weicht vom Plan ab')).dy),
+    );
+    await beendeApp(tester);
+  });
 }

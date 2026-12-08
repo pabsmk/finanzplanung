@@ -19,6 +19,26 @@ typedef _Unterzeilen = ({
   GeneratedColumn<int> hauptId,
 });
 
+/// Ob das Stichwort sich einen Vertrag oder Kredit merkt: [zuordnung] ist
+/// weder `null` noch leer.
+bool _gemerkt(String? zuordnung) => zuordnung != null && zuordnung.isNotEmpty;
+
+/// Worauf die gemerkte Zuordnung zeigt – genau nach der Zahlungsart.
+Stichwortbezug _stichwortbezug(String? zahlungsart) => switch (zahlungsart) {
+      zahlungsartVertrag => Stichwortbezug.vertrag,
+      zahlungsartKreditrate => Stichwortbezug.kredit,
+      _ => Stichwortbezug.ohneArt,
+    };
+
+/// Ob ein Stichwort mit gemerkter Zuordnung ins Leere zeigt.
+bool _zeigtInsLeere(StichwortZeile s, Set<String> vertraege, Set<String> kredite) =>
+    _gemerkt(s.zuordnung) &&
+    switch (_stichwortbezug(s.zahlungsart)) {
+      Stichwortbezug.vertrag => !vertraege.contains(s.zuordnung),
+      Stichwortbezug.kredit => !kredite.contains(s.zuordnung),
+      Stichwortbezug.ohneArt => true,
+    };
+
 /// Die Prüfung ist nicht gelaufen, weil sich der Bestand gerade nicht lesen
 /// ließ – etwa, weil die Datei gesperrt ist. Über den Zustand der Daten sagt
 /// das nichts: Wer die Prüfung von selbst anstößt, zeigt dann nichts an und
@@ -120,6 +140,18 @@ class DatenpruefungRepository {
     for (final s in await _db.select(_db.ausgabenstaende).get()) {
       (ausgabenstaende[s.ausgabeId] ??= []).add(Stand(gueltigAb: s.gueltigAb, wert: s.betrag));
     }
+    // Einmal gelesen: Dieselben Buchungen sind Träger und Prüfbuchungen. Eine
+    // Umbuchung ist keins von beiden – ihre Kategorie muss keine Liste führen.
+    final buchungen = [
+      for (final b in await _db.select(_db.buchungen).get())
+        if (buchungswirkung(b.typ) != Buchungswirkung.neutral) b,
+    ];
+    final stichworte = await (_db.select(_db.stichworte)
+          ..orderBy([
+            (s) => OrderingTerm(expression: s.position),
+            (s) => OrderingTerm(expression: s.id),
+          ]))
+        .get();
 
     return Datenbestand(
       vertraege: [for (final v in vertraege) v.name],
@@ -166,13 +198,13 @@ class DatenpruefungRepository {
             kategorie: v.kategorie,
             einnahme: false,
           ),
-        for (final b in await _db.select(_db.buchungen).get())
+        for (final b in buchungen)
           (
             tabelle: Prueftabelle.buchungen,
             kennung: '${b.id}',
             bezeichnung: b.beschreibung,
             kategorie: b.kategorie,
-            einnahme: b.typ == buchungstypEinnahme,
+            einnahme: buchungswirkung(b.typ) == Buchungswirkung.einnahme,
           ),
         for (final b in await _db.select(_db.budgets).get())
           (
@@ -180,6 +212,14 @@ class DatenpruefungRepository {
             kennung: b.kategorie,
             bezeichnung: b.kategorie,
             kategorie: b.kategorie,
+            einnahme: false,
+          ),
+        for (final s in await _db.select(_db.budgetstaende).get())
+          (
+            tabelle: Prueftabelle.budgetstaende,
+            kennung: '${s.id}',
+            bezeichnung: s.kategorie,
+            kategorie: s.kategorie,
             einnahme: false,
           ),
         for (final s in await _db.select(_db.stichworte).get())
@@ -224,6 +264,29 @@ class DatenpruefungRepository {
             ),
       ],
       dateifehler: dateifehler,
+      buchungen: [
+        for (final b in buchungen)
+          (
+            id: b.id,
+            datum: b.datum,
+            beschreibung: b.beschreibung,
+            kategorie: b.kategorie,
+            typ: b.typ,
+            bekannt: buchungswirkung(b.typ) != Buchungswirkung.unbekannt,
+            einnahme: buchungswirkung(b.typ) == Buchungswirkung.einnahme,
+            betrag: b.betrag,
+          ),
+      ],
+      stichwortzuordnungen: [
+        for (final s in stichworte)
+          if (s.zuordnung case final zuordnung? when _gemerkt(zuordnung))
+            (
+              id: s.id,
+              stichwort: s.stichwort,
+              bezug: _stichwortbezug(s.zahlungsart),
+              zuordnung: zuordnung,
+            ),
+      ],
       posten: [
         for (final e in einnahmen)
           _pruefposten(
@@ -357,6 +420,50 @@ class DatenpruefungRepository {
                       i.zuordnung.isNotInQuery(kredite)))))
         .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));
   }
+
+  /// Stellt die Buchungen [buchungIds] vom Typ „Einnahme“ mit der Kategorie
+  /// [kategorie] auf „Erstattung“ um – nur solange [kategorie] in der Liste der
+  /// Ausgaben steht, nicht in der der Einnahmen und weder „Kreditraten“ noch
+  /// „Umbuchung“ heißt. Liefert die Zahl der umgestellten Buchungen.
+  Future<int> alsErstattungFuehren(String kategorie, Iterable<int> buchungIds) =>
+      _db.transaction(() async {
+        // Zwischen Prüfung und Klick können sich die Listen geändert haben.
+        final einnahmen = await _db.listenwerteVon(Listen.kategorienEinnahmen);
+        final ausgaben = await _db.listenwerteVon(Listen.kategorienAusgaben);
+        if (kategorie == buchungskategorieKreditraten ||
+            kategorie == buchungskategorieUmbuchung ||
+            einnahmen.contains(kategorie) ||
+            !ausgaben.contains(kategorie)) {
+          return 0;
+        }
+        return (_db.update(_db.buchungen)
+              ..where((b) =>
+                  b.id.isIn(buchungIds) &
+                  b.kategorie.equals(kategorie) &
+                  b.typ.equals(buchungstypEinnahme)))
+            .write(const BuchungenCompanion(typ: Value(buchungstypErstattung)));
+      });
+
+  /// Verwirft an den Stichwörtern [stichwortIds] den gemerkten Vertrag oder
+  /// Kredit (beide Spalten auf `null`) – nur dort, wo er ins Leere zeigt.
+  /// Kategorie, Ziel und Position bleiben. Liefert die Zahl der geänderten
+  /// Stichwörter.
+  Future<int> stichwortzuordnungVerwerfen(Iterable<int> stichwortIds) =>
+      _db.transaction(() async {
+        final stichworte =
+            await (_db.select(_db.stichworte)..where((s) => s.id.isIn(stichwortIds))).get();
+        final vertraege = {for (final v in await _db.select(_db.vertraege).get()) v.name};
+        final kredite = {for (final k in await _db.select(_db.kredite).get()) k.name};
+        // Die Regel steht in Dart, damit keine Zahlungsart als Text in die
+        // Abfrage gerät; geschrieben wird nur nach der Kennung.
+        final insLeere = [
+          for (final s in stichworte)
+            if (_zeigtInsLeere(s, vertraege, kredite)) s.id,
+        ];
+        if (insLeere.isEmpty) return 0;
+        return (_db.update(_db.stichworte)..where((s) => s.id.isIn(insLeere)))
+            .write(const StichworteCompanion(zahlungsart: Value(null), zuordnung: Value(null)));
+      });
 
   /// Die Tabellen, deren Zeilen an einem Haupteintrag hängen (Zähler,
   /// Preisstand, Einnahme, Ausgabe, Vertrag), nach ihrem Namen in der Datenbank.

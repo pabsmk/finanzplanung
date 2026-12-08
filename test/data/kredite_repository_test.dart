@@ -43,6 +43,26 @@ void main() {
           z.verwendungszweck: (z.kategorieManuell, z.zielManuell, z.zahlungsart, z.zuordnung),
       };
 
+  /// Legt das Stichwort [text] an, das sich [zuordnung] mit der Art
+  /// [zahlungsart] gemerkt hat.
+  Future<void> stichwort(String text, String? zahlungsart, String? zuordnung) async {
+    final position = (await db.select(db.stichworte).get()).length + 1;
+    await db.into(db.stichworte).insert(StichworteCompanion.insert(
+          position: position,
+          stichwort: text,
+          kategorie: 'Energie',
+          ziel: const Value('Zahlungen'),
+          zahlungsart: Value(zahlungsart),
+          zuordnung: Value(zuordnung),
+        ));
+  }
+
+  /// Je Stichwort die gemerkte Zahlungsart und Zuordnung.
+  Future<Map<String, (String?, String?)>> gemerkt() async => {
+        for (final s in await db.select(db.stichworte).get())
+          s.stichwort: (s.zahlungsart, s.zuordnung),
+      };
+
   setUp(() {
     db = AppDatenbank(NativeDatabase.memory());
     repo = KrediteRepository(db);
@@ -143,6 +163,52 @@ void main() {
       'Sonderzahlung Auto': ('Kreditraten', 'Zahlungen', '', ''),
       'Rate Küche': ('Kreditraten', 'Zahlungen', zahlungsartKreditrate, 'Küche'),
       'Leasing': ('Kreditraten', 'Zahlungen', zahlungsartVertrag, 'Auto'),
+    });
+  });
+
+  test('beim Umbenennen ziehen die Stichwörter mit, die sich den Kredit gemerkt haben',
+      () async {
+    await db.delete(db.stichworte).go();
+    await repo.speichern(kredit('Auto'));
+    await repo.speichern(kredit('Küche'));
+    await stichwort('Rate Auto', zahlungsartKreditrate, 'Auto');
+    await stichwort('Rate Küche', zahlungsartKreditrate, 'Küche');
+    // Eine Sondertilgung, ein gleichnamiger Vertrag und ein Wert ohne Art bleiben.
+    await stichwort('Sonderzahlung', zahlungsartSondertilgung, 'Auto');
+    await stichwort('Leasing', zahlungsartVertrag, 'Auto');
+    await stichwort('Ohne Art', null, 'Auto');
+    final auto = (await repo.beobachteKredite().first).first;
+
+    await repo.speichern(kredit('Autokredit'), bisher: auto);
+
+    expect(await gemerkt(), {
+      'Rate Auto': (zahlungsartKreditrate, 'Autokredit'),
+      'Rate Küche': (zahlungsartKreditrate, 'Küche'),
+      'Sonderzahlung': (zahlungsartSondertilgung, 'Auto'),
+      'Leasing': (zahlungsartVertrag, 'Auto'),
+      'Ohne Art': (null, 'Auto'),
+    });
+  });
+
+  test('Löschen nimmt den Stichwörtern den Kredit, sonst nichts', () async {
+    await db.delete(db.stichworte).go();
+    await repo.speichern(kredit('Auto'));
+    await repo.speichern(kredit('Küche'));
+    await stichwort('Rate Auto', zahlungsartKreditrate, 'Auto');
+    await stichwort('Rate Küche', zahlungsartKreditrate, 'Küche');
+    await stichwort('Sonderzahlung', zahlungsartSondertilgung, 'Auto');
+    await stichwort('Leasing', zahlungsartVertrag, 'Auto');
+    await stichwort('Ohne Art', null, 'Auto');
+    final auto = (await repo.beobachteKredite().first).first;
+
+    await repo.loeschen(auto);
+
+    expect(await gemerkt(), {
+      'Rate Auto': (null, null),
+      'Rate Küche': (zahlungsartKreditrate, 'Küche'),
+      'Sonderzahlung': (zahlungsartSondertilgung, 'Auto'),
+      'Leasing': (zahlungsartVertrag, 'Auto'),
+      'Ohne Art': (null, 'Auto'),
     });
   });
 

@@ -42,6 +42,7 @@ abstract final class AppFarben {
   static const diagrammEinnahmen = Color(0xFF0E8A7B);
   static const diagrammAusgaben = Color(0xFFE0A458);
   static const diagrammSaldo = Color(0xFF171D1B);
+  static const diagrammReihe4 = Color(0xFF7A5AA6);
 }
 
 /// Abstände und Radien (Figma-Variablensammlung „Maße“).

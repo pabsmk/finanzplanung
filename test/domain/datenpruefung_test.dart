@@ -1,4 +1,10 @@
 // „Daten prüfen“: was in einem Bestand ins Leere zeigt – ohne Datenbank.
+import 'package:finanzplanung/data/buchungen_repository.dart'
+    show
+        buchungskategorieUmbuchung,
+        buchungstypAusgabe,
+        buchungstypEinnahme,
+        buchungstypErstattung;
 import 'package:finanzplanung/data/seed/listen.dart' as listen;
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
 import 'package:finanzplanung/domain/posten/zusammenfuehren.dart';
@@ -23,6 +29,8 @@ void main() {
     List<Pruefverweis> verwaist = const [],
     List<String> dateifehler = const [],
     List<Pruefposten> posten = const [],
+    List<Pruefbuchung> buchungen = const [],
+    List<Pruefstichwort> stichwortzuordnungen = const [],
   }) =>
       Datenbestand(
         vertraege: vertraege,
@@ -35,7 +43,38 @@ void main() {
         verwaist: verwaist,
         dateifehler: dateifehler,
         posten: posten,
+        buchungen: buchungen,
+        stichwortzuordnungen: stichwortzuordnungen,
       );
+
+  /// Eine Buchung, die keine Umbuchung ist; ab Werk eine Einnahme.
+  Pruefbuchung buchung(
+    int id,
+    String kategorie, {
+    String typ = buchungstypEinnahme,
+    bool bekannt = true,
+    bool einnahme = true,
+    DateTime? datum,
+    double betrag = 20,
+  }) =>
+      (
+        id: id,
+        datum: datum ?? DateTime.utc(2026, 11, 30),
+        beschreibung: 'Buchung $id',
+        kategorie: kategorie,
+        typ: typ,
+        bekannt: bekannt,
+        einnahme: einnahme,
+        betrag: betrag,
+      );
+
+  /// Eine Buchung mit einem Typ, den die App nicht kennt.
+  Pruefbuchung unbekannt(int id, String typ, {DateTime? datum, double betrag = 15}) =>
+      buchung(id, 'Lebensmittel',
+          typ: typ, bekannt: false, einnahme: false, datum: datum, betrag: betrag);
+
+  Pruefstichwort stichwort(int id, String zuordnung, Stichwortbezug bezug) =>
+      (id: id, stichwort: 'Stichwort $id', bezug: bezug, zuordnung: zuordnung);
 
   /// Ein Glied eines früher geteilten Eintrags.
   Pruefposten glied(
@@ -273,8 +312,8 @@ void main() {
       // Das Budget zeigt auch solche Kategorien als Zeile und lässt dort ein
       // Budget setzen.
       traeger(Prueftabelle.budgets, 'Gehalt', 'Gehalt', false),
-      // Posten, Verträge und die Handwahl der Importliste gehören fest zu
-      // ihrer Liste.
+      // Posten und Verträge gehören fest zu ihrer Liste; ein Eingang der
+      // Importliste unter einer Kategorie der Ausgaben wird eine Erstattung.
       traeger(Prueftabelle.einnahmen, '3', 'Lebensmittel', true),
       traeger(Prueftabelle.ausgaben, '4', 'Rente', false),
       traeger(Prueftabelle.vertraege, '5', 'Gehalt', false),
@@ -289,7 +328,7 @@ void main() {
       ('Gehalt', false, 'vertraege 5'),
       ('Hobby', true, 'buchungen 7'),
       ('Hobby', false, 'budgets Hobby'),
-      ('Lebensmittel', true, 'einnahmen 3, importzeilen 6'),
+      ('Lebensmittel', true, 'einnahmen 3'),
       ('Rente', false, 'ausgaben 4'),
     ]);
   });
@@ -442,6 +481,7 @@ void main() {
     final befunde = pruefeDaten(bestand(
       vertraege: ['Strom', 'Strom'],
       einnahmen: {...listen.kategorienEinnahmen}..remove('Rente'),
+      ausgaben: {...listen.kategorienAusgaben, 'Umbuchung'},
       dateifehler: ['kaputt'],
       zahlungen: [
         zahlung(1, 'x', kredit: null),
@@ -450,6 +490,8 @@ void main() {
       ],
       traeger: [traeger(Prueftabelle.ausgaben, '1', 'Hobby', false)],
       handwahlen: [handwahl(1, 'Fitness')],
+      buchungen: [unbekannt(1, 'Bonus'), buchung(2, 'Lebensmittel')],
+      stichwortzuordnungen: [stichwort(1, 'Fitness', Stichwortbezug.vertrag)],
       verwaist: [(tabelle: Prueftabelle.lieferungen, id: 1, haupttabelle: Prueftabelle.zaehler)],
       posten: [
         glied(Prueftabelle.einnahmen, 1, 'Gehalt', 3000, DateTime.utc(2025),
@@ -502,6 +544,202 @@ void main() {
     expect(befunde.first.zeilen.map((z) => (z.tabelle, z.kennung)), [
       (Prueftabelle.einnahmen, '1'),
       (Prueftabelle.einnahmen, '2'),
+    ]);
+  });
+
+  test('die feste Kategorie der Umbuchung heißt in Domäne und Datenschicht gleich', () {
+    expect(kategorieUmbuchung, buchungskategorieUmbuchung);
+  });
+
+  test('Buchungen mit unbekanntem Typ: je Typ ein Befund, nach Typ sortiert', () {
+    final befunde = pruefeDaten(bestand(buchungen: [
+      unbekannt(4, 'Bonus', datum: DateTime.utc(2026, 11, 30)),
+      buchung(1, 'Gehalt'),
+      unbekannt(3, 'Bonus', datum: DateTime.utc(2026, 10, 2), betrag: 30),
+      unbekannt(5, '', datum: DateTime.utc(2026, 9, 1)),
+      unbekannt(2, 'Bonus', datum: DateTime.utc(2026, 11, 30)),
+      unbekannt(6, 'Abgang'),
+      buchung(7, 'Wohnen', typ: buchungstypAusgabe, einnahme: false),
+    ]));
+
+    expect(befunde.map((b) => (b.art, b.bezug, kennungen(b).join(', '))), [
+      // Ein leerer Typ ist ein eigener Befund.
+      (Befundart.buchungstypUnbekannt, '', 'buchungen 5'),
+      (Befundart.buchungstypUnbekannt, 'Abgang', 'buchungen 6'),
+      // Nach Tag, am selben Tag nach Kennung.
+      (Befundart.buchungstypUnbekannt, 'Bonus', 'buchungen 3, buchungen 2, buchungen 4'),
+    ]);
+    final bonus = befunde.last;
+    expect(
+      bonus.zeilen.map((z) => (z.bezeichnung, z.datum, z.betrag)),
+      [
+        ('Buchung 3', DateTime.utc(2026, 10, 2), 30.0),
+        ('Buchung 2', DateTime.utc(2026, 11, 30), 15.0),
+        ('Buchung 4', DateTime.utc(2026, 11, 30), 15.0),
+      ],
+    );
+    expect(befunde.map((b) => b.abhilfen), everyElement(isEmpty));
+  });
+
+  test('Stichwort zeigt ins Leere: je Bezug und Name ein Befund', () {
+    final befunde = pruefeDaten(bestand(
+      vertraege: ['Strom', 'Handy'],
+      kredite: ['Autokredit', 'Handy'],
+      stichwortzuordnungen: [
+        // In Ordnung: Vertrag und Kredit gibt es.
+        stichwort(1, 'Strom', Stichwortbezug.vertrag),
+        stichwort(2, 'Autokredit', Stichwortbezug.kredit),
+        // Ein gleichnamiger Kredit rettet einen Vertrag nicht – und umgekehrt.
+        stichwort(3, 'Autokredit', Stichwortbezug.vertrag),
+        stichwort(4, 'Strom', Stichwortbezug.kredit),
+        // Ohne Art zeigt die Zuordnung immer ins Leere, auch wenn es den
+        // Namen als Vertrag und als Kredit gibt.
+        stichwort(5, 'Handy', Stichwortbezug.ohneArt),
+        // Gleicher Name: Vertrag, Kredit, ohne Art; Zeilen wie eingegeben.
+        stichwort(9, 'Alt', Stichwortbezug.ohneArt),
+        stichwort(8, 'Alt', Stichwortbezug.kredit),
+        stichwort(7, 'Alt', Stichwortbezug.vertrag),
+        stichwort(6, 'Alt', Stichwortbezug.vertrag),
+      ],
+    ));
+
+    expect(befunde.map((b) => (b.art, b.bezug, b.kredit, kennungen(b).join(', '))), [
+      (Befundart.stichwortOhneZiel, 'Alt', false, 'stichworte 7, stichworte 6'),
+      (Befundart.stichwortOhneZiel, 'Alt', true, 'stichworte 8'),
+      (Befundart.stichwortOhneZiel, 'Alt', null, 'stichworte 9'),
+      (Befundart.stichwortOhneZiel, 'Autokredit', false, 'stichworte 3'),
+      (Befundart.stichwortOhneZiel, 'Handy', null, 'stichworte 5'),
+      (Befundart.stichwortOhneZiel, 'Strom', true, 'stichworte 4'),
+    ]);
+    expect(befunde.first.zeilen.map((z) => z.bezeichnung), ['Stichwort 7', 'Stichwort 6']);
+    // „Löschen“ heißt hier: nur die gemerkte Zuordnung verwerfen.
+    expect(befunde.map((b) => b.abhilfen), everyElement({Abhilfe.loeschen}));
+  });
+
+  test('Kategorie „Umbuchung“ in einer Liste: je Liste ein Befund, Einnahmen zuerst', () {
+    final befunde = pruefeDaten(bestand(
+      einnahmen: {...listen.kategorienEinnahmen, 'Umbuchung'},
+      ausgaben: {...listen.kategorienAusgaben, 'Umbuchung'},
+    ));
+
+    expect(befunde.map((b) => (b.art, b.bezug, b.einnahmen, b.zeilen.length)), [
+      (Befundart.kategorieUmbuchungInListe, 'Umbuchung', true, 0),
+      (Befundart.kategorieUmbuchungInListe, 'Umbuchung', false, 0),
+    ]);
+    expect(befunde.map((b) => b.abhilfen), everyElement(isEmpty));
+
+    // Nur genau diese Schreibung.
+    expect(
+      pruefeDaten(bestand(ausgaben: {...listen.kategorienAusgaben, 'umbuchung', 'Umbuchungen'})),
+      isEmpty,
+    );
+  });
+
+  test('Einnahmen unter Ausgaben-Kategorien: je Kategorie ein Angebot', () {
+    final befunde = pruefeDaten(bestand(
+      ausgaben: {...listen.kategorienAusgaben, 'Kreditraten', 'Umbuchung'},
+      buchungen: [
+        buchung(3, 'Lebensmittel', datum: DateTime.utc(2026, 4, 28), betrag: 52.4),
+        buchung(1, 'Gesundheit & Pflege', datum: DateTime.utc(2026, 6, 9), betrag: 120),
+        buchung(2, 'Lebensmittel', datum: DateTime.utc(2025, 12, 12), betrag: 12.4),
+        // Eine Erstattung oder Ausgabe wirkt nicht als Einnahme.
+        buchung(4, 'Lebensmittel', typ: buchungstypErstattung, einnahme: false),
+        buchung(5, 'Wohnen', typ: buchungstypAusgabe, einnahme: false),
+        // Ab Werk führen beide Listen „Sonstiges“.
+        buchung(6, 'Sonstiges'),
+        // „Kreditraten“ und „Umbuchung“ nie, auch wenn die Ausgaben sie führen.
+        buchung(7, 'Kreditraten'),
+        buchung(8, 'Umbuchung'),
+        // Eine Kategorie ohne Liste ist „Kategorie fehlt“ – wenn sie Träger ist.
+        buchung(9, 'Hobby'),
+        buchung(10, 'Gehalt'),
+      ],
+    ));
+
+    // „Umbuchung“ in der Ausgabenliste ist für sich ein Befund.
+    expect(befunde.map((b) => (b.art, b.bezug, kennungen(b).join(', '))), [
+      (Befundart.kategorieUmbuchungInListe, 'Umbuchung', ''),
+      (Befundart.einnahmeUnterAusgaben, 'Gesundheit & Pflege', 'buchungen 1'),
+      (Befundart.einnahmeUnterAusgaben, 'Lebensmittel', 'buchungen 2, buchungen 3'),
+    ]);
+    final lebensmittel = befunde.last;
+    expect(lebensmittel.zeilen.map((z) => (z.bezeichnung, z.datum, z.betrag)), [
+      ('Buchung 2', DateTime.utc(2025, 12, 12), 12.4),
+      ('Buchung 3', DateTime.utc(2026, 4, 28), 52.4),
+    ]);
+    expect(lebensmittel.abhilfen, {Abhilfe.alsErstattung});
+  });
+
+  test('eine Budgetänderung gilt wie ein Budget: mit Liste kein Befund, ohne Liste schon', () {
+    final befunde = pruefeDaten(bestand(traeger: [
+      traeger(Prueftabelle.budgetstaende, '1', 'Lebensmittel', false),
+      // Auch die Kategorie der anderen Liste – wie beim Budget.
+      traeger(Prueftabelle.budgetstaende, '2', 'Rente', false),
+      traeger(Prueftabelle.budgetstaende, '3', 'Kreditraten', false),
+      traeger(Prueftabelle.budgetstaende, '4', 'Urlaub', false),
+      traeger(Prueftabelle.budgets, 'Urlaub', 'Urlaub', false),
+      traeger(Prueftabelle.budgetstaende, '5', 'Urlaub', false),
+    ]));
+
+    expect(befunde.map((b) => (b.art, b.bezug, b.einnahmen, kennungen(b).join(', '))), [
+      (
+        Befundart.kategorieFehlt,
+        'Urlaub',
+        false,
+        'budgetstaende 4, budgets Urlaub, budgetstaende 5',
+      ),
+    ]);
+  });
+
+  test('Stichwort und Handwahl „Umbuchung“ sind kein Befund, andere Träger schon', () {
+    final befunde = pruefeDaten(bestand(traeger: [
+      // Im Kontoimport meint der Name immer die Umbuchung.
+      traeger(Prueftabelle.stichworte, '1', 'Umbuchung', null),
+      traeger(Prueftabelle.importzeilen, '2', 'Umbuchung', false),
+      traeger(Prueftabelle.importzeilen, '3', 'Umbuchung', true),
+      // Eine Buchung vom Typ „Ausgabe“ unter „Umbuchung“ zählt wie jede andere.
+      traeger(Prueftabelle.buchungen, '4', 'Umbuchung', false),
+      traeger(Prueftabelle.budgets, 'Umbuchung', 'Umbuchung', false),
+    ]));
+
+    final befund = befunde.single;
+    expect(
+      (befund.art, befund.bezug, befund.einnahmen, kennungen(befund).join(', ')),
+      (Befundart.kategorieFehlt, 'Umbuchung', false, 'buchungen 4, budgets Umbuchung'),
+    );
+    // Der Name ist fest vergeben – anlegen lässt er sich nicht wieder.
+    expect(befund.abhilfen, {Abhilfe.zuordnen});
+
+    // Führt die Liste den Namen, bleiben Stichwort und Handwahl ebenso still.
+    expect(
+      pruefeDaten(bestand(
+        ausgaben: {...listen.kategorienAusgaben, 'Umbuchung'},
+        traeger: [
+          traeger(Prueftabelle.stichworte, '1', 'Umbuchung', null),
+          traeger(Prueftabelle.importzeilen, '2', 'Umbuchung', true),
+        ],
+      )).map((b) => b.art),
+      [Befundart.kategorieUmbuchungInListe],
+    );
+  });
+
+  test('ein Eingang mit Handwahl „Kreditraten“ oder ohne Liste bleibt ein Befund der Einnahmen',
+      () {
+    final befunde = pruefeDaten(bestand(
+      ausgaben: {...listen.kategorienAusgaben, 'Kreditraten'},
+      traeger: [
+        traeger(Prueftabelle.importzeilen, '1', 'Kreditraten', true),
+        traeger(Prueftabelle.importzeilen, '2', 'Hobby', true),
+        // Eine Abbuchung mit „Kreditraten“ ist in Ordnung.
+        traeger(Prueftabelle.importzeilen, '3', 'Kreditraten', false),
+        // Ein Eingang unter einer Kategorie nur der Ausgaben wird eine Erstattung.
+        traeger(Prueftabelle.importzeilen, '4', 'Wohnen', true),
+      ],
+    ));
+
+    expect(befunde.map((b) => (b.art, b.bezug, b.einnahmen, kennungen(b).join(', '))), [
+      (Befundart.kategorieFehlt, 'Hobby', true, 'importzeilen 2'),
+      (Befundart.kategorieFehlt, 'Kreditraten', true, 'importzeilen 1'),
     ]);
   });
 }

@@ -38,8 +38,9 @@ class KrediteRepository {
       (_db.select(_db.zahlungen)..where(_istKreditzahlung)).watch();
 
   /// Legt einen Kredit an oder ändert [bisher]; beim Umbenennen ziehen die
-  /// Zahlungen und die Handwahl offener Importzeilen mit um. Wirft
-  /// [KreditnameVergeben] bei doppeltem Namen.
+  /// Zahlungen, die Handwahl offener Importzeilen und die Stichwörter, die
+  /// sich ihn gemerkt haben, mit um. Wirft [KreditnameVergeben] bei doppeltem
+  /// Namen.
   Future<void> speichern(KrediteCompanion daten, {KreditZeile? bisher}) {
     return _db.transaction(() async {
       final name = daten.name.value;
@@ -57,18 +58,23 @@ class KrediteRepository {
             .write(ZahlungenCompanion(zuordnung: Value(name)));
         await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, bisher.name)))
             .write(ImportzeilenCompanion(zuordnung: Value(name)));
+        await (_db.update(_db.stichworte)..where((s) => _gemerktAuf(s, bisher.name)))
+            .write(StichworteCompanion(zuordnung: Value(name)));
       }
     });
   }
 
   /// Löscht den Kredit samt seinen erfassten Zahlungen. Offene Importzeilen,
   /// die ihm von Hand zugeordnet waren, stehen danach wieder auf „nach
-  /// Vorschlag“.
+  /// Vorschlag“; Stichwörter, die sich ihn gemerkt haben, verlieren ihre
+  /// Zuordnung.
   Future<void> loeschen(KreditZeile kredit) {
     return _db.transaction(() async {
       await (_db.delete(_db.zahlungen)..where((z) => _zahlungVon(z, kredit.name))).go();
       await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, kredit.name)))
           .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));
+      await (_db.update(_db.stichworte)..where((s) => _gemerktAuf(s, kredit.name)))
+          .write(const StichworteCompanion(zahlungsart: Value(null), zuordnung: Value(null)));
       await (_db.delete(_db.kredite)..where((k) => k.id.equals(kredit.id))).go();
     });
   }
@@ -106,4 +112,8 @@ class KrediteRepository {
   Expression<bool> _handwahlAuf($ImportzeilenTable i, String kreditname) =>
       i.zuordnung.equals(kreditname) &
       i.zahlungsart.isIn(const [zahlungsartKreditrate, zahlungsartSondertilgung]);
+
+  /// Das Stichwort hat sich den Kredit [kreditname] gemerkt.
+  Expression<bool> _gemerktAuf($StichworteTable s, String kreditname) =>
+      s.zuordnung.equals(kreditname) & s.zahlungsart.equals(zahlungsartKreditrate);
 }

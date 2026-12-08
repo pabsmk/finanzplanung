@@ -38,15 +38,28 @@ class AusgewaehltesModul extends Notifier<Modul> {
   bool get kontoimportZuerst => _kontoimportZuerst;
   bool _kontoimportZuerst = false;
 
+  /// „Einnahmen & Ausgaben“ öffnet sich beim nächsten Wechsel im Reiter „Ausgaben“.
+  bool get ausgabenZuerst => _ausgabenZuerst;
+  bool _ausgabenZuerst = false;
+
   void waehle(Modul modul) {
     _kontoimportZuerst = false;
+    _ausgabenZuerst = false;
     state = modul;
   }
 
   /// Öffnet das Haushaltsbuch in der Ansicht „Kontoimport“.
   void oeffneKontoimport() {
     _kontoimportZuerst = true;
+    _ausgabenZuerst = false;
     state = Modul.haushaltsbuch;
+  }
+
+  /// Öffnet „Einnahmen & Ausgaben“ im Reiter „Ausgaben“.
+  void oeffneAusgaben() {
+    _ausgabenZuerst = true;
+    _kontoimportZuerst = false;
+    state = Modul.posten;
   }
 }
 
@@ -125,10 +138,11 @@ class _AppShellState extends ConsumerState<AppShell> {
               Modul.dashboard => DashboardScreen(
                   onModulOeffnen: waehle,
                   onKontoimportOeffnen: auswahl.oeffneKontoimport,
+                  onAusgabenOeffnen: auswahl.oeffneAusgaben,
                 ),
               Modul.jahresplan => const JahresplanScreen(),
               Modul.termine => TermineScreen(onModulOeffnen: waehle),
-              Modul.posten => const PostenScreen(),
+              Modul.posten => PostenScreen(mitAusgaben: auswahl.ausgabenZuerst),
               Modul.vertraege => const VertraegeScreen(),
               Modul.kredite => const KrediteScreen(),
               Modul.haushaltsbuch =>

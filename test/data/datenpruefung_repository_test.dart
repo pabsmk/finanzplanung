@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/einstellungen_repository.dart';
@@ -88,6 +89,7 @@ void main() {
       Prueftabelle.zahlungen: db.zahlungen,
       Prueftabelle.buchungen: db.buchungen,
       Prueftabelle.budgets: db.budgets,
+      Prueftabelle.budgetstaende: db.budgetstaende,
       Prueftabelle.stichworte: db.stichworte,
       Prueftabelle.importzeilen: db.importzeilen,
       Prueftabelle.zaehler: db.zaehler,
@@ -344,6 +346,7 @@ void main() {
             ));
     await zeile(-20, 'Haustier');
     await zeile(30, 'Wohnen');
+    await zeile(25, 'Spende');
     // In Ordnung: ohne Handwahl, mit „Kreditraten“ und mit passender Liste.
     await zeile(-10, '');
     await zeile(-338.86, 'Kreditraten');
@@ -353,8 +356,9 @@ void main() {
 
     expect(befunde.map((b) => (b.bezug, b.einnahmen, b.zeilen.single.bezeichnung)), [
       ('Haustier', false, 'Umsatz -20.0'),
-      // Ein Eingang kann keine Kategorie der Ausgaben tragen.
-      ('Wohnen', true, 'Umsatz 30.0'),
+      // Ein Eingang unter einer Kategorie, die nur die Ausgaben führen, wird
+      // eine Erstattung – kein Befund. Ohne Liste bleibt er einer.
+      ('Spende', true, 'Umsatz 25.0'),
     ]);
   });
 
@@ -1064,5 +1068,301 @@ void main() {
       'LIDL': 'Essen',
     });
     expect(await repo.pruefe(), isEmpty);
+  });
+
+  group('Buchungstypen, Budgetänderungen und Stichwörter mit Zuordnung', () {
+    Future<int> buchung(String typ, String kategorie, {double betrag = 20, int tag = 5}) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 11, tag),
+              beschreibung: '$typ $kategorie',
+              kategorie: kategorie,
+              typ: typ,
+              betrag: betrag,
+            ));
+
+    /// Legt ein Stichwort hinter denen ab Werk an – mit oder ohne gemerkte
+    /// Zuordnung, ohne den Weg über den Kontoimport.
+    Future<int> stichwort(
+      String text, {
+      required int position,
+      String? zahlungsart,
+      String? zuordnung,
+      String kategorie = 'Kommunikation & Medien',
+      String ziel = 'Zahlungen',
+    }) =>
+        db.into(db.stichworte).insert(StichworteCompanion.insert(
+              position: position,
+              stichwort: text,
+              kategorie: kategorie,
+              ziel: Value(ziel),
+              zahlungsart: Value(zahlungsart),
+              zuordnung: Value(zuordnung),
+            ));
+
+    Future<Map<String, String>> typen() async => {
+          for (final b in await db.select(db.buchungen).get()) '${b.id}': b.typ,
+        };
+
+    test('eine Umbuchung ist weder Träger noch Prüfbuchung – auch ohne Liste', () async {
+      await buchung(buchungstypUmbuchungAbgang, 'Umbuchung');
+      await buchung(buchungstypUmbuchungZugang, 'Gibt es nicht');
+
+      expect(await repo.pruefe(), isEmpty);
+      final bestand = await repo.ladeBestand();
+      expect(bestand.buchungen, isEmpty);
+      expect(bestand.traeger.where((t) => t.tabelle == Prueftabelle.buchungen), isEmpty);
+    });
+
+    test('Erstattung und unbekannter Typ sind Träger der Ausgaben, nur „Einnahme“ der Einnahmen',
+        () async {
+      final einnahme = await buchung(buchungstypEinnahme, 'Gehalt');
+      final ausgabe = await buchung(buchungstypAusgabe, 'Wohnen');
+      final erstattung = await buchung(buchungstypErstattung, 'Lebensmittel');
+      final bonus = await buchung('Bonus', 'Lebensmittel');
+      final leer = await buchung('', 'Lebensmittel');
+
+      final bestand = await repo.ladeBestand();
+      expect(
+        {
+          for (final t in bestand.traeger)
+            if (t.tabelle == Prueftabelle.buchungen) t.kennung: t.einnahme,
+        },
+        {
+          '$einnahme': true,
+          '$ausgabe': false,
+          '$erstattung': false,
+          '$bonus': false,
+          '$leer': false,
+        },
+      );
+      expect(
+        bestand.buchungen.map((b) => (b.id, b.typ, b.bekannt, b.einnahme)),
+        [
+          (einnahme, buchungstypEinnahme, true, true),
+          (ausgabe, buchungstypAusgabe, true, false),
+          (erstattung, buchungstypErstattung, true, false),
+          (bonus, 'Bonus', false, false),
+          (leer, '', false, false),
+        ],
+      );
+      expect((await repo.pruefe()).map((b) => (b.art, b.bezug)), [
+        (Befundart.buchungstypUnbekannt, ''),
+        (Befundart.buchungstypUnbekannt, 'Bonus'),
+      ]);
+    });
+
+    test('eine Budgetänderung ist Träger', () async {
+      final id = await db.into(db.budgetstaende).insert(BudgetstaendeCompanion.insert(
+            kategorie: 'Urlaub',
+            gueltigAb: DateTime.utc(2027),
+            betrag: 150,
+          ));
+      await db.into(db.budgetstaende).insert(BudgetstaendeCompanion.insert(
+            kategorie: 'Lebensmittel',
+            gueltigAb: DateTime.utc(2027),
+            betrag: 750,
+          ));
+
+      final befund = (await repo.pruefe()).single;
+      expect(
+        (befund.art, befund.bezug, befund.einnahmen),
+        (Befundart.kategorieFehlt, 'Urlaub', false),
+      );
+      expect(
+        befund.zeilen.map((z) => (z.tabelle, z.kennung, z.bezeichnung)),
+        [(Prueftabelle.budgetstaende, '$id', 'Urlaub')],
+      );
+    });
+
+    test('Stichwörter mit gemerkter Zuordnung nach Position, mit ihrem Bezug', () async {
+      final ohneArt = await stichwort('Handy Beispielfunk', position: 103, zuordnung: 'Handy');
+      final mitKredit = await stichwort(
+        'Musterbank Rate',
+        position: 101,
+        zahlungsart: zahlungsartKreditrate,
+        zuordnung: 'Autokredit',
+      );
+      final mitVertrag = await stichwort(
+        'Stadtwerke Beispiel',
+        position: 102,
+        zahlungsart: zahlungsartVertrag,
+        zuordnung: 'Strom',
+      );
+      final sonder = await stichwort(
+        'Sondertilgung',
+        position: 104,
+        zahlungsart: zahlungsartSondertilgung,
+        zuordnung: 'Autokredit',
+      );
+      // Leer heißt „automatisch“ – gleich, was in der Zahlungsart steht.
+      await stichwort('Leer', position: 105, zahlungsart: zahlungsartVertrag, zuordnung: '');
+      await stichwort('Ohne', position: 106);
+
+      final bestand = await repo.ladeBestand();
+      expect(
+        bestand.stichwortzuordnungen.map((s) => (s.id, s.stichwort, s.bezug, s.zuordnung)),
+        [
+          (mitKredit, 'Musterbank Rate', Stichwortbezug.kredit, 'Autokredit'),
+          (mitVertrag, 'Stadtwerke Beispiel', Stichwortbezug.vertrag, 'Strom'),
+          (ohneArt, 'Handy Beispielfunk', Stichwortbezug.ohneArt, 'Handy'),
+          (sonder, 'Sondertilgung', Stichwortbezug.ohneArt, 'Autokredit'),
+        ],
+      );
+
+      await vertrag('Strom');
+      await kredit('Autokredit');
+      expect((await repo.pruefe()).map((b) => (b.art, b.bezug, b.kredit, ids(b).single)), [
+        (Befundart.stichwortOhneZiel, 'Autokredit', null, sonder),
+        (Befundart.stichwortOhneZiel, 'Handy', null, ohneArt),
+      ]);
+    });
+
+    test('als Erstattung führen stellt nur Einnahmen unter der Kategorie um', () async {
+      final juni = await buchung(buchungstypEinnahme, 'Lebensmittel', betrag: 12.4, tag: 6);
+      final april = await buchung(buchungstypEinnahme, 'Lebensmittel', betrag: 52.4, tag: 4);
+      final ausgabe = await buchung(buchungstypAusgabe, 'Lebensmittel');
+      final andere = await buchung(buchungstypEinnahme, 'Wohnen');
+
+      final befund = (await repo.pruefe()).first;
+      expect(
+        (befund.art, befund.bezug, ids(befund).join(', ')),
+        (Befundart.einnahmeUnterAusgaben, 'Lebensmittel', '$april, $juni'),
+      );
+
+      // Auch fremde Kennungen: Umgestellt wird nur, was zur Kategorie passt.
+      expect(await repo.alsErstattungFuehren('Lebensmittel', [juni, april, ausgabe, andere]), 2);
+      expect(await typen(), {
+        '$juni': buchungstypErstattung,
+        '$april': buchungstypErstattung,
+        '$ausgabe': buchungstypAusgabe,
+        '$andere': buchungstypEinnahme,
+      });
+      final zeile = await (db.select(db.buchungen)..where((b) => b.id.equals(juni))).getSingle();
+      expect((zeile.kategorie, zeile.betrag, zeile.datum), ('Lebensmittel', 12.4, tag(11, 6)));
+      expect((await repo.pruefe()).map((b) => b.bezug), ['Wohnen']);
+
+      // Schon eine Erstattung: nichts mehr zu tun.
+      expect(await repo.alsErstattungFuehren('Lebensmittel', [juni]), 0);
+    });
+
+    test('als Erstattung führen tut nichts, wenn die Kategorie nicht mehr passt', () async {
+      final einnahmen = EinstellungenRepository(db);
+      final lebensmittel = await buchung(buchungstypEinnahme, 'Lebensmittel');
+      final kreditraten = await buchung(buchungstypEinnahme, 'Kreditraten');
+      final umbuchung = await buchung(buchungstypEinnahme, 'Umbuchung');
+      await db.listenwertAnhaengen(Listen.kategorienAusgaben, 'Kreditraten');
+      await db.listenwertAnhaengen(Listen.kategorienAusgaben, 'Umbuchung');
+
+      expect(await repo.alsErstattungFuehren('Kreditraten', [kreditraten]), 0);
+      expect(await repo.alsErstattungFuehren('Umbuchung', [umbuchung]), 0);
+      // Inzwischen führen auch die Einnahmen die Kategorie.
+      await einnahmen.listenwertAnlegen(Listen.kategorienEinnahmen, 'Lebensmittel');
+      expect(await repo.alsErstattungFuehren('Lebensmittel', [lebensmittel]), 0);
+
+      expect((await typen()).values.toSet(), {buchungstypEinnahme});
+    });
+
+    test('eine Buchung mit inzwischen anderer Kategorie bleibt beim Umstellen', () async {
+      final bleibt = await buchung(buchungstypEinnahme, 'Lebensmittel');
+      final geht = await buchung(buchungstypEinnahme, 'Lebensmittel');
+      await (db.update(db.buchungen)..where((b) => b.id.equals(bleibt)))
+          .write(const BuchungenCompanion(kategorie: Value('Wohnen')));
+
+      expect(await repo.alsErstattungFuehren('Lebensmittel', [bleibt, geht]), 1);
+      expect(await typen(), {'$bleibt': buchungstypEinnahme, '$geht': buchungstypErstattung});
+    });
+
+    test('Zuordnung verwerfen leert beide Spalten, nur wo sie ins Leere zeigt', () async {
+      await vertrag('Strom');
+      await kredit('Autokredit');
+      final fehlt = await stichwort(
+        'Handy Beispielfunk',
+        position: 101,
+        zahlungsart: zahlungsartVertrag,
+        zuordnung: 'Handy alt',
+        kategorie: 'Kommunikation & Medien',
+      );
+      final ohneArt = await stichwort('Musterbank', position: 102, zuordnung: 'Autokredit');
+      final gueltigerKredit = await stichwort(
+        'Musterbank Rate',
+        position: 103,
+        zahlungsart: zahlungsartKreditrate,
+        zuordnung: 'Autokredit',
+      );
+      final gueltigerVertrag = await stichwort(
+        'Stadtwerke',
+        position: 104,
+        zahlungsart: zahlungsartVertrag,
+        zuordnung: 'Strom',
+      );
+
+      final befunde = await repo.pruefe();
+      expect(befunde.map((b) => (b.art, b.bezug, b.kredit)), [
+        (Befundart.stichwortOhneZiel, 'Autokredit', null),
+        (Befundart.stichwortOhneZiel, 'Handy alt', false),
+      ]);
+
+      // Gültige Zuordnungen bleiben, auch wenn ihre Kennung dabei ist.
+      expect(
+        await repo.stichwortzuordnungVerwerfen(
+          [fehlt, ohneArt, gueltigerKredit, gueltigerVertrag],
+        ),
+        2,
+      );
+      expect(await repo.pruefe(), isEmpty);
+      Future<(int, String, String, String, String?, String?)> zeile(int id) async {
+        final s = await (db.select(db.stichworte)..where((s) => s.id.equals(id))).getSingle();
+        return (s.position, s.stichwort, s.kategorie, s.ziel, s.zahlungsart, s.zuordnung);
+      }
+
+      expect(
+        await zeile(fehlt),
+        (101, 'Handy Beispielfunk', 'Kommunikation & Medien', 'Zahlungen', null, null),
+      );
+      expect((await zeile(ohneArt)).$5, isNull);
+      expect((await zeile(ohneArt)).$6, isNull);
+      expect(
+        await zeile(gueltigerKredit),
+        (103, 'Musterbank Rate', 'Kommunikation & Medien', 'Zahlungen', zahlungsartKreditrate,
+            'Autokredit'),
+      );
+      expect((await zeile(gueltigerVertrag)).$6, 'Strom');
+    });
+
+    test('Zuordnung verwerfen tut nichts, wenn der Vertrag wieder da ist', () async {
+      final id = await stichwort(
+        'Handy Beispielfunk',
+        position: 101,
+        zahlungsart: zahlungsartVertrag,
+        zuordnung: 'Handy',
+      );
+      expect((await repo.pruefe()).single.art, Befundart.stichwortOhneZiel);
+
+      await vertrag('Handy');
+      expect(await repo.stichwortzuordnungVerwerfen([id]), 0);
+
+      final s = await (db.select(db.stichworte)..where((s) => s.id.equals(id))).getSingle();
+      expect((s.zahlungsart, s.zuordnung), (zahlungsartVertrag, 'Handy'));
+    });
+
+    test('eine neue Datenbank mit allen Buchungstypen und gültiger Zuordnung hat keinen Befund',
+        () async {
+      await vertrag('Strom');
+      await buchung(buchungstypEinnahme, 'Gehalt', betrag: 3250);
+      await buchung(buchungstypAusgabe, 'Lebensmittel', betrag: 86.4);
+      await buchung(buchungstypErstattung, 'Lebensmittel', betrag: 12.4);
+      await buchung(buchungstypUmbuchungAbgang, buchungskategorieUmbuchung, betrag: 500);
+      await buchung(buchungstypUmbuchungZugang, buchungskategorieUmbuchung, betrag: 200);
+      await stichwort(
+        'Stadtwerke',
+        position: 101,
+        zahlungsart: zahlungsartVertrag,
+        zuordnung: 'Strom',
+        kategorie: 'Energie',
+      );
+      await stichwort('Sparkonto', position: 102, kategorie: buchungskategorieUmbuchung);
+
+      expect(await repo.pruefe(), isEmpty);
+    });
   });
 }

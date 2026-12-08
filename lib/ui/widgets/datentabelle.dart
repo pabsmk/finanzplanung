@@ -31,6 +31,7 @@ class Datentabelle extends StatefulWidget {
     required this.zellen,
     this.onTap,
     this.kopf,
+    this.kopfFest = false,
     this.zeilenhoehe = 56,
     this.kopfhoehe = 44,
     this.mindestbreite = 1040,
@@ -52,6 +53,11 @@ class Datentabelle extends StatefulWidget {
 
   /// Optionaler Bereich über der Kopfzeile, z. B. ein Kartentitel.
   final Widget? kopf;
+
+  /// `true`: [kopf] steht über dem waagerechten Rollbereich und bricht in der
+  /// sichtbaren Breite der Karte um; verschoben werden nur Kopfzeile und
+  /// Zeilen. `false`: [kopf] rollt mit der Tabelle.
+  final bool kopfFest;
   final double zeilenhoehe;
   final double kopfhoehe;
   final double mindestbreite;
@@ -158,61 +164,73 @@ class _DatentabelleState extends State<Datentabelle> {
       );
     }
 
-    return Align(
-      alignment: Alignment.topCenter,
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: LayoutBuilder(
-          builder: (context, grenzen) => SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: math.max(grenzen.maxWidth, widget.mindestbreite),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ?widget.kopf,
-                  Container(
-                    height: widget.kopfhoehe,
-                    color: AppFarben.flaecheAbgesetzt,
-                    child: _raster([
-                      for (final s in widget.spalten)
-                        if (s.untertitel == null)
+    final kopfFest = widget.kopfFest && widget.kopf != null;
+    final Widget tabelle = LayoutBuilder(
+      builder: (context, grenzen) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: math.max(grenzen.maxWidth, widget.mindestbreite),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!kopfFest) ?widget.kopf,
+              Container(
+                height: widget.kopfhoehe,
+                color: AppFarben.flaecheAbgesetzt,
+                child: _raster([
+                  for (final s in widget.spalten)
+                    if (s.untertitel == null)
+                      Text(
+                        s.titel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: kopfstil,
+                      )
+                    else
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment:
+                            s.rechts ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                        children: [
                           Text(
                             s.titel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: kopfstil,
-                          )
-                        else
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment:
-                                s.rechts ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                s.titel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: kopfstil?.copyWith(color: AppFarben.textPrimaer),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                s.untertitel!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
-                              ),
-                            ],
+                            style: kopfstil?.copyWith(color: AppFarben.textPrimaer),
                           ),
-                    ]),
-                  ),
-                  zeilen,
-                ],
+                          const SizedBox(height: 2),
+                          Text(
+                            s.untertitel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+                          ),
+                        ],
+                      ),
+                ]),
               ),
-            ),
+              zeilen,
+            ],
           ),
         ),
+      ),
+    );
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: kopfFest
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  widget.kopf!,
+                  if (widget.rollend) Flexible(child: tabelle) else tabelle,
+                ],
+              )
+            : tabelle,
       ),
     );
   }

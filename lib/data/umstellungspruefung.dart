@@ -44,6 +44,7 @@ class Umstellungspruefung {
     'termine': 'Termine',
     'abrechnungen': 'Guthaben und Nachzahlungen',
     'budgets': 'Budgets',
+    'budgetstaende': 'Budgetänderungen',
     'vermoegenspositionen': 'Vermögen',
     'sparziele': 'Sparziele',
     'vermoegensstaende': 'Vermögensverlauf',

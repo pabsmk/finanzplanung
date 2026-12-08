@@ -29,6 +29,15 @@ class ListenwertFest implements Exception {
   String toString() => 'Die Kategorie „$wert“ ist fest und lässt sich nicht ändern.';
 }
 
+/// Der Name „Umbuchung“ ist für Umbuchungen zwischen eigenen Konten fest
+/// vergeben und lässt sich nicht neu anlegen oder als neuer Name wählen.
+class ListenwertReserviert implements Exception {
+  const ListenwertReserviert(this.wert);
+  final String wert;
+  @override
+  String toString() => 'Der Name „$wert“ ist fest vergeben.';
+}
+
 /// Der früheste Stand eines Steuer- oder Sozialparameters soll gelöscht
 /// werden. Ohne ihn hätten die Jahre davor keinen eigenen Wert mehr.
 class ParameterstandFest implements Exception {
@@ -76,9 +85,11 @@ class EinstellungenRepository {
     return treffer.isNotEmpty;
   }
 
-  /// Hängt [wert] an das Ende der Liste an.
+  /// Hängt [wert] an das Ende der Liste an. Wirft [ListenwertReserviert] bei
+  /// „Umbuchung“.
   Future<void> listenwertAnlegen(String liste, String wert) async {
     assert(pflegbareListen.contains(liste));
+    if (wert == buchungskategorieUmbuchung) throw ListenwertReserviert(wert);
     if (!await _db.listenwertAnhaengen(liste, wert)) throw ListenwertVergeben(wert);
   }
 
@@ -100,13 +111,15 @@ class EinstellungenRepository {
   /// „Sonstiges“), zählt es zu den Ausgaben – nur dort wirkt die Kategorie
   /// auf das Budget. Führt nur eine Liste den Namen, zählt es zu ihr; führt
   /// ihn keine, zu genau einer – nach derselben Regel wie in der
-  /// Datenprüfung ([stichworteOhneListeBeiEinnahmen]).
+  /// Datenprüfung ([stichworteOhneListeBeiEinnahmen]). Am Stichwort meint
+  /// „Umbuchung“ immer die Umbuchung – zu keiner der beiden Listen.
   static bool stichworteZaehlenZu(
     String liste,
     String kategorie, {
     required Iterable<String> einnahmen,
     required Iterable<String> ausgaben,
   }) {
+    if (kategorie == buchungskategorieUmbuchung) return false;
     bool fuehrt(String l) => _fuehrt(l, kategorie, einnahmen: einnahmen, ausgaben: ausgaben);
     final zuEinnahmen = !fuehrt(Listen.kategorienAusgaben) &&
         (fuehrt(Listen.kategorienEinnahmen) || stichworteOhneListeBeiEinnahmen(kategorie));
@@ -132,15 +145,86 @@ class EinstellungenRepository {
     return (liste == eigene) != zurAnderen;
   }
 
+  /// Ob eine offene Importzeile mit Handwahl [kategorie] und [betrag] zur
+  /// Kategorienliste [liste] zählt. Eine Abbuchung zählt zu den Ausgaben. Ein
+  /// Eingang zählt zu den Ausgaben, wenn nur die Ausgaben den Namen führen –
+  /// er wird beim Übernehmen eine Erstattung; sonst zu den Einnahmen, auch mit
+  /// „Kreditraten“.
+  static bool importzeileZaehltZu(
+    String liste, {
+    required double betrag,
+    required String kategorie,
+    required Iterable<String> einnahmen,
+    required Iterable<String> ausgaben,
+  }) {
+    if (kategorie.isEmpty || kategorie == buchungskategorieUmbuchung) return false;
+    final zuAusgaben = betrag <= 0 ||
+        (kategorie != buchungskategorieKreditraten &&
+            !einnahmen.contains(kategorie) &&
+            ausgaben.contains(kategorie));
+    return (liste == Listen.kategorienAusgaben) == zuAusgaben;
+  }
+
+  /// Ob [kategorie] ein Budget hat: eine Zeile in `budgets` oder mindestens
+  /// eine Budgetänderung.
+  Future<bool> _hatBudget(String kategorie) async {
+    final budget =
+        await (_db.select(_db.budgets)..where((b) => b.kategorie.equals(kategorie))).get();
+    if (budget.isNotEmpty) return true;
+    final aenderungen =
+        await (_db.select(_db.budgetstaende)..where((s) => s.kategorie.equals(kategorie))).get();
+    return aenderungen.isNotEmpty;
+  }
+
+  /// Ob Budget und Budgetänderungen von [wert] zur Kategorie der Liste [liste]
+  /// gehören. Bei den Einnahmen nur, wenn die Ausgaben den Namen nicht führen –
+  /// sonst sind es die der Ausgaben-Kategorie.
+  Future<bool> _budgetGehoertZu(String liste, String wert) async =>
+      liste == Listen.kategorienAusgaben ||
+      !_fuehrt(
+        Listen.kategorienAusgaben,
+        wert,
+        einnahmen: const [],
+        ausgaben: await _db.listenwerteVon(Listen.kategorienAusgaben),
+      );
+
+  /// Was das Löschen von [wert] aus der Liste [liste] am Budget mitnimmt: ob
+  /// es ein Budget gibt und wie viele Budgetänderungen.
+  Future<({bool budget, int budgetaenderungen})> budgetBeimLoeschen(
+    String liste,
+    String wert,
+  ) async {
+    if (!await _budgetGehoertZu(liste, wert)) return (budget: false, budgetaenderungen: 0);
+    final budget = await (_db.select(_db.budgets)..where((b) => b.kategorie.equals(wert))).get();
+    final aenderungen =
+        await (_db.select(_db.budgetstaende)..where((s) => s.kategorie.equals(wert))).get();
+    return (budget: budget.isNotEmpty, budgetaenderungen: aenderungen.length);
+  }
+
+  /// Gibt Budget und Budgetänderungen von [alt] der Kategorie [neu].
+  Future<void> _budgetUmziehen(String alt, String neu) async {
+    await (_db.update(_db.budgets)..where((b) => b.kategorie.equals(alt)))
+        .write(BudgetsCompanion(kategorie: Value(neu)));
+    await (_db.update(_db.budgetstaende)..where((s) => s.kategorie.equals(alt)))
+        .write(BudgetstaendeCompanion(kategorie: Value(neu)));
+  }
+
+  /// Löscht Budget und Budgetänderungen von [kategorie].
+  Future<void> _budgetLoeschen(String kategorie) async {
+    await (_db.delete(_db.budgets)..where((b) => b.kategorie.equals(kategorie))).go();
+    await (_db.delete(_db.budgetstaende)..where((s) => s.kategorie.equals(kategorie))).go();
+  }
+
   /// Benennt einen Listenwert um und zieht alles mit, was ihn trägt:
-  /// Einnahmen, Ausgaben, Verträge, Budgets und Buchungen, die zur Liste
-  /// zählen ([buchungZaehltZu]), dazu Stichwörter und die Handwahl offener
-  /// Importzeilen. Wirft
-  /// [ListenwertFest] bei einer festen Kategorie.
+  /// Einnahmen, Ausgaben, Verträge, Budgets samt Budgetänderungen und
+  /// Buchungen, die zur Liste zählen ([buchungZaehltZu]), dazu Stichwörter und
+  /// die Handwahl offener Importzeilen. Wirft [ListenwertFest] bei einer
+  /// festen Kategorie und [ListenwertReserviert] beim neuen Namen „Umbuchung“.
   Future<void> listenwertUmbenennen(String liste, String alt, String neu) async {
     assert(pflegbareListen.contains(liste));
     if (alt == neu) return;
     if (istFesteKategorie(liste, alt)) throw ListenwertFest(alt);
+    if (neu == buchungskategorieUmbuchung) throw ListenwertReserviert(neu);
     if (await _enthaelt(liste, neu)) throw ListenwertVergeben(neu);
     await _db.transaction(() async {
       // Vor dem Umbenennen in der Liste: Wohin Stichwörter und Buchungen
@@ -149,9 +233,9 @@ class EinstellungenRepository {
       await (_db.update(_db.listenwerte)..where((l) => l.liste.equals(liste) & l.wert.equals(alt)))
           .write(ListenwerteCompanion(wert: Value(neu)));
       if (liste == Listen.kategorienAusgaben) {
-        await (_db.delete(_db.budgets)..where((b) => b.kategorie.equals(neu))).go();
-        await (_db.update(_db.budgets)..where((b) => b.kategorie.equals(alt)))
-            .write(BudgetsCompanion(kategorie: Value(neu)));
+        // Budget und Budgetänderungen von [alt] kommen vollständig unter [neu].
+        await _budgetLoeschen(neu);
+        await _budgetUmziehen(alt, neu);
       } else if (!_fuehrt(
         Listen.kategorienAusgaben,
         alt,
@@ -159,16 +243,12 @@ class EinstellungenRepository {
         ausgaben: await _db.listenwerteVon(Listen.kategorienAusgaben),
       )) {
         // Das Budget zeigt auch Kategorien der Einnahmen, die Abbuchungen
-        // tragen, und lässt dort ein Budget setzen. Es zieht mit wie die
-        // Buchungen – sonst zeigte es danach ins Leere. Hat der neue Name
-        // schon eines (eine gleichnamige Ausgaben-Kategorie), bleiben beide
-        // stehen; „Daten prüfen“ meldet dann das alte.
-        final budgetNeu =
-            await (_db.select(_db.budgets)..where((b) => b.kategorie.equals(neu))).get();
-        if (budgetNeu.isEmpty) {
-          await (_db.update(_db.budgets)..where((b) => b.kategorie.equals(alt)))
-              .write(BudgetsCompanion(kategorie: Value(neu)));
-        }
+        // tragen, und lässt dort ein Budget setzen. Es zieht samt seinen
+        // Budgetänderungen mit wie die Buchungen – sonst zeigte es danach ins
+        // Leere. Hat der neue Name schon eines (eine gleichnamige
+        // Ausgaben-Kategorie), bleiben beide stehen; „Daten prüfen“ meldet dann
+        // das alte.
+        if (!await _hatBudget(neu)) await _budgetUmziehen(alt, neu);
       }
     });
   }
@@ -177,9 +257,10 @@ class EinstellungenRepository {
   /// Buchungen, die ihn noch tragen, behalten ihn; er lässt sich dann nur
   /// nicht mehr neu auswählen.
   ///
-  /// Mit [ersatz] – einer anderen Kategorie derselben Liste – bekommen
-  /// Stichwörter und die Handwahl offener Importzeilen diese Kategorie; sonst
-  /// buchte der Kontoimport weiter unter dem gelöschten Namen.
+  /// Mit [ersatz] – einer anderen Kategorie derselben Liste, nie „Umbuchung“ –
+  /// bekommen Stichwörter und die Handwahl offener Importzeilen diese
+  /// Kategorie; sonst buchte der Kontoimport weiter unter dem gelöschten
+  /// Namen. Budget und Budgetänderungen gehen nicht auf ihn über.
   ///
   /// Wirft [ListenwertFest] bei einer festen Kategorie.
   Future<void> listenwertLoeschen(String liste, String wert, {String? ersatz}) async {
@@ -187,7 +268,9 @@ class EinstellungenRepository {
     if (istFesteKategorie(liste, wert)) throw ListenwertFest(wert);
     await _db.transaction(() async {
       if (ersatz != null) {
-        if (ersatz == wert || !await _enthaelt(liste, ersatz)) {
+        if (ersatz == wert ||
+            ersatz == buchungskategorieUmbuchung ||
+            !await _enthaelt(liste, ersatz)) {
           throw ArgumentError.value(ersatz, 'ersatz', 'keine andere Kategorie dieser Liste');
         }
         await _kontoimportUmhaengen(liste, wert, ersatz);
@@ -195,34 +278,26 @@ class EinstellungenRepository {
       await (_db.delete(_db.listenwerte)
             ..where((l) => l.liste.equals(liste) & l.wert.equals(wert)))
           .go();
-      // Ohne die Kategorie hat auch ihr Budget keinen Platz mehr. Bei den
-      // Einnahmen gehört es nur dann zu ihr, wenn die Ausgaben den Namen nicht
-      // führen – sonst ist es das Budget der Ausgaben-Kategorie.
-      if (liste == Listen.kategorienAusgaben ||
-          !_fuehrt(
-            Listen.kategorienAusgaben,
-            wert,
-            einnahmen: const [],
-            ausgaben: await _db.listenwerteVon(Listen.kategorienAusgaben),
-          )) {
-        await (_db.delete(_db.budgets)..where((b) => b.kategorie.equals(wert))).go();
-      }
+      // Ohne die Kategorie haben auch ihr Budget und seine Budgetänderungen
+      // keinen Platz mehr.
+      if (await _budgetGehoertZu(liste, wert)) await _budgetLoeschen(wert);
     });
   }
 
   /// Gibt allem, was die Kategorie [alt] trägt, die Kategorie [neu] derselben
   /// Liste – auch Stichwörtern und der Handwahl offener Importzeilen. Gedacht
   /// für eine Kategorie, die nicht mehr in der Liste steht; steht [alt] noch
-  /// darin, wird der Wert entfernt. Das Budget von [alt] zieht um, wenn [neu]
-  /// keines hat, sonst entfällt es – außer die Einnahmenliste führt [alt]:
-  /// Dann gehört das Budget zu dieser Zeile der Einnahmen und bleibt stehen.
+  /// darin, wird der Wert entfernt. Budget und Budgetänderungen von [alt]
+  /// ziehen um, wenn [neu] weder Budget noch Budgetänderung hat, sonst
+  /// entfallen sie – außer die Einnahmenliste führt [alt]: Dann gehören sie zu
+  /// dieser Zeile der Einnahmen und bleiben stehen. „Umbuchung“ ist nie [neu].
   ///
   /// Wirft [ListenwertFest], wenn [alt] eine feste Kategorie ist, die in der
   /// Liste steht – fehlt sie dort, lassen sich ihre Einträge umhängen.
   Future<void> kategorieErsetzen(String liste, String alt, String neu) async {
     assert(pflegbareListen.contains(liste));
     await _db.transaction(() async {
-      if (neu == alt || !await _enthaelt(liste, neu)) {
+      if (neu == alt || neu == buchungskategorieUmbuchung || !await _enthaelt(liste, neu)) {
         throw ArgumentError.value(neu, 'neu', 'keine andere Kategorie dieser Liste');
       }
       // Sonst verschwände eine feste Kategorie auf diesem Weg doch aus der Liste.
@@ -235,13 +310,10 @@ class EinstellungenRepository {
             einnahmen: await _db.listenwerteVon(Listen.kategorienEinnahmen),
             ausgaben: const [],
           )) {
-        final budgetNeu =
-            await (_db.select(_db.budgets)..where((b) => b.kategorie.equals(neu))).get();
-        if (budgetNeu.isEmpty) {
-          await (_db.update(_db.budgets)..where((b) => b.kategorie.equals(alt)))
-              .write(BudgetsCompanion(kategorie: Value(neu)));
+        if (await _hatBudget(neu)) {
+          await _budgetLoeschen(alt);
         } else {
-          await (_db.delete(_db.budgets)..where((b) => b.kategorie.equals(alt))).go();
+          await _budgetUmziehen(alt, neu);
         }
       }
       await (_db.delete(_db.listenwerte)..where((l) => l.liste.equals(liste) & l.wert.equals(alt)))
@@ -264,23 +336,33 @@ class EinstellungenRepository {
     }
     final einnahmen = await _db.listenwerteVon(Listen.kategorienEinnahmen);
     final ausgaben = await _db.listenwerteVon(Listen.kategorienAusgaben);
-    final buchungstypen = [
-      for (final (typ, einnahme) in const [
-        (buchungstypEinnahme, true),
-        (buchungstypAusgabe, false),
-      ])
-        if (buchungZaehltZu(
+    bool zaehltZu({required bool einnahme}) => buchungZaehltZu(
           liste,
           einnahme: einnahme,
           kategorie: alt,
           einnahmen: einnahmen,
           ausgaben: ausgaben,
-        ))
-          typ,
-    ];
-    await (_db.update(_db.buchungen)
-          ..where((b) => b.kategorie.equals(alt) & b.typ.isIn(buchungstypen)))
-        .write(BuchungenCompanion(kategorie: Value(neu)));
+        );
+    final zuEinnahme = zaehltZu(einnahme: true);
+    final zuAusgabe = zaehltZu(einnahme: false);
+    // SQL kann die Wirkung eines Typs nicht erfragen; die Mengen entsprechen
+    // ihr: „Einnahme“ auf der einen Seite, Ausgabe, Erstattung und unbekannte
+    // Typen auf der anderen. Umbuchungen behalten ihre Kategorie immer.
+    if (zuEinnahme || zuAusgabe) {
+      await (_db.update(_db.buchungen)
+            ..where((b) =>
+                b.kategorie.equals(alt) &
+                [
+                  if (zuEinnahme) b.typ.equals(buchungstypEinnahme),
+                  if (zuAusgabe)
+                    b.typ.isNotIn(const [
+                      buchungstypEinnahme,
+                      buchungstypUmbuchungAbgang,
+                      buchungstypUmbuchungZugang,
+                    ]),
+                ].reduce((x, y) => x | y)))
+          .write(BuchungenCompanion(kategorie: Value(neu)));
+    }
     await _kontoimportUmhaengen(liste, alt, neu);
   }
 
@@ -288,22 +370,39 @@ class EinstellungenRepository {
   /// offener Importzeilen bekommen statt [alt] die Kategorie [neu]. Aufrufen,
   /// solange die Listen noch so stehen wie vor der Änderung.
   Future<void> _kontoimportUmhaengen(String liste, String alt, String neu) async {
-    final einnahmen = liste == Listen.kategorienEinnahmen;
+    // Im Kontoimport meint „Umbuchung“ immer die Umbuchung, nie die
+    // Kategorie des Nutzers.
+    if (alt == buchungskategorieUmbuchung) return;
+    final einnahmen = await _db.listenwerteVon(Listen.kategorienEinnahmen);
+    final ausgaben = await _db.listenwerteVon(Listen.kategorienAusgaben);
     // Eine leere Handwahl heißt „über die Stichwörter“ – das ist keine
     // Kategorie, die sich ersetzen ließe.
     if (alt.isNotEmpty) {
-      // Eine Importzeile kennt nur ihren Betrag: über 0 ist sie eine Einnahme.
-      await (_db.update(_db.importzeilen)
-            ..where((i) =>
-                i.kategorieManuell.equals(alt) &
-                (einnahmen ? i.betrag.isBiggerThanValue(0) : i.betrag.isSmallerOrEqualValue(0))))
-          .write(ImportzeilenCompanion(kategorieManuell: Value(neu)));
+      bool zaehltZu(double betrag) => importzeileZaehltZu(
+            liste,
+            betrag: betrag,
+            kategorie: alt,
+            einnahmen: einnahmen,
+            ausgaben: ausgaben,
+          );
+      final abbuchung = zaehltZu(-1);
+      final eingang = zaehltZu(1);
+      if (abbuchung || eingang) {
+        await (_db.update(_db.importzeilen)
+              ..where((i) =>
+                  i.kategorieManuell.equals(alt) &
+                  [
+                    if (abbuchung) i.betrag.isSmallerOrEqualValue(0),
+                    if (eingang) i.betrag.isBiggerThanValue(0),
+                  ].reduce((x, y) => x | y)))
+            .write(ImportzeilenCompanion(kategorieManuell: Value(neu)));
+      }
     }
     final zaehlenZu = stichworteZaehlenZu(
       liste,
       alt,
-      einnahmen: await _db.listenwerteVon(Listen.kategorienEinnahmen),
-      ausgaben: await _db.listenwerteVon(Listen.kategorienAusgaben),
+      einnahmen: einnahmen,
+      ausgaben: ausgaben,
     );
     if (zaehlenZu) {
       await (_db.update(_db.stichworte)..where((s) => s.kategorie.equals(alt)))

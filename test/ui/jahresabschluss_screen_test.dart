@@ -1,16 +1,27 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' hide isNull;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/domain/jahresabschluss/kategorienjahre.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_screen.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahre_diagramme.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_screen.dart';
+import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -52,6 +63,10 @@ Hinweisband _hinweis(WidgetTester tester) =>
 /// Ein Text in der Tabelle – die Achsen der Diagramme tragen ähnliche Beträge.
 Finder _inTabelle(String text) =>
     find.descendant(of: find.byType(Datentabelle), matching: find.text(text));
+
+/// Ein Text in der Tabelle „Jahre“; sie steht vor der Tabelle der Kategorien.
+Finder _inJahren(String text) =>
+    find.descendant(of: find.byType(Datentabelle).first, matching: find.text(text));
 
 JahreCompanion _jahr(int jahr) => JahreCompanion.insert(
       jahr: Value(jahr),
@@ -203,7 +218,7 @@ void main() {
     expect(euro(zahl(mehrjahre['summeSteuer'])), startsWith('14.631,25'));
 
     // Das laufende Jahr führt zurück zum Abschluss.
-    await _tippe(tester, find.text('laufend'));
+    await _tippe(tester, find.widgetWithText(StatusChip, 'laufend'));
     expect(find.text('Plan und Ist 2026'), findsOneWidget);
     await beendeApp(tester);
   });
@@ -216,7 +231,10 @@ void main() {
     expect(find.text('Nur das laufende Planjahr'), findsOneWidget);
     expect(find.byType(EinnahmenAusgabenDiagramm), findsNothing);
     expect(_hinweis(tester).text, startsWith('Noch kein Monat hat Ist-Daten'));
-    expect(find.textContaining('Bisher gibt es nur ein Jahr.'), findsOneWidget);
+    expect(
+      find.textContaining('In der Tabelle „Jahre“ steht bisher nur ein Jahr.'),
+      findsOneWidget,
+    );
     expect(_zeilen(tester)['Einkommenswachstum pro Jahr'], '–');
 
     await _tippe(tester, find.text('Jahr nachtragen'));
@@ -238,7 +256,10 @@ void main() {
 
     expect(find.text('1 archiviertes Jahr und das laufende Planjahr'), findsOneWidget);
     expect(find.byType(VermoegenDiagramm), findsOneWidget);
-    expect(find.textContaining('Bisher gibt es nur ein Jahr.'), findsNothing);
+    expect(
+      find.textContaining('In der Tabelle „Jahre“ steht bisher nur ein Jahr.'),
+      findsNothing,
+    );
     expect(_inTabelle(euroGanz(60000)), findsOneWidget);
     expect(_inTabelle(euroGanz(15000)), findsOneWidget);
     expect(_inTabelle(prozent(0.25, nachkommastellen: 1)), findsOneWidget);
@@ -494,7 +515,7 @@ void main() {
 
     // Ein Klick auf die Zeile öffnet das Jahresblatt; von dort geht es weiter.
     await _oeffne(tester, 'Mehrjahresübersicht');
-    await _tippe(tester, _inTabelle('2026'));
+    await _tippe(tester, _inJahren('2026'));
     expect(find.text('Jahresblatt 2026'), findsOneWidget);
     await _tippe(tester, find.text('Aus dem Ist neu berechnen'));
     expect(find.text('Jahresblatt 2026'), findsNothing);
@@ -502,7 +523,7 @@ void main() {
     await _tippe(tester, find.text('Abbrechen'));
     expect(find.byType(Dialog), findsNothing);
 
-    await _tippe(tester, _inTabelle('2026'));
+    await _tippe(tester, _inJahren('2026'));
     await _tippe(tester, find.text('Abschluss zurücknehmen'));
     expect(find.text('Abschluss 2026 zurücknehmen?'), findsOneWidget);
     await _tippe(tester, find.text('Zurücknehmen'));
@@ -552,9 +573,9 @@ void main() {
       // 1424 × 921 ist der Inhalt des App-Fensters in Standardgröße.
       tester.view.physicalSize = Size(breite, 921);
       await tester.pumpAndSettle();
-      expect(_inTabelle('2026'), findsOneWidget);
+      expect(_inJahren('2026'), findsOneWidget);
       expect(
-        find.descendant(of: find.byType(Datentabelle), matching: find.text('laufend')),
+        find.descendant(of: find.byType(Datentabelle).first, matching: find.text('laufend')),
         findsOneWidget,
       );
     }
@@ -659,5 +680,444 @@ void main() {
       expect(weitere.dy > vermoegen.dy, breite < 1100, reason: '$breite');
     }
     await beendeApp(tester);
+  });
+
+  group('Ausgaben je Kategorie', () {
+    /// Die Tabelle der Kategorien; sie steht nach der Tabelle „Jahre“.
+    Finder kategorientabelle() => find.byType(Datentabelle).last;
+    Finder inKategorien(Finder f) => find.descendant(of: kategorientabelle(), matching: f);
+    Finder zweizeilig(String oben, String unten) => find.byWidgetPredicate(
+          (w) => w is Zweizeilig && w.oben == oben && w.unten == unten,
+        );
+
+    Future<void> buche(
+      AppDatenbank db,
+      DateTime tag,
+      String kategorie,
+      double betrag, {
+      String typ = buchungstypAusgabe,
+    }) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: tag,
+              beschreibung: kategorie,
+              kategorie: kategorie,
+              typ: typ,
+              betrag: betrag,
+            ));
+
+    Future<void> zahle(AppDatenbank db, DateTime tag, String art, double betrag) =>
+        db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+              datum: tag,
+              zahlungsart: art,
+              zuordnung: 'Auto',
+              betrag: betrag,
+            ));
+
+    /// Zwei Jahre mit Daten, die Tabelle „Jahre“ hat nur das Planjahr.
+    Future<void> zweiJahre(AppDatenbank db) async {
+      await buche(db, DateTime.utc(2025, 3, 4), 'Wohnen', 1000);
+      await buche(db, DateTime.utc(2025, 3, 6), 'Lebensmittel', 300);
+      await buche(db, DateTime.utc(2025, 4, 2), 'Haustier', 480);
+      await buche(db, DateTime.utc(2025, 4, 1), 'Gehalt', 3000, typ: buchungstypEinnahme);
+      await buche(db, DateTime.utc(2026, 2, 4), 'Wohnen', 1250);
+      await buche(db, DateTime.utc(2026, 2, 9), 'Wohnen', 50, typ: buchungstypErstattung);
+      await buche(db, DateTime.utc(2026, 2, 6), 'Lebensmittel', 300);
+      await buche(
+        db,
+        DateTime.utc(2026, 2, 7),
+        buchungskategorieUmbuchung,
+        900,
+        typ: buchungstypUmbuchungAbgang,
+      );
+      await zahle(db, DateTime.utc(2026, 5, 1), zahlungsartKreditrate, 150);
+      await zahle(db, DateTime.utc(2026, 6, 1), zahlungsartSondertilgung, 500);
+    }
+
+    testWidgets('die Mappe zeigt nur das Planjahr, einzeilig und ohne Diagramm', (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffne(tester, 'Mehrjahresübersicht');
+
+      expect(find.text('Ausgaben je Kategorie und Jahr'), findsOneWidget);
+      expect(find.byType(KategorienDiagramm), findsNothing);
+      final tabelle = tester.widget<Datentabelle>(kategorientabelle());
+      expect([for (final s in tabelle.spalten) (s.titel, s.untertitel)], [
+        ('Kategorie', null),
+        ('2026', 'laufend'),
+      ]);
+      expect(tabelle.mindestbreite, 280 + 108);
+      // Ohne Vorjahr gibt es keine Veränderung: Beträge stehen einzeilig.
+      final mitVeraenderung = find.byWidgetPredicate((w) => w is Zweizeilig && w.rechts);
+      expect(inKategorien(mitVeraenderung), findsNothing);
+      expect(inKategorien(find.text(zeileOhneZuordnung)), findsOneWidget);
+      expect(inKategorien(find.text('Kreditraten')), findsOneWidget);
+      expect(inKategorien(find.text('Summe')), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('zwei Jahre zeigen Diagramm, Veränderung und Sammelzeile neben dem Band',
+        (tester) async {
+      await starteApp(tester, vorbereiten: zweiJahre);
+      await _oeffne(tester, 'Mehrjahresübersicht');
+
+      // Die Tabelle „Jahre“ hat nur 2026; die Kategorien richten sich nach ihren Daten.
+      expect(
+        find.textContaining('In der Tabelle „Jahre“ steht bisher nur ein Jahr.'),
+        findsOneWidget,
+      );
+      final tabelle = tester.widget<Datentabelle>(kategorientabelle());
+      expect([for (final s in tabelle.spalten.skip(1)) (s.titel, s.untertitel)], [
+        ('2025', 'nur 2 Monate'),
+        ('2026', 'laufend'),
+      ]);
+
+      // Linien und Legende in der Rangfolge der Summen.
+      final diagramm = tester.widget<KategorienDiagramm>(find.byType(KategorienDiagramm));
+      expect(diagramm.jahre, [2025, 2026]);
+      expect(
+        [for (final l in diagramm.linien) l.name],
+        ['Wohnen', 'Lebensmittel', 'Haustier', 'Kreditraten'],
+      );
+      final karte =
+          find.ancestor(of: find.byType(KategorienDiagramm), matching: find.byType(Card));
+      expect(find.descendant(of: karte, matching: find.text('Ausgaben je Kategorie')),
+          findsOneWidget);
+      final links = [
+        for (final name in ['Wohnen', 'Lebensmittel', 'Haustier', 'Kreditraten'])
+          tester.getTopLeft(find.descendant(of: karte, matching: find.text(name))).dx,
+      ];
+      expect(links, orderedEquals([...links]..sort()));
+      expect(find.descendant(of: karte, matching: find.text('Übrige')), findsNothing);
+
+      // Betrag und Veränderung zum Vorjahr; die Erstattung mindert, die Umbuchung zählt nicht.
+      expect(zweizeilig(euroGanz(1200), '+${euroGanz(200)}'), findsOneWidget);
+      expect(zweizeilig(euroGanz(300), '–'), findsOneWidget);
+      expect(zweizeilig('–', euroGanz(-480)), findsOneWidget);
+      expect(zweizeilig(euroGanz(150), '+${euroGanz(150)}'), findsOneWidget);
+      expect(zweizeilig(euroGanz(2150), '+${euroGanz(370)}'), findsOneWidget);
+      expect(inKategorien(find.text(euroGanz(1780))), findsOneWidget);
+      expect(inKategorien(find.text(buchungskategorieUmbuchung)), findsNothing);
+      expect(inKategorien(find.text('Gehalt')), findsNothing);
+      // Eine Zeile ohne Beträge steht einzeilig mit „–“.
+      expect(zweizeilig('–', '–'), findsNothing);
+      expect(zweizeilig('Energie', 'nicht mehr in der Liste'), findsNothing);
+      expect(inKategorien(find.text('Energie')), findsOneWidget);
+
+      // Eine Kategorie außerhalb der Liste und die Sammelzeile.
+      expect(zweizeilig('Haustier', 'nicht mehr in der Liste'), findsOneWidget);
+      final sammel = zweizeilig(zeileOhneZuordnung, 'ohne Kategorie, zählt nicht im Budget');
+      expect(sammel, findsOneWidget);
+      final tooltip =
+          tester.widget<Tooltip>(find.ancestor(of: sammel, matching: find.byType(Tooltip)));
+      expect(
+        tooltip.message,
+        'Sondertilgungen und Zahlungen, zu denen es keinen Vertrag gibt. Sie haben keine '
+        'Kategorie und zählen im Budget nicht.',
+      );
+      expect(tooltip.constraints?.maxWidth, 320);
+      expect(
+        tester.widget<Text>(find.text(zeileOhneZuordnung)).style?.color,
+        AppFarben.textSekundaer,
+      );
+      expect(zweizeilig(euroGanz(500), '+${euroGanz(500)}'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Buchungen und Zahlungen steht der Leertext', (tester) async {
+      await starteApp(tester);
+      await _oeffne(tester, 'Mehrjahresübersicht');
+
+      final leer = find.text('Noch keine Buchungen oder Zahlungen.');
+      await tester.ensureVisible(leer);
+      await tester.pumpAndSettle();
+      final karte = find.ancestor(of: leer, matching: find.byType(Card)).first;
+      expect(find.descendant(of: karte, matching: find.text('Ausgaben je Kategorie und Jahr')),
+          findsOneWidget);
+      expect(find.descendant(of: karte, matching: find.textContaining('Aus Haushaltsbuch')),
+          findsOneWidget);
+      // Ohne Jahresspalten keine Kopfzeile; der Text steht mittig in der Karte.
+      expect(find.descendant(of: karte, matching: find.text('Kategorie')), findsNothing);
+      expect(find.descendant(of: karte, matching: find.byType(Datentabelle)), findsNothing);
+      expect(tester.getCenter(leer).dx, closeTo(tester.getCenter(karte).dx, 1));
+      expect(find.byType(KategorienDiagramm), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Fehler betrifft nur die Kategorien', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: ladeMappe,
+        ueberschreiben: [
+          listenwerteProvider(Listen.kategorienAusgaben)
+              .overrideWith((ref) => Stream.error('database is locked')),
+        ],
+      );
+      await _oeffne(tester, 'Mehrjahresübersicht');
+
+      final fehler =
+          find.text('Die Ausgaben je Kategorie konnten nicht berechnet werden: database is locked');
+      expect(fehler, findsOneWidget);
+      expect(tester.widget<Text>(fehler).style?.color, AppFarben.statusKritisch);
+      expect(find.text('Ausgaben je Kategorie und Jahr'), findsOneWidget);
+      expect(find.byType(KategorienDiagramm), findsNothing);
+      // Der übrige Bereich steht wie sonst.
+      expect(find.text('4 archivierte Jahre und das laufende Planjahr'), findsOneWidget);
+      expect(find.byType(VermoegenDiagramm), findsOneWidget);
+      expect(find.text('Entwicklung ${mehrjahre['zeitraum']}'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('acht Jahre brauchen 1144 Breite und lassen sich verschieben', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          for (var jahr = 2019; jahr <= 2026; jahr++) {
+            await buche(db, DateTime.utc(jahr, 5, 3), 'Wohnen', 1000.0 + jahr - 2019);
+          }
+        },
+      );
+      tester.view.physicalSize = const Size(1000, 921);
+      await _oeffne(tester, 'Mehrjahresübersicht');
+
+      final tabelle = tester.widget<Datentabelle>(kategorientabelle());
+      expect(tabelle.spalten, hasLength(9));
+      expect(tabelle.mindestbreite, 1144);
+      expect(find.byType(KategorienDiagramm), findsOneWidget);
+      // Wohnen und die Summe.
+      expect(zweizeilig(euroGanz(1007), '+${euroGanz(1)}'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    for (final (jahre, breite) in [(5, 1024.0), (8, 1280.0)]) {
+      testWidgets('$jahre Jahre bei ${breite.toInt()} Breite: Titel und Satz rollen nicht mit',
+          (tester) async {
+        await starteApp(
+          tester,
+          vorbereiten: (db) async {
+            for (var jahr = 2027 - jahre; jahr <= 2026; jahr++) {
+              await buche(db, DateTime.utc(jahr, 5, 3), 'Wohnen', 1000);
+            }
+          },
+        );
+        tester.view.physicalSize = Size(breite, 900);
+        await _oeffne(tester, 'Mehrjahresübersicht');
+
+        final tabelle = tester.widget<Datentabelle>(kategorientabelle());
+        expect(tabelle.spalten, hasLength(jahre + 1));
+        final satz = find.textContaining('Aus Haushaltsbuch und Zahlungen');
+        await tester.ensureVisible(satz);
+        await tester.pumpAndSettle();
+        final karte = find.ancestor(of: satz, matching: find.byType(Card)).first;
+        final titel = find.text('Ausgaben je Kategorie und Jahr');
+        // Die Tabelle ist breiter als die Karte; Titel und Satz brechen in der Karte um.
+        expect(tester.getSize(karte).width, lessThan(tabelle.mindestbreite));
+        expect(tester.getRect(satz).right, lessThanOrEqualTo(tester.getRect(karte).right));
+        expect(tester.getRect(titel).right, lessThanOrEqualTo(tester.getRect(karte).right));
+
+        // Verschoben wird nur die Tabelle, Titel und Satz bleiben stehen.
+        final links = tester.getTopLeft(satz).dx;
+        await tester.drag(inKategorien(find.text('Kategorie')), const Offset(-300, 0));
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(satz).dx, links);
+        expect(tester.getTopLeft(inKategorien(find.text('Kategorie'))).dx, lessThan(links));
+        expect(tester.takeException(), isNull);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('mehr als fünf Kategorien: „Übrige“ steht zuletzt als Linie in der Legende',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          final kategorien = ['Wohnen', 'Lebensmittel', 'Energie', 'Mobilität', 'Kinder'];
+          for (final (i, k) in [...kategorien, 'Haustier', 'Bücher'].indexed) {
+            await buche(db, DateTime.utc(2025, 3, 4), k, 700.0 - i * 50);
+            await buche(db, DateTime.utc(2026, 3, 4), k, 700.0 - i * 50);
+          }
+        },
+      );
+      await _oeffne(tester, 'Mehrjahresübersicht');
+
+      final diagramm = tester.widget<KategorienDiagramm>(find.byType(KategorienDiagramm));
+      expect(
+        [for (final l in diagramm.linien) (l.name, l.farbindex)],
+        [
+          ('Wohnen', 0),
+          ('Lebensmittel', 1),
+          ('Energie', 2),
+          ('Mobilität', 3),
+          ('Kinder', 4),
+          ('Übrige', null),
+        ],
+      );
+      expect(diagramm.linien.last.werte, [450 + 400, 450 + 400]);
+      final karte =
+          find.ancestor(of: find.byType(KategorienDiagramm), matching: find.byType(Card));
+      final uebrige = find.descendant(of: karte, matching: find.text('Übrige'));
+      final kinder = find.descendant(of: karte, matching: find.text('Kinder'));
+      expect(tester.getTopLeft(uebrige).dx, greaterThan(tester.getTopLeft(kinder).dx));
+      // Die Marke vor dem Namen: eine Linie 16 × 2 statt des Quadrats 10 × 10.
+      Size marke(Finder name) => tester.getSize(find
+          .descendant(
+            of: find.ancestor(of: name, matching: find.byType(Row)).first,
+            matching: find.byType(Container),
+          )
+          .first);
+      expect(marke(uebrige), const Size(16, 2));
+      expect(marke(kinder), const Size(10, 10));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Kategorie „Übrige“ zeigt in der Legende ihr Quadrat, nur die Sammellinie '
+        'einen Strich', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await db.into(db.listenwerte).insert(ListenwerteCompanion.insert(
+                liste: Listen.kategorienAusgaben,
+                wert: 'Übrige',
+                position: 98,
+              ));
+          final kategorien = ['Übrige', 'Wohnen', 'Lebensmittel', 'Energie', 'Mobilität'];
+          for (final (i, k) in [...kategorien, 'Kinder', 'Sonstiges'].indexed) {
+            await buche(db, DateTime.utc(2025, 3, 4), k, 900.0 - i * 100);
+            await buche(db, DateTime.utc(2026, 3, 4), k, 900.0 - i * 100);
+          }
+        },
+      );
+      await _oeffne(tester, 'Mehrjahresübersicht');
+
+      final diagramm = tester.widget<KategorienDiagramm>(find.byType(KategorienDiagramm));
+      expect(
+        [for (final l in diagramm.linien) (l.name, l.farbindex)],
+        [
+          ('Übrige', 0),
+          ('Wohnen', 1),
+          ('Lebensmittel', 2),
+          ('Energie', 3),
+          ('Mobilität', 4),
+          ('Übrige', null),
+        ],
+      );
+      final karte =
+          find.ancestor(of: find.byType(KategorienDiagramm), matching: find.byType(Card));
+      final eintraege = find.descendant(of: karte, matching: find.text('Übrige'));
+      expect(eintraege, findsNWidgets(2));
+      Container marke(Finder name) => tester.widget<Container>(find
+          .descendant(
+            of: find.ancestor(of: name, matching: find.byType(Row)).first,
+            matching: find.byType(Container),
+          )
+          .first);
+      // Zuerst die Kategorie mit dem größten Betrag, zuletzt die Sammellinie.
+      final kategorie = tester.getSize(find.byWidget(marke(eintraege.first)));
+      final sammellinie = tester.getSize(find.byWidget(marke(eintraege.last)));
+      expect(kategorie, const Size(10, 10));
+      expect(
+        (marke(eintraege.first).decoration! as BoxDecoration).color,
+        KategorienDiagramm.farbe(diagramm.linien.first),
+      );
+      expect(sammellinie, const Size(16, 2));
+      await beendeApp(tester);
+    });
+
+    testWidgets('solange die Kategorien laden, dreht sich nur in ihrer Karte ein Kreisel',
+        (tester) async {
+      // Wann der Anbieter lädt, prüft die Gruppe darunter; hier zählt die Karte.
+      await starteApp(
+        tester,
+        vorbereiten: ladeMappe,
+        ueberschreiben: [kategorienjahreProvider.overrideWithValue(const AsyncLoading())],
+      );
+      await _oeffne(tester);
+      // Der Kreisel kommt nie zur Ruhe; deshalb einzelne Bilder statt pumpAndSettle.
+      final chip = _chip('Mehrjahresübersicht');
+      await tester.ensureVisible(chip);
+      await tester.pump();
+      await tester.tap(chip);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      final kreisel = find.byType(CircularProgressIndicator);
+      expect(kreisel, findsOneWidget);
+      final karte = find.ancestor(of: kreisel, matching: find.byType(Card));
+      expect(find.descendant(of: karte, matching: find.text('Ausgaben je Kategorie und Jahr')),
+          findsOneWidget);
+      expect(find.descendant(of: karte, matching: find.textContaining('Aus Haushaltsbuch')),
+          findsOneWidget);
+      expect(find.byType(KategorienDiagramm), findsNothing);
+      // Der übrige Bereich steht wie sonst.
+      expect(find.text('4 archivierte Jahre und das laufende Planjahr'), findsOneWidget);
+      expect(find.byType(VermoegenDiagramm), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Laden und Fehler der Ausgaben je Kategorie', () {
+    /// Alle Quellen des Anbieters ohne Datenbank; [buchungen], [liste] und
+    /// [einstellungen] lassen sich ersetzen.
+    ProviderContainer quellen({
+      Stream<List<BuchungZeile>>? buchungen,
+      Stream<List<String>>? liste,
+      Stream<Map<String, String>>? einstellungen,
+    }) {
+      final container = ProviderContainer(overrides: [
+        buchungenProvider.overrideWith((ref) => buchungen ?? Stream.value(const [])),
+        alleZahlungenProvider.overrideWith((ref) => Stream.value(const [])),
+        vertragsuebersichtProvider.overrideWithValue(const AsyncData([])),
+        listenwerteProvider(Listen.kategorienAusgaben)
+            .overrideWith((ref) => liste ?? Stream.value(const ['Wohnen'])),
+        archivjahreProvider.overrideWith((ref) => Stream.value(const [])),
+        einstellungenProvider.overrideWith(
+          (ref) => einstellungen ?? Stream.value({Einstellung.planjahr.schluessel: '2026'}),
+        ),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(kategorienjahreProvider, (_, _) {});
+      return container;
+    }
+
+    Future<AsyncValue<Kategorienjahre>> nachDenStroemen(ProviderContainer c) async {
+      await pumpEventQueue();
+      return c.read(kategorienjahreProvider);
+    }
+
+    test('mit allen Quellen gibt es einen Wert', () async {
+      final wert = await nachDenStroemen(quellen());
+      expect(wert.hasValue, isTrue);
+      expect(wert.requireValue.jahre, isEmpty);
+    });
+
+    test('lädt, solange eine Quelle lädt', () async {
+      final nie = StreamController<List<BuchungZeile>>();
+      addTearDown(nie.close);
+      final wert = await nachDenStroemen(quellen(buchungen: nie.stream));
+      expect(wert.isLoading, isTrue);
+      expect(wert.hasError, isFalse);
+    });
+
+    test('lädt ohne Planjahr, solange die Einstellungen keinen Fehler haben', () async {
+      final wert = await nachDenStroemen(quellen(einstellungen: Stream.value(const {})));
+      expect(wert.isLoading, isTrue);
+      expect(wert.hasError, isFalse);
+    });
+
+    test('ein Fehler geht vor dem Laden einer anderen Quelle', () async {
+      final nie = StreamController<List<BuchungZeile>>();
+      addTearDown(nie.close);
+      final wert = await nachDenStroemen(
+        quellen(buchungen: nie.stream, liste: Stream.error('database is locked')),
+      );
+      expect(wert.hasError, isTrue);
+      expect(wert.error, 'database is locked');
+    });
+
+    test('ein Fehler der Einstellungen ist ein Fehler, kein Laden', () async {
+      final wert =
+          await nachDenStroemen(quellen(einstellungen: Stream.error('database is locked')));
+      expect(wert.hasError, isTrue);
+    });
   });
 }

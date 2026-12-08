@@ -1,5 +1,5 @@
-/// Wörter und Sätze, die Einnahmen, Ausgaben und Verträge über ihren Verlauf
-/// gleich sagen. [wort] ist jeweils „Betrag“ oder „Beitrag“.
+/// Wörter und Sätze, die Einnahmen, Ausgaben, Verträge und Budget über ihren
+/// Verlauf gleich sagen. [wort] ist jeweils „Betrag“, „Beitrag“ oder „Budget“.
 library;
 
 import '../../core/format.dart';
@@ -12,17 +12,21 @@ const String erstSpeichernText = 'Speichere zuerst deine Änderungen.';
 /// „Betrag ändern ab …“ bzw. „Beitrag ändern ab …“.
 String aenderungAktion(String wort) => '$wort ändern ab …';
 
-/// „Betragsänderung“ bzw. „Beitragsänderungen“.
-String aenderungWort(String wort, {bool mehrzahl = false}) =>
-    mehrzahl ? '${wort}sänderungen' : '${wort}sänderung';
+/// „Betragsänderung“ bzw. „Beitragsänderungen“; ein sächliches Wort hängt
+/// ohne Fugen-s an: „Budgetänderung“.
+String aenderungWort(String wort, {bool mehrzahl = false, bool saechlich = false}) =>
+    '$wort${saechlich ? '' : 's'}änderung${mehrzahl ? 'en' : ''}';
 
 /// Warum sich das Intervall nicht ändern lässt.
 String intervallSperre(String wort) =>
     'Solange es ${aenderungWort(wort, mehrzahl: true)} gibt, bleibt das Intervall fest.';
 
-/// Zweite Zeile unter dem Betrag in den Listen: „ab 02/2027: 255,00 €“.
-String naechsteAenderungText(Stand<double> stand) =>
-    'ab ${monatText(stand.gueltigAb)}: ${euro(stand.wert)}';
+/// Zweite Zeile unter dem Betrag in den Listen: „ab 02/2027: 255,00 €“; mit
+/// [nullText] steht er für den Wert 0: „ab 04/2027: kein Budget“.
+String naechsteAenderungText(Stand<double> stand, {String? nullText}) =>
+    nullText != null && stand.wert == 0
+        ? 'ab ${monatText(stand.gueltigAb)}: $nullText'
+        : 'ab ${monatText(stand.gueltigAb)}: ${euro(stand.wert)}';
 
 /// Gründe für die Rückfrage, wenn ein neuer Beginn oder ein neues Ende
 /// Änderungen aus der Laufzeit schiebt ([neuRuhend]) oder wieder hineinholt

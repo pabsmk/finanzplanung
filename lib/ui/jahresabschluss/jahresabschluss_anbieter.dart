@@ -7,12 +7,15 @@ import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
 import '../../data/posten_repository.dart';
+import '../../domain/haushaltsbuch/datenjahre.dart';
 import '../../domain/jahresabschluss/abschlusswerte.dart';
 import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/jahresabschluss/kategorienjahre.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../../domain/versicherungen/versicherungscheck.dart';
+import '../budget/budget_anbieter.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
@@ -322,10 +325,7 @@ final istjahrProvider = Provider.family<AsyncValue<Istjahr>, int>((ref, jahr) {
   }
   return AsyncData(istjahr(
     jahr,
-    buchungen: [
-      for (final b in buchungen.requireValue)
-        (datum: b.datum, einnahme: b.typ == buchungstypEinnahme, betrag: b.betrag),
-    ],
+    buchungen: [for (final b in buchungen.requireValue) ?istbuchung(b)],
     zahlungen: [for (final z in zahlungen.requireValue) (datum: z.datum, betrag: z.betrag)],
   ));
 });
@@ -412,5 +412,58 @@ final mehrjahresuebersichtProvider = Provider<AsyncValue<Mehrjahresuebersicht>>(
     archiv: [for (final z in archiv.requireValue) jahreswerteAus(z)],
     laufend: abschluss.requireValue.jahreswerte,
     inflation: prozent / 100,
+  ));
+});
+
+/// Ausgaben je Kategorie und Jahr; lädt unabhängig von der Mehrjahresübersicht.
+///
+/// Buchungen zählen nach ihrer Wirkung, Zahlungen unter der Kategorie, die
+/// auch das Budget nimmt – ohne eine stehen sie in der Sammelzeile. Die Tage
+/// der Buchungen bildet der Anbieter selbst, weil das Ist des Budgets
+/// Zahlungen ohne Kategorie weglässt, die Tabelle sie aber braucht.
+final kategorienjahreProvider = Provider<AsyncValue<Kategorienjahre>>((ref) {
+  final buchungen = ref.watch(buchungenProvider);
+  final zahlungen = ref.watch(alleZahlungenProvider);
+  final vertraege = ref.watch(vertragsuebersichtProvider);
+  final liste = ref.watch(listenwerteProvider(Listen.kategorienAusgaben));
+  final archiv = ref.watch(archivjahreProvider);
+  final einstellungen = ref.watch(einstellungenProvider);
+  final planjahr = ref.watch(planjahrProvider);
+
+  final quellen = <AsyncValue<Object?>>[
+    buchungen, zahlungen, vertraege, liste, archiv, einstellungen,
+  ];
+  for (final quelle in quellen) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+  }
+  if (quellen.any((q) => !q.hasValue) || planjahr == null) return const AsyncLoading();
+
+  final kategorien = vertragskategorien(vertraege.requireValue);
+  final ausgaben = <Kategorieausgabe>[
+    for (final b in buchungen.requireValue)
+      if (buchungswirkung(b.typ).zaehltInAusgaben)
+        (
+          datum: b.datum,
+          kategorie: b.kategorie,
+          betrag: b.betrag * buchungswirkung(b.typ).ausgabenfaktor,
+        ),
+    for (final z in zahlungen.requireValue)
+      (datum: z.datum, kategorie: zahlungskategorie(z, kategorien), betrag: z.betrag),
+  ];
+  final buchungstage = [
+    for (final b in buchungen.requireValue)
+      if (buchungswirkung(b.typ).zaehltInAusgaben) b.datum,
+  ];
+  final erstes = erstesDatenjahr(
+    [for (final b in buchungen.requireValue) b.datum],
+    [for (final z in zahlungen.requireValue) z.datum],
+  );
+  return AsyncData(berechneKategorienjahre(
+    ausgaben: ausgaben,
+    buchungstage: buchungstage,
+    kategorienliste: liste.requireValue,
+    erstesJahr: erstes,
+    planjahr: planjahr,
+    planjahrArchiviert: archiv.requireValue.any((z) => z.jahr == planjahr),
   ));
 });

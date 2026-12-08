@@ -21,16 +21,23 @@ import 'kontoimport_ansicht.dart';
 enum _Typfilter {
   alle('Alle'),
   einnahmen('Einnahmen'),
-  ausgaben('Ausgaben');
+  ausgaben('Ausgaben'),
+  umbuchungen('Umbuchungen');
 
   const _Typfilter(this.bezeichnung);
   final String bezeichnung;
 
-  bool passt(BuchungZeile b) => switch (this) {
-        _Typfilter.alle => true,
-        _Typfilter.einnahmen => b.typ == buchungstypEinnahme,
-        _Typfilter.ausgaben => b.typ != buchungstypEinnahme,
-      };
+  /// „Ausgaben“ zeigt alles, was in der Kennzahl „Ausgaben“ zählt – auch
+  /// Erstattungen und unbekannte Typen –, „Umbuchungen“ beide Richtungen.
+  bool passt(BuchungZeile b) {
+    final w = buchungswirkung(b.typ);
+    return switch (this) {
+      _Typfilter.alle => true,
+      _Typfilter.einnahmen => w == Buchungswirkung.einnahme,
+      _Typfilter.ausgaben => w.zaehltInAusgaben,
+      _Typfilter.umbuchungen => w == Buchungswirkung.neutral,
+    };
+  }
 }
 
 /// Modul Haushaltsbuch nach dem gleichnamigen Figma-Screen: Ist-Buchungen
@@ -55,8 +62,9 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
   late DateTime _monat = monatsanfang(ref.read(stichtagProvider));
   bool _ganzesJahr = false;
 
-  /// Ob der Nutzer selbst geblättert hat. Sonst folgt nur die Ansicht nicht dem
-  /// Tageswechsel – eine neue Buchung soll trotzdem den heutigen Tag vorschlagen.
+  /// Ob der Nutzer in einen Zeitraum ohne den heutigen Tag geblättert hat.
+  /// Sonst folgt nur die Ansicht nicht dem Tageswechsel – eine neue Buchung
+  /// soll trotzdem den heutigen Tag vorschlagen.
   bool _geblaettert = false;
   _Typfilter _typ = _Typfilter.alle;
   late bool _kontoimport = widget.mitKontoimport;
@@ -77,9 +85,12 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
       _ganzesJahr ? datum.year == _monat.year : imMonat(datum, _monat);
 
   /// Blättert einen Monat bzw. im Jahresmodus ein Jahr weiter oder zurück.
+  /// Wer zurück in den Zeitraum mit dem heutigen Tag blättert, hat nichts
+  /// Abweichendes mehr gewählt: Der Datumsvorschlag folgt dann wieder dem
+  /// Tageswechsel.
   void _blaettern(int richtung) => setState(() {
         _monat = edate(_monat, richtung * (_ganzesJahr ? 12 : 1));
-        _geblaettert = true;
+        _geblaettert = !_imZeitraum(ref.read(stichtagProvider));
       });
 
   Future<void> _oeffnen([BuchungZeile? buchung]) async {
@@ -115,10 +126,8 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
 
   Widget _inhalt(List<BuchungZeile> alle) {
     final imZeitraum = [for (final b in alle) if (_imZeitraum(b.datum)) b];
-    final summe = istSumme([
-      for (final b in imZeitraum)
-        (datum: b.datum, einnahme: b.typ == buchungstypEinnahme, betrag: b.betrag),
-    ]);
+    // Erstattungen mindern die Ausgaben, Umbuchungen zählen nicht.
+    final summe = istSumme([for (final b in imZeitraum) ?istbuchung(b)]);
     final suchtext = _suche.text.trim().toLowerCase();
     final sichtbar = [
       for (final b in imZeitraum)
@@ -230,6 +239,7 @@ class _Buchungstabelle extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final sekundaer = text.bodyMedium?.copyWith(color: AppFarben.textSekundaer);
     final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+    final gedaempft = text.labelLarge?.copyWith(color: AppFarben.textSekundaer);
 
     return Datentabelle(
       zeilenhoehe: 48,
@@ -239,20 +249,33 @@ class _Buchungstabelle extends StatelessWidget {
         Tabellenspalte('Datum', breite: 92),
         Tabellenspalte('Beschreibung'),
         Tabellenspalte('Kategorie', breite: 220),
-        Tabellenspalte('Typ', breite: 120),
+        Tabellenspalte('Typ', breite: 160),
         Tabellenspalte('Betrag', breite: 120, rechts: true),
       ],
       zeilen: buchungen.length,
       onTap: (i) => onTap(buchungen[i]),
       zellen: (context, i) {
         final b = buchungen[i];
-        final einnahme = b.typ == buchungstypEinnahme;
+        final wirkung = buchungswirkung(b.typ);
+        final chiptyp = switch (wirkung) {
+          Buchungswirkung.einnahme => StatusTyp.positiv,
+          Buchungswirkung.ausgabe || Buchungswirkung.neutral => StatusTyp.neutral,
+          Buchungswirkung.erstattung => StatusTyp.info,
+          Buchungswirkung.unbekannt => StatusTyp.warnung,
+        };
+        // Eine Erstattung steht mit Minus, wie sie in den Ausgaben zählt; eine
+        // Umbuchung zählt nirgends, deshalb ist nur ihr Betrag gedämpft.
+        final betrag = switch (wirkung) {
+          Buchungswirkung.erstattung => Text(euro(-b.betrag), style: betont),
+          Buchungswirkung.neutral => Text(euro(b.betrag), style: gedaempft),
+          _ => Text(euro(b.betrag), style: betont),
+        };
         return [
           Text(datumText(b.datum), style: sekundaer),
           Text(b.beschreibung, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
           Text(b.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
-          StatusChip(typ: einnahme ? StatusTyp.positiv : StatusTyp.neutral, text: b.typ),
-          Text(euro(b.betrag), style: betont),
+          StatusChip(typ: chiptyp, text: b.typ),
+          betrag,
         ];
       },
     );

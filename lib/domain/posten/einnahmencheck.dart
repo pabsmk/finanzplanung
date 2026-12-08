@@ -2,15 +2,17 @@ import '../../core/excel/datum.dart';
 import '../../core/excel/runden.dart';
 import 'monatswert.dart';
 
-/// Ab dieser Differenz in Euro gilt ein Eingang als abweichend.
+/// Ab dieser Differenz in Euro gilt ein Eingang bzw. eine Abbuchung als
+/// abweichend.
 const eingangToleranz = 1.0;
 
 /// Weicht eine Buchung stärker vom geplanten Betrag ab (Anteil, 0,25 = 25 %),
-/// gehört sie nicht zu dieser Einnahme – etwa eine Sonderzahlung in derselben
-/// Kategorie.
+/// gehört sie nicht zu diesem Posten – etwa eine Sonderzahlung in derselben
+/// Kategorie. Gilt für Eingang bzw. Abbuchung gleich.
 const eingangHoechstabweichung = 0.25;
 
-/// So viele Monate bis zum Stichtag durchsucht der Abgleich nach einem Eingang.
+/// So viele Monate bis zum Stichtag durchsucht der Abgleich nach einem Eingang
+/// bzw. einer Abbuchung.
 const eingangMonate = 3;
 
 /// Was der Abgleich von einer geplanten Einnahme braucht.
@@ -45,6 +47,62 @@ class Eingang {
   bool get abweichend => abweichung.abs() >= eingangToleranz;
 }
 
+/// Ordnet jedem monatlichen Posten die Buchung seines jüngsten Monats zu.
+/// Wert: der Monat, der Index der Buchung in [buchungen] und der Planbetrag.
+///
+/// Teilnehmen Posten, die zwölfmal im Jahr mit einem Betrag über 0 fällig
+/// sind und am [stichtag] laufen. Eine Buchung gehört zu einem Posten, wenn
+/// Kategorie und Monat passen und der Betrag höchstens um
+/// [eingangHoechstabweichung] abweicht. Teilen sich mehrere Posten eine
+/// Kategorie, bekommt jeder die Buchung mit dem nächstliegenden Betrag; jede
+/// Buchung gehört höchstens zu einem Posten. Durchsucht werden der Monat des
+/// Stichtags und die Monate davor ([eingangMonate]).
+Map<int, ({DateTime monat, int buchung, double geplant})> postenbuchungenZuordnen({
+  required Iterable<GeplanteEinnahme> posten,
+  required List<Einnahmebuchung> buchungen,
+  required DateTime stichtag,
+}) {
+  final offen = [
+    for (final e in posten)
+      if (e.zahlungenProJahr == 12 &&
+          e.betrag > 0 &&
+          postenstatus(beginn: e.beginn, ende: e.ende, tag: stichtag) == Postenstatus.aktiv)
+        e,
+  ];
+  final ergebnis = <int, ({DateTime monat, int buchung, double geplant})>{};
+  for (var zurueck = 0; zurueck < eingangMonate && offen.isNotEmpty; zurueck++) {
+    final monat = edate(monatsanfang(stichtag), -zurueck);
+    // Index in [buchungen] statt der Buchung selbst, damit der Aufrufer
+    // weitere Angaben der Buchung nachschlagen kann.
+    final imMonat = [
+      for (final (j, b) in buchungen.indexed)
+        if (monatsnummer(b.datum) == monatsnummer(monat) && !b.datum.isAfter(stichtag)) j,
+    ];
+    // Alle Paare aus offenem Posten und passender Buchung, die
+    // nächstliegenden Beträge zuerst.
+    final paare = [
+      for (final e in offen)
+        if (aktivImMonat(beginn: e.beginn, ende: e.ende, monat: monat))
+          for (final (i, j) in imMonat.indexed)
+            if (buchungen[j].kategorie == e.kategorie &&
+                (buchungen[j].betrag - e.betrag).abs() <= e.betrag * eingangHoechstabweichung)
+              (einnahme: e, buchung: i, abstand: (buchungen[j].betrag - e.betrag).abs()),
+    ]..sort((a, b) => a.abstand.compareTo(b.abstand));
+    final vergeben = <int>{};
+    for (final paar in paare) {
+      final id = paar.einnahme.id;
+      if (ergebnis.containsKey(id) || !vergeben.add(paar.buchung)) continue;
+      ergebnis[id] = (
+        monat: monat,
+        buchung: imMonat[paar.buchung],
+        geplant: paar.einnahme.betrag,
+      );
+    }
+    offen.removeWhere((e) => ergebnis.containsKey(e.id));
+  }
+  return ergebnis;
+}
+
 /// Vergleicht jede monatliche Einnahme, die am [stichtag] läuft, mit ihrem
 /// jüngsten Eingang im Haushaltsbuch. Das Ergebnis ordnet der Kennung einer
 /// Einnahme ihren Eingang zu; fehlt sie, gab es nichts zu vergleichen.
@@ -59,41 +117,11 @@ Map<int, Eingang> gleicheEinnahmenAb({
   required Iterable<Einnahmebuchung> buchungen,
   required DateTime stichtag,
 }) {
-  final offen = [
-    for (final e in einnahmen)
-      if (e.zahlungenProJahr == 12 &&
-          e.betrag > 0 &&
-          postenstatus(beginn: e.beginn, ende: e.ende, tag: stichtag) == Postenstatus.aktiv)
-        e,
-  ];
-  final ergebnis = <int, Eingang>{};
-  for (var zurueck = 0; zurueck < eingangMonate && offen.isNotEmpty; zurueck++) {
-    final monat = edate(monatsanfang(stichtag), -zurueck);
-    final imMonat = [
-      for (final b in buchungen)
-        if (monatsnummer(b.datum) == monatsnummer(monat) && !b.datum.isAfter(stichtag)) b,
-    ];
-    // Alle Paare aus offener Einnahme und passender Buchung, die
-    // nächstliegenden Beträge zuerst.
-    final paare = [
-      for (final e in offen)
-        if (aktivImMonat(beginn: e.beginn, ende: e.ende, monat: monat))
-          for (final (i, b) in imMonat.indexed)
-            if (b.kategorie == e.kategorie &&
-                (b.betrag - e.betrag).abs() <= e.betrag * eingangHoechstabweichung)
-              (einnahme: e, buchung: i, abstand: (b.betrag - e.betrag).abs()),
-    ]..sort((a, b) => a.abstand.compareTo(b.abstand));
-    final vergeben = <int>{};
-    for (final paar in paare) {
-      final id = paar.einnahme.id;
-      if (ergebnis.containsKey(id) || !vergeben.add(paar.buchung)) continue;
-      ergebnis[id] = Eingang(
-        monat: monat,
-        betrag: imMonat[paar.buchung].betrag,
-        geplant: paar.einnahme.betrag,
-      );
-    }
-    offen.removeWhere((e) => ergebnis.containsKey(e.id));
-  }
-  return ergebnis;
+  final liste = buchungen.toList();
+  return {
+    for (final MapEntry(key: id, value: z)
+        in postenbuchungenZuordnen(posten: einnahmen, buchungen: liste, stichtag: stichtag)
+            .entries)
+      id: Eingang(monat: z.monat, betrag: liste[z.buchung].betrag, geplant: z.geplant),
+  };
 }

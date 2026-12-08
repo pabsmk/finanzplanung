@@ -187,8 +187,9 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('nach bewusstem Blättern schlägt das Haushaltsbuch den Ersten des Monats vor',
-      (tester) async {
+  testWidgets(
+      'nach bewusstem Blättern schlägt das Haushaltsbuch den Ersten des Monats vor, '
+      'zurück im heutigen Monat wieder den Tag', (tester) async {
     var jetzt = DateTime(2026, 11, 30, 23, 59, 30);
     await starteApp(tester, vorbereiten: _eineBuchung, uhr: () => jetzt);
     await _oeffneHaushaltsbuch(tester);
@@ -204,9 +205,9 @@ void main() {
     await tester.pump(const Duration(seconds: 31));
     await tester.pumpAndSettle();
 
-    // Geblättert ist geblättert: Der gezeigte November liegt jetzt in der
-    // Vergangenheit – wie bei jedem anderen Monat dessen Erster.
-    expect(await _vorgabeNeueBuchung(tester), '01.11.2026');
+    // Zurück in den Monat mit dem heutigen Tag geblättert: Die Vorgabe folgt
+    // dem Tageswechsel.
+    expect(await _vorgabeNeueBuchung(tester), '01.12.2026');
     await tester.tap(find.byTooltip('Weiter'));
     await tester.pumpAndSettle();
     expect(await _vorgabeNeueBuchung(tester), '01.12.2026');

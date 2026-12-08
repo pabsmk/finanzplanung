@@ -1,7 +1,10 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/jahresplan/abrechnung_dialog.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -68,6 +71,121 @@ void main() {
     expect(find.text('10.718'), findsOneWidget);
     // Abweichung: im November 793 € mehr ausgegeben als geplant.
     expect(find.text('793'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Tabelle „Ist“ zeigt die Abweichung der Einnahmen mit Erklärung',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneJahresplan(tester);
+
+    // Zwischen „Ist-Saldo“ und „Abweichung Ausgaben“.
+    double oben(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(oben('Ist-Saldo'), lessThan(oben('Abweichung Einnahmen')));
+    expect(oben('Abweichung Einnahmen'), lessThan(oben('Abweichung Ausgaben')));
+
+    // Oktober und November je 5.359 € statt 6.664,19 €; im Jahr die Summe der
+    // ungerundeten Monatswerte.
+    final monate = find.text('-1.305');
+    expect(monate, findsNWidgets(2));
+    final jahr = find.text('-2.610');
+    expect(jahr, findsOneWidget);
+    for (final e in [...monate.evaluate(), ...jahr.evaluate()]) {
+      expect((e.widget as Text).style?.color, AppFarben.statusKritisch);
+    }
+
+    const einnahmen = 'Ist-Einnahmen minus geplante Einnahmen, nur in Monaten mit Buchungen '
+        '(ohne Umbuchungen). Weniger als geplant steht in Rot. Jährliche Beträge sind im Plan '
+        'auf alle Monate verteilt. Ein Guthaben vom Versorger zählt im Ist als Einnahme, im '
+        'Plan unter „Abrechnungen“. Der laufende Monat ist erst vollständig, wenn alle '
+        'Eingänge gebucht sind.';
+    const ausgaben = 'Ist-Ausgaben minus geplante Ausgaben gesamt, nur in Monaten mit '
+        'Buchungen (ohne Umbuchungen). Mehr als geplant steht in Rot.';
+    // Nur die beiden Abweichungen erklären sich, und zwar am Namen.
+    for (final (name, erklaerung) in [
+      ('Abweichung Einnahmen', einnahmen),
+      ('Abweichung Ausgaben', ausgaben),
+    ]) {
+      final tooltip = tester.widget<Tooltip>(
+        find.ancestor(of: find.text(name), matching: find.byType(Tooltip)),
+      );
+      expect(tooltip.message, erklaerung);
+      expect(tooltip.constraints?.maxWidth, 320);
+    }
+    for (final name in ['Ist-Einnahmen', 'Ist-Ausgaben', 'Ist-Saldo', 'Einnahmen']) {
+      expect(
+        find.ancestor(of: find.text(name).first, matching: find.byType(Tooltip)),
+        findsNothing,
+        reason: name,
+      );
+    }
+
+    final maus = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await maus.addPointer(location: Offset.zero);
+    addTearDown(maus.removePointer);
+    for (final (name, erklaerung) in [
+      ('Abweichung Einnahmen', einnahmen),
+      ('Abweichung Ausgaben', ausgaben),
+    ]) {
+      await tester.ensureVisible(find.text(name));
+      await tester.pumpAndSettle();
+      await maus.moveTo(tester.getCenter(find.text(name)));
+      await tester.pumpAndSettle();
+      expect(find.text(erklaerung), findsOneWidget, reason: name);
+      expect(tester.getSize(find.text(erklaerung)).width, lessThanOrEqualTo(320), reason: name);
+      await maus.moveTo(Offset.zero);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+      expect(find.text(erklaerung), findsNothing, reason: name);
+    }
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Vorschau aufs Folgejahr hat keine Tabelle „Ist“', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneJahresplan(tester);
+    expect(find.text('Abweichung Einnahmen'), findsOneWidget);
+    await _vorschau(tester);
+    expect(find.text('Ist'), findsNothing);
+    expect(find.text('Abweichung Einnahmen'), findsNothing);
+    expect(find.text('Abweichung Ausgaben'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine Abweichung der Einnahmen, die gerundet 0 ist, steht als „–“ ohne Rot',
+      (tester) async {
+    await starteApp(
+      tester,
+      vorbereiten: (db) async {
+        await ladeMappe(db);
+        // Im Oktober fehlen dann nur noch 0,19 € zu den geplanten Einnahmen.
+        await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 10, 20),
+              beschreibung: 'Nachzahlung',
+              kategorie: 'Sonstiges',
+              typ: buchungstypEinnahme,
+              betrag: 1305,
+            ));
+      },
+    );
+    await _oeffneJahresplan(tester);
+
+    final name = find.text('Abweichung Einnahmen');
+    await tester.ensureVisible(name);
+    await tester.pumpAndSettle();
+    final hoehe = tester.getCenter(name).dy;
+    final striche = [
+      for (final e in find.text('–').evaluate())
+        if ((tester.getCenter(find.byWidget(e.widget)).dy - hoehe).abs() < 1) e.widget as Text,
+    ];
+    // Oktober; die Monate ohne Buchungen bleiben leer.
+    expect(striche, hasLength(1));
+    expect(striche.single.style?.color, AppFarben.textPrimaer);
+    // November weiter -1.305, das Jahr -1.305,39.
+    final rot = find.text('-1.305');
+    expect(rot, findsNWidgets(2));
+    for (final e in rot.evaluate()) {
+      expect((e.widget as Text).style?.color, AppFarben.statusKritisch);
+    }
     await beendeApp(tester);
   });
 

@@ -401,6 +401,34 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('die Aufgabe Budgets nennt Budgetänderungen zum 01.01. und bleibt von Hand',
+      (tester) async {
+    await _starte(
+      tester,
+      uhr: () => _neujahr,
+      parameter: null,
+      vorbereiten: _nachDemAbschluss,
+    );
+    await _oeffneCheckliste(tester);
+
+    const budgets = 'Budgets für das neue Jahr festlegen';
+    expect(
+      _inZeile(
+        budgets,
+        find.text('Neue Budgets mit „Budget ändern ab …“ zum 01.01. eintragen – '
+            'das alte Jahr behält seine Budgets'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Monatsbudget je Kategorie anpassen'), findsNothing);
+    // Die App erkennt die Aufgabe nicht: kein Haken, keine Marke, der Knopf führt zum Budget.
+    expect(_haken(tester, budgets), isFalse);
+    expect(_erkannt(budgets), isFalse);
+    await _tippe(tester, _inZeile(budgets, find.widgetWithText(TextButton, 'Budget')));
+    expect(find.text('Ganzes Jahr'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
   testWidgets('eine einzige Abrechnung: der Befund steht in der Einzahl', (tester) async {
     await _starte(
       tester,

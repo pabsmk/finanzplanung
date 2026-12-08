@@ -207,7 +207,8 @@ class Buchungen extends Table {
   TextColumn get beschreibung => text()();
   TextColumn get kategorie => text()();
 
-  /// „Einnahme“ oder „Ausgabe“.
+  /// Einer der Texte aus `bekannteBuchungstypen`
+  /// (lib/data/buchungen_repository.dart); ein anderer Text zählt als Ausgabe.
   TextColumn get typ => text()();
   RealColumn get betrag => real()();
 }
@@ -241,6 +242,25 @@ class Budgets extends Table {
 
   @override
   Set<Column> get primaryKey => {kategorie};
+}
+
+/// Budgetverlauf einer Kategorie: das Monatsbudget ab einem Monatsersten.
+/// Bis zur ersten Zeile gilt [Budgets.betrag], fehlt die Zeile: 0.
+@DataClassName('BudgetstandZeile')
+class Budgetstaende extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Name der Kategorie wie in [Budgets.kategorie]; ohne `references`.
+  TextColumn get kategorie => text()();
+
+  /// Monatserster, ab dem [betrag] gilt.
+  TextColumn get gueltigAb => text().map(const DatumConverter())();
+
+  /// Monatsbudget ab [gueltigAb]; 0 heißt: ab dann kein Budget.
+  RealColumn get betrag => real()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [{kategorie, gueltigAb}];
 }
 
 /// tblVermoegen – Konten, Depots und Sachwerte mit ihrem aktuellen Stand.
@@ -843,6 +863,15 @@ class Stichworte extends Table {
 
   /// „Haushaltsbuch“ oder „Zahlungen“.
   TextColumn get ziel => text().withDefault(const Constant('Haushaltsbuch'))();
+
+  /// [zahlungsartVertrag] oder [zahlungsartKreditrate]; mit [zuordnung] immer
+  /// gemeinsam geschrieben. Gebrauch: Kontoimport.
+  TextColumn get zahlungsart => text().nullable()();
+
+  /// Name des gemerkten Vertrags bzw. Kredits; leer (`null` oder '') heißt
+  /// „automatisch“. Ohne `references`: Bezug über den Namen wie bei
+  /// [Zahlungen.zuordnung].
+  TextColumn get zuordnung => text().nullable()();
 }
 
 /// tblImport – eingelesene Buchungen des Kontos, die noch nicht ins
@@ -1055,6 +1084,7 @@ class NeuereDatenbank implements Exception {
   Termine,
   Abrechnungen,
   Budgets,
+  Budgetstaende,
   Vermoegenspositionen,
   Sparziele,
   Vermoegensstaende,
@@ -1104,7 +1134,7 @@ class AppDatenbank extends _$AppDatenbank {
         }));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 18;
+  static const schema = 19;
 
   @override
   int get schemaVersion => schema;
@@ -1125,7 +1155,7 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
-        // Regeln für jeden neuen Schritt (die Schritte bis Stand 18 sind
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 19 sind
         // veröffentlicht und bleiben, wie sie sind):
         // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
         //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
@@ -1140,6 +1170,10 @@ class AppDatenbank extends _$AppDatenbank {
         //   nach. Eine neue Vorgabe-Kategorie kommt als Schritt über
         //   [listenwertAnhaengen] – beim Öffnen nie, sonst käme eine gelöschte
         //   Kategorie bei jedem Start zurück.
+        // - Die feste Liste `buchungstypen` führt nur die Typen der Mappe
+        //   („Einnahme“, „Ausgabe“). Die Typen, die die App zusätzlich kennt
+        //   (Erstattung, Umbuchung), stehen als Konstanten in
+        //   `lib/data/buchungen_repository.dart` und nie in [festeListen].
         // - Neue Werte von Steuer- und Sozialparametern sind kein Schritt: Sie
         //   kommen als neue Lieferung in `lib/data/seed/parameterlieferungen.dart`.
         // - Zu jedem neuen Stand gehört ein Altstand unter
@@ -1274,6 +1308,14 @@ class AppDatenbank extends _$AppDatenbank {
               await spalteAnlegen(m, t, t.kuendigungsfristTage);
               await spalteAnlegen(m, t, t.laufzeitAb);
               await spalteAnlegen(m, t, t.betragstoleranz);
+            }
+            // Version 19: Budgetverlauf (Budgetänderungen je Kategorie) und am
+            // Stichwort gemerkter Vertrag oder Kredit.
+            if (von < 19) {
+              await tabelleAnlegen(m, budgetstaende);
+              final t = stichworte;
+              await spalteAnlegen(m, t, t.zahlungsart);
+              await spalteAnlegen(m, t, t.zuordnung);
             }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);
@@ -1694,7 +1736,8 @@ class AppDatenbank extends _$AppDatenbank {
       });
 
   /// Legt die Stichwörter der Finanzmappe für den Kontoimport an – hinter
-  /// denen, die schon in der Liste stehen.
+  /// denen, die schon in der Liste stehen. Vertrag oder Kredit merkt sich ein
+  /// Stichwort ab Werk nicht; `zahlungsart` und `zuordnung` bleiben leer.
   Future<void> stichwortlisteAnlegen() async {
     final bisher = await (selectOnly(stichworte)..addColumns([stichworte.position.max()]))
         .map((z) => z.read(stichworte.position.max()))

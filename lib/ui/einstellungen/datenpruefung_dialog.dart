@@ -23,6 +23,8 @@ import '../widgets/formularzeile.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../zaehler/zaehler_hilfen.dart' show Dialogfusstext, auswahlpfeil;
+import '../zahlungen/zahlungen_anbieter.dart' show festgehaltenProvider;
+import '../zahlungen/zahlungshinweise.dart' show festhaltetext;
 import 'datenpruefung_anbieter.dart';
 import 'einstellung_dialoge.dart' show anzahlText, aufzaehlung;
 import 'einstellungen_anbieter.dart';
@@ -79,13 +81,11 @@ Future<void> meldeDatenpruefung(
     return;
   }
   while (true) {
-    // Eine Handwahl ohne Ziel ist harmlos: Beim Übernehmen schlägt die App
-    // selbst etwas vor. Früher geteilte Einträge rechnen richtig; das
-    // Zusammenführen ist nur ein Angebot. Dafür öffnet sich nichts von selbst.
-    if (befunde.every((b) =>
-        b.art == Befundart.handwahlOhneZiel || b.art == Befundart.postenGeteilt)) {
-      return;
-    }
+    // Eine Handwahl oder ein Stichwort ohne Ziel ist harmlos: Beim Übernehmen
+    // schlägt die App selbst etwas vor. Früher geteilte Einträge und Einnahmen
+    // unter Ausgaben-Kategorien rechnen wie bisher; Zusammenführen und „Als
+    // Erstattung führen“ sind nur Angebote. Dafür öffnet sich nichts von selbst.
+    if (befunde.every((b) => _oeffnetNichtVonSelbst.contains(b.art))) return;
     // Hat der Nutzer unterdessen selbst einen Dialog geöffnet, wartet die
     // Prüfung, bis er wieder zu ist – nie zwei Dialoge übereinander. Wird die
     // App abgebaut oder gilt ein anderer Start, endet das Warten.
@@ -117,6 +117,14 @@ Future<void> meldeDatenpruefung(
   }
 }
 
+/// Befunde, für die sich „Daten prüfen“ nach einem Update nicht von selbst öffnet.
+const _oeffnetNichtVonSelbst = {
+  Befundart.handwahlOhneZiel,
+  Befundart.stichwortOhneZiel,
+  Befundart.einnahmeUnterAusgaben,
+  Befundart.postenGeteilt,
+};
+
 /// In diesem Abstand sieht die Datenprüfung nach einem Update nach, ob der
 /// Dialog, den der Nutzer inzwischen geöffnet hat, wieder zu ist.
 const datenpruefungWartetakt = Duration(milliseconds: 200);
@@ -129,6 +137,7 @@ const _traegerworte = {
   Prueftabelle.vertraege: ('Vertrag', 'Verträgen'),
   Prueftabelle.buchungen: ('Buchung', 'Buchungen'),
   Prueftabelle.budgets: ('Budget', 'Budgets'),
+  Prueftabelle.budgetstaende: ('Budgetänderung', 'Budgetänderungen'),
   Prueftabelle.stichworte: ('Stichwort', 'Stichwörtern'),
   Prueftabelle.importzeilen: ('Zeile der Importliste', 'Zeilen der Importliste'),
 };
@@ -205,12 +214,24 @@ const _geteiltErklaerung = '„Betrag ändern ab …“ hat diese Einträge frü
     'Zusammengeführt wird jeder ein Eintrag mit Betragsverlauf; Jahresplan, Budget und Steuer '
     'bleiben gleich.';
 
-/// Die Sicherung vor dem Zusammenführen ließ sich nicht anlegen.
+/// Kopf des Abschnitts mit den Einnahmen unter Kategorien, die nur die
+/// Ausgaben führen.
+const _erstattungTitel = 'Einnahmen unter Ausgaben-Kategorien';
+const _erstattungErklaerung = 'Diese Buchungen sind als Einnahme unter einer Kategorie '
+    'gebucht, die nur in der Liste der Ausgaben steht – oft Erstattungen aus dem Kontoimport. '
+    'Als Erstattung geführt, mindern sie die Ausgaben der Kategorie, statt als Einnahme zu '
+    'zählen; die Einnahmen im Haushaltsbuch und im Jahresplan sinken entsprechend.';
+
+/// Die Sicherung vor einer Abhilfe, die sich nicht rückgängig machen lässt,
+/// ließ sich nicht anlegen.
 class _SicherungFehlt implements Exception {
-  const _SicherungFehlt();
+  const _SicherungFehlt(this.was);
+
+  /// „zusammengeführt“ oder „umgestellt“.
+  final String was;
 
   @override
-  String toString() => 'Die Sicherung ließ sich nicht anlegen – es wurde nichts zusammengeführt.';
+  String toString() => 'Die Sicherung ließ sich nicht anlegen – es wurde nichts $was.';
 }
 
 /// „2 Betragsänderungen“ – so viele hat ein geteilter Eintrag nach dem Zusammenführen.
@@ -353,6 +374,45 @@ bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
         erklaerung: (b.einnahmen ?? false)
             ? 'Szenarien, Zuschüsse und Steuer erkennen sie am Namen.'
             : 'Der Versicherungscheck erkennt sie am Namen.',
+      );
+    case Befundart.buchungstypUnbekannt:
+      return (
+        titel: einer
+            ? '1 Buchung mit dem unbekannten Typ „${b.bezug}“'
+            : '$n Buchungen mit dem unbekannten Typ „${b.bezug}“',
+        erklaerung: einer
+            ? 'Sie zählt als Ausgabe. Öffne sie im Haushaltsbuch und wähle einen bekannten '
+                'Typ. ${_betragUndZeitraum(b)}'
+            : 'Sie zählen als Ausgaben. Öffne sie im Haushaltsbuch und wähle je einen '
+                'bekannten Typ. ${_betragUndZeitraum(b)}',
+      );
+    case Befundart.stichwortOhneZiel:
+      final stichworte = aufzaehlung([for (final z in b.zeilen) '„${z.bezeichnung}“']);
+      final ziel = switch (b.kredit) {
+        false => 'Den Vertrag gibt es nicht',
+        true => 'Den Kredit gibt es nicht',
+        null => 'Ob ein Vertrag oder ein Kredit gemeint ist, hat die App nicht gespeichert',
+      };
+      return (
+        titel: einer
+            ? '1 Stichwort zeigt auf „${b.bezug}“'
+            : '$n Stichwörter zeigen auf „${b.bezug}“',
+        erklaerung: '$ziel; für Abbuchungen mit $stichworte schlägt die App selbst etwas vor.',
+      );
+    case Befundart.kategorieUmbuchungInListe:
+      return (
+        titel: 'Kategorie „${b.bezug}“ in der Liste der ${_listenname(b)}',
+        erklaerung: 'Der Name ist jetzt für Umbuchungen zwischen eigenen Konten vergeben; im '
+            'Kontoimport und am Stichwort bedeutet „Umbuchung“ immer eine Umbuchung. Benenne '
+            'die Kategorie unter „Einstellungen › Auswahllisten“ um. Ihre Einnahmen, Ausgaben '
+            'und Buchungen zählen bis dahin wie bisher.',
+      );
+    case Befundart.einnahmeUnterAusgaben:
+      return (
+        titel: einer
+            ? '1 Buchung vom Typ „Einnahme“ unter „${b.bezug}“'
+            : '$n Buchungen vom Typ „Einnahme“ unter „${b.bezug}“',
+        erklaerung: _betragUndZeitraum(b),
       );
     case Befundart.postenGeteilt:
       // Je Glied der Betrag bis zum Tag vor dem Beginn des nächsten.
@@ -577,7 +637,7 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
       // Ohne Sicherung wird nichts geändert: Zusammenführen lässt sich nicht
       // rückgängig machen.
       if (await ref.read(sicherungslaufProvider.notifier).jetzt() == null) {
-        throw const _SicherungFehlt();
+        throw const _SicherungFehlt('zusammengeführt');
       }
       await ref.read(postenRepositoryProvider).zusammenfuehren(
             (b.einnahmen ?? false) ? Postenart.einnahme : Postenart.ausgabe,
@@ -586,6 +646,55 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
       return '„${b.bezug}“ ist jetzt ein Eintrag mit Betragsverlauf.';
     });
   }
+
+  Future<void> _alsErstattungFuehren(Befund b) async {
+    final n = b.zeilen.length;
+    final summe = euro(_summe(b));
+    final was = n == 1
+        ? 'Die Buchung vom Typ „Einnahme“ unter „${b.bezug}“ über $summe wird eine '
+            'Erstattung. Sie zählt dann nicht mehr als Einnahme, sondern mindert die Ausgaben '
+            'von „${b.bezug}“.'
+        : 'Die $n Buchungen vom Typ „Einnahme“ unter „${b.bezug}“ über zusammen $summe '
+            'werden Erstattungen. Sie zählen dann nicht mehr als Einnahmen, sondern mindern die '
+            'Ausgaben von „${b.bezug}“.';
+    final bestaetigt = await rueckfrage(
+      context,
+      titel: 'Als Erstattung führen?',
+      text: '$was\n\nVorher legt die App eine Sicherung an.',
+      bestaetigen: 'Als Erstattung führen',
+      // Archivierte Jahre rechnet die App nicht neu; das soll der Nutzer vorher wissen.
+      hinweis: festhaltetext(
+        daten: [for (final z in b.zeilen) ?z.datum],
+        restschuld: false,
+        festgehalten: ref.read(festgehaltenProvider),
+      ),
+      hinweisTyp: StatusTyp.warnung,
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(() async {
+      // Ohne Sicherung wird nichts geändert: Den alten Typ merkt sich die App nicht.
+      if (await ref.read(sicherungslaufProvider.notifier).jetzt() == null) {
+        throw const _SicherungFehlt('umgestellt');
+      }
+      final umgestellt =
+          await ref.read(datenpruefungRepositoryProvider).alsErstattungFuehren(b.bezug, _ids(b));
+      return switch (umgestellt) {
+        0 => 'Nichts umgestellt – unter „${b.bezug}“ steht keine Einnahme mehr.',
+        1 => '1 Buchung unter „${b.bezug}“ als Erstattung geführt.',
+        _ => '$umgestellt Buchungen unter „${b.bezug}“ als Erstattung geführt.',
+      };
+    });
+  }
+
+  Future<void> _stichwortzuordnungVerwerfen(Befund b) => _abhelfen(() async {
+        final n =
+            await ref.read(datenpruefungRepositoryProvider).stichwortzuordnungVerwerfen(_ids(b));
+        return switch (n) {
+          0 => 'Nichts verworfen – der Vertrag oder Kredit ist wieder da.',
+          1 => 'Zuordnung am Stichwort verworfen.',
+          _ => 'Zuordnung bei $n Stichwörtern verworfen.',
+        };
+      });
 
   /// Die Textknöpfe eines Befunds – was die Prüfung als Abhilfe nennt, in der
   /// Reihenfolge anlegen, zuordnen, löschen.
@@ -613,6 +722,14 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
       Befundart.handwahlOhneZiel => [
           if (mit(Abhilfe.loeschen)) knopf('Handwahl verwerfen', () => _handwahlVerwerfen(b)),
         ],
+      Befundart.stichwortOhneZiel => [
+          if (mit(Abhilfe.loeschen))
+            knopf('Zuordnung verwerfen', () => _stichwortzuordnungVerwerfen(b)),
+        ],
+      Befundart.einnahmeUnterAusgaben => [
+          if (mit(Abhilfe.alsErstattung))
+            knopf('Als Erstattung führen …', () => _alsErstattungFuehren(b)),
+        ],
       Befundart.unterzeileOhneHaupteintrag => [
           if (mit(Abhilfe.loeschen)) knopf('Löschen', () => _unterzeilenLoeschen(b), rot: true),
         ],
@@ -620,7 +737,11 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
           if (mit(Abhilfe.zusammenfuehren))
             knopf('Zusammenführen …', () => _zusammenfuehren(b)),
         ],
-      Befundart.dateiBeschaedigt || Befundart.nameDoppelt => const [],
+      Befundart.dateiBeschaedigt ||
+      Befundart.nameDoppelt ||
+      Befundart.buchungstypUnbekannt ||
+      Befundart.kategorieUmbuchungInListe =>
+        const [],
     };
   }
 
@@ -630,15 +751,23 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     final befunde = _befunde;
     final nichtLesbar = _nichtLesbar;
     final abhilfeFehler = _abhilfeFehler;
-    // Früher geteilte Einträge sind keine Auffälligkeit, nur ein Angebot: Sie
-    // stehen in einem eigenen Abschnitt unter den übrigen Befunden.
+    // Die Rückfrage „Als Erstattung führen?“ liest die archivierten Jahre; so
+    // stehen sie bereit, wenn der Nutzer den Knopf drückt.
+    ref.watch(festgehaltenProvider);
+    // Einnahmen unter Ausgaben-Kategorien und früher geteilte Einträge sind
+    // keine Auffälligkeit, nur ein Angebot: Sie stehen in eigenen Abschnitten
+    // unter den übrigen Befunden.
+    final erstattung = [
+      for (final b in befunde ?? const <Befund>[])
+        if (b.art == Befundart.einnahmeUnterAusgaben) b,
+    ];
     final geteilt = [
       for (final b in befunde ?? const <Befund>[])
         if (b.art == Befundart.postenGeteilt) b,
     ];
     final andere = [
       for (final b in befunde ?? const <Befund>[])
-        if (b.art != Befundart.postenGeteilt) b,
+        if (b.art != Befundart.postenGeteilt && b.art != Befundart.einnahmeUnterAusgaben) b,
     ];
     final beschaedigt = andere.any((b) => b.art == Befundart.dateiBeschaedigt);
     // Die beschädigte Datei hat ihr eigenes Band und zählt nicht zu den Auffälligkeiten.
@@ -716,8 +845,25 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
                             if (i > 0) const SizedBox(height: Mass.abstand12),
                             _Befundkarte(text: befundText(b), knoepfe: _knoepfe(b)),
                           ],
-                          if (geteilt.isNotEmpty) ...[
+                          if (erstattung.isNotEmpty) ...[
                             if (andere.isNotEmpty) const SizedBox(height: Mass.abstand20),
+                            Text(
+                              _erstattungTitel,
+                              style: text.titleSmall?.copyWith(color: AppFarben.textPrimaer),
+                            ),
+                            const SizedBox(height: Mass.abstand4),
+                            Text(
+                              _erstattungErklaerung,
+                              style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+                            ),
+                            for (final b in erstattung) ...[
+                              const SizedBox(height: Mass.abstand12),
+                              _Befundkarte(text: befundText(b), knoepfe: _knoepfe(b)),
+                            ],
+                          ],
+                          if (geteilt.isNotEmpty) ...[
+                            if (andere.isNotEmpty || erstattung.isNotEmpty)
+                              const SizedBox(height: Mass.abstand20),
                             Text(
                               _geteiltTitel,
                               style: text.titleSmall?.copyWith(color: AppFarben.textPrimaer),
@@ -1008,10 +1154,24 @@ class _KategorieErsetzenDialogState extends ConsumerState<_KategorieErsetzenDial
     final n = b.zeilen.length;
     final einer = n == 1;
     final kategorien = ref.watch(listenwerteProvider(_liste(b))).value ?? const <String>[];
-    // So geht das Ersetzen mit einem Budget um; ohne Budget steht der Satz nicht da.
-    final budget = !_ohneName(b) && b.zeilen.any((z) => z.tabelle == Prueftabelle.budgets)
-        ? ' Das Budget für „${b.bezug}“ geht auf sie über; hat sie schon eines, entfällt es.'
-        : '';
+    // So geht das Ersetzen mit Budget und Budgetänderungen um; ohne beides
+    // steht der Satz nicht da.
+    final mitBudget = b.zeilen.any((z) => z.tabelle == Prueftabelle.budgets);
+    final aenderungen = b.zeilen.where((z) => z.tabelle == Prueftabelle.budgetstaende).length;
+    final budget = switch ((mitBudget, aenderungen)) {
+      _ when _ohneName(b) => '',
+      (true, 0) =>
+        ' Das Budget für „${b.bezug}“ geht auf sie über; hat sie schon eines, entfällt es.',
+      (true, 1) => ' Das Budget für „${b.bezug}“ und seine Budgetänderung gehen auf sie über; '
+          'hat sie schon ein Budget, entfallen sie.',
+      (true, _) => ' Das Budget für „${b.bezug}“ und seine $aenderungen Budgetänderungen gehen '
+          'auf sie über; hat sie schon ein Budget, entfallen sie.',
+      (false, 0) => '',
+      (false, 1) => ' Die Budgetänderung von „${b.bezug}“ geht auf sie über; hat sie schon ein '
+          'Budget, entfällt sie.',
+      (false, _) => ' Die $aenderungen Budgetänderungen von „${b.bezug}“ gehen auf sie über; '
+          'hat sie schon ein Budget, entfallen sie.',
+    };
 
     return Dialograhmen(
       titel: 'Kategorie ersetzen',
@@ -1035,8 +1195,9 @@ class _KategorieErsetzenDialogState extends ConsumerState<_KategorieErsetzenDial
             initialValue: _neu,
             decoration: const InputDecoration(labelText: 'Neue Kategorie'),
             items: [
+              // „Umbuchung“ ist fest vergeben und nie eine neue Kategorie.
               for (final k in kategorien)
-                if (k != b.bezug)
+                if (k != b.bezug && k != kategorieUmbuchung)
                   DropdownMenuItem(value: k, child: Text(k, overflow: TextOverflow.ellipsis)),
             ],
             onChanged: (k) => _neu = k,

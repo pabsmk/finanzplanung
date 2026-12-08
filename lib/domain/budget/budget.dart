@@ -1,6 +1,7 @@
 import '../../core/excel/datum.dart';
 import '../../core/excel/runden.dart';
 import '../posten/monatswert.dart';
+import '../verlauf/verlauf.dart';
 
 /// Zeile, unter der die Raten aller Kredite im Budget stehen.
 const kategorieKreditraten = 'Kreditraten';
@@ -224,6 +225,147 @@ IstJahresmatrix berechneIstJeMonat({
             durchschnitt: monate.fold<double>(0, (s, m) => s + m) / teiler,
           );
         }(),
+    ],
+  );
+}
+
+/// Setzt je Kategorie den Budgetverlauf zusammen: Ausgangswert ist
+/// [ausgangswerte][k], fehlt er: 0; die Stände kommen aus [staende]. Die Map
+/// enthält jede Kategorie, die in einer der beiden vorkommt.
+Map<String, Verlauf<double>> budgetverlaeufe({
+  required Map<String, double> ausgangswerte,
+  required Map<String, List<Stand<double>>> staende,
+}) =>
+    {
+      for (final k in {...ausgangswerte.keys, ...staende.keys})
+        k: Verlauf<double>(ausgangswert: ausgangswerte[k] ?? 0, staende: staende[k] ?? const []),
+    };
+
+/// Das Budget je Kategorie im Monat von [monat] (`Verlauf.imMonat`) – die
+/// Eingabe `budgets` für [berechneBudget]. Gleiche Schlüssel wie [verlaeufe].
+Map<String, double> budgetsImMonat(Map<String, Verlauf<double>> verlaeufe, DateTime monat) =>
+    {for (final e in verlaeufe.entries) e.key: e.value.imMonat(monat)};
+
+/// Erster Tag der frühesten Budgetänderung über alle Kategorien; null ohne.
+DateTime? ersteBudgetaenderung(Map<String, Verlauf<double>> verlaeufe) {
+  DateTime? erste;
+  for (final verlauf in verlaeufe.values) {
+    if (verlauf.staende.isEmpty) continue;
+    final tag = verlauf.staende.first.gueltigAb;
+    if (erste == null || tag.isBefore(erste)) erste = tag;
+  }
+  return erste;
+}
+
+/// Eine Kategorie der Tabelle „Budget und Ist“ eines Jahres.
+class Budgetjahreszeile {
+  const Budgetjahreszeile({
+    required this.kategorie,
+    required this.monatsbudgets,
+    required this.bisMonat,
+    required this.istSeitJanuar,
+  });
+
+  final String kategorie;
+
+  /// Das Budget jedes Monats Januar bis Dezember (12 Werte), aus dem Verlauf
+  /// der Kategorie; 0 ohne Verlauf.
+  final List<double> monatsbudgets;
+
+  /// Wie [Budgetjahr.bisMonat].
+  final int bisMonat;
+
+  /// Summe der Ist-Ausgaben der Kategorie von Januar bis Ende von Monat
+  /// [bisMonat]; 0, wenn [bisMonat] 0 ist.
+  final double istSeitJanuar;
+
+  /// Summe der Monatsbudgets Januar bis [bisMonat]; 0, wenn [bisMonat] 0 ist.
+  double get budgetSeitJanuar => monatsbudgets.take(bisMonat).fold(0, (s, b) => s + b);
+
+  /// Summe aller zwölf Monatsbudgets.
+  double get budgetImJahr => monatsbudgets.fold(0, (s, b) => s + b);
+
+  double get rest => budgetImJahr - istSeitJanuar;
+}
+
+/// Die Ansicht „Ganzes Jahr“ für ein Kalenderjahr.
+class Budgetjahr {
+  const Budgetjahr({
+    required this.jahr,
+    required this.bisMonat,
+    required this.ersteAenderung,
+    required this.zeilen,
+  });
+
+  final int jahr;
+
+  /// Letzter Monat (1–12), den „seit Januar“ zählt: im Jahr des Stichtags der
+  /// Stichtagsmonat, in früheren Jahren 12, in späteren 0.
+  final int bisMonat;
+
+  /// Erster Tag der frühesten Budgetänderung aller Kategorien; null ohne.
+  final DateTime? ersteAenderung;
+
+  /// Erst die Liste, dann Kategorien mit Budget im Jahr, dann solche mit Ist
+  /// im Jahr, zuletzt „Kreditraten“.
+  final List<Budgetjahreszeile> zeilen;
+
+  /// Hat das Jahr am Stichtag begonnen?
+  bool get begonnen => bisMonat > 0;
+
+  /// Summenzeile: Monatsbudgets und Ist aller Zeilen addiert, Kategorie „Summe“.
+  Budgetjahreszeile get summe => Budgetjahreszeile(
+        kategorie: 'Summe',
+        monatsbudgets: [
+          for (var m = 0; m < 12; m++) zeilen.fold(0, (s, z) => s + z.monatsbudgets[m]),
+        ],
+        bisMonat: bisMonat,
+        istSeitJanuar: zeilen.fold(0, (s, z) => s + z.istSeitJanuar),
+      );
+}
+
+/// Budget und Ist seit Januar je Kategorie für [jahr]. Das Budget jedes
+/// Monats kommt aus dem Verlauf der Kategorie, vor der ersten Budgetänderung
+/// also der Ausgangswert – so zeigt jedes Jahr ein Budget.
+Budgetjahr berechneBudgetjahr({
+  required int jahr,
+  required DateTime stichtag,
+  required Iterable<String> kategorien,
+  required Map<String, Verlauf<double>> verlaeufe,
+  required Iterable<Istausgabe> istAusgaben,
+}) {
+  final bisMonat = jahr == stichtag.year
+      ? stichtag.month
+      : jahr < stichtag.year
+          ? 12
+          : 0;
+  List<double> monatsbudgets(String kategorie) {
+    final verlauf = verlaeufe[kategorie];
+    return [
+      for (var m = 1; m <= 12; m++) verlauf == null ? 0.0 : verlauf.imMonat(datum(jahr, m, 1)),
+    ];
+  }
+
+  final imJahr = istAusgaben.where((i) => i.datum.year == jahr).toList();
+  final namen = _zeilennamen(kategorien, [
+    for (final k in verlaeufe.keys)
+      if (monatsbudgets(k).any((b) => b > 0)) k,
+    ...imJahr.map((i) => i.kategorie),
+  ]);
+  return Budgetjahr(
+    jahr: jahr,
+    bisMonat: bisMonat,
+    ersteAenderung: ersteBudgetaenderung(verlaeufe),
+    zeilen: [
+      for (final name in namen)
+        Budgetjahreszeile(
+          kategorie: name,
+          monatsbudgets: monatsbudgets(name),
+          bisMonat: bisMonat,
+          istSeitJanuar: imJahr
+              .where((i) => i.kategorie == name && i.datum.month <= bisMonat)
+              .fold(0, (s, i) => s + i.betrag),
+        ),
     ],
   );
 }

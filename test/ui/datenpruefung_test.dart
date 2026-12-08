@@ -8,6 +8,8 @@ import 'package:finanzplanung/app/sicherung.dart';
 import 'package:finanzplanung/app/sicherungslauf.dart';
 import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart'
+    show buchungstypEinnahme, buchungstypErstattung;
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
@@ -21,6 +23,9 @@ import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/startpruefung.dart';
 import 'package:finanzplanung/ui/shell/umstellung_dialog.dart';
 import 'package:finanzplanung/ui/widgets/detailzeile.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/zahlungen/zahlungen_anbieter.dart' show festgehaltenProvider;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -121,6 +126,55 @@ Future<void> _handwahl(AppDatenbank db) =>
           zahlungsart: const Value(zahlungsartVertrag),
           zuordnung: const Value('Strom alt'),
         ));
+
+/// Eine Buchung vom Typ „Einnahme“ unter „Lebensmittel“, einer Kategorie nur
+/// der Ausgaben.
+Future<int> _einnahme(AppDatenbank db, double betrag, int tag) =>
+    db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: _tag(11, tag),
+          beschreibung: 'Rückzahlung',
+          kategorie: 'Lebensmittel',
+          typ: buchungstypEinnahme,
+          betrag: betrag,
+        ));
+
+/// Ein Stichwort, das sich Zahlungsart und Vertrag oder Kredit gemerkt hat.
+Future<int> _stichwortMitZiel(
+  AppDatenbank db,
+  String stichwort,
+  String zahlungsart,
+  String zuordnung,
+) =>
+    db.into(db.stichworte).insert(StichworteCompanion.insert(
+          position: 100,
+          stichwort: stichwort,
+          kategorie: 'Energie',
+          ziel: const Value('Zahlungen'),
+          zahlungsart: Value(zahlungsart),
+          zuordnung: Value(zuordnung),
+        ));
+
+/// Der Befund zu einer [_einnahme] mit der id 1 über 12,50 €.
+Befund _einnahmeUnterAusgaben() => Befund(
+      art: Befundart.einnahmeUnterAusgaben,
+      bezug: 'Lebensmittel',
+      zeilen: [
+        Befundzeile(
+          tabelle: Prueftabelle.buchungen,
+          kennung: '1',
+          bezeichnung: 'Rückzahlung',
+          datum: _tag(11, 3),
+          betrag: 12.5,
+        ),
+      ],
+      abhilfen: const {Abhilfe.alsErstattung},
+    );
+
+const _erstattungTitel = 'Einnahmen unter Ausgaben-Kategorien';
+const _erstattungErklaerung = 'Diese Buchungen sind als Einnahme unter einer Kategorie '
+    'gebucht, die nur in der Liste der Ausgaben steht – oft Erstattungen aus dem Kontoimport. '
+    'Als Erstattung geführt, mindern sie die Ausgaben der Kategorie, statt als Einnahme zu '
+    'zählen; die Einnahmen im Haushaltsbuch und im Jahresplan sinken entsprechend.';
 
 class _Panne implements Exception {
   const _Panne(this.text);
@@ -567,6 +621,54 @@ void main() {
       await beendeApp(tester);
     });
 
+    testWidgets('mit Budgetänderungen nennt das Ersetzen, was mit ihnen geschieht; '
+        '„Umbuchung“ steht nicht zur Wahl', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) => db.listenwertAnhaengen(Listen.kategorienAusgaben, 'Umbuchung'),
+      );
+      Befund hobby(List<String> tabellen, {String name = 'Hobby'}) => Befund(
+            art: Befundart.kategorieFehlt,
+            bezug: name,
+            einnahmen: false,
+            zeilen: [for (final t in tabellen) _zeile(t)],
+            abhilfen: const {Abhilfe.wiederAnlegen, Abhilfe.zuordnen},
+          );
+      const budget = Prueftabelle.budgets;
+      const aenderung = Prueftabelle.budgetstaende;
+      final faelle = {
+        hobby([budget, aenderung]): 'Alle Einträge bekommen die neue Kategorie. Das Budget für '
+            '„Hobby“ und seine Budgetänderung gehen auf sie über; hat sie schon ein Budget, '
+            'entfallen sie.',
+        hobby([budget, aenderung, aenderung]): 'Alle Einträge bekommen die neue Kategorie. Das '
+            'Budget für „Hobby“ und seine 2 Budgetänderungen gehen auf sie über; hat sie schon '
+            'ein Budget, entfallen sie.',
+        hobby([aenderung]): 'Der Eintrag bekommt die neue Kategorie. Die Budgetänderung von '
+            '„Hobby“ geht auf sie über; hat sie schon ein Budget, entfällt sie.',
+        hobby([aenderung, aenderung, aenderung]): 'Alle Einträge bekommen die neue Kategorie. '
+            'Die 3 Budgetänderungen von „Hobby“ gehen auf sie über; hat sie schon ein Budget, '
+            'entfallen sie.',
+        hobby([Prueftabelle.buchungen]): 'Der Eintrag bekommt die neue Kategorie.',
+        // Ohne Namen gibt es kein Budget, das übergehen könnte.
+        hobby([aenderung], name: ''): 'Der Eintrag bekommt die neue Kategorie.',
+      };
+
+      for (final MapEntry(key: befund, value: fusstext) in faelle.entries) {
+        await _oeffne(tester, befunde: [befund]);
+        await _tippe(tester, _knopf('Ersetzen …'));
+        expect(find.text(fusstext), findsOneWidget, reason: fusstext);
+
+        await _tippe(tester, find.byWidgetPredicate((w) => w is DropdownButtonFormField));
+        expect(find.text('Wohnen'), findsWidgets);
+        expect(find.text('Umbuchung'), findsNothing);
+        await _tippe(tester, find.text('Wohnen').last);
+        await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+        expect(find.text('Kategorie ersetzen'), findsNothing);
+        await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      }
+      await beendeApp(tester);
+    });
+
     testWidgets('Einträge ganz ohne Kategorie bekommen eine – anlegen lässt sich keine',
         (tester) async {
       final db = await starteApp(tester, vorbereiten: (db) => _buchung(db, 'Tierarzt', ''));
@@ -656,6 +758,75 @@ void main() {
     final zeile = (await tester.runAsync(() => db.select(db.importzeilen).getSingle()))!;
     expect((zeile.zahlungsart, zeile.zuordnung), ('', ''));
     expect((zeile.kategorieManuell, zeile.zielManuell), ('Energie', 'Zahlungen'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('die gemerkte Zuordnung eines Stichworts lässt sich verwerfen', (tester) async {
+    late int abschlag;
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await _stichwortMitZiel(db, 'Abschlag alt', zahlungsartVertrag, 'Strom alt');
+      await _stichwortMitZiel(db, 'Abschlag neu', zahlungsartVertrag, 'Strom alt');
+      await _stichwortMitZiel(db, 'Rate alt', zahlungsartKreditrate, 'Altkredit');
+      await _vertrag(db, 'Strom');
+      abschlag = await _stichwortMitZiel(db, 'Abschlag', zahlungsartVertrag, 'Strom');
+    });
+    Future<List<(String, String?, String?)>> gemerkt() async => [
+          for (final s in (await tester.runAsync(() => db.select(db.stichworte).get()))!)
+            if (s.position == 100) (s.stichwort, s.zahlungsart, s.zuordnung),
+        ];
+
+    await _oeffne(tester);
+
+    expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+    expect(find.text('1 Stichwort zeigt auf „Altkredit“'), findsOneWidget);
+    expect(find.text('2 Stichwörter zeigen auf „Strom alt“'), findsOneWidget);
+    expect(
+      find.text('Den Vertrag gibt es nicht; für Abbuchungen mit „Abschlag alt“ und „Abschlag '
+          'neu“ schlägt die App selbst etwas vor.'),
+      findsOneWidget,
+    );
+    expect(_knopf('Zuordnung verwerfen'), findsNWidgets(2));
+
+    await _tippe(tester, _knopf('Zuordnung verwerfen').first);
+    expect(find.text('Zuordnung am Stichwort verworfen.'), findsOneWidget);
+    expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+
+    await _tippe(tester, _knopf('Zuordnung verwerfen'));
+    expect(find.text('Zuordnung bei 2 Stichwörtern verworfen.'), findsOneWidget);
+    expect(find.text('Alles in Ordnung'), findsOneWidget);
+    expect(await gemerkt(), [
+      ('Abschlag alt', null, null),
+      ('Abschlag neu', null, null),
+      ('Rate alt', null, null),
+      ('Abschlag', zahlungsartVertrag, 'Strom'),
+    ]);
+    // Die Kategorie bleibt; nur die gemerkte Zuordnung ist weg.
+    final kategorien = {
+      for (final s in (await tester.runAsync(() => db.select(db.stichworte).get()))!)
+        if (s.position == 100) s.kategorie,
+    };
+    expect(kategorien, {'Energie'});
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+    // Ein veralteter Befund: Der Vertrag ist da, verworfen wird nichts.
+    await _oeffne(tester, befunde: [
+      Befund(
+        art: Befundart.stichwortOhneZiel,
+        bezug: 'Strom',
+        kredit: false,
+        zeilen: [
+          Befundzeile(tabelle: Prueftabelle.stichworte, kennung: '$abschlag', bezeichnung: 'x'),
+        ],
+        abhilfen: const {Abhilfe.loeschen},
+      ),
+    ]);
+    await _tippe(tester, _knopf('Zuordnung verwerfen'));
+    expect(
+      find.text('Nichts verworfen – der Vertrag oder Kredit ist wieder da.'),
+      findsOneWidget,
+    );
+    expect((await gemerkt()).last, ('Abschlag', zahlungsartVertrag, 'Strom'));
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
     await beendeApp(tester);
   });
 
@@ -1375,6 +1546,228 @@ void main() {
     });
   });
 
+  group('Einnahmen unter Ausgaben-Kategorien', () {
+    testWidgets('allein sind sie keine Auffälligkeit; der Abschnitt steht vor den geteilten '
+        'Einträgen', (tester) async {
+      await starteApp(tester);
+
+      await _oeffne(
+        tester,
+        befunde: [_geteilteWarmmiete(), _einnahmeUnterAusgaben()],
+        nachUpdate: true,
+      );
+
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.text('Nichts zeigt ins Leere.'), findsOneWidget);
+      expect(find.textContaining('Auffälligkeit'), findsNothing);
+      expect(find.text(_einleitung), findsOneWidget);
+      expect(find.text('1 Buchung vom Typ „Einnahme“ unter „Lebensmittel“'), findsOneWidget);
+      expect(find.text('${euro(12.5)} am 03.11.2026.'), findsOneWidget);
+      expect(tester.widget<TextButton>(_knopf('Als Erstattung führen …')).onPressed, isNotNull);
+      double oben(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(oben('Alles in Ordnung'), lessThan(oben(_erstattungTitel)));
+      expect(oben(_erstattungTitel), lessThan(oben(_erstattungErklaerung)));
+      expect(
+        oben(_erstattungErklaerung),
+        lessThan(oben('1 Buchung vom Typ „Einnahme“ unter „Lebensmittel“')),
+      );
+      expect(
+        oben('1 Buchung vom Typ „Einnahme“ unter „Lebensmittel“'),
+        lessThan(oben('Geteilte Einträge')),
+      );
+      final ueberschrift = tester.widget<Text>(find.text(_erstattungTitel));
+      final theme = Theme.of(tester.element(find.text(_erstattungTitel)));
+      expect(ueberschrift.style?.fontSize, theme.textTheme.titleSmall?.fontSize);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('neben anderen Befunden zählt das Band nur die anderen', (tester) async {
+      await starteApp(tester);
+
+      await _oeffne(tester, befunde: [_doppelt('Strom'), _einnahmeUnterAusgaben()]);
+
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      expect(find.text('Alles in Ordnung'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Zwei Verträge heißen „Strom“')).dy,
+        lessThan(tester.getTopLeft(find.text(_erstattungTitel)).dy),
+      );
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Als Erstattung führen …“ fragt nach, sichert und stellt um', (tester) async {
+      final sicherung = TestSicherung(datei: '$testDatenordner\\finanzplanung.sqlite');
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _einnahme(db, 12.5, 3);
+          await _einnahme(db, 7.5, 10);
+        },
+        sicherung: sicherung,
+      );
+      Future<List<String>> typen() async =>
+          [for (final b in (await tester.runAsync(() => db.select(db.buchungen).get()))!) b.typ];
+
+      await _oeffne(tester);
+      expect(find.text('2 Buchungen vom Typ „Einnahme“ unter „Lebensmittel“'), findsOneWidget);
+      expect(find.text('Zusammen ${euro(20)}, 03.11.2026 bis 10.11.2026.'), findsOneWidget);
+
+      await _tippe(tester, _knopf('Als Erstattung führen …'));
+      expect(find.text('Als Erstattung führen?'), findsOneWidget);
+      expect(
+        find.text('Die 2 Buchungen vom Typ „Einnahme“ unter „Lebensmittel“ über zusammen '
+            '${euro(20)} werden Erstattungen. Sie zählen dann nicht mehr als Einnahmen, sondern '
+            'mindern die Ausgaben von „Lebensmittel“.\n\nVorher legt die App eine Sicherung an.'),
+        findsOneWidget,
+      );
+      // Ohne archiviertes Jahr kein Band.
+      expect(find.byType(Hinweisband), findsNothing);
+      final dialog = find.byType(AlertDialog);
+      expect(
+        tester
+            .widgetList<TextButton>(find.descendant(of: dialog, matching: find.byType(TextButton)))
+            .map((k) => (k.child! as Text).data),
+        ['Abbrechen', 'Als Erstattung führen'],
+      );
+
+      // Abbrechen ändert nichts.
+      await _tippe(tester, find.descendant(of: dialog, matching: _knopf('Abbrechen')));
+      expect(sicherung.aufrufe, isNot(contains('sichere')));
+      expect(await typen(), [buchungstypEinnahme, buchungstypEinnahme]);
+
+      await _tippe(tester, _knopf('Als Erstattung führen …'));
+      await _tippe(tester, find.descendant(of: dialog, matching: _knopf('Als Erstattung führen')));
+
+      expect(
+        find.text('2 Buchungen unter „Lebensmittel“ als Erstattung geführt.'),
+        findsOneWidget,
+      );
+      expect(sicherung.aufrufe, contains('sichere'));
+      expect(await typen(), [buchungstypErstattung, buchungstypErstattung]);
+      expect(find.text(_erstattungTitel), findsNothing);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.text('Das hat nicht geklappt'), findsNothing);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('liegt die Buchung in einem archivierten Jahr, warnt die Rückfrage davor',
+        (tester) async {
+      final sicherung = TestSicherung(datei: '$testDatenordner\\finanzplanung.sqlite');
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) => _einnahme(db, 12.5, 3),
+        sicherung: sicherung,
+        ueberschreiben: [
+          festgehaltenProvider.overrideWithValue((jahre: const [2026], staende: const [])),
+        ],
+      );
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Als Erstattung führen …'));
+
+      expect(
+        find.text('Die Buchung vom Typ „Einnahme“ unter „Lebensmittel“ über ${euro(12.5)} wird '
+            'eine Erstattung. Sie zählt dann nicht mehr als Einnahme, sondern mindert die '
+            'Ausgaben von „Lebensmittel“.\n\nVorher legt die App eine Sicherung an.'),
+        findsOneWidget,
+      );
+      final band = tester.widget<Hinweisband>(find.byType(Hinweisband));
+      expect(band.typ, StatusTyp.warnung);
+      expect(
+        band.text,
+        'Das Jahr 2026 ist schon abgeschlossen; seine archivierten Werte rechnet die App nicht '
+        'neu. Übernimm die Änderung bei Bedarf im Jahresblatt mit „Aus dem Ist neu berechnen“.',
+      );
+
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(AlertDialog), matching: _knopf('Als Erstattung führen')),
+      );
+      expect(find.text('1 Buchung unter „Lebensmittel“ als Erstattung geführt.'), findsOneWidget);
+      expect(
+        (await tester.runAsync(() => db.select(db.buchungen).getSingle()))!.typ,
+        buchungstypErstattung,
+      );
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Ein veralteter Befund: Die Buchung ist schon eine Erstattung.
+      await _oeffne(tester, befunde: [_einnahmeUnterAusgaben()]);
+      await _tippe(tester, _knopf('Als Erstattung führen …'));
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(AlertDialog), matching: _knopf('Als Erstattung führen')),
+      );
+      expect(
+        find.text('Nichts umgestellt – unter „Lebensmittel“ steht keine Einnahme mehr.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('das archivierte Jahr kommt aus der Datenbank und steht in der Rückfrage bereit',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await db.into(db.jahre).insert(JahreCompanion.insert(
+                jahr: const Value(2026),
+                einnahmen: 52000,
+                ausgaben: 48000,
+                gesamtvermoegen: 30000,
+                schulden: 9000,
+              ));
+          await _einnahme(db, 12.5, 3);
+        },
+      );
+
+      // Geöffnet wie vom Nutzer: über die Zeile in den Einstellungen, ohne
+      // dass eine andere Seite die archivierten Jahre schon geladen hält.
+      await _tippe(tester, find.text('Einstellungen'));
+      await _tippe(tester, find.text('Daten prüfen'));
+      await _tippe(tester, _knopf('Als Erstattung führen …'));
+
+      final band = tester.widget<Hinweisband>(find.byType(Hinweisband));
+      expect(band.typ, StatusTyp.warnung);
+      expect(band.text, startsWith('Das Jahr 2026 ist schon abgeschlossen;'));
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(AlertDialog), matching: _knopf('Abbrechen')),
+      );
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert die Sicherung, wird nichts umgestellt', (tester) async {
+      // Ohne Datei legt der Sicherungsdienst der Tests keine Sicherung an.
+      final db = await starteApp(tester, vorbereiten: (db) => _einnahme(db, 12.5, 3));
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Als Erstattung führen …'));
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(AlertDialog), matching: _knopf('Als Erstattung führen')),
+      );
+
+      expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+      expect(
+        find.text('Die Sicherung ließ sich nicht anlegen – es wurde nichts umgestellt.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('als Erstattung geführt'), findsNothing);
+      expect(
+        (await tester.runAsync(() => db.select(db.buchungen).getSingle()))!.typ,
+        buchungstypEinnahme,
+      );
+      expect(find.text('1 Buchung vom Typ „Einnahme“ unter „Lebensmittel“'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+  });
+
   group('befundText', () {
     Befund zahlungen(Befundart art, String bezug, List<(DateTime, double)> zeilen) => Befund(
           art: art,
@@ -1594,6 +1987,178 @@ void main() {
       );
     });
 
+    test('Kategorien: Budgetänderungen tragen sie mit', () {
+      expect(
+        befundText(kategorie('Hobby', [Prueftabelle.budgetstaende, Prueftabelle.budgets]))
+            .erklaerung,
+        'Verwendet von 1 Budget und 1 Budgetänderung. Die Einträge behalten den Namen, '
+        'auswählen lässt er sich nicht mehr.',
+      );
+      expect(
+        befundText(kategorie('Hobby', [Prueftabelle.budgetstaende, Prueftabelle.budgetstaende]))
+            .erklaerung,
+        'Verwendet von 2 Budgetänderungen. Die Einträge behalten den Namen, auswählen lässt er '
+        'sich nicht mehr.',
+      );
+    });
+
+    test('unbekannter Buchungstyp und „Umbuchung“ in einer Liste', () {
+      Befund unbekannt(List<(DateTime, double)> zeilen) => Befund(
+            art: Befundart.buchungstypUnbekannt,
+            bezug: 'Bonus',
+            zeilen: [
+              for (final (i, (datum, betrag)) in zeilen.indexed)
+                _zeile(Prueftabelle.buchungen, kennung: '${i + 1}', datum: datum, betrag: betrag),
+            ],
+            abhilfen: const {},
+          );
+      expect(
+        befundText(unbekannt([(_tag(11, 5), 20)])),
+        (
+          titel: '1 Buchung mit dem unbekannten Typ „Bonus“',
+          erklaerung: 'Sie zählt als Ausgabe. Öffne sie im Haushaltsbuch und wähle einen '
+              'bekannten Typ. ${euro(20)} am 05.11.2026.',
+        ),
+      );
+      expect(
+        befundText(unbekannt([(_tag(11, 10), 30), (_tag(11, 5), 20)])),
+        (
+          titel: '2 Buchungen mit dem unbekannten Typ „Bonus“',
+          erklaerung: 'Sie zählen als Ausgaben. Öffne sie im Haushaltsbuch und wähle je einen '
+              'bekannten Typ. Zusammen ${euro(50)}, 05.11.2026 bis 10.11.2026.',
+        ),
+      );
+
+      Befund umbuchung({required bool einnahmen}) => Befund(
+            art: Befundart.kategorieUmbuchungInListe,
+            bezug: 'Umbuchung',
+            einnahmen: einnahmen,
+            zeilen: const [],
+            abhilfen: const {},
+          );
+      const erklaerung = 'Der Name ist jetzt für Umbuchungen zwischen eigenen Konten vergeben; '
+          'im Kontoimport und am Stichwort bedeutet „Umbuchung“ immer eine Umbuchung. Benenne die '
+          'Kategorie unter „Einstellungen › Auswahllisten“ um. Ihre Einnahmen, Ausgaben und '
+          'Buchungen zählen bis dahin wie bisher.';
+      expect(
+        befundText(umbuchung(einnahmen: false)),
+        (titel: 'Kategorie „Umbuchung“ in der Liste der Ausgaben', erklaerung: erklaerung),
+      );
+      expect(
+        befundText(umbuchung(einnahmen: true)),
+        (titel: 'Kategorie „Umbuchung“ in der Liste der Einnahmen', erklaerung: erklaerung),
+      );
+    });
+
+    test('Stichwörter, die auf einen fehlenden Vertrag oder Kredit zeigen', () {
+      Befund stichwort(String bezug, List<String> stichwoerter, {required bool? kredit}) =>
+          Befund(
+            art: Befundart.stichwortOhneZiel,
+            bezug: bezug,
+            kredit: kredit,
+            zeilen: [
+              for (final (i, s) in stichwoerter.indexed)
+                Befundzeile(tabelle: Prueftabelle.stichworte, kennung: '$i', bezeichnung: s),
+            ],
+            abhilfen: const {Abhilfe.loeschen},
+          );
+      expect(
+        befundText(stichwort('Strom alt', ['Abschlag'], kredit: false)),
+        (
+          titel: '1 Stichwort zeigt auf „Strom alt“',
+          erklaerung: 'Den Vertrag gibt es nicht; für Abbuchungen mit „Abschlag“ schlägt die '
+              'App selbst etwas vor.',
+        ),
+      );
+      expect(
+        befundText(stichwort('Altkredit', ['Rate', 'Tilgung', 'Zins'], kredit: true)),
+        (
+          titel: '3 Stichwörter zeigen auf „Altkredit“',
+          erklaerung: 'Den Kredit gibt es nicht; für Abbuchungen mit „Rate“, „Tilgung“ und '
+              '„Zins“ schlägt die App selbst etwas vor.',
+        ),
+      );
+      expect(
+        befundText(stichwort('Fitness', ['Studio'], kredit: null)).erklaerung,
+        'Ob ein Vertrag oder ein Kredit gemeint ist, hat die App nicht gespeichert; für '
+        'Abbuchungen mit „Studio“ schlägt die App selbst etwas vor.',
+      );
+    });
+
+    test('Einnahmen unter Ausgaben-Kategorien: Betrag und Zeitraum', () {
+      expect(
+        befundText(_einnahmeUnterAusgaben()),
+        (
+          titel: '1 Buchung vom Typ „Einnahme“ unter „Lebensmittel“',
+          erklaerung: '${euro(12.5)} am 03.11.2026.',
+        ),
+      );
+      final zwei = Befund(
+        art: Befundart.einnahmeUnterAusgaben,
+        bezug: 'Lebensmittel',
+        zeilen: [
+          _zeile(Prueftabelle.buchungen, datum: _tag(11, 3), betrag: 12.5),
+          _zeile(Prueftabelle.buchungen, kennung: '2', datum: _tag(11, 3), betrag: 7.5),
+        ],
+        abhilfen: const {Abhilfe.alsErstattung},
+      );
+      expect(
+        befundText(zwei),
+        (
+          titel: '2 Buchungen vom Typ „Einnahme“ unter „Lebensmittel“',
+          erklaerung: 'Zusammen ${euro(20)}, alle am 03.11.2026.',
+        ),
+      );
+    });
+
+    testWidgets('die neuen Befunde: Knöpfe nur, wo sich etwas tun lässt', (tester) async {
+      await starteApp(tester);
+
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.buchungstypUnbekannt,
+          bezug: 'Bonus',
+          zeilen: [_zeile(Prueftabelle.buchungen, datum: _tag(11, 5), betrag: 20)],
+          abhilfen: const {},
+        ),
+        Befund(
+          art: Befundart.kategorieUmbuchungInListe,
+          bezug: 'Umbuchung',
+          einnahmen: false,
+          zeilen: const [],
+          abhilfen: const {},
+        ),
+        Befund(
+          art: Befundart.stichwortOhneZiel,
+          bezug: 'Strom alt',
+          kredit: false,
+          zeilen: [_zeile(Prueftabelle.stichworte)],
+          abhilfen: const {Abhilfe.loeschen},
+        ),
+        _einnahmeUnterAusgaben(),
+      ]);
+
+      expect(find.text('3 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(find.text('1 Buchung mit dem unbekannten Typ „Bonus“'), findsOneWidget);
+      expect(find.text('Kategorie „Umbuchung“ in der Liste der Ausgaben'), findsOneWidget);
+      expect(find.text('1 Stichwort zeigt auf „Strom alt“'), findsOneWidget);
+      // Nur Stichwort und Einnahme haben einen Knopf.
+      expect(
+        tester
+            .widgetList<TextButton>(find.descendant(
+              of: find.descendant(
+                of: find.byType(DatenpruefungDialog),
+                matching: find.byType(SingleChildScrollView),
+              ),
+              matching: find.byType(TextButton),
+            ))
+            .map((k) => (k.child! as Text).data),
+        ['Zuordnung verwerfen', 'Als Erstattung führen …'],
+      );
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
     test('geteilte Einträge: je Glied der Betrag bis zum Vortag des nächsten', () {
       expect(
         befundText(_geteilteWarmmiete()),
@@ -1795,6 +2360,52 @@ void main() {
       expect(find.text('1 Buchung der Importliste zeigt auf „Strom alt“'), findsOneWidget);
       await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
       await beendeApp(tester);
+    });
+
+    testWidgets('nur Stichwörter ohne Ziel oder Einnahmen unter Ausgaben-Kategorien: Es '
+        'öffnet sich nichts, der Stand ist gemerkt', (tester) async {
+      for (final vorbereiten in <Future<void> Function(AppDatenbank)>[
+        (db) => _stichwortMitZiel(db, 'Abschlag alt', zahlungsartVertrag, 'Strom alt'),
+        (db) => _einnahme(db, 12.5, 3),
+        // Auch alle vier zusammen.
+        (db) async {
+          await _handwahl(db);
+          await _stichwortMitZiel(db, 'Abschlag alt', zahlungsartVertrag, 'Strom alt');
+          await _einnahme(db, 12.5, 3);
+          await _warmmiete(db);
+        },
+      ]) {
+        final db = await starteApp(tester, vorbereiten: vorbereiten, datenpruefung: true);
+
+        expect(find.byType(Dialog), findsNothing);
+        expect(await marke(tester, db), '${AppDatenbank.schema}');
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('ein unbekannter Buchungstyp oder „Umbuchung“ in einer Liste öffnet den Dialog',
+        (tester) async {
+      final faelle = <String, Future<void> Function(AppDatenbank)>{
+        '1 Buchung mit dem unbekannten Typ „Bonus“': (db) =>
+            db.into(db.buchungen).insert(BuchungenCompanion.insert(
+                  datum: _tag(11, 5),
+                  beschreibung: 'Prämie',
+                  kategorie: 'Sonstiges',
+                  typ: 'Bonus',
+                  betrag: 20,
+                )),
+        'Kategorie „Umbuchung“ in der Liste der Ausgaben': (db) =>
+            db.listenwertAnhaengen(Listen.kategorienAusgaben, 'Umbuchung'),
+      };
+      for (final MapEntry(key: titel, value: vorbereiten) in faelle.entries) {
+        await starteApp(tester, vorbereiten: vorbereiten, datenpruefung: true);
+
+        expect(find.byType(DatenpruefungDialog), findsOneWidget);
+        expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+        expect(find.text(titel), findsOneWidget);
+        await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+        await beendeApp(tester);
+      }
     });
 
     testWidgets('erst der Dialog „umgestellt“, dann die Datenprüfung', (tester) async {

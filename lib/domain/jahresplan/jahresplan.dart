@@ -29,6 +29,7 @@ class JahresplanMonat {
     required this.kontostand,
     required this.istEinnahmen,
     required this.istAusgaben,
+    required this.abweichungEinnahmen,
     required this.abweichungAusgaben,
   });
 
@@ -48,6 +49,9 @@ class JahresplanMonat {
 
   /// Buchungen des Haushaltsbuchs plus Zahlungen auf Verträge und Kredite.
   final double istAusgaben;
+
+  /// Ist-Einnahmen minus geplante Einnahmen; `null` in Monaten ohne Buchungen.
+  final double? abweichungEinnahmen;
 
   /// Ist-Ausgaben minus geplante Ausgaben; `null` in Monaten ohne Buchung im
   /// Haushaltsbuch, weil der Vergleich dort nichts aussagt.
@@ -80,6 +84,13 @@ class Jahresplan {
   double get sparquote {
     final einnahmen = summe((m) => m.einnahmen);
     return einnahmen == 0 ? 0 : summe((m) => m.saldo) / einnahmen;
+  }
+
+  /// Summe der Monatswerte, die nicht `null` sind; `null`, wenn kein Monat
+  /// einen Wert hat. Summiert werden die ungerundeten Werte.
+  double? get abweichungEinnahmen {
+    final werte = [for (final m in monate) ?m.abweichungEinnahmen];
+    return werte.isEmpty ? null : werte.fold<double>(0, (summe, w) => summe + w);
   }
 
   /// Summe der Abweichungen aller Monate mit Buchungen; `null`, wenn es
@@ -151,6 +162,7 @@ Jahresplan berechneJahresplan({
       kontostand: kontostand,
       istEinnahmen: ist.einnahmen,
       istAusgaben: ist.ausgaben,
+      abweichungEinnahmen: buchungenImMonat.isEmpty ? null : ist.einnahmen - planEinnahmen,
       abweichungAusgaben: buchungenImMonat.isEmpty ? null : ist.ausgaben - ausgabenGesamt,
     ));
   }

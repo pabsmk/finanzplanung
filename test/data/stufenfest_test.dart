@@ -412,7 +412,12 @@ void main() {
       expect(nachher.keys, containsAll(vorher.keys));
       expect(
         {for (final t in nachher.keys) if (!vorher.containsKey(t)) t: nachher[t]!.length},
-        {'einnahmenstaende': 0, 'ausgabenstaende': 0, 'beitragsaenderungen': 0},
+        {
+          'einnahmenstaende': 0,
+          'ausgabenstaende': 0,
+          'beitragsaenderungen': 0,
+          'budgetstaende': 0,
+        },
       );
       for (final tabelle
           in vorher.keys.where((t) => t != 'einstellungen' && t != 'parameterwerte')) {

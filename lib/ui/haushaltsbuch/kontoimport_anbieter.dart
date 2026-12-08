@@ -2,7 +2,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
-import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kontoimport_repository.dart';
 import '../../data/kredite_repository.dart';
@@ -11,6 +10,7 @@ import '../../domain/kontoimport/kontoimport.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import 'haushaltsbuch_anbieter.dart';
+import 'importregel.dart';
 
 final kontoimportRepositoryProvider =
     Provider<KontoimportRepository>((ref) => KontoimportRepository(ref.watch(datenbankProvider)));
@@ -34,15 +34,17 @@ typedef Zahlungszuordnung = ({String zahlungsart, String name});
 typedef Zwilling = ({BuchungZeile? buchung, ZahlungZeile? zahlung});
 
 /// Was aus einer Importzeile wird: beim Ziel „Zahlungen“ eine Zahlung auf
-/// [zuordnung] – die dann feststehen muss –, sonst eine Buchung unter
-/// [kategorie].
+/// [zuordnung] – die dann feststehen muss –, sonst eine Buchung vom Typ [typ]
+/// (`Importregel.typ`) unter [kategorie].
 Uebernahme uebernahmeAus({
   required int importId,
   required Umsatz umsatz,
   required String kategorie,
   required Importziel ziel,
+  required String? typ,
   Zahlungszuordnung? zuordnung,
 }) {
+  assert(ziel == Importziel.zahlungen || typ != null);
   if (ziel == Importziel.zahlungen) {
     return (
       importId: importId,
@@ -64,7 +66,7 @@ Uebernahme uebernahmeAus({
       // Ohne Text der Bank heißt die Buchung wie ihre Kategorie.
       beschreibung: umsatz.text.isEmpty ? kategorie : umsatz.text,
       kategorie: kategorie,
-      typ: umsatz.einnahme ? buchungstypEinnahme : buchungstypAusgabe,
+      typ: typ!,
       betrag: umsatz.betragAbsolut,
     ),
   );
@@ -75,38 +77,52 @@ class ImportierteBuchung {
   const ImportierteBuchung({
     required this.zeile,
     required this.pruefung,
+    required this.stichwort,
+    required this.regel,
     this.zuordnung,
-    this.zuordnungGewaehlt = false,
+    this.herkunft,
+    this.mangel,
     this.zwillinge = const [],
   });
 
   final ImportZeile zeile;
+
+  /// Liefert den Umsatz und ob er als bereits erfasst gilt.
   final Umsatzpruefung pruefung;
 
-  /// Fürs Ziel „Zahlungen“: der von Hand gewählte oder vorgeschlagene Vertrag
-  /// oder Kredit; `null`, wenn es keinen eindeutigen Vorschlag gibt.
+  /// Das erste Stichwort, das im Text vorkommt.
+  final StichwortZeile? stichwort;
+
+  /// Kategorie, Ziel, Typ und Status der Zeile.
+  final Importregel regel;
+
+  /// Fürs Ziel „Zahlungen“: der von Hand gewählte, am Stichwort gemerkte oder
+  /// vorgeschlagene Vertrag oder Kredit; `null`, wenn keiner feststeht.
   final Zahlungszuordnung? zuordnung;
 
-  /// Die Zuordnung ist von Hand gewählt, nicht vorgeschlagen.
-  final bool zuordnungGewaehlt;
+  /// Woher [zuordnung] kommt; `null` ohne Zuordnung.
+  final Zuordnungsherkunft? herkunft;
+
+  /// Warum die am Stichwort gemerkte Zuordnung nicht gilt; sonst `null`.
+  final Stichwortmangel? mangel;
 
   /// Die Einträge, deretwegen die Zeile als bereits erfasst gilt; sonst leer.
   final List<Zwilling> zwillinge;
 
   /// Die Zahlung ist neu, aber es steht noch nicht fest, auf welchen Vertrag
   /// oder Kredit sie gehört.
-  bool get zuordnungFehlt =>
-      pruefung.status == Importstatus.neuZahlungen && zuordnung == null;
+  bool get zuordnungFehlt => regel.status == Importstatus.neuZahlungen && zuordnung == null;
 
   /// Kann ins Haushaltsbuch oder zu den Zahlungen übernommen werden.
-  bool get uebernehmbar => pruefung.status.neu && !zuordnungFehlt;
+  bool get uebernehmbar => regel.status.neu && !zuordnungFehlt;
 
   /// Was aus der Zeile wird, wenn sie übernommen wird.
   Uebernahme get uebernahme => uebernahmeAus(
         importId: zeile.id,
         umsatz: pruefung.umsatz,
-        kategorie: pruefung.kategorie!,
-        ziel: pruefung.ziel,
+        kategorie: regel.kategorie!,
+        ziel: regel.ziel,
+        typ: regel.typ,
         zuordnung: zuordnung,
       );
 }
@@ -118,24 +134,40 @@ class Kontoimportuebersicht {
     required this.rechnung,
     required this.stichworte,
     required this.ziele,
+    required this.einnahmen,
+    required this.ausgaben,
   });
 
   /// Die eingelesenen Buchungen, die älteste zuerst.
   final List<ImportierteBuchung> zeilen;
 
-  /// Die Rechnung der Finanzmappe über dieselben Zeilen.
+  /// Die Rechnung der Finanzmappe über dieselben Zeilen; sie sagt je Zeile,
+  /// ob sie als bereits erfasst gilt. Gezählt wird nach [ImportierteBuchung.regel].
   final Kontoimport rechnung;
   final List<StichwortZeile> stichworte;
 
   /// Verträge und Kredite, auf die eine Zahlung gebucht werden kann.
   final List<Zahlungsziel> ziele;
 
+  /// Die Kategorien der Einnahmen und der Ausgaben, wie die Listen sie führen.
+  final List<String> einnahmen;
+  final List<String> ausgaben;
+
   List<ImportierteBuchung> get uebernehmbar => [
         for (final z in zeilen)
           if (z.uebernehmbar) z,
       ];
 
-  int _neu(Importstatus status) => zeilen.where((z) => z.pruefung.status == status).length;
+  int _neu(Importstatus status) => zeilen.where((z) => z.regel.status == status).length;
+
+  /// „Neue Buchungen“: ins Haushaltsbuch und zu den Zahlungen.
+  int get neu => zeilen.where((z) => z.regel.status.neu).length;
+
+  /// „Ohne Kategorie“ – auch die Zahl im Dashboard.
+  int get ohneKategorie => _neu(Importstatus.kategorieFehlt);
+
+  /// „Bereits erfasst“: gleicher Tag und gleicher Betrag.
+  int get bereitsErfasst => _neu(Importstatus.bereitsErfasst);
 
   /// Neue Buchungen fürs Haushaltsbuch.
   int get insHaushaltsbuch => _neu(Importstatus.neuHaushaltsbuch);
@@ -168,21 +200,6 @@ Umsatz umsatzAus(ImportZeile zeile) => Umsatz(
 String zahlungsartFuer(Zahlungsziel ziel) =>
     ziel.kredit ? zahlungsartKreditrate : zahlungsartVertrag;
 
-Zahlungszuordnung? _zuordnung(ImportZeile zeile, List<Zahlungsziel> ziele) {
-  if (zeile.zuordnung.isNotEmpty) {
-    final kredit = zeile.zahlungsart != zahlungsartVertrag;
-    // Der Vertrag oder Kredit kann inzwischen umbenannt oder gelöscht sein.
-    if (ziele.any((z) => z.name == zeile.zuordnung && z.kredit == kredit)) {
-      return (zahlungsart: zeile.zahlungsart, name: zeile.zuordnung);
-    }
-  }
-  final vorschlag =
-      zuordnungsvorschlag(zeile.verwendungszweck, ziele, buchungstag: zeile.buchungstag);
-  return vorschlag == null
-      ? null
-      : (zahlungsart: zahlungsartFuer(vorschlag), name: vorschlag.name);
-}
-
 /// Der Kontoimport: die Importliste geprüft gegen Stichwörter, Haushaltsbuch
 /// und Zahlungen, dazu die möglichen Ziele einer Zahlung.
 final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
@@ -192,6 +209,8 @@ final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
   final zahlungen = ref.watch(alleZahlungenProvider);
   final vertraege = ref.watch(vertragsuebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
+  final einnahmen = ref.watch(listenwerteProvider(Listen.kategorienEinnahmen));
+  final ausgaben = ref.watch(listenwerteProvider(Listen.kategorienAusgaben));
 
   for (final AsyncValue<Object?> quelle in [
     importzeilen,
@@ -200,6 +219,8 @@ final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
     zahlungen,
     vertraege,
     kredite,
+    einnahmen,
+    ausgaben,
   ]) {
     if (quelle.hasError) return AsyncValue.error(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncValue.loading();
@@ -238,22 +259,44 @@ final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
     zahlungen: [for (final z in zahlungen.requireValue) (datum: z.datum, betrag: z.betrag)],
   );
 
+  final listeEinnahmen = einnahmen.requireValue;
+  final listeAusgaben = ausgaben.requireValue;
+
   return AsyncValue.data(Kontoimportuebersicht(
     rechnung: rechnung,
     stichworte: stichworte.requireValue,
     ziele: ziele,
+    einnahmen: listeEinnahmen,
+    ausgaben: listeAusgaben,
     zeilen: [
       for (final (i, zeile) in zeilen.indexed)
         () {
           final pruefung = rechnung.zeilen[i];
-          final fuerZahlung = pruefung.ziel == Importziel.zahlungen;
-          final zuordnung = fuerZahlung ? _zuordnung(zeile, ziele) : null;
           final umsatz = pruefung.umsatz;
+          final stichwort = passendesStichwort(umsatz.text, stichworte.requireValue);
+          final regel = importregel(
+            umsatz: umsatz,
+            stichwort: stichwort,
+            bereitsErfasst: pruefung.bereitsErfasst,
+            einnahmen: listeEinnahmen,
+            ausgaben: listeAusgaben,
+          );
+          final zuordnung = zahlungszuordnung(
+            umsatz: umsatz,
+            stichwort: stichwort,
+            ziel: regel.ziel,
+            handwahlZahlungsart: zeile.zahlungsart,
+            handwahlName: zeile.zuordnung,
+            ziele: ziele,
+          );
           return ImportierteBuchung(
             zeile: zeile,
             pruefung: pruefung,
-            zuordnung: zuordnung,
-            zuordnungGewaehlt: zuordnung != null && zuordnung.name == zeile.zuordnung,
+            stichwort: stichwort,
+            regel: regel,
+            zuordnung: zuordnung.zuordnung,
+            herkunft: zuordnung.herkunft,
+            mangel: zuordnung.mangel,
             zwillinge: pruefung.bereitsErfasst
                 ? erfasst[dublettenschluessel(umsatz.buchungstag, umsatz.betragAbsolut)] ??
                     const []
@@ -269,5 +312,5 @@ final kontoimportProvider = Provider<AsyncValue<Kontoimportuebersicht>>((ref) {
 final importOhneKategorieProvider = Provider<int?>((ref) {
   final uebersicht = ref.watch(kontoimportProvider).value;
   if (uebersicht == null || uebersicht.zeilen.isEmpty) return null;
-  return uebersicht.rechnung.ohneKategorie;
+  return uebersicht.ohneKategorie;
 });

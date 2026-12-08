@@ -6,11 +6,13 @@ import 'dart:async';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/domain/budget/budget.dart';
 import 'package:finanzplanung/domain/jahresplan/jahresplan.dart';
+import 'package:finanzplanung/domain/posten/abbuchungscheck.dart';
 import 'package:finanzplanung/domain/posten/monatswert.dart';
 import 'package:finanzplanung/domain/verlauf/verlauf.dart';
 import 'package:finanzplanung/ui/budget/budget_anbieter.dart';
@@ -535,5 +537,107 @@ void main() {
         await wieder;
       });
     }
+  });
+
+  group('Abgleich fester Ausgaben', () {
+    Future<int> ausgabeId(String name) => (db.select(db.ausgaben)
+          ..where((a) => a.bezeichnung.equals(name)))
+        .map((a) => a.id)
+        .getSingle();
+
+    Future<void> typSetzen(String beschreibung, String typ) =>
+        (db.update(db.buchungen)..where((b) => b.beschreibung.equals(beschreibung)))
+            .write(BuchungenCompanion(typ: Value(typ)));
+
+    Future<Map<int, Abbuchung>> abgleich() => wert(ausgabenabgleichProvider);
+
+    test('die Mappe gleicht vier feste Ausgaben wie geplant ab', () async {
+      await ladeMappe(db);
+      anbieter(tag(2026, 12, 3));
+      final ergebnis = await abgleich();
+      expect(ergebnis, hasLength(4));
+      expect(ergebnis.values.where((a) => a.abweichend), isEmpty);
+      expect(ergebnis[await ausgabeId('Warmmiete')]!.beschreibung, 'Miete November');
+      expect(container!.read(ausgabenAbweichendProvider), 0);
+    });
+
+    test('nur die Kostenart „Fix“ nimmt teil', () async {
+      await ladeMappe(db);
+      await (db.update(db.ausgaben)..where((a) => a.bezeichnung.equals('Warmmiete')))
+          .write(const AusgabenCompanion(art: Value('Variabel')));
+      anbieter(tag(2026, 12, 3));
+      final ergebnis = await abgleich();
+      expect(ergebnis, hasLength(3));
+      expect(ergebnis.containsKey(await ausgabeId('Warmmiete')), isFalse);
+    });
+
+    for (final typ in [buchungstypErstattung, buchungstypUmbuchungAbgang, 'Lastschrift']) {
+      test('eine Buchung vom Typ „$typ“ gleicht keine Ausgabe ab', () async {
+        await ladeMappe(db);
+        await typSetzen('Miete November', typ);
+        final miete = await ausgabeId('Warmmiete');
+        anbieter(tag(2026, 12, 3));
+        final oktober = (await abgleich())[miete]!;
+        expect(oktober.monat, tag(2026, 10, 1));
+        expect(oktober.beschreibung, 'Miete Oktober');
+
+        await typSetzen('Miete Oktober', typ);
+        final ohne = await sobald(
+          ausgabenabgleichProvider,
+          (a) => a.hasValue && !a.requireValue.containsKey(miete),
+        );
+        expect(ohne.requireValue, hasLength(3));
+      });
+    }
+
+    test('eine höhere Abbuchung im Dezember weicht ab', () async {
+      await ladeMappe(db);
+      await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: tag(2026, 12, 1),
+            beschreibung: 'Miete Dezember',
+            kategorie: 'Wohnen',
+            typ: buchungstypAusgabe,
+            betrag: 1180,
+          ));
+      anbieter(tag(2026, 12, 3));
+      final miete = (await abgleich())[await ausgabeId('Warmmiete')]!;
+      expect(miete.monat, tag(2026, 12, 1));
+      expect(miete.abweichend, isTrue);
+      expect(container!.read(ausgabenAbweichendProvider), 1);
+      expect(abbuchungText(miete),
+          'Abbuchung Dezember 2026: ${euro(1180)} (${euroMitVorzeichen(30)})');
+      expect(abbuchungTooltip(miete),
+          'Abbuchung Dezember 2026: ${euro(1180)} (${euroMitVorzeichen(30)}) '
+          '· Buchung „Miete Dezember“');
+      expect(abbuchungBandText(miete),
+          'Abbuchung Dezember 2026: ${euro(1180)} – ${euro(30)} mehr als geplant '
+          '(Buchung „Miete Dezember“).');
+    });
+
+    test('Texte bei niedrigerer Abbuchung und ohne Beschreibung', () {
+      final weniger = Abbuchung(
+        monat: tag(2026, 12, 1),
+        betrag: 1120,
+        geplant: 1150,
+        beschreibung: '  \n ',
+      );
+      expect(abbuchungText(weniger),
+          'Abbuchung Dezember 2026: ${euro(1120)} (${euroMitVorzeichen(-30)})');
+      expect(abbuchungTooltip(weniger), abbuchungText(weniger));
+      expect(abbuchungBandText(weniger),
+          'Abbuchung Dezember 2026: ${euro(1120)} – ${euro(30)} weniger als geplant.');
+      final geplant =
+          Abbuchung(monat: tag(2026, 11, 1), betrag: 63, geplant: 63, beschreibung: 'Ticket');
+      expect(abbuchungText(geplant), 'Abbuchung November 2026 wie geplant');
+      expect(abbuchungTooltip(geplant),
+          'Abbuchung November 2026 wie geplant · Buchung „Ticket“');
+    });
+
+    test('ohne passende Posten gibt es keine Zahl', () async {
+      await ausgabe('Miete', 1000);
+      anbieter(tag(2026, 12, 3));
+      expect(await abgleich(), isEmpty);
+      expect(container!.read(ausgabenAbweichendProvider), isNull);
+    });
   });
 }

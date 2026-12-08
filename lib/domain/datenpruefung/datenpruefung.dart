@@ -13,6 +13,11 @@ const festeKategorienEinnahmen = {...kategorienNettoeinkommen, kategorieKinderge
 /// Versicherungscheck erkennt daran die Versicherungsverträge.
 const festeKategorienAusgaben = {kategorieVersicherungen};
 
+/// Feste Kategorie jeder Umbuchung (gleich `buchungskategorieUmbuchung` in
+/// lib/data/buchungen_repository.dart). Im Kontoimport und am Stichwort meint
+/// der Name immer die Umbuchung.
+const kategorieUmbuchung = 'Umbuchung';
+
 /// Ob Stichwörter mit [kategorie], die keine der beiden Kategorienlisten
 /// führt, zu den Einnahmen zählen. Welche Liste ein Stichwort meint, steht
 /// nirgends; es zählt dann zu den Ausgaben, wo die Kategorie aufs Budget
@@ -31,6 +36,7 @@ abstract final class Prueftabelle {
   static const zahlungen = 'zahlungen';
   static const buchungen = 'buchungen';
   static const budgets = 'budgets';
+  static const budgetstaende = 'budgetstaende';
   static const stichworte = 'stichworte';
   static const importzeilen = 'importzeilen';
   static const zaehler = 'zaehler';
@@ -59,12 +65,19 @@ enum Befundart {
   /// Zahlungen, deren Zahlungsart die App nicht kennt.
   zahlungsartUnbekannt,
 
+  /// Buchungen des Haushaltsbuchs mit einem Typ, den die App nicht kennt. Sie
+  /// zählen als Ausgabe.
+  buchungstypUnbekannt,
+
   /// Einträge mit einer Kategorie, die nicht (mehr) in ihrer Liste steht.
   kategorieFehlt,
 
   /// Offene Importzeilen, die von Hand einem Vertrag oder Kredit zugeordnet
   /// sind, den es nicht gibt.
   handwahlOhneZiel,
+
+  /// Stichwörter, deren gemerkter Vertrag oder Kredit ins Leere zeigt.
+  stichwortOhneZiel,
 
   /// Zeilen, deren Haupteintrag fehlt: Zähler, Preisstand, Einnahme, Ausgabe oder Vertrag.
   unterzeileOhneHaupteintrag,
@@ -74,6 +87,13 @@ enum Befundart {
 
   /// Eine der festen Kategorien steht nicht in ihrer Liste.
   festeKategorieFehlt,
+
+  /// Die Liste der Einnahmen oder der Ausgaben führt eine Kategorie „Umbuchung“.
+  kategorieUmbuchungInListe,
+
+  /// Buchungen vom Typ „Einnahme“ unter einer Kategorie, die nur die Ausgaben
+  /// führen. Keine Auffälligkeit, nur ein Angebot (wie [postenGeteilt]).
+  einnahmeUnterAusgaben,
 
   /// Eine Einnahme oder Ausgabe steht als mehrere Einträge da, weil „Betrag
   /// ändern ab …“ sie früher geteilt hat; sie lässt sich zu einem Eintrag mit
@@ -88,7 +108,8 @@ enum Abhilfe {
   /// Kategorie durch eine vorhandene ersetzen.
   zuordnen,
 
-  /// Die betroffenen Zeilen löschen; bei einer Handwahl nur die Wahl.
+  /// Die betroffenen Zeilen löschen; bei einer Handwahl nur die Wahl, bei
+  /// einem Stichwort nur der gemerkte Vertrag oder Kredit.
   loeschen,
 
   /// Die fehlende Kategorie wieder in ihre Liste aufnehmen.
@@ -96,6 +117,9 @@ enum Abhilfe {
 
   /// Früher geteilte Einträge zu einem Eintrag mit Betragsverlauf zusammenführen.
   zusammenfuehren,
+
+  /// Buchungen vom Typ „Einnahme“ auf den Typ „Erstattung“ umstellen.
+  alsErstattung,
 }
 
 /// Eine Zeile der Datenbank, die zu einem Befund gehört.
@@ -197,6 +221,26 @@ typedef Pruefhandwahl = ({
   String zuordnung,
 });
 
+/// Eine Buchung des Haushaltsbuchs, die keine Umbuchung ist. [bekannt]: Der Typ
+/// ist einer der fünf Typen der App. [einnahme]: Der Typ wirkt als Einnahme.
+typedef Pruefbuchung = ({
+  int id,
+  DateTime datum,
+  String beschreibung,
+  String kategorie,
+  String typ,
+  bool bekannt,
+  bool einnahme,
+  double betrag,
+});
+
+/// Worauf ein Stichwort mit gemerkter Zuordnung zeigt: auf einen Vertrag, auf
+/// einen Kredit oder – wenn die Zahlungsart keines von beiden ist – auf nichts.
+enum Stichwortbezug { vertrag, kredit, ohneArt }
+
+/// Ein Stichwort mit gemerkter Zuordnung namens [zuordnung] (nie leer).
+typedef Pruefstichwort = ({int id, String stichwort, Stichwortbezug bezug, String zuordnung});
+
 /// Eine Zeile aus [tabelle], deren Verweis auf [haupttabelle] ins Leere geht.
 typedef Pruefverweis = ({String tabelle, int id, String haupttabelle});
 
@@ -214,6 +258,8 @@ class Datenbestand {
     required this.verwaist,
     required this.dateifehler,
     this.posten = const [],
+    this.buchungen = const [],
+    this.stichwortzuordnungen = const [],
   });
 
   /// Die Namen aller Verträge bzw. Kredite; ein mehrfach vergebener Name
@@ -234,6 +280,13 @@ class Datenbestand {
 
   /// Alle Einnahmen und Ausgaben – um früher geteilte Einträge zu finden.
   final List<Pruefposten> posten;
+
+  /// Alle Buchungen, die keine Umbuchung sind.
+  final List<Pruefbuchung> buchungen;
+
+  /// Alle Stichwörter mit gemerkter Zuordnung, in der Reihenfolge der
+  /// Stichwortliste.
+  final List<Pruefstichwort> stichwortzuordnungen;
 }
 
 /// Der Befund für eine Datei, an der SQLite die [meldungen] bemängelt.
@@ -255,12 +308,16 @@ Befund befundDateiBeschaedigt(List<String> meldungen) => Befund(
 List<Befund> pruefeDaten(Datenbestand b) => [
       if (b.dateifehler.isNotEmpty) befundDateiBeschaedigt(b.dateifehler),
       ..._zahlungenOhneZiel(b),
+      ..._unbekannteBuchungstypen(b),
       ..._fehlendeKategorien(b),
       ..._handwahlenOhneZiel(b),
+      ..._stichwoerterOhneZiel(b),
       ..._unterzeilen(b),
       ..._doppelteNamen(b.vertraege, kredit: false),
       ..._doppelteNamen(b.kredite, kredit: true),
       ..._fehlendeFesteKategorien(b),
+      ..._umbuchungInListen(b),
+      ..._einnahmenUnterAusgaben(b),
       ..._geteiltePosten(b),
     ];
 
@@ -316,6 +373,119 @@ List<Befund> _zahlungenOhneZiel(Datenbestand b) {
   ];
 }
 
+/// Nach Tag, bei gleichem Tag nach Kennung.
+int _nachTag(Pruefbuchung x, Pruefbuchung y) {
+  final nachTag = x.datum.compareTo(y.datum);
+  return nachTag != 0 ? nachTag : x.id.compareTo(y.id);
+}
+
+Befundzeile _buchungszeile(Pruefbuchung p) => Befundzeile(
+      tabelle: Prueftabelle.buchungen,
+      kennung: '${p.id}',
+      bezeichnung: p.beschreibung,
+      datum: p.datum,
+      betrag: p.betrag,
+    );
+
+/// Je unbekanntem Typtext ein Befund; ein leerer Typ ist ebenso unbekannt.
+List<Befund> _unbekannteBuchungstypen(Datenbestand b) {
+  final jeTyp = <String, List<Pruefbuchung>>{};
+  for (final p in b.buchungen) {
+    if (!p.bekannt) jeTyp.putIfAbsent(p.typ, () => []).add(p);
+  }
+  return [
+    for (final typ in jeTyp.keys.toList()..sort())
+      Befund(
+        art: Befundart.buchungstypUnbekannt,
+        bezug: typ,
+        zeilen: [for (final p in jeTyp[typ]!..sort(_nachTag)) _buchungszeile(p)],
+        abhilfen: const {},
+      ),
+  ];
+}
+
+/// Stichwörter, deren gemerkte Zuordnung ins Leere zeigt – je Bezug und Name
+/// ein Befund. Ein gleichnamiger Kredit rettet einen Vertrag nicht und
+/// umgekehrt; ohne Art zeigt die Zuordnung immer ins Leere.
+List<Befund> _stichwoerterOhneZiel(Datenbestand b) {
+  final vertraege = b.vertraege.toSet();
+  final kredite = b.kredite.toSet();
+  final ohneZiel = <({Stichwortbezug bezug, String name}), List<Befundzeile>>{};
+  for (final s in b.stichwortzuordnungen) {
+    final insLeere = switch (s.bezug) {
+      Stichwortbezug.vertrag => !vertraege.contains(s.zuordnung),
+      Stichwortbezug.kredit => !kredite.contains(s.zuordnung),
+      Stichwortbezug.ohneArt => true,
+    };
+    if (!insLeere) continue;
+    ohneZiel.putIfAbsent((bezug: s.bezug, name: s.zuordnung), () => []).add(Befundzeile(
+          tabelle: Prueftabelle.stichworte,
+          kennung: '${s.id}',
+          bezeichnung: s.stichwort,
+        ));
+  }
+  final schluessel = ohneZiel.keys.toList()
+    ..sort((x, y) {
+      final nachName = x.name.compareTo(y.name);
+      return nachName != 0 ? nachName : x.bezug.index.compareTo(y.bezug.index);
+    });
+  return [
+    for (final s in schluessel)
+      Befund(
+        art: Befundart.stichwortOhneZiel,
+        bezug: s.name,
+        kredit: switch (s.bezug) {
+          Stichwortbezug.vertrag => false,
+          Stichwortbezug.kredit => true,
+          Stichwortbezug.ohneArt => null,
+        },
+        zeilen: ohneZiel[s]!,
+        abhilfen: const {Abhilfe.loeschen},
+      ),
+  ];
+}
+
+/// Eine Kategorie „Umbuchung“ in einer Liste des Nutzers – genau in dieser
+/// Schreibung; die Einnahmen vor den Ausgaben.
+List<Befund> _umbuchungInListen(Datenbestand b) => [
+      for (final (einnahmen, liste) in [
+        (true, b.kategorienEinnahmen),
+        (false, b.kategorienAusgaben),
+      ])
+        if (liste.contains(kategorieUmbuchung))
+          Befund(
+            art: Befundart.kategorieUmbuchungInListe,
+            bezug: kategorieUmbuchung,
+            einnahmen: einnahmen,
+            zeilen: const [],
+            abhilfen: const {},
+          ),
+    ];
+
+/// Buchungen, die als Einnahme wirken, unter einer Kategorie, die nur die
+/// Ausgaben führen – je Kategorie ein Angebot, sie als Erstattung zu führen.
+List<Befund> _einnahmenUnterAusgaben(Datenbestand b) {
+  final jeKategorie = <String, List<Pruefbuchung>>{};
+  for (final p in b.buchungen) {
+    if (p.einnahme &&
+        b.kategorienAusgaben.contains(p.kategorie) &&
+        !b.kategorienEinnahmen.contains(p.kategorie) &&
+        p.kategorie != kategorieKreditraten &&
+        p.kategorie != kategorieUmbuchung) {
+      jeKategorie.putIfAbsent(p.kategorie, () => []).add(p);
+    }
+  }
+  return [
+    for (final kategorie in jeKategorie.keys.toList()..sort())
+      Befund(
+        art: Befundart.einnahmeUnterAusgaben,
+        bezug: kategorie,
+        zeilen: [for (final p in jeKategorie[kategorie]!..sort(_nachTag)) _buchungszeile(p)],
+        abhilfen: const {Abhilfe.alsErstattung},
+      ),
+  ];
+}
+
 List<Befund> _fehlendeKategorien(Datenbestand b) {
   final fehlend = <({bool einnahmen, String kategorie}), List<Befundzeile>>{};
   final stichworte = <Kategorietraeger>[];
@@ -323,6 +493,12 @@ List<Befund> _fehlendeKategorien(Datenbestand b) {
       Befundzeile(tabelle: t.tabelle, kennung: t.kennung, bezeichnung: t.bezeichnung);
 
   for (final t in b.traeger) {
+    // Im Kontoimport und am Stichwort meint „Umbuchung“ immer die Umbuchung –
+    // ob eine Liste den Namen führt, spielt dort keine Rolle.
+    if ((t.tabelle == Prueftabelle.stichworte || t.tabelle == Prueftabelle.importzeilen) &&
+        t.kategorie == kategorieUmbuchung) {
+      continue;
+    }
     final einnahme = t.einnahme;
     // „Kreditraten“ steht in keiner Liste, ist aber überall wählbar, wo es um
     // Ausgaben geht.
@@ -333,7 +509,17 @@ List<Befund> _fehlendeKategorien(Datenbestand b) {
       // Ein Stichwort gilt für Eingänge wie für Abbuchungen: Eine der beiden
       // Listen genügt.
       if (!alsAusgabeBekannt && !alsEinnahmeBekannt) stichworte.add(t);
-    } else if ((t.tabelle == Prueftabelle.buchungen || t.tabelle == Prueftabelle.budgets) &&
+    } else if (t.tabelle == Prueftabelle.importzeilen &&
+        einnahme &&
+        t.kategorie != kategorieKreditraten &&
+        b.kategorienAusgaben.contains(t.kategorie) &&
+        !alsEinnahmeBekannt) {
+      // Ein Eingang unter einer Kategorie, die nur die Ausgaben führen, wird
+      // beim Übernehmen eine Erstattung dieser Kategorie.
+      continue;
+    } else if ((t.tabelle == Prueftabelle.buchungen ||
+            t.tabelle == Prueftabelle.budgets ||
+            t.tabelle == Prueftabelle.budgetstaende) &&
         (alsAusgabeBekannt || alsEinnahmeBekannt)) {
       // Eine Buchung des Haushaltsbuchs darf die Kategorie der anderen Liste
       // tragen – etwa eine Erstattung, die als Eingang unter „Lebensmittel“
@@ -370,8 +556,11 @@ List<Befund> _fehlendeKategorien(Datenbestand b) {
         einnahmen: s.einnahmen,
         zeilen: fehlend[s]!,
         // Löschen träfe Posten, Verträge und Buchungen – das bietet die
-        // Prüfung nicht an.
-        abhilfen: const {Abhilfe.wiederAnlegen, Abhilfe.zuordnen},
+        // Prüfung nicht an. „Umbuchung“ lässt sich nicht wieder anlegen: Der
+        // Name ist fest vergeben.
+        abhilfen: s.kategorie == kategorieUmbuchung
+            ? const {Abhilfe.zuordnen}
+            : const {Abhilfe.wiederAnlegen, Abhilfe.zuordnen},
       ),
   ];
 }

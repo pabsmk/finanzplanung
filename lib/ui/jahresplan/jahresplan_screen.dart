@@ -27,6 +27,7 @@ class _Zeile {
     this.jahr, {
     this.summe = false,
     this.warnenWenn = _nie,
+    this.erklaerung,
   });
 
   final String position;
@@ -41,11 +42,18 @@ class _Zeile {
   /// Werte, die auffallen sollen, erscheinen in der Warnfarbe.
   final bool Function(double wert) warnenWenn;
 
+  /// Tooltip am Positionsnamen; `null`: kein Tooltip.
+  final String? erklaerung;
+
   static bool _nie(double _) => false;
 }
 
 bool _negativ(double wert) => wert < 0;
 bool _positiv(double wert) => wert > 0;
+
+/// Negativ erst, wenn der angezeigte, auf ganze Euro gerundete Wert unter 0
+/// liegt – ein „–“ steht nie in Rot.
+bool _negativGerundet(double wert) => wert.roundToDouble() < 0;
 
 /// Modul Jahresplan nach dem gleichnamigen Figma-Screen: Kennzahlen, Plan
 /// und Ist je Monat sowie die einmaligen Abrechnungen. Solange das Planjahr
@@ -222,9 +230,28 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
                 _Zeile('Ist-Ausgaben', (m) => m.istAusgaben, plan.summe((m) => m.istAusgaben)),
                 _Zeile('Ist-Saldo', (m) => m.istSaldo, plan.summe((m) => m.istSaldo),
                     summe: true, warnenWenn: _negativ),
+                // Weniger eingenommen als geplant fällt auf.
+                _Zeile(
+                  'Abweichung Einnahmen',
+                  (m) => m.abweichungEinnahmen,
+                  plan.abweichungEinnahmen,
+                  warnenWenn: _negativGerundet,
+                  erklaerung: 'Ist-Einnahmen minus geplante Einnahmen, nur in Monaten mit '
+                      'Buchungen (ohne Umbuchungen). Weniger als geplant steht in Rot. '
+                      'Jährliche Beträge sind im Plan auf alle Monate verteilt. Ein Guthaben '
+                      'vom Versorger zählt im Ist als Einnahme, im Plan unter „Abrechnungen“. '
+                      'Der laufende Monat ist erst vollständig, wenn alle Eingänge gebucht '
+                      'sind.',
+                ),
                 // Mehr ausgegeben als geplant fällt auf – wie die rote Markierung in der Mappe.
-                _Zeile('Abweichung Ausgaben', (m) => m.abweichungAusgaben, plan.abweichungAusgaben,
-                    warnenWenn: _positiv),
+                _Zeile(
+                  'Abweichung Ausgaben',
+                  (m) => m.abweichungAusgaben,
+                  plan.abweichungAusgaben,
+                  warnenWenn: _positiv,
+                  erklaerung: 'Ist-Ausgaben minus geplante Ausgaben gesamt, nur in Monaten mit '
+                      'Buchungen (ohne Umbuchungen). Mehr als geplant steht in Rot.',
+                ),
               ],
             ),
           ],
@@ -310,14 +337,23 @@ class _Monatstabelle extends StatelessWidget {
       zeilen: zeilen.length,
       zellen: (context, i) {
         final zeile = zeilen[i];
+        final name = Text(
+          zeile.position,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: (zeile.summe ? text.labelLarge : text.bodyMedium)
+              ?.copyWith(color: AppFarben.textPrimaer),
+        );
         return [
-          Text(
-            zeile.position,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: (zeile.summe ? text.labelLarge : text.bodyMedium)
-                ?.copyWith(color: AppFarben.textPrimaer),
-          ),
+          switch (zeile.erklaerung) {
+            // Am Namen, nicht an den Zahlen; der lange Satz bricht schmal um.
+            final erklaerung? => Tooltip(
+                message: erklaerung,
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: name,
+              ),
+            null => name,
+          },
           for (final monat in plan.monate) zahl(zeile.wert(monat), zeile),
           zahl(zeile.jahr, zeile, fett: true),
         ];

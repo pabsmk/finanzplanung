@@ -48,10 +48,21 @@ String dateigroesse(int bytes) {
 }
 
 /// Betrag mit Währung, z. B. `1.234,50 €`.
-String euro(double betrag) => _euro.format(betrag);
+String euro(double betrag) => _ohneMinusVorNull(_euro, betrag);
 
 /// Betrag ohne Cent für Achsen und Hinweise, z. B. `18.000 €`.
-String euroGanz(double betrag) => _euroGanz.format(betrag);
+String euroGanz(double betrag) => _ohneMinusVorNull(_euroGanz, betrag);
+
+/// Ein negativer Betrag, der gerundet null ergibt, erscheint ohne Minus: Summen
+/// mit Erstattungen hinterlassen als Gleitkommazahl oft einen winzigen Rest unter
+/// null. Verglichen wird der Text, damit die Rundung die des Formats bleibt.
+String _ohneMinusVorNull(NumberFormat format, double betrag) {
+  if (betrag.isNegative) {
+    final nullText = format.format(0);
+    if (format.format(-betrag) == nullText) return nullText;
+  }
+  return format.format(betrag);
+}
 
 /// Monat eines Datums, z. B. `12/2026`.
 String monatText(DateTime d) => _monat.format(d);
@@ -202,3 +213,14 @@ String faelligText(int tage) => switch (tage) {
       > 1 => 'in $tage Tagen',
       _ => 'vor ${-tage} Tagen',
     };
+
+/// Ein Fehler, wie ihn ein Dialog in Klammern nennt: nur die erste Zeile,
+/// höchstens 200 Zeichen. Ein Fehler der Datenbank führt in den Zeilen danach
+/// die Anweisung und ihre Werte auf – die gehören nicht vor die Augen des
+/// Nutzers. Ein einzeiliger Fehler bis 200 Zeichen bleibt, wie er ist.
+String fehlerKurz(Object fehler) {
+  final text = '$fehler';
+  final umbruch = text.indexOf('\n');
+  final zeile = umbruch < 0 ? text : text.substring(0, umbruch).trimRight();
+  return zeile.length <= 200 ? zeile : '${zeile.substring(0, 200)}…';
+}

@@ -53,8 +53,9 @@ class VertraegeRepository {
 
   /// Legt einen Vertrag an oder ändert [bisher].
   ///
-  /// Wird ein Vertrag umbenannt, ziehen seine Zahlungen und die Handwahl
-  /// offener Importzeilen mit um. Wirft [VertragsnameVergeben], wenn der Name
+  /// Wird ein Vertrag umbenannt, ziehen seine Zahlungen, die Handwahl
+  /// offener Importzeilen und die Stichwörter, die sich ihn gemerkt haben, mit
+  /// um. Wirft [VertragsnameVergeben], wenn der Name
   /// schon verwendet wird.
   Future<void> speichern(VertraegeCompanion daten, {VertragZeile? bisher}) {
     return _db.transaction(() async {
@@ -73,6 +74,8 @@ class VertraegeRepository {
             .write(ZahlungenCompanion(zuordnung: Value(name)));
         await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, bisher.name)))
             .write(ImportzeilenCompanion(zuordnung: Value(name)));
+        await (_db.update(_db.stichworte)..where((s) => _gemerktAuf(s, bisher.name)))
+            .write(StichworteCompanion(zuordnung: Value(name)));
       }
     });
   }
@@ -131,12 +134,15 @@ class VertraegeRepository {
 
   /// Löscht den Vertrag samt seinen erfassten Zahlungen und Beitragsänderungen.
   /// Offene Importzeilen, die ihm von Hand zugeordnet waren, stehen danach
-  /// wieder auf „nach Vorschlag“.
+  /// wieder auf „nach Vorschlag“; Stichwörter, die sich ihn gemerkt haben,
+  /// verlieren ihre Zuordnung.
   Future<void> loeschen(VertragZeile vertrag) {
     return _db.transaction(() async {
       await (_db.delete(_db.zahlungen)..where((z) => _zahlungVon(z, vertrag.name))).go();
       await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, vertrag.name)))
           .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));
+      await (_db.update(_db.stichworte)..where((s) => _gemerktAuf(s, vertrag.name)))
+          .write(const StichworteCompanion(zahlungsart: Value(null), zuordnung: Value(null)));
       await (_db.delete(_db.beitragsaenderungen)..where((b) => b.vertragId.equals(vertrag.id)))
           .go();
       await (_db.delete(_db.vertraege)..where((v) => v.id.equals(vertrag.id))).go();
@@ -170,4 +176,8 @@ class VertraegeRepository {
   /// Bedingung: Die Importzeile ist von Hand diesem Vertrag zugeordnet.
   Expression<bool> _handwahlAuf($ImportzeilenTable i, String vertragsname) =>
       i.zuordnung.equals(vertragsname) & i.zahlungsart.equals(zahlungsartVertrag);
+
+  /// Das Stichwort hat sich den Vertrag [vertragsname] gemerkt.
+  Expression<bool> _gemerktAuf($StichworteTable s, String vertragsname) =>
+      s.zuordnung.equals(vertragsname) & s.zahlungsart.equals(zahlungsartVertrag);
 }

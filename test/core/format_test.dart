@@ -8,6 +8,26 @@ void main() {
     expect(datumText(DateTime.utc(2026, 12, 3)), '03.12.2026');
   });
 
+  test('ein negativer Betrag, der gerundet null ergibt, erscheint ohne Minus', () {
+    // Zwei Ausgaben und eine Erstattung, die sie genau aufhebt, in der Reihenfolge der
+    // Liste: Als Gleitkommazahl bleibt ein winziger negativer Rest.
+    final summe = [-30.30, 20.20, 10.10].fold<double>(0, (s, b) => s + b);
+    expect(summe, lessThan(0));
+    expect(euro(summe), '0,00 €');
+    expect(euro(-0.004), '0,00 €');
+    expect(euro(-0.0), '0,00 €');
+    expect(euroGanz(-0.4), '0 €');
+    expect(euroGanz(-0.0), '0 €');
+    expect(euroMitVorzeichen(-1e-15), '0,00 €');
+    // Echte negative Beträge behalten ihr Minus.
+    expect(euro(-0.006), '-0,01 €');
+    expect(euro(-15), '-15,00 €');
+    expect(euroGanz(-0.6), '-1 €');
+    expect(euroGanz(-480), '-480 €');
+    expect(euro(0), '0,00 €');
+    expect(euroMitVorzeichen(420), '+420,00 €');
+  });
+
   test('ein Zeitpunkt nennt Tag und Uhrzeit', () {
     expect(zeitpunktText(DateTime(2026, 12, 5, 9, 30)), '05.12.2026, 09:30 Uhr');
     expect(zeitpunktText(DateTime(2026, 1, 31, 23, 5, 59)), '31.01.2026, 23:05 Uhr');
@@ -27,6 +47,23 @@ void main() {
     expect(zeitpunktNah(DateTime(2026, 1, 1), jetzt, mitUhrzeit: false), '01.01.2026');
     // Über den Jahreswechsel.
     expect(zeitpunktNah(DateTime(2025, 12, 31, 7), DateTime(2026, 1, 1)), 'gestern, 07:00 Uhr');
+  });
+
+  test('ein Fehler erscheint im Dialog mit seiner ersten Zeile', () {
+    // Ein einzeiliger Fehler bleibt zeichengleich.
+    expect(fehlerKurz(StateError('gesperrt')), 'Bad state: gesperrt');
+    expect(fehlerKurz('Datenbank gesperrt  '), 'Datenbank gesperrt  ');
+    // Von einem mehrzeiligen nur die erste Zeile, ohne Leerraum am Ende.
+    expect(
+      fehlerKurz('SqliteException(1811): gesperrt, constraint failed (code 1811) \r\n'
+          '  Causing statement: UPDATE "stichworte" SET "stichwort" = ?\n'
+          '  parameters: Tagesgeld, Umbuchung'),
+      'SqliteException(1811): gesperrt, constraint failed (code 1811)',
+    );
+    // Ein sehr langer Text endet nach 200 Zeichen mit „…“.
+    final lang = 'x' * 250;
+    expect(fehlerKurz(lang), '${'x' * 200}…');
+    expect(fehlerKurz('y' * 200), 'y' * 200);
   });
 
   test('die Größe einer Datei steht in Kilobyte, ab einem Megabyte in Megabyte', () {

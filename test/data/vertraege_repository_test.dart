@@ -34,6 +34,26 @@ void main() {
           z.verwendungszweck: (z.kategorieManuell, z.zielManuell, z.zahlungsart, z.zuordnung),
       };
 
+  /// Legt das Stichwort [text] an, das sich [zuordnung] mit der Art
+  /// [zahlungsart] gemerkt hat.
+  Future<void> stichwort(String text, String? zahlungsart, String? zuordnung) async {
+    final position = (await db.select(db.stichworte).get()).length + 1;
+    await db.into(db.stichworte).insert(StichworteCompanion.insert(
+          position: position,
+          stichwort: text,
+          kategorie: 'Energie',
+          ziel: const Value('Zahlungen'),
+          zahlungsart: Value(zahlungsart),
+          zuordnung: Value(zuordnung),
+        ));
+  }
+
+  /// Je Stichwort die gemerkte Zahlungsart und Zuordnung.
+  Future<Map<String, (String?, String?)>> gemerkt() async => {
+        for (final s in await db.select(db.stichworte).get())
+          s.stichwort: (s.zahlungsart, s.zuordnung),
+      };
+
   setUp(() {
     db = AppDatenbank(NativeDatabase.memory());
     repo = VertraegeRepository(db);
@@ -212,6 +232,50 @@ void main() {
       'Abschlag Strom': ('Energie', 'Zahlungen', '', ''),
       'Abschlag Gas': ('Energie', 'Zahlungen', zahlungsartVertrag, 'Gas'),
       'Rate': ('Energie', 'Zahlungen', 'Kreditrate', 'Strom'),
+    });
+  });
+
+  test('beim Umbenennen ziehen die Stichwörter mit, die sich den Vertrag gemerkt haben',
+      () async {
+    await db.delete(db.stichworte).go();
+    await repo.speichern(vertrag('Strom'));
+    await repo.speichern(vertrag('Gas'));
+    await stichwort('Stadtwerke', zahlungsartVertrag, 'Strom');
+    await stichwort('Gaswerk', zahlungsartVertrag, 'Gas');
+    // Ein gleichnamiger Kredit, ein Wert ohne Art und ein automatisches Stichwort bleiben.
+    await stichwort('Darlehen', 'Kreditrate', 'Strom');
+    await stichwort('Ohne Art', null, 'Strom');
+    await stichwort('Automatisch', null, null);
+    final strom = (await repo.beobachteVertraege().first).firstWhere((v) => v.name == 'Strom');
+
+    await repo.speichern(vertrag('Ökostrom'), bisher: strom);
+
+    expect(await gemerkt(), {
+      'Stadtwerke': (zahlungsartVertrag, 'Ökostrom'),
+      'Gaswerk': (zahlungsartVertrag, 'Gas'),
+      'Darlehen': ('Kreditrate', 'Strom'),
+      'Ohne Art': (null, 'Strom'),
+      'Automatisch': (null, null),
+    });
+  });
+
+  test('Löschen nimmt den Stichwörtern den Vertrag, sonst nichts', () async {
+    await db.delete(db.stichworte).go();
+    await repo.speichern(vertrag('Strom'));
+    await repo.speichern(vertrag('Gas'));
+    await stichwort('Stadtwerke', zahlungsartVertrag, 'Strom');
+    await stichwort('Gaswerk', zahlungsartVertrag, 'Gas');
+    await stichwort('Darlehen', 'Kreditrate', 'Strom');
+    await stichwort('Ohne Art', null, 'Strom');
+    final strom = (await repo.beobachteVertraege().first).firstWhere((v) => v.name == 'Strom');
+
+    await repo.loeschen(strom);
+
+    expect(await gemerkt(), {
+      'Stadtwerke': (null, null),
+      'Gaswerk': (zahlungsartVertrag, 'Gas'),
+      'Darlehen': ('Kreditrate', 'Strom'),
+      'Ohne Art': (null, 'Strom'),
     });
   });
 

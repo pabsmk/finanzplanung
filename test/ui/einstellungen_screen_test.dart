@@ -1,7 +1,9 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/einstellungen_repository.dart';
 import 'package:finanzplanung/data/seed/parameter_seed.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellung_dialoge.dart';
@@ -80,6 +82,55 @@ Future<void> _nurImKontoimport(AppDatenbank db) async {
   await _kategorie(db, Listen.kategorienAusgaben, 'Haustier');
   await _stichwort(db, 'Fressnapf', 'Haustier');
 }
+
+Future<void> _budget(AppDatenbank db, String kategorie) =>
+    db.into(db.budgets).insert(BudgetsCompanion.insert(kategorie: kategorie, betrag: 80));
+
+/// [anzahl] Budgetänderungen, je zum Ersten eines Monats 2026.
+Future<void> _budgetaenderungen(AppDatenbank db, String kategorie, int anzahl) async {
+  for (var monat = 1; monat <= anzahl; monat++) {
+    await db.into(db.budgetstaende).insert(BudgetstaendeCompanion.insert(
+          kategorie: kategorie,
+          gueltigAb: DateTime.utc(2026, monat),
+          betrag: 50.0 + monat,
+        ));
+  }
+}
+
+Future<void> _buchung(AppDatenbank db, String typ, String kategorie) =>
+    db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: DateTime.utc(2026, 11, 5),
+          beschreibung: typ,
+          kategorie: kategorie,
+          typ: typ,
+          betrag: 20,
+        ));
+
+/// Lehnt „Haustier“ als fest vergeben ab, wie es die Datenbank für einen
+/// Namen täte, den der Dialog nicht kennt.
+class _HaustierVergeben extends EinstellungenRepository {
+  _HaustierVergeben(super.db);
+
+  @override
+  Future<void> listenwertAnlegen(String liste, String wert) async {
+    if (wert == 'Haustier') throw ListenwertReserviert(wert);
+    await super.listenwertAnlegen(liste, wert);
+  }
+}
+
+/// Budget und Budgetänderungen lassen sich nicht lesen.
+class _BudgetGesperrt extends EinstellungenRepository {
+  _BudgetGesperrt(super.db);
+
+  @override
+  Future<({bool budget, int budgetaenderungen})> budgetBeimLoeschen(
+    String liste,
+    String wert,
+  ) async =>
+      throw StateError('Datenbank gesperrt');
+}
+
+const _vergebenUmbuchung = '„Umbuchung“ ist fest vergeben – wähle einen anderen Namen.';
 
 /// Das jüngste Jahr mit gelieferten Parametern und der Grundfreibetrag darin –
 /// aus dem Code, damit ein Tausch der Werte die Tests nicht bricht.
@@ -487,6 +538,252 @@ void main() {
     final zeilen = await tester.runAsync(() => db.select(db.importzeilen).get());
     expect(zeilen!.map((z) => z.kategorieManuell), everyElement('Freizeit & Urlaub'));
     await beendeApp(tester);
+  });
+
+  group('„Umbuchung“, Budget und Budgetänderungen', () {
+    testWidgets('„Umbuchung“ lässt sich weder anlegen noch als neuer Name wählen',
+        (tester) async {
+      final db = await starteApp(tester);
+      await _oeffne(tester, 'Auswahllisten');
+
+      // Neu in beiden Listen.
+      for (final neu in [find.text('Neue Kategorie').first, find.text('Neue Kategorie').last]) {
+        await _tippe(tester, neu);
+        await _speichere(tester, 'Bezeichnung', 'Umbuchung');
+        expect(find.text(_vergebenUmbuchung), findsOneWidget);
+        expect(find.text('Neue Kategorie'), findsWidgets);
+        await _tippe(tester, find.text('Abbrechen'));
+      }
+      // Umbenennen: „Sonstiges“ der Einnahmen steht vor dem der Ausgaben.
+      for (final bisher in [find.text('Sonstiges').first, find.text('Energie')]) {
+        await _tippe(tester, bisher);
+        await _speichere(tester, 'Bezeichnung', ' Umbuchung ');
+        expect(find.text(_vergebenUmbuchung), findsOneWidget);
+        expect(find.text('Kategorie bearbeiten'), findsOneWidget);
+        await _tippe(tester, find.text('Abbrechen'));
+      }
+
+      final listen = await tester.runAsync(() async => (
+            await db.listenwerteVon(Listen.kategorienEinnahmen),
+            await db.listenwerteVon(Listen.kategorienAusgaben),
+          ));
+      expect(listen!.$1, isNot(contains('Umbuchung')));
+      expect(listen.$2, isNot(contains('Umbuchung')));
+      expect(listen.$1, contains('Sonstiges'));
+      expect(listen.$2, contains('Energie'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine vorhandene Kategorie „Umbuchung“ lässt sich speichern und umbenennen',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) => _kategorie(db, Listen.kategorienAusgaben, 'Umbuchung'),
+      );
+      await _oeffne(tester, 'Auswahllisten');
+
+      await _tippe(tester, find.text('Umbuchung'));
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text(_vergebenUmbuchung), findsNothing);
+      expect(find.text('Kategorie bearbeiten'), findsNothing);
+      expect(find.text('Umbuchung'), findsOneWidget);
+
+      await _tippe(tester, find.text('Umbuchung'));
+      await _speichere(tester, 'Bezeichnung', 'Umlagen');
+      expect(find.text('Kategorie bearbeiten'), findsNothing);
+      expect(find.text('Umbuchung'), findsNothing);
+      expect(find.text('Umlagen'), findsOneWidget);
+      expect(
+        (await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben)))!.last,
+        'Umlagen',
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('lehnt das Repository einen Namen als fest vergeben ab, zeigt das Feld es',
+        (tester) async {
+      await starteApp(tester, ueberschreiben: [
+        einstellungenRepositoryProvider.overrideWith(
+          (ref) => _HaustierVergeben(ref.watch(datenbankProvider)),
+        ),
+      ]);
+      await _oeffne(tester, 'Auswahllisten');
+
+      await _tippe(tester, find.text('Neue Kategorie').last);
+      await _speichere(tester, 'Bezeichnung', 'Haustier');
+
+      expect(
+        find.text('„Haustier“ ist fest vergeben – wähle einen anderen Namen.'),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Speichern')).onPressed,
+        isNotNull,
+      );
+      await _speichere(tester, 'Bezeichnung', 'Haustiere');
+      expect(find.text('Neue Kategorie'), findsNWidgets(2));
+      expect(find.text('Haustiere'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Rückfrage beim Löschen nennt Budget und Budgetänderungen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        for (final kategorie in ['Haustier', 'Hobby', 'Garten', 'Reisen', 'Kunst', 'Musik']) {
+          await _kategorie(db, Listen.kategorienAusgaben, kategorie);
+        }
+        await _budget(db, 'Hobby');
+        await _budget(db, 'Garten');
+        await _budgetaenderungen(db, 'Garten', 1);
+        await _budget(db, 'Reisen');
+        await _budgetaenderungen(db, 'Reisen', 2);
+        await _budgetaenderungen(db, 'Kunst', 1);
+        await _budgetaenderungen(db, 'Musik', 3);
+        // Das Budget von „Sonstiges“ gehört der Kategorie der Ausgaben.
+        await _budget(db, 'Sonstiges');
+      });
+      await _oeffne(tester, 'Auswahllisten');
+      const folge = 'auch vergangene Monate zeigen dann kein Budget mehr.';
+
+      final faelle = {
+        'Haustier': '„Haustier“ wird aus der Liste entfernt.',
+        'Hobby': '„Hobby“ wird aus der Liste entfernt. Das Budget der Kategorie wird '
+            'mitgelöscht; $folge',
+        'Garten': '„Garten“ wird aus der Liste entfernt. Das Budget der Kategorie und seine '
+            'Budgetänderung werden mitgelöscht; $folge',
+        'Reisen': '„Reisen“ wird aus der Liste entfernt. Das Budget der Kategorie und seine 2 '
+            'Budgetänderungen werden mitgelöscht; $folge',
+        'Kunst': '„Kunst“ wird aus der Liste entfernt. Die Budgetänderung der Kategorie wird '
+            'mitgelöscht; $folge',
+        'Musik': '„Musik“ wird aus der Liste entfernt. Die 3 Budgetänderungen der Kategorie '
+            'werden mitgelöscht; $folge',
+      };
+      for (final MapEntry(key: kategorie, value: text) in faelle.entries) {
+        await _tippe(tester, find.text(kategorie));
+        await _tippe(tester, find.text('Löschen'));
+        expect(find.text('Kategorie löschen?'), findsOneWidget, reason: kategorie);
+        expect(find.text(text), findsOneWidget, reason: kategorie);
+        await _tippe(tester, find.text('Abbrechen').last);
+        await _tippe(tester, find.text('Abbrechen'));
+      }
+
+      await _tippe(tester, find.text('Sonstiges').first);
+      await _tippe(tester, find.text('Löschen'));
+      expect(find.text('„Sonstiges“ wird aus der Liste entfernt.'), findsOneWidget);
+      await _tippe(tester, find.text('Löschen').last);
+
+      // Gelöscht wird mit allem, was die Rückfrage nannte.
+      await _tippe(tester, find.text('Reisen'));
+      await _tippe(tester, find.text('Löschen'));
+      await _tippe(tester, find.text('Löschen').last);
+      expect(find.text('Reisen'), findsNothing);
+      final (budgets, aenderungen) = (await tester.runAsync(() async => (
+            await db.select(db.budgets).get(),
+            await db.select(db.budgetstaende).get(),
+          )))!;
+      expect(budgets.map((b) => b.kategorie), unorderedEquals(['Hobby', 'Garten', 'Sonstiges']));
+      expect(aenderungen.map((a) => a.kategorie).toSet(), {'Garten', 'Kunst', 'Musik'});
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit Ersatz nennt die Rückfrage das Budget; „Umbuchung“ steht nicht zur Wahl',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _nurImKontoimport(db);
+        await _kategorie(db, Listen.kategorienAusgaben, 'Umbuchung');
+        await _budget(db, 'Haustier');
+        await _budgetaenderungen(db, 'Haustier', 2);
+      });
+      await _oeffne(tester, 'Auswahllisten');
+
+      await _tippe(tester, find.text('Haustier'));
+      await _tippe(tester, find.text('Löschen'));
+      expect(
+        find.text('„Haustier“ wird aus der Liste entfernt. Das Budget der Kategorie und seine 2 '
+            'Budgetänderungen werden mitgelöscht; auch vergangene Monate zeigen dann kein '
+            'Budget mehr. Der Kontoimport verwendet die Kategorie noch (1 Stichwort). Wähle die '
+            'Kategorie, die dort stattdessen gelten soll.'),
+        findsOneWidget,
+      );
+      final kandidaten =
+          tester.widget<ErsatzkategorieDialog>(find.byType(ErsatzkategorieDialog)).kandidaten;
+      expect(kandidaten, isNot(contains('Umbuchung')));
+      expect(kandidaten, isNot(contains('Haustier')));
+      expect(kandidaten, contains('Sonstiges'));
+
+      await _tippe(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Ersatzkategorie'));
+      expect(find.text('Umbuchung'), findsOneWidget);
+      await _tippe(tester, find.text('Sonstiges').last);
+      await _tippe(tester, find.text('Löschen').last);
+
+      expect(find.text('Haustier'), findsNothing);
+      final (budgets, aenderungen, stichworte) = (await tester.runAsync(() async => (
+            await db.select(db.budgets).get(),
+            await db.select(db.budgetstaende).get(),
+            await db.select(db.stichworte).get(),
+          )))!;
+      // Die Beispieldaten bringen eigene Budgets mit; von „Haustier“ ist nichts geblieben.
+      expect(budgets.map((b) => b.kategorie), isNot(contains('Haustier')));
+      expect(aenderungen, isEmpty);
+      expect(stichworte.singleWhere((s) => s.stichwort == 'Fressnapf').kategorie, 'Sonstiges');
+      await beendeApp(tester);
+    });
+
+    testWidgets('lässt sich das Budget nicht lesen, fragt das Löschen nicht und löscht nichts',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _nurImKontoimport(db);
+          await _kategorie(db, Listen.kategorienAusgaben, 'Hobby');
+        },
+        ueberschreiben: [
+          einstellungenRepositoryProvider.overrideWith(
+            (ref) => _BudgetGesperrt(ref.watch(datenbankProvider)),
+          ),
+        ],
+      );
+      await _oeffne(tester, 'Auswahllisten');
+
+      // Ohne und mit Ersatz.
+      for (final kategorie in ['Hobby', 'Haustier']) {
+        await _tippe(tester, find.text(kategorie));
+        await _tippe(tester, find.text('Löschen'));
+        expect(tester.takeException(), isNull, reason: kategorie);
+        expect(find.text('Kategorie löschen?'), findsNothing, reason: kategorie);
+        expect(find.text('Kategorie bearbeiten'), findsOneWidget, reason: kategorie);
+        await _tippe(tester, find.text('Abbrechen'));
+      }
+      expect(
+        await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben)),
+        containsAll(['Hobby', 'Haustier']),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Verwendung zählt Umbuchungen nicht; ein Eingang unter einer Kategorie der '
+        'Ausgaben zählt dort', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _kategorie(db, Listen.kategorienAusgaben, 'Haustier');
+        await _kategorie(db, Listen.kategorienAusgaben, 'Umbuchung');
+        await _buchung(db, buchungstypAusgabe, 'Haustier');
+        await _buchung(db, buchungstypEinnahme, 'Haustier');
+        await _buchung(db, buchungstypUmbuchungAbgang, 'Haustier');
+        await _buchung(db, buchungstypUmbuchungZugang, 'Haustier');
+        await _importzeile(db, 15, 'Haustier');
+        // „Umbuchung“ meint im Kontoimport die Umbuchung, nicht die Kategorie.
+        await _buchung(db, buchungstypUmbuchungAbgang, 'Umbuchung');
+        await _stichwort(db, 'Sparkonto', 'Umbuchung');
+        await _importzeile(db, -30, 'Umbuchung');
+        await _importzeile(db, 30, 'Umbuchung');
+      });
+      await _oeffne(tester, 'Auswahllisten');
+
+      expect(_verwendung(tester, 'Haustier'), '2 Einträge · 1 Importzeile');
+      await _tippe(tester, find.text('Umbuchung'));
+      expect(find.text('Wird noch nicht verwendet.'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      await beendeApp(tester);
+    });
   });
 
   testWidgets('die längste Verwendung lässt dem Namen auch im schmalen Fenster Platz',

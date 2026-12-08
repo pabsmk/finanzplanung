@@ -8,6 +8,7 @@ import '../../data/seed/parameterlieferungen.dart';
 import '../../domain/jahresabschluss/abrechnungsvorschlaege.dart';
 import '../../domain/jahresabschluss/checklistenpruefung.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/jahresabschluss/kategorienjahre.dart';
 import '../design/tokens.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../einstellungen/parameteruebersicht_dialog.dart';
@@ -23,6 +24,7 @@ import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
+import '../widgets/zweizeilig.dart';
 import 'abrechnungen_uebernehmen_dialog.dart';
 import 'checkliste.dart';
 import 'jahre_diagramme.dart';
@@ -408,8 +410,9 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
             ] else ...[
               const Hinweisband(
                 typ: StatusTyp.info,
-                text: 'Bisher gibt es nur ein Jahr. Mit dem ersten abgeschlossenen oder '
-                    'nachgetragenen Jahr erscheinen Diagramme und Wachstumsraten.',
+                text: 'In der Tabelle „Jahre“ steht bisher nur ein Jahr. Mit dem ersten '
+                    'abgeschlossenen oder nachgetragenen Jahr erscheinen hier Diagramme und '
+                    'Wachstumsraten.',
               ),
               const SizedBox(height: Mass.abstand24),
             ],
@@ -474,9 +477,182 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: Mass.abstand24),
+            ..._ausgabenJeKategorie(),
           ],
       },
     ];
+  }
+
+  /// Diagramm und Tabelle der Ausgaben je Kategorie. Sie laden für sich: Lädt
+  /// ihre Rechnung noch oder schlägt sie fehl, steht das nur in ihrer Karte,
+  /// der übrige Bereich bleibt.
+  List<Widget> _ausgabenJeKategorie() {
+    final kategorien = ref.watch(kategorienjahreProvider);
+    if (kategorien.hasError) {
+      return [_Kategorienzustand(fehler: kategorien.error)];
+    }
+    if (!kategorien.hasValue) return [const _Kategorienzustand()];
+
+    final k = kategorien.requireValue;
+    final linien = kategorielinien(k);
+    return [
+      if (k.jahre.length >= 2 && linien.isNotEmpty) ...[
+        _Diagrammkarte(
+          titel: 'Ausgaben je Kategorie',
+          legende: [for (final l in linien) (l.name, KategorienDiagramm.farbe(l))],
+          // Die Sammellinie erkennt man am fehlenden Farbindex; eine Kategorie
+          // kann ebenso heißen.
+          linien: {
+            for (final (i, l) in linien.indexed)
+              if (l.farbindex == null) i,
+          },
+          diagramm: KategorienDiagramm(jahre: [for (final j in k.jahre) j.jahr], linien: linien),
+        ),
+        const SizedBox(height: Mass.abstand24),
+      ],
+      _Kategorientabelle(k),
+    ];
+  }
+}
+
+const _kategorientitel = 'Ausgaben je Kategorie und Jahr';
+const _kategoriensatz = 'Aus Haushaltsbuch und Zahlungen; Vertragszahlungen stehen unter der '
+    'heutigen Kategorie des Vertrags. „Ausgaben“ in der Tabelle „Jahre“ ist der gespeicherte '
+    'Jahreswert (Plan, Ist, Ist + Plan oder von Hand) und kann davon abweichen.';
+
+/// Titel und erklärender Satz über der Tabelle der Kategorien.
+class _Kategorienkopf extends StatelessWidget {
+  const _Kategorienkopf();
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(_kategorientitel, style: text.titleMedium?.copyWith(color: AppFarben.textPrimaer)),
+        const SizedBox(height: Mass.abstand4),
+        Text(_kategoriensatz, style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer)),
+      ],
+    );
+  }
+}
+
+/// Karte der Kategorien, solange ihre Rechnung lädt, wenn sie
+/// fehlgeschlagen ist ([fehler]) oder wenn es noch keine Daten gibt ([leer]).
+class _Kategorienzustand extends StatelessWidget {
+  const _Kategorienzustand({this.fehler, this.leer = false});
+
+  final Object? fehler;
+  final bool leer;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(Mass.abstand20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const _Kategorienkopf(),
+            const SizedBox(height: Mass.abstand24),
+            if (leer)
+              Center(
+                child: Text(
+                  'Noch keine Buchungen oder Zahlungen.',
+                  style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+                ),
+              )
+            else if (fehler == null)
+              const Center(child: CircularProgressIndicator())
+            else
+              Text(
+                'Die Ausgaben je Kategorie konnten nicht berechnet werden: $fehler',
+                style: text.bodyMedium?.copyWith(color: AppFarben.statusKritisch),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tabelle „Ausgaben je Kategorie und Jahr“: je Jahr der Betrag, ab dem
+/// zweiten Jahr darunter die Veränderung zum Vorjahr.
+class _Kategorientabelle extends StatelessWidget {
+  const _Kategorientabelle(this.kategorien);
+
+  final Kategorienjahre kategorien;
+
+  static const _sammelzeilenTooltip = 'Sondertilgungen und Zahlungen, zu denen es keinen '
+      'Vertrag gibt. Sie haben keine Kategorie und zählen im Budget nicht.';
+
+  static String _betrag(double wert) => nullGerundet(wert) ? _strich : euroGanz(wert);
+
+  static String _delta(double delta) =>
+      nullGerundet(delta) ? _strich : '${delta > 0 ? '+' : ''}${euroGanz(delta)}';
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+    final jahre = kategorien.jahre;
+    final zeilen = kategorien.zeilen;
+    // Ohne Jahresspalten gäbe es nur eine leere Kopfzeile.
+    if (jahre.isEmpty) return const _Kategorienzustand(leer: true);
+
+    Widget einzeilig(String inhalt) =>
+        Text(inhalt, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont);
+
+    Widget name(Kategoriezeile z) => switch (z.art) {
+          Kategoriezeilenart.weitere => Zweizeilig(z.name, 'nicht mehr in der Liste'),
+          Kategoriezeilenart.ohneZuordnung => Tooltip(
+              message: _sammelzeilenTooltip,
+              // Der Satz ist lang; schmal umbrochen bleibt er nah an der Zeile.
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Zweizeilig(
+                z.name,
+                'ohne Kategorie, zählt nicht im Budget',
+                obenFarbe: AppFarben.textSekundaer,
+              ),
+            ),
+          _ => einzeilig(z.name),
+        };
+
+    return Datentabelle(
+      rollend: false,
+      kopfhoehe: 56,
+      zeilenhoehe: 56,
+      spaltenabstand: Mass.abstand12,
+      mindestbreite: 280 + jahre.length * 108,
+      kopfFest: true,
+      kopf: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: Mass.abstand20, vertical: Mass.abstand16),
+        child: _Kategorienkopf(),
+      ),
+      spalten: [
+        const Tabellenspalte('Kategorie', breite: 240),
+        for (final j in jahre)
+          Tabellenspalte('${j.jahr}', untertitel: j.untertitel, breite: 96, rechts: true),
+      ],
+      zeilen: zeilen.length,
+      hervorgehoben: (i) => zeilen[i].art == Kategoriezeilenart.summe,
+      zellen: (context, i) {
+        final z = zeilen[i];
+        // Eine Zeile, die in keinem Jahr etwas zeigt, braucht auch kein Δ.
+        final leer = z.werte.every(nullGerundet);
+        return [
+          name(z),
+          for (final (s, wert) in z.werte.indexed)
+            if (leer || s == 0)
+              einzeilig(leer ? _strich : _betrag(wert))
+            else
+              Zweizeilig(_betrag(wert), _delta(wert - z.werte[s - 1]), rechts: true, ganz: true),
+        ];
+      },
+    );
   }
 }
 
@@ -697,11 +873,20 @@ class _Aufgabenzeile extends StatelessWidget {
 
 /// Karte mit Titel, Legende und einem Diagramm.
 class _Diagrammkarte extends StatelessWidget {
-  const _Diagrammkarte({required this.titel, required this.legende, required this.diagramm});
+  const _Diagrammkarte({
+    required this.titel,
+    required this.legende,
+    required this.diagramm,
+    this.linien = const <int>{},
+  });
 
   final String titel;
   final List<(String, Color)> legende;
   final Widget diagramm;
+
+  /// Positionen der Einträge in [legende], die statt des Quadrats eine Linie
+  /// zeigen – für gestrichelte Linien im Diagramm.
+  final Set<int> linien;
 
   @override
   Widget build(BuildContext context) {
@@ -729,18 +914,21 @@ class _Diagrammkarte extends StatelessWidget {
                   spacing: Mass.abstand16,
                   runSpacing: Mass.abstand4,
                   children: [
-                    for (final (bezeichnung, farbe) in legende)
+                    for (final (i, (bezeichnung, farbe)) in legende.indexed)
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: farbe,
-                              borderRadius: BorderRadius.circular(2),
+                          if (linien.contains(i))
+                            Container(width: 16, height: 2, color: farbe)
+                          else
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: farbe,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
                             ),
-                          ),
                           const SizedBox(width: 6),
                           Text(
                             bezeichnung,

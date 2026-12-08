@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../data/posten_repository.dart';
+import '../../domain/posten/abbuchungscheck.dart';
 import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
 import '../design/tokens.dart';
@@ -35,7 +36,11 @@ String _zeitraum(Posten p) => switch ((p.beginn, p.ende)) {
 /// wiederkehrende Posten mit Intervall, Monatswert und Laufzeit, getrennt in
 /// die Reiter Einnahmen und Ausgaben.
 class PostenScreen extends ConsumerStatefulWidget {
-  const PostenScreen({super.key});
+  /// Öffnet mit dem Reiter „Ausgaben“, wenn [mitAusgaben] gesetzt ist.
+  const PostenScreen({super.key, this.mitAusgaben = false});
+
+  /// Nur beim Anlegen gelesen; danach wählt der Nutzer den Reiter selbst.
+  final bool mitAusgaben;
 
   @override
   ConsumerState<PostenScreen> createState() => _PostenScreenState();
@@ -44,7 +49,7 @@ class PostenScreen extends ConsumerStatefulWidget {
 class _PostenScreenState extends ConsumerState<PostenScreen> {
   final _suche = TextEditingController();
   final _suchfokus = FocusNode();
-  Postenart _art = Postenart.einnahme;
+  late Postenart _art = widget.mitAusgaben ? Postenart.ausgabe : Postenart.einnahme;
   bool _nurAktive = false;
 
   @override
@@ -60,9 +65,13 @@ class _PostenScreenState extends ConsumerState<PostenScreen> {
   }
 
   void _oeffnen([Posten? posten]) {
-    // Nur Einnahmen werden mit dem Haushaltsbuch abgeglichen.
-    final eingaenge = ref.read(einnahmenabgleichProvider).value ?? const <int, Eingang>{};
-    final eingang = posten?.art == Postenart.einnahme ? eingaenge[posten?.id] : null;
+    // Einnahmen bekommen ihren Eingang, Ausgaben ihre Abbuchung mit – jeweils
+    // aus dem Abgleich ihrer eigenen Art.
+    final Eingang? eingang = switch (posten?.art) {
+      Postenart.einnahme => ref.read(einnahmenabgleichProvider).value?[posten?.id],
+      Postenart.ausgabe => ref.read(ausgabenabgleichProvider).value?[posten?.id],
+      null => null,
+    };
     showDialog<void>(
       context: context,
       builder: (_) => PostenDialog(art: posten?.art ?? _art, bisher: posten, eingang: eingang),
@@ -82,7 +91,11 @@ class _PostenScreenState extends ConsumerState<PostenScreen> {
     final istAusgabe = _art == Postenart.ausgabe;
     final alle = (istAusgabe ? ausgaben : einnahmen).requireValue;
     // Der Abgleich mit dem Haushaltsbuch hält die Liste nicht auf.
-    final eingaenge = ref.watch(einnahmenabgleichProvider).value ?? const <int, Eingang>{};
+    // Je Reiter nur der eigene Abgleich: Einnahmen zeigen Eingänge, Ausgaben
+    // Abbuchungen.
+    final Map<int, Eingang> eingaenge = istAusgabe
+        ? ref.watch(ausgabenabgleichProvider).value ?? const <int, Abbuchung>{}
+        : ref.watch(einnahmenabgleichProvider).value ?? const <int, Eingang>{};
     final suchtext = _suche.text.trim().toLowerCase();
     final sichtbar = [
       for (final p in alle)
@@ -167,7 +180,7 @@ class _PostenScreenState extends ConsumerState<PostenScreen> {
                     key: ValueKey(_art),
                     posten: sichtbar,
                     mitKostenart: istAusgabe,
-                    eingaenge: istAusgabe ? const {} : eingaenge,
+                    eingaenge: eingaenge,
                     onTap: (p) => _oeffnen(p.posten),
                   ),
           ),
@@ -191,8 +204,9 @@ class _Postentabelle extends StatelessWidget {
   final List<PostenMitStand> posten;
   final bool mitKostenart;
 
-  /// Der jüngste Eingang im Haushaltsbuch je Einnahme; er steht statt der
-  /// Notiz unter der Bezeichnung (Figma: „Einnahmen (Abgleich)“).
+  /// Der jüngste Eingang im Haushaltsbuch je Einnahme bzw. die jüngste
+  /// Abbuchung ([Abbuchung]) je fester Ausgabe; er steht statt der Notiz unter
+  /// der Bezeichnung.
   final Map<int, Eingang> eingaenge;
   final ValueChanged<PostenMitStand> onTap;
 
@@ -225,24 +239,32 @@ class _Postentabelle extends StatelessWidget {
         final naechster = posten[i].naechsterStand;
         final (typ, chiptext) = _statusChip(posten[i]);
         final eingang = eingaenge[p.id];
-        final zweiteZeile = eingang != null ? eingangText(eingang) : p.notiz;
+        final zweiteZeile = switch (eingang) {
+          final Abbuchung a => abbuchungText(a),
+          final Eingang e => eingangText(e),
+          null => p.notiz,
+        };
+        final zeile = Text(
+          zweiteZeile,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: text.bodySmall?.copyWith(
+            color: eingang != null && eingang.abweichend
+                ? AppFarben.statusWarnung
+                : AppFarben.textSekundaer,
+          ),
+        );
         return [
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(p.bezeichnung, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
-              if (zweiteZeile.isNotEmpty)
-                Text(
-                  zweiteZeile,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodySmall?.copyWith(
-                    color: eingang != null && eingang.abweichend
-                        ? AppFarben.statusWarnung
-                        : AppFarben.textSekundaer,
-                  ),
-                ),
+              if (eingang case final Abbuchung a)
+                // Nur die Abbuchung nennt im Tooltip die Buchung dazu.
+                Tooltip(message: abbuchungTooltip(a), child: zeile)
+              else if (zweiteZeile.isNotEmpty)
+                zeile,
             ],
           ),
           Text(p.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
