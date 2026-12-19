@@ -325,6 +325,91 @@ void main() {
     });
   });
 
+  group('Budget ändern ab … im Januar', () {
+    DateTime januar12() => DateTime(2027, 1, 12, 8);
+    DateTime januar14() => DateTime(2027, 1, 14, 8);
+
+    testWidgets('ohne Stand im Jahr der Erste des Jahres samt Vorschau', (tester) async {
+      await starteApp(
+        tester,
+        uhr: januar12,
+        vorbereiten: (db) => _ausgangswert(db, 'Mobilität', 650),
+      );
+      await _oeffne(tester, 'Mobilität');
+      expect(find.textContaining('Laut Plan fallen im Januar 2027'), findsOneWidget);
+      await _tippe(tester, find.text('Budget ändern ab …'));
+      expect(_feldtext(tester, 'Gültig ab'), '01.01.2027');
+      await _eingeben(tester, 'Neues Budget', '700');
+      expect(
+        find.text('Bis 31.12.2026 gelten ${euro(650)}, ab 01.01.2027 ${euro(700)}.'),
+        findsOneWidget,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit einem künftigen Stand im Jahr der Erste nach dem Stichtag',
+        (tester) async {
+      await starteApp(
+        tester,
+        uhr: januar14,
+        vorbereiten: (db) async {
+          await _ausgangswert(db, 'Mobilität', 650);
+          await _aenderung(db, 'Mobilität', _tag(2027, 3, 1), 700);
+        },
+      );
+      await _oeffne(tester, 'Mobilität');
+      expect(_imDialog(find.text('Budgetverlauf')), findsOneWidget);
+      await _tippe(tester, _imDialog(find.text('Budget ändern ab …')));
+      expect(_feldtext(tester, 'Gültig ab'), '01.02.2027');
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit einem Stand ab dem Ersten des Jahres der Erste nach dem Stichtag',
+        (tester) async {
+      await starteApp(
+        tester,
+        uhr: januar14,
+        vorbereiten: (db) async {
+          await _ausgangswert(db, 'Mobilität', 650);
+          await _aenderung(db, 'Mobilität', _tag(2027, 1, 1), 700);
+        },
+      );
+      await _oeffne(tester, 'Mobilität');
+      await _tippe(tester, _imDialog(find.text('Budget ändern ab …')));
+      expect(_feldtext(tester, 'Gültig ab'), '01.02.2027');
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit einem Stand nur im Vorjahr der Erste des Jahres', (tester) async {
+      await starteApp(
+        tester,
+        uhr: januar14,
+        vorbereiten: (db) async {
+          await _ausgangswert(db, 'Mobilität', 650);
+          await _aenderung(db, 'Mobilität', _tag(2026, 6, 1), 600);
+        },
+      );
+      await _oeffne(tester, 'Mobilität');
+      expect(_imDialog(find.text('Budgetverlauf')), findsOneWidget);
+      await _tippe(tester, _imDialog(find.text('Budget ändern ab …')));
+      expect(_feldtext(tester, 'Gültig ab'), '01.01.2027');
+      await beendeApp(tester);
+    });
+
+    testWidgets('aus Februar gibt der gezeigte Monat das Datum vor', (tester) async {
+      await starteApp(
+        tester,
+        uhr: januar14,
+        vorbereiten: (db) => _ausgangswert(db, 'Mobilität', 650),
+      );
+      await _oeffne(tester, 'Mobilität', blaettern: 1);
+      expect(find.textContaining('Laut Plan fallen im Februar 2027'), findsOneWidget);
+      await _tippe(tester, find.text('Budget ändern ab …'));
+      expect(_feldtext(tester, 'Gültig ab'), '01.02.2027');
+      await beendeApp(tester);
+    });
+  });
+
   testWidgets('rückwirkend im abgeschlossenen Jahr: Bänder in Dialog und Löschrückfrage',
       (tester) async {
     final db = await starteApp(tester, vorbereiten: (db) async {

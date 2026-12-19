@@ -1,12 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../design/tokens.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/planjahrfehler.dart';
 import '../widgets/status_chip.dart';
 import 'kredit_detail.dart';
 import 'kredit_dialog.dart';
@@ -59,7 +61,9 @@ class _KrediteScreenState extends ConsumerState<KrediteScreen> {
   Widget build(BuildContext context) {
     return ref.watch(kredituebersichtProvider).when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (fehler, _) => Center(child: Text('Kredite konnten nicht geladen werden: $fehler')),
+          error: (fehler, _) => fehler is PlanjahrUnlesbar
+              ? _Planjahrseite(fehler: fehler)
+              : Center(child: Text('Kredite konnten nicht geladen werden: $fehler')),
           data: (alle) {
             // Wird der geöffnete Kredit gelöscht, erscheint wieder die Übersicht.
             final offen = alle.where((k) => k.zeile.id == _geoeffnet).firstOrNull;
@@ -80,6 +84,42 @@ class _KrediteScreenState extends ConsumerState<KrediteScreen> {
             );
           },
         );
+  }
+}
+
+/// Ohne lesbares Planjahr bleibt der Kopf stehen, aber nichts lässt sich
+/// anlegen; auch Strg+N tut dann nichts.
+class _Planjahrseite extends StatelessWidget {
+  const _Planjahrseite({required this.fehler});
+
+  final PlanjahrUnlesbar fehler;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Modulkuerzel(
+            child: Modulkopf(
+              titel: 'Kredite & Tilgungsplan',
+              untertitel: '',
+              aktionen: [
+                const OutlinedButton(onPressed: null, child: Text('Zahlung erfassen')),
+                FilledButton.icon(
+                  onPressed: null,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Neuer Kredit'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: Mass.abstand24),
+          Planjahrfehler(fehler: fehler),
+        ],
+      ),
+    );
   }
 }
 

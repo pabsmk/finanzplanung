@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 
 import 'db/datenbank.dart';
+import 'konten_repository.dart' show bestandskontoIdLesen;
 import 'zahlungsziel.dart';
 
 /// Werte von [Zahlungen.zahlungsart] für Zahlungen auf Kredite.
@@ -80,7 +81,9 @@ class KrediteRepository {
   }
 
   /// Erfasst eine Rate oder Sondertilgung auf den Kredit mit dem Namen
-  /// [kredit]. Wirft [ZahlungszielFehlt], wenn es ihn nicht gibt.
+  /// [kredit]. Wirft [ZahlungszielFehlt], wenn es ihn nicht gibt. Die Zahlung
+  /// steht beim Konto [kontoId], ohne es beim Konto aus der Umstellung (leer,
+  /// wenn es keines gibt). Mit [eingang] zählt sie auf dem Konto als Eingang.
   Future<void> zahlungErfassen({
     required String kredit,
     required DateTime datum,
@@ -88,6 +91,8 @@ class KrediteRepository {
     required bool sondertilgung,
     String gezahltVon = gezahltVonGemeinsam,
     String notiz = '',
+    int? kontoId,
+    bool eingang = false,
   }) {
     return _db.transaction(() async {
       await pruefeZahlungsziel(_db, kredit: true, name: kredit);
@@ -98,6 +103,8 @@ class KrediteRepository {
             betrag: betrag,
             gezahltVon: Value(gezahltVon),
             notiz: Value(notiz),
+            kontoId: Value(kontoId ?? await bestandskontoIdLesen(_db)),
+            zufluss: eingang ? const Value(true) : const Value.absent(),
           ));
     });
   }

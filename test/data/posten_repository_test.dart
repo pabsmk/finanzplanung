@@ -672,5 +672,20 @@ void main() {
       expect(await ausgaben(), geaendert);
       expect(await ausgabestaende(), staende);
     });
+
+    test('Zusammenführen behält das Zielkonto des ersten Postens', () async {
+      await warmmiete();
+      await db.customStatement('UPDATE ausgaben SET zielkonto_id = 2 WHERE id = 1');
+
+      expect(await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]), 2);
+
+      final zeilen = await (db.select(db.ausgaben)
+            ..orderBy([(a) => OrderingTerm(expression: a.id)]))
+          .get();
+      expect([for (final a in zeilen) (a.id, a.bezeichnung, a.zielkontoId)], [
+        (1, 'Warmmiete', 2),
+        (4, 'Strom', null),
+      ]);
+    });
   });
 }

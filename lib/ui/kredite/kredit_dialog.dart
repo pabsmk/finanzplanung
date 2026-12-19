@@ -9,11 +9,13 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../haushaltsbuch/kontoimport_anbieter.dart' show kontoimportRepositoryProvider;
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/rueckfrage.dart';
+import '../zahlungen/zahlungshinweise.dart' show kontosatzLoeschen;
 import 'kredite_anbieter.dart';
 
 /// Dialog zum Anlegen und Bearbeiten eines Kredits
@@ -116,6 +118,27 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
     }
   }
 
+  /// Welche Kontostände das Löschen der Raten und Sondertilgungen auf [name]
+  /// ändert; `null`, wenn keiner oder Zahlungen und Konten noch nicht
+  /// geladen sind.
+  String? _kontosatz(String name) {
+    final zahlungen = ref.read(alleZahlungenProvider);
+    final konten = ref.read(kontenProvider);
+    if (!zahlungen.hasValue || zahlungen.isLoading || zahlungen.hasError) return null;
+    if (!konten.hasValue || konten.isLoading || konten.hasError) return null;
+    return kontosatzLoeschen(
+      zahlungen: [
+        for (final z in zahlungen.requireValue)
+          if (z.zuordnung == name &&
+              (z.zahlungsart == zahlungsartKreditrate ||
+                  z.zahlungsart == zahlungsartSondertilgung))
+            z,
+      ],
+      konten: konten.requireValue,
+      bestand: ref.read(bestandskontoProvider).value?.id,
+    );
+  }
+
   Future<void> _loeschen() async {
     final kredit = widget.bisher!;
     var stichwoerter = '';
@@ -133,11 +156,13 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
       // Lassen sich die Stichwörter nicht zählen, fragt der Dialog wie ohne sie.
     }
     if (!mounted) return;
+    final kontosatz = _kontosatz(kredit.name);
     final bestaetigt = await loeschenBestaetigen(
       context,
       'Kredit löschen?',
       '„${kredit.name}“ und alle dazu erfassten Raten und Sondertilgungen werden gelöscht. '
-          '${stichwoerter}Das lässt sich nicht rückgängig machen.',
+          '$stichwoerter${kontosatz == null ? '' : '$kontosatz '}'
+          'Das lässt sich nicht rückgängig machen.',
     );
     if (!bestaetigt) return;
     await ref.read(krediteRepositoryProvider).loeschen(kredit);
@@ -150,6 +175,11 @@ class _KreditDialogState extends ConsumerState<KreditDialog> {
     final verwendungen = ref.watch(listenwerteProvider(Listen.kreditverwendungen)).value;
     final (name1, name2) = ref.watch(personennamenProvider);
     final stichtag = ref.watch(stichtagProvider);
+    // Gehalten, damit die Rückfrage beim Löschen die Kontostände nennen kann.
+    if (widget.bisher != null) {
+      ref.watch(alleZahlungenProvider);
+      ref.watch(kontenProvider);
+    }
 
     if (verwendungen == null) {
       return const Dialog(

@@ -97,6 +97,10 @@ class Win32Window {
 
   // window handle for hosted content.
   HWND child_content_ = nullptr;
+
+  // Startgröße in logischen Pixeln nach dem Begrenzen auf die Arbeitsfläche;
+  // die Mindestgröße ist nie größer.
+  SIZE startgroesse_ = {0, 0};
 };
 
 #endif  // RUNNER_WIN32_WINDOW_H_

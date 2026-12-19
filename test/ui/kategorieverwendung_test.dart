@@ -178,4 +178,41 @@ void main() {
         isNot(contains('Haustier')));
     await beendeApp(tester);
   });
+
+  testWidgets('die Kategorie vor dem Umstellen zur Umbuchung zählt als Verwendung',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await db.into(db.listenwerte).insert(ListenwerteCompanion.insert(
+            liste: Listen.kategorienAusgaben,
+            wert: 'Hobby',
+            position: 99,
+          ));
+      Future<void> umgestellt(String vorherTyp) =>
+          db.into(db.buchungen).insert(BuchungenCompanion.insert(
+                datum: DateTime.utc(2026, 11, 5),
+                beschreibung: 'Umgestellt aus $vorherTyp',
+                kategorie: 'Umbuchung',
+                typ: 'Umbuchung (Abgang)',
+                betrag: 40,
+                vorherTyp: Value(vorherTyp),
+                vorherKategorie: const Value('Hobby'),
+              ));
+      await umgestellt('Ausgabe');
+      // Eine Umbuchung vor dem Umstellen trug ihre Kategorie für keine Liste.
+      await umgestellt('Umbuchung (Abgang)');
+    });
+    await tester.tap(find.text('Einstellungen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(AuswahlChip, 'Auswahllisten'));
+    await tester.pumpAndSettle();
+    final anbieter = ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+
+    final ausgaben = anbieter.read(kategorieverwendungProvider(Listen.kategorienAusgaben));
+    final einnahmen = anbieter.read(kategorieverwendungProvider(Listen.kategorienEinnahmen));
+    expect(_zahlen(ausgaben['Hobby']), (1, 0, 0));
+    expect(_zahlen(einnahmen['Hobby']), (0, 0, 0));
+    // Die Kategorie „Umbuchung“ der Umbuchungen selbst zählt weiter nicht.
+    expect(_zahlen(ausgaben['Umbuchung']), (0, 0, 0));
+    await beendeApp(tester);
+  });
 }

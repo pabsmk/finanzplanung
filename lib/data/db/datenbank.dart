@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
+import '../../domain/konten/konten.dart' show bestandskontoName, kontoartGirokonto;
 import '../../domain/parameter/parametersatz.dart';
 import '../parameterlieferung_einspielen.dart';
 import '../seed/listen.dart' as listen;
@@ -63,6 +64,11 @@ class Ausgaben extends Table {
   TextColumn get beginn => text().map(const DatumConverter()).nullable()();
   TextColumn get ende => text().map(const DatumConverter()).nullable()();
   TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  // Die Spalte ab hier kam mit Stand 20 dazu; in alten Zeilen steht sie leer.
+
+  /// Konto, auf das die Ausgabe spart; `NULL` heißt „kein Zielkonto“.
+  IntColumn get zielkontoId => integer().nullable()();
 }
 
 /// tblVertraege – Verträge mit Laufzeit und Kündigungsfrist.
@@ -110,6 +116,11 @@ class Vertraege extends Table {
   /// Erlaubte Abweichung des gezahlten Betrags in Euro; „Betrag weicht ab“
   /// erst darüber. Ohne Angabe gilt die feste Schwelle des Zahlungschecks.
   RealColumn get betragstoleranz => real().nullable()();
+
+  // Die Spalte ab hier kam mit Stand 20 dazu; in alten Zeilen steht sie leer.
+
+  /// Konto, auf das der Vertrag einzahlt; `NULL` heißt „kein Zielkonto“.
+  IntColumn get zielkontoId => integer().nullable()();
 }
 
 /// Betragsverlauf einer Einnahme: der Betrag je Zahlung ab einem Monatsersten.
@@ -197,6 +208,16 @@ class Zahlungen extends Table {
   RealColumn get betrag => real()();
   TextColumn get notiz => text().withDefault(const Constant(''))();
   TextColumn get gezahltVon => text().withDefault(const Constant('Gemeinsam'))();
+
+  // Die Spalten ab hier kamen mit Stand 20 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Konto der Zahlung; `NULL` heißt „das Konto aus der Umstellung“.
+  IntColumn get kontoId => integer().nullable()();
+
+  /// Eingang aufs Konto; nur `true` ist ein Eingang, `NULL` und `false` ein
+  /// Abgang.
+  BoolColumn get zufluss => boolean().nullable()();
 }
 
 /// tblBuchungen – Haushaltsbuch.
@@ -211,6 +232,22 @@ class Buchungen extends Table {
   /// (lib/data/buchungen_repository.dart); ein anderer Text zählt als Ausgabe.
   TextColumn get typ => text()();
   RealColumn get betrag => real()();
+
+  // Die Spalten ab hier kamen mit Stand 20 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Konto der Buchung; `NULL` heißt „das Konto aus der Umstellung“.
+  IntColumn get kontoId => integer().nullable()();
+
+  /// Geführtes Konto auf der anderen Seite; `NULL` heißt „kein geführtes
+  /// Gegenkonto“.
+  IntColumn get gegenkontoId => integer().nullable()();
+
+  /// Typ vor dem Umstellen zur Umbuchung; `NULL` heißt „nie umgestellt“.
+  TextColumn get vorherTyp => text().nullable()();
+
+  /// Kategorie vor dem Umstellen zur Umbuchung; `NULL` heißt „nie umgestellt“.
+  TextColumn get vorherKategorie => text().nullable()();
 }
 
 /// tblTermine – eigene Termine und Fristen.
@@ -278,6 +315,11 @@ class Vermoegenspositionen extends Table {
   /// Kurzfristig verfügbar.
   BoolColumn get liquide => boolean().withDefault(const Constant(false))();
   TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  // Die Spalte ab hier kam mit Stand 20 dazu; in alten Zeilen steht sie leer.
+
+  /// Verknüpftes Konto; `NULL` heißt „keine Verknüpfung“.
+  IntColumn get kontoId => integer().nullable()();
 }
 
 /// tblSparziele – Ziele mit Zielbetrag, Zieldatum und geplanter Monatsrate.
@@ -619,6 +661,12 @@ class Jahre extends Table {
   /// Die Nebenkostenabrechnung steht aus.
   BoolColumn get nebenkostenVorlaeufig => boolean().nullable()();
 
+  // Die Spalte ab hier kam mit Stand 20 dazu; in alten Zeilen steht sie leer.
+
+  /// Woher der Kontostand des Abschlusses kommt; `NULL` heißt „Kontostand in
+  /// der alten Bedeutung“.
+  TextColumn get kontostandQuelle => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {jahr};
 }
@@ -872,6 +920,18 @@ class Stichworte extends Table {
   /// „automatisch“. Ohne `references`: Bezug über den Namen wie bei
   /// [Zahlungen.zuordnung].
   TextColumn get zuordnung => text().nullable()();
+
+  // Die Spalten ab hier kamen mit Stand 20 dazu; in alten Zeilen stehen sie
+  // leer. Bei den beiden Merkmalen heißt „aus“ immer `NULL`, nie `false`.
+
+  /// Gegenkonto des Stichworts; `NULL` heißt „kein Gegenkonto“.
+  IntColumn get gegenkontoId => integer().nullable()();
+
+  /// `NULL` heißt: Das Stichwort wirkt wie bisher.
+  BoolColumn get nurText => boolean().nullable()();
+
+  /// `NULL` heißt: Ein Übertrag ist erlaubt.
+  BoolColumn get keinUebertrag => boolean().nullable()();
 }
 
 /// tblImport – eingelesene Buchungen des Kontos, die noch nicht ins
@@ -898,6 +958,20 @@ class Importzeilen extends Table {
   /// des Vertrags oder Kredits. Leer heißt „nach Vorschlag“.
   TextColumn get zahlungsart => text().withDefault(const Constant(''))();
   TextColumn get zuordnung => text().withDefault(const Constant(''))();
+
+  // Die Spalten ab hier kamen mit Stand 20 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Konto der eingelesenen Zeile; `NULL` heißt „das Konto aus der Umstellung“.
+  IntColumn get kontoId => integer().nullable()();
+
+  /// Von Hand gewähltes Gegenkonto; `NULL` heißt „nach Vorschlag“,
+  /// `0` „ausdrücklich keines“.
+  IntColumn get gegenkontoManuell => integer().nullable()();
+
+  /// Einlesevorgang der Zeile; `NULL` heißt „vor den Einlesevorgängen
+  /// eingelesen“.
+  IntColumn get importlaufId => integer().nullable()();
 }
 
 /// tblPersonen – die bis zu zwei Personen des Haushalts.
@@ -956,6 +1030,120 @@ class Parameterwerte extends Table {
 
   @override
   Set<Column> get primaryKey => {schluessel, gueltigAbJahr};
+}
+
+/// Ein vom Haushalt geführtes Bankkonto.
+@DataClassName('KontoZeile')
+class Konten extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Anzeigename, eindeutig. Die Umstellung legt [bestandskontoName] an.
+  TextColumn get name => text().unique()();
+
+  /// Ein Wert aus `kontoarten` (lib/domain/konten/konten.dart). Ändert keine
+  /// Zahl.
+  TextColumn get art => text()();
+
+  /// 'Gemeinsam', 'Person 1' oder 'Person 2' (wie `gezahltVon` an den Zahlungen).
+  TextColumn get inhaber => text().withDefault(const Constant('Gemeinsam'))();
+
+  /// Stand laut Bank zu Beginn des Tags [anfangsstandAm]; beide gesetzt oder
+  /// beide leer.
+  RealColumn get anfangsstand => real().nullable()();
+  TextColumn get anfangsstandAm => text().map(const DatumConverter()).nullable()();
+
+  /// Vorgabe für neue Eingaben; genau eines, offen.
+  BoolColumn get hauptkonto => boolean().withDefault(const Constant(false))();
+
+  /// Konto aus der Umstellung: Zeilen mit leerer Kontospalte gehören zu ihm.
+  BoolColumn get bestand => boolean().withDefault(const Constant(false))();
+
+  /// Tag der Schließung; `NULL` heißt „offen“.
+  TextColumn get geschlossenAm => text().map(const DatumConverter()).nullable()();
+
+  /// Reihenfolge in Kontenliste und Auswahl, geordnet nach (position, id).
+  IntColumn get position => integer().withDefault(const Constant(0))();
+
+  /// Freie Kennung, etwa die IBAN. Sie dient nur dem Abgleich mit der Kennung
+  /// im Kopf einer eingelesenen Datei; keine Rechnung hängt von ihr ab.
+  TextColumn get kennung => text().withDefault(const Constant(''))();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
+/// Ein Stand laut Bank zum Tagesende eines Tags.
+@DataClassName('KontoabgleichZeile')
+class Kontoabgleiche extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Kennung in [Konten]; ohne `references`, wie alle Verweise auf Konten.
+  IntColumn get kontoId => integer()();
+  TextColumn get datum => text().map(const DatumConverter())();
+
+  /// Stand laut Bank, negativ erlaubt.
+  RealColumn get kontostand => real()();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {kontoId, datum},
+      ];
+}
+
+/// Ein Einlesen einer Datei für ein Konto.
+@DataClassName('ImportlaufZeile')
+class Importlaeufe extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get kontoId => integer()();
+  TextColumn get dateiname => text().withDefault(const Constant(''))();
+
+  /// Stichtag beim Einlesen.
+  TextColumn get eingelesenAm => text().map(const DatumConverter())();
+
+  /// Frühester und spätester Buchungstag der lesbaren Umsätze der Datei ohne
+  /// die vorgemerkten; die Grenzen des Kontos bleiben außer Acht.
+  TextColumn get von => text().map(const DatumConverter())();
+  TextColumn get bis => text().map(const DatumConverter())();
+  IntColumn get gelesen => integer().withDefault(const Constant(0))();
+  IntColumn get neu => integer().withDefault(const Constant(0))();
+
+  /// Die unlesbaren Zeilen der Datei.
+  IntColumn get uebersprungen => integer().withDefault(const Constant(0))();
+  IntColumn get vorgemerkt => integer().withDefault(const Constant(0))();
+  IntColumn get vorAnfang => integer().withDefault(const Constant(0))();
+  IntColumn get nachSchluss => integer().withDefault(const Constant(0))();
+  IntColumn get bekannt => integer().withDefault(const Constant(0))();
+
+  /// Bankstand aus der Datei, wenn sie einen nennt.
+  RealColumn get bankstand => real().nullable()();
+  TextColumn get bankstandAm => text().map(const DatumConverter()).nullable()();
+
+  /// Gemerkte Spaltenwahl der Datei als JSON; '' heißt „nichts gemerkt“.
+  TextColumn get importformat => text().withDefault(const Constant(''))();
+}
+
+/// Gedächtnis des Kontoimports je Konto.
+@DataClassName('ImportverlaufZeile')
+class Importverlauf extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get kontoId => integer()();
+
+  /// Einlesevorgang, aus dem die Zeile kam; ohne `references`.
+  IntColumn get importlaufId => integer().nullable()();
+  TextColumn get buchungstag => text().map(const DatumConverter())();
+  TextColumn get verwendungszweck => text()();
+
+  /// Wie [Importzeilen.betrag] nach „Vorzeichen umkehren“: positiv = Eingang.
+  RealColumn get betrag => real()();
+
+  /// 'übernommen', 'erledigt' oder 'entfernt'.
+  TextColumn get status => text()();
+
+  /// Angelegte bzw. verknüpfte Buchung oder Zahlung; ohne `references`.
+  IntColumn get buchungId => integer().nullable()();
+  IntColumn get zahlungId => integer().nullable()();
+
+  /// Stichtag der Verarbeitung.
+  TextColumn get verarbeitetAm => text().map(const DatumConverter())();
 }
 
 /// Namen der Auswahllisten in [Listenwerte].
@@ -1115,6 +1303,10 @@ class NeuereDatenbank implements Exception {
   Listenwerte,
   Einstellungen,
   Parameterwerte,
+  Konten,
+  Kontoabgleiche,
+  Importlaeufe,
+  Importverlauf,
 ])
 class AppDatenbank extends _$AppDatenbank {
   AppDatenbank(super.e);
@@ -1134,7 +1326,7 @@ class AppDatenbank extends _$AppDatenbank {
         }));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 19;
+  static const schema = 20;
 
   @override
   int get schemaVersion => schema;
@@ -1155,7 +1347,7 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
-        // Regeln für jeden neuen Schritt (die Schritte bis Stand 19 sind
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 20 sind
         // veröffentlicht und bleiben, wie sie sind):
         // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
         //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
@@ -1316,6 +1508,38 @@ class AppDatenbank extends _$AppDatenbank {
               final t = stichworte;
               await spalteAnlegen(m, t, t.zahlungsart);
               await spalteAnlegen(m, t, t.zuordnung);
+            }
+            // Version 20: Mehrere Konten – Konten, Abgleiche, Einlesevorgänge und
+            // Importverlauf; Konto, Gegenkonto, Zielkonto, Eingang, Typ und
+            // Kategorie vor dem Umstellen, Quelle des Kontostands und die Merkmale
+            // am Stichwort als leere Spalten. Einzige neue Zeile: das Konto aus der
+            // Umstellung, in der eigenen neuen Tabelle (wie die Schritte 12, 13, 15).
+            if (von < 20) {
+              await tabelleAnlegen(m, konten);
+              await tabelleAnlegen(m, kontoabgleiche);
+              await tabelleAnlegen(m, importlaeufe);
+              await tabelleAnlegen(m, importverlauf);
+              await spalteAnlegen(m, ausgaben, ausgaben.zielkontoId);
+              await spalteAnlegen(m, vertraege, vertraege.zielkontoId);
+              final z = zahlungen;
+              await spalteAnlegen(m, z, z.kontoId);
+              await spalteAnlegen(m, z, z.zufluss);
+              final b = buchungen;
+              await spalteAnlegen(m, b, b.kontoId);
+              await spalteAnlegen(m, b, b.gegenkontoId);
+              await spalteAnlegen(m, b, b.vorherTyp);
+              await spalteAnlegen(m, b, b.vorherKategorie);
+              await spalteAnlegen(m, vermoegenspositionen, vermoegenspositionen.kontoId);
+              await spalteAnlegen(m, jahre, jahre.kontostandQuelle);
+              final s = stichworte;
+              await spalteAnlegen(m, s, s.gegenkontoId);
+              await spalteAnlegen(m, s, s.nurText);
+              await spalteAnlegen(m, s, s.keinUebertrag);
+              final i = importzeilen;
+              await spalteAnlegen(m, i, i.kontoId);
+              await spalteAnlegen(m, i, i.gegenkontoManuell);
+              await spalteAnlegen(m, i, i.importlaufId);
+              await bestandskontoAnlegen();
             }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);
@@ -1755,6 +1979,25 @@ class AppDatenbank extends _$AppDatenbank {
     });
   }
 
+  /// Legt das Konto aus der Umstellung an – nur, wenn es noch gar kein Konto
+  /// gibt. Aufrufer sind der Umstellungsschritt auf Stand 20,
+  /// [_grunddatenAnlegen] und die Abhilfe in „Daten prüfen“, wenn das Konto
+  /// aus der Umstellung fehlt. Nie beim Öffnen: Wer alle Konten gelöscht hat,
+  /// bekommt sie nicht von selbst zurück.
+  Future<void> bestandskontoAnlegen() async {
+    final anzahl = konten.id.count();
+    final vorhanden =
+        (await (selectOnly(konten)..addColumns([anzahl])).getSingle()).read(anzahl)!;
+    if (vorhanden > 0) return;
+    await into(konten).insert(KontenCompanion.insert(
+      name: bestandskontoName,
+      art: kontoartGirokonto,
+      hauptkonto: const Value(true),
+      bestand: const Value(true),
+      position: const Value(1),
+    ));
+  }
+
   /// Listen, Vorgaben und Parameter, mit denen eine neue Datenbank startet.
   Future<void> _grunddatenAnlegen() async {
     await bedarfslisteAnlegen();
@@ -1790,6 +2033,7 @@ class AppDatenbank extends _$AppDatenbank {
           ),
       ]);
     });
+    await bestandskontoAnlegen();
   }
 
   /// Die für [jahr] gültigen Steuer- und Sozialparameter.

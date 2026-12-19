@@ -69,6 +69,23 @@ final kategorieverwendungProvider =
   final listeAusgaben =
       ref.watch(listenwerteProvider(Listen.kategorienAusgaben)).value ?? const <String>[];
   for (final b in ref.watch(buchungenProvider).value ?? const <BuchungZeile>[]) {
+    // Die Kategorie vor dem Umstellen zur Umbuchung zählt mit: Die Rücknahme
+    // braucht sie noch. Das gilt auch für die Umbuchung, die sie trägt.
+    final vorherTyp = b.vorherTyp;
+    final vorherKategorie = b.vorherKategorie;
+    if (vorherTyp != null && vorherKategorie != null && vorherKategorie.isNotEmpty) {
+      final vorherWirkung = buchungswirkung(vorherTyp);
+      if (vorherWirkung != Buchungswirkung.neutral &&
+          EinstellungenRepository.buchungZaehltZu(
+            liste,
+            einnahme: vorherWirkung == Buchungswirkung.einnahme,
+            kategorie: vorherKategorie,
+            einnahmen: listeEinnahmen,
+            ausgaben: listeAusgaben,
+          )) {
+        zaehle(eintraege, vorherKategorie);
+      }
+    }
     // Wie beim Umhängen: Eine Umbuchung trägt ihre Kategorie für keine Liste.
     final wirkung = buchungswirkung(b.typ);
     if (wirkung == Buchungswirkung.neutral) continue;

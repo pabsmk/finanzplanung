@@ -87,6 +87,22 @@ final planjahrProvider = Provider<int?>((ref) {
   return wert == null ? null : int.tryParse(wert);
 });
 
+/// Das Planjahr in den Einstellungen ist keine Zahl. [wert] ist der
+/// gespeicherte Text; `null`, wenn der Eintrag fehlt.
+class PlanjahrUnlesbar implements Exception {
+  const PlanjahrUnlesbar(this.wert);
+
+  final String? wert;
+
+  @override
+  String toString() {
+    final w = wert;
+    final genannt = w == null || w.trim().isEmpty ? '' : ' „$w“';
+    return 'Das Planjahr$genannt in den Einstellungen ist nicht lesbar. Trag es unter '
+        '„Einstellungen › Allgemein“ neu ein.';
+  }
+}
+
 /// Wie es um die Sicherung im zweiten Ordner steht; `null`, wenn keiner
 /// gewählt ist, die Einstellungen noch laden oder die App ihn nicht benutzt,
 /// weil der Datenordner fest vorgegeben ist – dann warnt auch nichts, dass
@@ -133,3 +149,15 @@ final alleZahlungenProvider = StreamProvider<List<ZahlungZeile>>(
     return db.select(db.zahlungen).watch();
   },
 );
+
+/// Wartet auf [quellen]: Es entscheidet die erste Quelle in der Reihenfolge der
+/// Liste, die einen Fehler hat oder noch lädt – mit Fehler ist das Ergebnis
+/// [AsyncError] mit diesem Fehler, beim Laden [AsyncLoading]. Haben alle einen
+/// Wert (auch bei leerer Liste), ist es `null`, und der Aufrufer rechnet.
+AsyncValue<T>? nochNicht<T>(List<AsyncValue<Object?>> quellen) {
+  for (final quelle in quellen) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (!quelle.hasValue) return AsyncLoading<T>();
+  }
+  return null;
+}

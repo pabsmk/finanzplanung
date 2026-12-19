@@ -235,4 +235,22 @@ void main() {
     }
     expect(await db.select(db.zahlungen).get(), isEmpty);
   });
+
+  test('mit eingang steht zufluss true, ohne bleibt die Spalte leer', () async {
+    await repo.speichern(kredit('Auto'));
+    await repo.zahlungErfassen(
+      kredit: 'Auto',
+      datum: DateTime.utc(2026, 11, 15),
+      betrag: 25,
+      sondertilgung: false,
+      eingang: true,
+    );
+    await repo.zahlungErfassen(
+        kredit: 'Auto', datum: DateTime.utc(2026, 11, 16), betrag: 338.86, sondertilgung: false);
+    final zahlungen = await (db.select(db.zahlungen)
+          ..orderBy([(z) => OrderingTerm(expression: z.id)]))
+        .get();
+    expect(zahlungen.map((z) => (z.zufluss, z.gezahltVon)),
+        [(true, gezahltVonGemeinsam), (null, gezahltVonGemeinsam)]);
+  });
 }

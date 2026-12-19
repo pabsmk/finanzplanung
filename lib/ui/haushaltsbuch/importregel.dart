@@ -4,27 +4,14 @@ import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
 import '../../data/vertraege_repository.dart';
 import '../../domain/kontoimport/kontoimport.dart';
+import '../../domain/kontoimport/zuordnung_konten.dart';
 import 'kontoimport_anbieter.dart';
+
+export '../../domain/kontoimport/zuordnung_konten.dart' show Kategoriegrund;
 
 /// Die Einnahmen-Kategorie, unter die ein Eingang vom Vertragspartner fällt.
 /// Steht nur in dieser Datei.
 const kategorieSonstiges = 'Sonstiges';
-
-/// Warum eine Importzeile keine Kategorie bekommt, obwohl ein Stichwort passt
-/// oder von Hand eine Kategorie gewählt ist.
-enum Kategoriegrund {
-  /// Kein besonderer Grund (die Kategorie steht fest, oder nichts passt).
-  keiner,
-
-  /// Eingang, das passende Stichwort hat die Kategorie „Kreditraten“.
-  kreditratenStichwort,
-
-  /// Eingang, von Hand ist „Kreditraten“ gewählt (alte Handwahl).
-  kreditratenHandwahl,
-
-  /// Eingang vom Vertragspartner; „Sonstiges“ fehlt in den Einnahmen.
-  sonstigesFehlt,
-}
 
 /// Was der Kontoimport aus einer Importzeile macht.
 class Importregel {
@@ -161,15 +148,32 @@ Importregel importregel({
   );
 }
 
-/// Das erste Stichwort, das im [text] vorkommt – dieselbe Prüfung wie
-/// `Kontoimport.berechne` (`stichwortAus(s).passtZu(text)`, Reihenfolge der
-/// Liste).
+/// Das erste Stichwort, das auf den [text] passt – dasselbe wie bei der
+/// Einordnung über alle Konten (nach Position, dann id; ein Stichwort für
+/// genau einen Banktext passt nur auf diesen Text). Bei gleichem Rang gilt das
+/// frühere in der Liste.
 StichwortZeile? passendesStichwort(String text, List<StichwortZeile> stichworte) {
-  for (final s in stichworte) {
-    if (stichwortAus(s).passtZu(text)) return s;
-  }
-  return null;
+  final kerne = [for (final s in stichworte) stichwortkernAus(s)];
+  final treffer = erstesStichwort(text, kerne);
+  // Die Stelle in der Liste, nicht die id: Bei gleichem Rang gewinnt das
+  // frühere, und das gleiche frühere Element ist der Treffer selbst.
+  return treffer == null ? null : stichworte[kerne.indexOf(treffer)];
 }
+
+/// So rechnet die Einordnung mit einem gespeicherten Stichwort. Einzige
+/// Übersetzung von [StichwortZeile] in [Stichwortkern].
+Stichwortkern stichwortkernAus(StichwortZeile s) => (
+      id: s.id,
+      position: s.position,
+      stichwort: s.stichwort,
+      kategorie: s.kategorie,
+      ziel: Importziel.von(s.ziel) ?? Importziel.haushaltsbuch,
+      vertrag: s.zahlungsart == zahlungsartVertrag ? s.zuordnung : null,
+      kredit: s.zahlungsart == zahlungsartKreditrate || s.zahlungsart == zahlungsartSondertilgung,
+      gegenkontoId: s.gegenkontoId,
+      nurText: s.nurText ?? false,
+      keinUebertrag: s.keinUebertrag ?? false,
+    );
 
 /// Woher die Zuordnung einer Zahlung kommt (zweite Zeile der Spalte „Ziel“).
 enum Zuordnungsherkunft { handwahl, stichwort, vorschlag }
@@ -262,6 +266,46 @@ Zuordnungsergebnis zahlungszuordnung({
     zuordnung: (zahlungsart: zahlungsartFuer(vorschlag), name: vorschlag.name),
     herkunft: Zuordnungsherkunft.vorschlag,
     mangel: mangel,
+  );
+}
+
+/// Die Regel für Importzeilen, mit der die Einordnung über alle Konten eine
+/// Zeile ohne Übertrag einordnet: [importregel] und der Vertrag oder Kredit aus
+/// [zahlungszuordnung] – diesen nur bei einer Abbuchung. Die Parameter sind die
+/// der beiden Funktionen; die Handwahl der Zeile ist '', wenn keine gilt.
+Grundregel grundregelFuer({
+  required Umsatz umsatz,
+  required StichwortZeile? stichwort,
+  required bool bereitsErfasst,
+  required List<String> einnahmen,
+  required List<String> ausgaben,
+  required List<Zahlungsziel> ziele,
+  String handwahlZahlungsart = '',
+  String handwahlName = '',
+}) {
+  final regel = importregel(
+    umsatz: umsatz,
+    stichwort: stichwort,
+    bereitsErfasst: bereitsErfasst,
+    einnahmen: einnahmen,
+    ausgaben: ausgaben,
+  );
+  final zuordnung = zahlungszuordnung(
+    umsatz: umsatz,
+    stichwort: stichwort,
+    ziel: regel.ziel,
+    handwahlZahlungsart: handwahlZahlungsart,
+    handwahlName: handwahlName,
+    ziele: ziele,
+  );
+  return (
+    status: regel.status,
+    typ: regel.typ,
+    kategorie: regel.kategorie,
+    ziel: regel.ziel,
+    grund: regel.grund,
+    vertragspartner: regel.vertragspartner,
+    vertrag: umsatz.betrag < 0 ? zuordnung.zuordnung?.name : null,
   );
 }
 

@@ -9,10 +9,23 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart'
+    show
+        buchungskategorieUmbuchung,
+        buchungstypEinnahme,
+        buchungstypUmbuchungAbgang,
+        buchungstypUmbuchungZugang,
+        kontobewegungAusBuchung;
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/data/konten_repository.dart' show bestandskontoIdLesen;
+import 'package:finanzplanung/data/kredite_repository.dart'
+    show gezahltVonGemeinsam, zahlungsartKreditrate;
 import 'package:finanzplanung/data/vertraege_repository.dart' show zahlungsartVertrag;
+import 'package:finanzplanung/data/zahlungen_repository.dart' show kontobewegungAusZahlung;
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
+import 'package:finanzplanung/domain/konten/konten.dart'
+    show kontoVon, kontoartKreditkarte, kontoartTagesgeld;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../test/ui/mappe_daten.dart';
@@ -298,4 +311,299 @@ Future<void> _ergaenze(AppDatenbank db) async {
         zuordnung: Value('Strom'),
       ));
   expect(gemerkt, 1, reason: 'Stadtwerke');
+
+  // Konten (Stand 20): drei Konten mit Umbuchungen, Einlesevorgängen,
+  // Importverlauf und Abgleichen – je neue Spalte und Tabelle ein Wert. Keine
+  // Kennung ist fest angenommen; das Konto aus der Umstellung liest der Block
+  // aus der Datei.
+  final bestand = (await bestandskontoIdLesen(db))!;
+  final giroGeschrieben = await (db.update(db.konten)..where((k) => k.id.equals(bestand)))
+      .write(KontenCompanion(
+    anfangsstand: const Value(1850.0),
+    anfangsstandAm: Value(tag(2026, 1, 1)),
+    kennung: const Value('DE00 0000 0000 0000 0047 11'),
+    notiz: const Value('Hauptkonto bis Juli'),
+    hauptkonto: const Value(false),
+  ));
+  expect(giroGeschrieben, 1, reason: 'Konto aus der Umstellung');
+  final tagesgeld = await db.into(db.konten).insert(KontenCompanion.insert(
+        name: 'Tagesgeld Beispielbank',
+        art: kontoartTagesgeld,
+        inhaber: const Value('Person 2'),
+        anfangsstand: const Value(5000.0),
+        anfangsstandAm: Value(tag(2026, 7, 1)),
+        hauptkonto: const Value(true),
+        bestand: const Value(false),
+        position: const Value(2),
+      ));
+  final karte = await db.into(db.konten).insert(KontenCompanion.insert(
+        name: 'Karte alt',
+        art: kontoartKreditkarte,
+        inhaber: const Value('Person 1'),
+        anfangsstand: const Value(-312.4),
+        anfangsstandAm: Value(tag(2026, 1, 1)),
+        geschlossenAm: Value(tag(2026, 6, 30)),
+        hauptkonto: const Value(false),
+        position: const Value(3),
+      ));
+
+  // Umbuchungen tragen die feste Kategorie; das Gegenkonto steht an beiden
+  // Hälften eines Paars, die Abgänge vom Girokonto einmal mit, einmal ohne
+  // Konto (leer heißt: Konto aus der Umstellung).
+  Future<int> buchung(
+    DateTime datum,
+    String beschreibung,
+    String typ,
+    double betrag, {
+    String kategorie = buchungskategorieUmbuchung,
+    int? kontoId,
+    int? gegenkontoId,
+    String? vorherTyp,
+    String? vorherKategorie,
+  }) =>
+      db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: datum,
+            beschreibung: beschreibung,
+            kategorie: kategorie,
+            typ: typ,
+            betrag: betrag,
+            kontoId: Value(kontoId),
+            gegenkontoId: Value(gegenkontoId),
+            vorherTyp: Value(vorherTyp),
+            vorherKategorie: Value(vorherKategorie),
+          ));
+  await buchung(tag(2026, 2, 2), 'Ausgleich Karte alt', buchungstypUmbuchungAbgang, 312.40,
+      kontoId: bestand,
+      gegenkontoId: karte,
+      vorherTyp: 'Ausgabe',
+      vorherKategorie: 'Sonstiges');
+  await buchung(tag(2026, 2, 2), 'Ausgleich vom Girokonto', buchungstypUmbuchungZugang, 312.40,
+      kontoId: karte, gegenkontoId: bestand);
+  await buchung(tag(2026, 7, 15), 'Übertrag auf Tagesgeld', buchungstypUmbuchungAbgang, 500.0,
+      gegenkontoId: tagesgeld);
+  await buchung(tag(2026, 7, 15), 'Übertrag vom Girokonto', buchungstypUmbuchungZugang, 500.0,
+      kontoId: tagesgeld, gegenkontoId: bestand);
+  final zinsen = await buchung(
+      tag(2026, 7, 31), 'Zinsgutschrift Beispielbank', buchungstypEinnahme, 1.25,
+      kategorie: 'Kapitalerträge', kontoId: tagesgeld);
+
+  // Zahlungen: die erste Vertragszahlung beim Girokonto, dazu eine
+  // Rückzahlung auf den ersten Kredit als Eingang.
+  final vertragszahlung = await (db.select(db.zahlungen)
+        ..where((z) => z.zahlungsart.equals(zahlungsartVertrag))
+        ..orderBy([(z) => OrderingTerm(expression: z.id)])
+        ..limit(1))
+      .getSingle();
+  await (db.update(db.zahlungen)..where((z) => z.id.equals(vertragszahlung.id)))
+      .write(ZahlungenCompanion(kontoId: Value(bestand)));
+  final kredit = await (db.select(db.kredite)
+        ..orderBy([(k) => OrderingTerm(expression: k.id)])
+        ..limit(1))
+      .getSingle();
+  await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+        datum: tag(2026, 9, 15),
+        zahlungsart: zahlungsartKreditrate,
+        zuordnung: kredit.name,
+        betrag: 150.0,
+        notiz: const Value('Rückzahlung zu viel gezahlter Rate'),
+        gezahltVon: const Value(gezahltVonGemeinsam),
+        kontoId: Value(bestand),
+        zufluss: const Value(true),
+      ));
+
+  // Zwei Einlesevorgänge: einer mit allen Zählern und gemerkter Spaltenwahl,
+  // einer ohne. Die Zähler sind feste Werte; gelesen = neu + bekannt +
+  // vor_anfang + nach_schluss, vorgemerkt und die unlesbare Zeile daneben.
+  final laufTagesgeld = await db.into(db.importlaeufe).insert(ImportlaeufeCompanion.insert(
+        kontoId: tagesgeld,
+        dateiname: const Value('umsaetze-tagesgeld-juli.csv'),
+        eingelesenAm: tag(2026, 8, 2),
+        von: tag(2026, 6, 30),
+        bis: tag(2026, 7, 31),
+        gelesen: const Value(5),
+        neu: const Value(2),
+        uebersprungen: const Value(1),
+        vorgemerkt: const Value(1),
+        vorAnfang: const Value(1),
+        nachSchluss: const Value(1),
+        bekannt: const Value(1),
+        bankstand: const Value(5501.25),
+        bankstandAm: Value(tag(2026, 7, 31)),
+        importformat: const Value(
+          '{"v":1,"kopf":true,"spalten":5,"datum":{"name":"buchungstag","nr":1},'
+          '"betrag":{"name":"betrag","nr":1},"soll":null,"haben":null,'
+          '"empfaenger":{"name":"empfänger","nr":1},'
+          '"zweck":{"name":"verwendungszweck","nr":1},"status":null,"umkehren":false}',
+        ),
+      ));
+  final giroEingelesen = vertragszahlung.datum.add(const Duration(days: 3));
+  final laufGiro = await db.into(db.importlaeufe).insert(ImportlaeufeCompanion.insert(
+        kontoId: bestand,
+        dateiname: const Value('umsaetze-giro.csv'),
+        eingelesenAm: giroEingelesen,
+        von: vertragszahlung.datum,
+        bis: vertragszahlung.datum,
+        gelesen: const Value(1),
+        bekannt: const Value(1),
+      ));
+
+  // Importverlauf: je Status eine Zeile.
+  await db.into(db.importverlauf).insert(ImportverlaufCompanion.insert(
+        kontoId: tagesgeld,
+        importlaufId: Value(laufTagesgeld),
+        buchungstag: tag(2026, 7, 31),
+        verwendungszweck: 'Zinsgutschrift Beispielbank',
+        betrag: 1.25,
+        status: 'übernommen',
+        buchungId: Value(zinsen),
+        verarbeitetAm: tag(2026, 8, 2),
+      ));
+  await db.into(db.importverlauf).insert(ImportverlaufCompanion.insert(
+        kontoId: bestand,
+        importlaufId: Value(laufGiro),
+        buchungstag: vertragszahlung.datum,
+        verwendungszweck: 'Lastschrift ${vertragszahlung.zuordnung}',
+        betrag: -vertragszahlung.betrag,
+        status: 'erledigt',
+        zahlungId: Value(vertragszahlung.id),
+        verarbeitetAm: giroEingelesen,
+      ));
+  await db.into(db.importverlauf).insert(ImportverlaufCompanion.insert(
+        kontoId: tagesgeld,
+        importlaufId: Value(laufTagesgeld),
+        buchungstag: tag(2026, 7, 15),
+        verwendungszweck: 'Übertrag vom Girokonto',
+        betrag: 500.0,
+        status: 'entfernt',
+        verarbeitetAm: tag(2026, 8, 2),
+      ));
+
+  // Die erste Importzeile beim Tagesgeld, ausdrücklich mit dem Girokonto als
+  // Gegenkonto und aus dem ersten Einlesevorgang.
+  final importzeile = await (db.select(db.importzeilen)
+        ..orderBy([(i) => OrderingTerm(expression: i.id)])
+        ..limit(1))
+      .getSingle();
+  await (db.update(db.importzeilen)..where((i) => i.id.equals(importzeile.id)))
+      .write(ImportzeilenCompanion(
+    kontoId: Value(tagesgeld),
+    gegenkontoManuell: Value(bestand),
+    importlaufId: Value(laufTagesgeld),
+  ));
+
+  // Stichwörter: eines mit Gegenkonto, ein neues mit beiden Merkmalen. Der
+  // Text des neuen kommt in keinem Umsatz vor.
+  final haushaltsstichwort = await (db.select(db.stichworte)
+        ..where((s) => s.ziel.equals('Haushaltsbuch'))
+        ..orderBy([(s) => OrderingTerm(expression: s.position)])
+        ..limit(1))
+      .getSingle();
+  await (db.update(db.stichworte)..where((s) => s.id.equals(haushaltsstichwort.id)))
+      .write(StichworteCompanion(gegenkontoId: Value(tagesgeld)));
+  final position = (await db.select(db.stichworte).get())
+          .fold(0, (groesste, s) => s.position > groesste ? s.position : groesste) +
+      1;
+  const treuebonus = 'Gutschrift Beispielwerke Treuebonus';
+  await db.into(db.stichworte).insert(StichworteCompanion.insert(
+        position: position,
+        stichwort: treuebonus,
+        kategorie: 'Sonstiges',
+        ziel: const Value('Haushaltsbuch'),
+        nurText: const Value(true),
+        keinUebertrag: const Value(true),
+      ));
+  final zwecke = [
+    for (final i in await db.select(db.importzeilen).get()) i.verwendungszweck.toLowerCase(),
+  ];
+  expect(zwecke.where((z) => z.contains(treuebonus.toLowerCase())), isEmpty,
+      reason: 'Der Text des neuen Stichworts darf in keinem Umsatz stehen');
+
+  // Vermögen und Sparen: eine Position beim Tagesgeld, eine Sparrate und ein
+  // Vertrag mit dem Tagesgeld als Zielkonto.
+  final vermoegensposition = await (db.select(db.vermoegenspositionen)
+        ..orderBy([(v) => OrderingTerm(expression: v.id)])
+        ..limit(1))
+      .getSingle();
+  await (db.update(db.vermoegenspositionen)..where((v) => v.id.equals(vermoegensposition.id)))
+      .write(VermoegenspositionenCompanion(kontoId: Value(tagesgeld)));
+  await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+        bezeichnung: 'Sparrate Tagesgeld',
+        kategorie: 'Sparen & Vorsorge',
+        art: 'Fix',
+        betrag: 200.0,
+        intervall: 'monatlich',
+        beginn: Value(tag(2026, 8, 1)),
+        zielkontoId: Value(tagesgeld),
+      ));
+  await vertrag('Privathaftpflicht', VertraegeCompanion(zielkontoId: Value(tagesgeld)));
+
+  // Abgleiche beim Tagesgeld im Juli und August.
+  await db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+        kontoId: tagesgeld,
+        datum: tag(2026, 7, 31),
+        kontostand: 5501.25,
+        notiz: const Value('Auszug Juli'),
+      ));
+  await db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+        kontoId: tagesgeld,
+        datum: tag(2026, 8, 31),
+        kontostand: 5501.25,
+      ));
+
+  // Summe laut Bank am 31.12.2026: Der Stand des Girokontos entsteht aus
+  // seinen Bewegungen des Jahres; das Tagesgeld steht bei 5501,25 (5000 + 500
+  // + 1,25), „Karte alt“ ist geschlossen und steht bei 0.
+  final jahresbeginn = tag(2026, 1, 1);
+  final jahresende = tag(2026, 12, 31);
+  bool imJahr(DateTime d) => !d.isBefore(jahresbeginn) && !d.isAfter(jahresende);
+  var giro = 1850.0;
+  for (final b in await db.select(db.buchungen).get()) {
+    if (kontoVon(b.kontoId, bestand) == bestand && imJahr(b.datum)) {
+      giro += kontobewegungAusBuchung(b).betrag;
+    }
+  }
+  for (final z in await db.select(db.zahlungen).get()) {
+    if (kontoVon(z.kontoId, bestand) == bestand && imJahr(z.datum)) {
+      giro += kontobewegungAusZahlung(z).betrag;
+    }
+  }
+  giro = (giro * 100).round() / 100;
+  const tagesgeldstand = 5501.25;
+  const kartenstand = 0.0;
+  await db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+        kontoId: bestand,
+        datum: jahresende,
+        kontostand: giro,
+      ));
+  await db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+        kontoId: tagesgeld,
+        datum: jahresende,
+        kontostand: tagesgeldstand,
+      ));
+
+  // 2026 ist in den Beispieldaten das laufende Jahr und hat noch keine Zeile;
+  // der Block legt sie abgeschlossen mit dem Kontostand aus den Konten an.
+  final kontostandIst = ((giro + tagesgeldstand + kartenstand) * 100).round() / 100;
+  await db.into(db.jahre).insert(JahreCompanion.insert(
+        jahr: const Value(2026),
+        einnahmen: 82400.0,
+        ausgaben: 68150.0,
+        gesamtvermoegen: 43800.0,
+        schulden: 12950.0,
+        standZum: Value(jahresende),
+        abgeschlossenAm: Value(tag(2027, 1, 15)),
+        kontostandQuelle: const Value('konten'),
+        kontostandIst: Value(kontostandIst),
+        notiz: const Value('Beispiel mit Konten'),
+      ));
+  final zeile2026 =
+      await (db.select(db.jahre)..where((j) => j.jahr.equals(2026))).getSingle();
+  final abgleiche = await (db.select(db.kontoabgleiche)
+        ..where((a) => a.datum.equalsValue(jahresende)))
+      .get();
+  expect(abgleiche, hasLength(2));
+  expect(
+    zeile2026.kontostandIst,
+    closeTo(abgleiche.fold(kartenstand, (summe, a) => summe + a.kontostand), 0.005),
+  );
 }

@@ -393,7 +393,7 @@ void main() {
 
       await _tippe(tester, _wiederherstellen().at(2));
       expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung, StatusTyp.info]);
-      expect(find.textContaining('aus einer älteren Version der App'), findsOneWidget);
+      expect(find.textContaining('kennt keine Konten'), findsOneWidget);
       expect(_bereit<FilledButton>(tester, 'Wiederherstellen'), isTrue);
       await _tippe(tester, find.text('Abbrechen'));
 
@@ -466,6 +466,49 @@ void main() {
       expect(find.text('Sicherung wiederherstellen?'), findsNothing);
       expect(find.text(r'Die Datei E:\Alt\unbekannt.sqlite ließ sich nicht lesen.'),
           findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    test('das Info-Band nennt bei Sicherungen ohne Konten das Konto aus der Umstellung', () {
+      const ohneKonten = 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine '
+          'Konten. Nach dem Wiederherstellen stellt die App sie auf den heutigen Stand um: '
+          'Alle Buchungen und Zahlungen stehen dann bei einem einzigen Konto „Girokonto“. '
+          'Deine Konten, Anfangsstände, Abgleiche, gemerkten Spalten und der Importverlauf '
+          'sind nicht mehr da – schon Übernommenes erscheint beim nächsten Einlesen wieder '
+          'als „bereits erfasst“.';
+      const allgemein = 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
+          'Wiederherstellen stellt die App sie auf den heutigen Stand um.';
+      expect(umstellungsband(0), isNull);
+      expect(umstellungsband(-1), isNull);
+      expect(umstellungsband(1), ohneKonten);
+      expect(umstellungsband(14), ohneKonten);
+      expect(umstellungsband(19), ohneKonten);
+      expect(umstellungsband(20), isNull);
+      expect(umstellungsband(21), isNull);
+      expect(umstellungsband(20, schema: 21), allgemein);
+      expect(umstellungsband(21, schema: 21), isNull);
+      expect(umstellungsband(19, schema: 21), ohneKonten);
+    });
+
+    testWidgets('das Band nennt „Girokonto“, auch wenn das Konto heute anders heißt',
+        (tester) async {
+      await starteApp(
+        tester,
+        sicherung: TestSicherung(vorhanden: _drei()),
+        vorbereiten: (db) => db.customStatement(
+          "UPDATE konten SET name = 'Giro Alltag' WHERE bestand = 1",
+        ),
+      );
+      await _oeffneUeberEinstellungen(tester);
+
+      await _tippe(tester, _wiederherstellen().at(2));
+      expect(find.text('Vor Update · Stand 14 · 180 KB'), findsNWidgets(2));
+      expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung, StatusTyp.info]);
+      expect(_baender(tester).last.text, umstellungsband(14));
+      expect(find.textContaining('einzigen Konto „Girokonto“'), findsOneWidget);
+      expect(find.textContaining('Giro Alltag'), findsNothing);
+      expect(find.textContaining('aus einer älteren Version der App'), findsNothing);
+      await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
     });
   });

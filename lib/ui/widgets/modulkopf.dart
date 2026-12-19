@@ -10,6 +10,7 @@ class Modulkopf extends StatelessWidget {
     required this.titel,
     required this.untertitel,
     this.aktionen = const [],
+    this.untertitelEigeneZeile = false,
   });
 
   final String titel;
@@ -18,9 +19,40 @@ class Modulkopf extends StatelessWidget {
   /// Buttons von links nach rechts; die Hauptaktion steht zuletzt.
   final List<Widget> aktionen;
 
+  /// Der Untertitel steht in einer eigenen Zeile unter Titel und Aktionen,
+  /// über die volle Breite – für lange Untertitel neben vielen Knöpfen.
+  final bool untertitelEigeneZeile;
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    if (untertitelEigeneZeile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  titel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.headlineSmall?.copyWith(color: AppFarben.textPrimaer),
+                ),
+              ),
+              for (final aktion in aktionen) ...[const SizedBox(width: Mass.abstand16), aktion],
+            ],
+          ),
+          const SizedBox(height: Mass.abstand4),
+          Text(
+            untertitel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+          ),
+        ],
+      );
+    }
     return Row(
       children: [
         Expanded(

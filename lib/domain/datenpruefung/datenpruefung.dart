@@ -1,4 +1,6 @@
 import '../budget/budget.dart' show kategorieKreditraten;
+import '../konten/konten.dart' show gegenkontoKeines, istSparkonto;
+import '../kontoimport/kontoimport.dart' show Importziel;
 import '../posten/zusammenfuehren.dart';
 import '../versicherungen/versicherungscheck.dart' show kategorieVersicherungen;
 import '../zuschuesse/zuschuesse.dart' show kategorieKindergeld, kategorienNettoeinkommen;
@@ -49,12 +51,30 @@ abstract final class Prueftabelle {
   static const einnahmenstaende = 'einnahmenstaende';
   static const ausgabenstaende = 'ausgabenstaende';
   static const beitragsaenderungen = 'beitragsaenderungen';
+  static const konten = 'konten';
+  static const kontoabgleiche = 'kontoabgleiche';
+  static const importlaeufe = 'importlaeufe';
+  static const importverlauf = 'importverlauf';
+  static const vermoegenspositionen = 'vermoegenspositionen';
+
+  /// Kein Tabellenname: die Spalte `vorher_kategorie` der Tabelle buchungen
+  /// als eigener Kategorienträger.
+  static const buchungenVorher = 'buchungen.vorher_kategorie';
 }
 
 /// Was „Daten prüfen“ finden kann – in der Reihenfolge, in der es gemeldet wird.
 enum Befundart {
   /// SQLite meldet Schäden an der Datei selbst.
   dateiBeschaedigt,
+
+  /// Kein Konto oder mehrere Konten gelten als Konto aus der Umstellung.
+  bestandskontoUngueltig,
+
+  /// Kein offenes Konto ist Hauptkonto, oder mehrere offene sind es.
+  hauptkontoUngueltig,
+
+  /// Buchungen, Zahlungen oder Importzeilen gehören zu einem Konto, das es nicht gibt.
+  bewegungOhneKonto,
 
   /// Vertragszahlungen, deren Vertrag es nicht gibt.
   zahlungOhneVertrag,
@@ -78,6 +98,20 @@ enum Befundart {
 
   /// Stichwörter, deren gemerkter Vertrag oder Kredit ins Leere zeigt.
   stichwortOhneZiel,
+
+  /// Ein Gegenkonto, Zielkonto oder verknüpftes Konto, das es nicht gibt.
+  kontoverweisUnbekannt,
+
+  /// Abgleiche, Einlesevorgänge oder Einträge im Importverlauf ohne Konto.
+  kontozeileOhneKonto,
+
+  /// Ein Konto hat nur den Anfangsstand oder nur das Anfangsdatum.
+  anfangsstandHalb,
+
+  /// Buchungen mit einem eigenen Konto als Gegenkonto, die keine Umbuchung
+  /// und keine Sparrate auf ein Sparkonto sind. Keine Auffälligkeit, nur ein
+  /// Hinweis (wie [einnahmeUnterAusgaben]).
+  bewegungAnEigenesKonto,
 
   /// Zeilen, deren Haupteintrag fehlt: Zähler, Preisstand, Einnahme, Ausgabe oder Vertrag.
   unterzeileOhneHaupteintrag,
@@ -104,12 +138,15 @@ enum Befundart {
 
 /// Was sich gegen einen Befund tun lässt.
 enum Abhilfe {
-  /// Zahlungen einem vorhandenen Vertrag oder Kredit geben bzw. eine
-  /// Kategorie durch eine vorhandene ersetzen.
+  /// Zahlungen einem vorhandenen Vertrag oder Kredit geben, eine Kategorie
+  /// durch eine vorhandene ersetzen oder Bewegungen und Kontoverweise einem
+  /// vorhandenen Konto geben.
   zuordnen,
 
   /// Die betroffenen Zeilen löschen; bei einer Handwahl nur die Wahl, bei
-  /// einem Stichwort nur der gemerkte Vertrag oder Kredit.
+  /// einem Stichwort nur der gemerkte Vertrag oder Kredit; bei einem
+  /// Kontoverweis nur der Verweis, bei einem halben Anfangsstand nur
+  /// Anfangsstand und Anfangsdatum.
   loeschen,
 
   /// Die fehlende Kategorie wieder in ihre Liste aufnehmen.
@@ -120,6 +157,10 @@ enum Abhilfe {
 
   /// Buchungen vom Typ „Einnahme“ auf den Typ „Erstattung“ umstellen.
   alsErstattung,
+
+  /// Das Konto aus der Umstellung oder das Hauptkonto festlegen; gibt es gar
+  /// kein Konto, das Konto aus der Umstellung anlegen.
+  festlegen,
 }
 
 /// Eine Zeile der Datenbank, die zu einem Befund gehört.
@@ -146,8 +187,12 @@ class Befundzeile {
   final String bezeichnung;
 
   /// Bei Zahlungen und Importzeilen mit Handwahl: Tag und Betrag; bei
-  /// geteilten Einträgen Beginn und Betrag des Eintrags.
+  /// geteilten Einträgen Beginn und Betrag des Eintrags; bei Zeilen aus
+  /// konten `geschlossen_am` (bestandskontoUngueltig, hauptkontoUngueltig)
+  /// bzw. `anfangsstand_am` (anfangsstandHalb).
   final DateTime? datum;
+
+  /// Bei anfangsstandHalb der Anfangsstand.
   final double? betrag;
 }
 
@@ -161,13 +206,18 @@ class Befund {
     required this.zeilen,
     required this.abhilfen,
     this.staende,
+    this.buchungstyp,
   });
 
   final Befundart art;
 
   /// Der Name, der ins Leere zeigt: Vertrag, Kredit, Kategorie oder
   /// Zahlungsart; bei Zeilen ohne Haupteintrag die Tabelle der Zeilen, bei
-  /// geteilten Einträgen ihre Bezeichnung.
+  /// geteilten Einträgen ihre Bezeichnung; bei bewegungOhneKonto und
+  /// kontoverweisUnbekannt die Kennung des fehlenden Kontos als Text, bei
+  /// kontozeileOhneKonto die Tabelle, bei anfangsstandHalb und
+  /// bewegungAnEigenesKonto der Name des Kontos; leer bei
+  /// bestandskontoUngueltig und hauptkontoUngueltig.
   final String bezug;
 
   /// Bei Kategorien: ob die Liste der Einnahmen (`true`) oder die der
@@ -187,6 +237,10 @@ class Befund {
   /// Nur bei geteilten Einträgen: wie viele Betragsänderungen der Eintrag
   /// nach dem Zusammenführen hat.
   final int? staende;
+
+  /// Nur bei [Befundart.bewegungAnEigenesKonto]: der Typ der Buchungen
+  /// (`buchungstypAusgabe`, `buchungstypEinnahme` oder `buchungstypErstattung`).
+  final String? buchungstyp;
 }
 
 /// Eine erfasste Zahlung. [kredit] sagt, wohin die Zahlungsart zeigt: auf
@@ -244,6 +298,48 @@ typedef Pruefstichwort = ({int id, String stichwort, Stichwortbezug bezug, Strin
 /// Eine Zeile aus [tabelle], deren Verweis auf [haupttabelle] ins Leere geht.
 typedef Pruefverweis = ({String tabelle, int id, String haupttabelle});
 
+/// Ein Konto, wie die Prüfung es ansieht.
+typedef Pruefkonto = ({
+  int id,
+  String name,
+  String art,
+  bool bestand,
+  bool hauptkonto,
+  DateTime? geschlossenAm,
+  int position,
+  double? anfangsstand,
+  DateTime? anfangsstandAm,
+});
+
+/// Eine Zeile aus [tabelle], die mit [konto] auf ein Konto zeigt.
+/// [eigenes]: die Kontospalte der Zeile selbst (`konto_id` an buchungen,
+/// zahlungen, importzeilen, kontoabgleiche, importlaeufe, importverlauf);
+/// sonst ein Verweis (Gegenkonto, Zielkonto, `vermoegenspositionen.konto_id`).
+/// [eigenesKonto]: bei Verweisen aus buchungen und importzeilen die `konto_id`
+/// der Zeile, bei NULL das Konto aus der Umstellung nach `bestandskontoId`;
+/// ist beides null, ist `eigenesKonto` null, und [zuordenbareKonten] schließt
+/// kein eigenes Konto aus. Sonst null.
+/// [typ]: bei Zeilen aus buchungen der Buchungstyp, sonst null.
+/// [wirkung]: bei eigenen Zeilen aus buchungen und zahlungen der Betrag mit
+/// dem Vorzeichen für den Kontostand (aus `kontobewegungAusBuchung` bzw.
+/// `kontobewegungAusZahlung`), sonst null.
+typedef Pruefkontoverweis = ({
+  String tabelle,
+  int id,
+  int konto,
+  bool eigenes,
+  int? eigenesKonto,
+  String bezeichnung,
+  DateTime? datum,
+  double? betrag,
+  String? typ,
+  double? wirkung,
+});
+
+/// Eine Bewegung ohne `konto_id` (sie gehört zum Konto aus der Umstellung):
+/// Tag und Betrag mit dem Vorzeichen für den Kontostand.
+typedef Pruefbewegung = ({DateTime datum, double wirkung});
+
 /// Alles, was [pruefeDaten] ansieht – aus der Datenbank gelesen, aber ohne sie
 /// zu kennen.
 class Datenbestand {
@@ -260,6 +356,10 @@ class Datenbestand {
     this.posten = const [],
     this.buchungen = const [],
     this.stichwortzuordnungen = const [],
+    this.konten = const [],
+    this.kontoverweise = const [],
+    this.ohneKontoId = const [],
+    this.stichwortziele = const {},
   });
 
   /// Die Namen aller Verträge bzw. Kredite; ein mehrfach vergebener Name
@@ -287,6 +387,21 @@ class Datenbestand {
   /// Alle Stichwörter mit gemerkter Zuordnung, in der Reihenfolge der
   /// Stichwortliste.
   final List<Pruefstichwort> stichwortzuordnungen;
+
+  /// Alle Konten nach (position, id).
+  final List<Pruefkonto> konten;
+
+  /// Jede eigene Kontospalte, die nicht NULL ist (auch 0), und jeder Verweis,
+  /// der weder NULL noch `gegenkontoKeines` ist (an `gegenkonto_manuell` nur
+  /// Werte > 0) – aus allen Buchungen, auch Umbuchungen.
+  final List<Pruefkontoverweis> kontoverweise;
+
+  /// Alle Buchungen (auch Umbuchungen) und Zahlungen mit `konto_id` NULL.
+  final List<Pruefbewegung> ohneKontoId;
+
+  /// Das Ziel jedes Stichworts („Haushaltsbuch“ oder „Zahlungen“) nach seiner
+  /// id – wie es in der Spalte `ziel` steht.
+  final Map<int, String> stichwortziele;
 }
 
 /// Der Befund für eine Datei, an der SQLite die [meldungen] bemängelt.
@@ -307,11 +422,18 @@ Befund befundDateiBeschaedigt(List<String> meldungen) => Befund(
 /// lässt sich in der App weder ändern noch löschen.
 List<Befund> pruefeDaten(Datenbestand b) => [
       if (b.dateifehler.isNotEmpty) befundDateiBeschaedigt(b.dateifehler),
+      ..._bestandskonto(b),
+      ..._hauptkonto(b),
+      ..._bewegungenOhneKonto(b),
       ..._zahlungenOhneZiel(b),
       ..._unbekannteBuchungstypen(b),
       ..._fehlendeKategorien(b),
       ..._handwahlenOhneZiel(b),
       ..._stichwoerterOhneZiel(b),
+      ..._kontoverweiseUnbekannt(b),
+      ..._kontozeilenOhneKonto(b),
+      ..._halbeAnfangsstaende(b),
+      ..._bewegungenAnEigeneKonten(b),
       ..._unterzeilen(b),
       ..._doppelteNamen(b.vertraege, kredit: false),
       ..._doppelteNamen(b.kredite, kredit: true),
@@ -320,6 +442,358 @@ List<Befund> pruefeDaten(Datenbestand b) => [
       ..._einnahmenUnterAusgaben(b),
       ..._geteiltePosten(b),
     ];
+
+// Buchungstypen, wie lib/data/buchungen_repository.dart sie schreibt. Die
+// Prüfung kennt die Datenbank nicht und vergleicht deshalb die Texte selbst.
+const _typAusgabe = 'Ausgabe';
+const _typEinnahme = 'Einnahme';
+const _typErstattung = 'Erstattung';
+const _typUmbuchungAbgang = 'Umbuchung (Abgang)';
+const _typUmbuchungZugang = 'Umbuchung (Zugang)';
+
+/// Die Tabellen mit einer eigenen Kontospalte, deren Zeilen Bewegungen sind –
+/// in der Reihenfolge, in der ihre Zeilen in einem Befund stehen.
+const _bewegungstabellen = [
+  Prueftabelle.buchungen,
+  Prueftabelle.zahlungen,
+  Prueftabelle.importzeilen,
+];
+
+/// Die Tabellen mit einem Kontoverweis, in der Reihenfolge ihrer Befunde.
+const _verweistabellen = [
+  Prueftabelle.buchungen,
+  Prueftabelle.stichworte,
+  Prueftabelle.importzeilen,
+  Prueftabelle.ausgaben,
+  Prueftabelle.vertraege,
+  Prueftabelle.vermoegenspositionen,
+];
+
+/// Die Tabellen, deren Zeilen nur mit ihrem Konto etwas bedeuten.
+const _kontotabellen = [
+  Prueftabelle.kontoabgleiche,
+  Prueftabelle.importlaeufe,
+  Prueftabelle.importverlauf,
+];
+
+/// Nach (position, id), wie Kontenliste und Auswahl die Konten führen.
+int _nachPosition(Pruefkonto x, Pruefkonto y) {
+  final p = x.position.compareTo(y.position);
+  return p != 0 ? p : x.id.compareTo(y.id);
+}
+
+List<Pruefkonto> _kontenNachPosition(Iterable<Pruefkonto> konten) =>
+    konten.toList()..sort(_nachPosition);
+
+Befundzeile _kontozeile(Pruefkonto k, {DateTime? datum, double? betrag}) => Befundzeile(
+      tabelle: Prueftabelle.konten,
+      kennung: '${k.id}',
+      bezeichnung: k.name,
+      datum: datum,
+      betrag: betrag,
+    );
+
+Befundzeile _verweiszeile(Pruefkontoverweis v) => Befundzeile(
+      tabelle: v.tabelle,
+      kennung: '${v.id}',
+      bezeichnung: v.bezeichnung,
+      datum: v.datum,
+      betrag: v.betrag,
+    );
+
+/// Nach Tag, bei gleichem Tag nach Kennung; Zeilen ohne Tag zuerst.
+int _verweisNachTag(Pruefkontoverweis x, Pruefkontoverweis y) {
+  final dx = x.datum, dy = y.datum;
+  final nachTag = dx == null || dy == null
+      ? (dx == null ? (dy == null ? 0 : -1) : 1)
+      : dx.compareTo(dy);
+  return nachTag != 0 ? nachTag : x.id.compareTo(y.id);
+}
+
+/// Ob ein Verweis ein Konto meint: 0 heißt „ausdrücklich keines“; an
+/// `gegenkonto_manuell` zählen nur Werte über 0.
+bool _verweistAufKonto(Pruefkontoverweis v) =>
+    v.konto != gegenkontoKeines && (v.tabelle != Prueftabelle.importzeilen || v.konto > 0);
+
+/// Genau ein Konto trägt `bestand` – offen oder geschlossen. Sonst ein Befund;
+/// ohne jedes Konto einer ohne Zeilen.
+List<Befund> _bestandskonto(Datenbestand b) {
+  final mitBestand = [
+    for (final k in b.konten)
+      if (k.bestand) k,
+  ]..sort((x, y) => x.id.compareTo(y.id));
+  if (mitBestand.length == 1) return const [];
+  return [
+    Befund(
+      art: Befundart.bestandskontoUngueltig,
+      bezug: '',
+      zeilen: [for (final k in mitBestand) _kontozeile(k, datum: k.geschlossenAm)],
+      abhilfen: const {Abhilfe.festlegen},
+    ),
+  ];
+}
+
+/// Genau ein offenes Konto ist Hauptkonto. Ohne Konten meldet nur
+/// [_bestandskonto] – dessen Abhilfe legt das Hauptkonto mit an.
+List<Befund> _hauptkonto(Datenbestand b) {
+  if (b.konten.isEmpty) return const [];
+  final haupt = _kontenNachPosition(b.konten.where((k) => k.hauptkonto));
+  final offen = [
+    for (final k in haupt)
+      if (k.geschlossenAm == null) k,
+  ];
+  if (offen.length == 1) return const [];
+  final zeilen = offen.length > 1
+      ? [for (final k in offen) _kontozeile(k)]
+      : [for (final k in haupt) _kontozeile(k, datum: k.geschlossenAm)];
+  return [
+    Befund(
+      art: Befundart.hauptkontoUngueltig,
+      bezug: '',
+      zeilen: zeilen,
+      abhilfen: const {Abhilfe.festlegen},
+    ),
+  ];
+}
+
+/// Je Kennung eines fehlenden Kontos ein Befund mit den Buchungen, Zahlungen
+/// und Importzeilen, die darauf zeigen. Auch 0 ist an der eigenen Spalte ein
+/// fehlendes Konto; NULL gehört zum Konto aus der Umstellung.
+List<Befund> _bewegungenOhneKonto(Datenbestand b) {
+  final vorhanden = {for (final k in b.konten) k.id};
+  final jeKonto = <int, List<Pruefkontoverweis>>{};
+  for (final v in b.kontoverweise) {
+    if (v.eigenes && _bewegungstabellen.contains(v.tabelle) && !vorhanden.contains(v.konto)) {
+      jeKonto.putIfAbsent(v.konto, () => []).add(v);
+    }
+  }
+  return [
+    for (final konto in jeKonto.keys.toList()..sort())
+      Befund(
+        art: Befundart.bewegungOhneKonto,
+        bezug: '$konto',
+        zeilen: [
+          for (final tabelle in _bewegungstabellen)
+            for (final v in jeKonto[konto]!.where((v) => v.tabelle == tabelle).toList()
+              ..sort(_verweisNachTag))
+              _verweiszeile(v),
+        ],
+        abhilfen: const {Abhilfe.zuordnen},
+      ),
+  ];
+}
+
+/// Je Tabelle und Kennung ein Befund für Gegenkonten, Zielkonten und
+/// verknüpfte Konten, die es nicht gibt.
+List<Befund> _kontoverweiseUnbekannt(Datenbestand b) {
+  final vorhanden = {for (final k in b.konten) k.id};
+  final gruppen = <({String tabelle, int konto}), List<Pruefkontoverweis>>{};
+  for (final v in b.kontoverweise) {
+    if (!v.eigenes &&
+        _verweistabellen.contains(v.tabelle) &&
+        _verweistAufKonto(v) &&
+        !vorhanden.contains(v.konto)) {
+      gruppen.putIfAbsent((tabelle: v.tabelle, konto: v.konto), () => []).add(v);
+    }
+  }
+  final schluessel = gruppen.keys.toList()
+    ..sort((x, y) {
+      final nachTabelle =
+          _verweistabellen.indexOf(x.tabelle).compareTo(_verweistabellen.indexOf(y.tabelle));
+      return nachTabelle != 0 ? nachTabelle : x.konto.compareTo(y.konto);
+    });
+  return [
+    for (final s in schluessel)
+      Befund(
+        art: Befundart.kontoverweisUnbekannt,
+        bezug: '${s.konto}',
+        zeilen: [
+          for (final v in gruppen[s]!..sort((x, y) => x.id.compareTo(y.id))) _verweiszeile(v),
+        ],
+        abhilfen: const {Abhilfe.zuordnen, Abhilfe.loeschen},
+      ),
+  ];
+}
+
+/// Je Tabelle ein Befund für Abgleiche, Einlesevorgänge und Einträge im
+/// Importverlauf, deren Konto es nicht gibt (auch 0).
+List<Befund> _kontozeilenOhneKonto(Datenbestand b) {
+  final vorhanden = {for (final k in b.konten) k.id};
+  final jeTabelle = <String, List<Pruefkontoverweis>>{};
+  for (final v in b.kontoverweise) {
+    if (v.eigenes && _kontotabellen.contains(v.tabelle) && !vorhanden.contains(v.konto)) {
+      jeTabelle.putIfAbsent(v.tabelle, () => []).add(v);
+    }
+  }
+  return [
+    for (final tabelle in _kontotabellen)
+      if (jeTabelle[tabelle] case final zeilen?)
+        Befund(
+          art: Befundart.kontozeileOhneKonto,
+          bezug: tabelle,
+          zeilen: [
+            for (final v in zeilen..sort((x, y) => x.id.compareTo(y.id))) _verweiszeile(v),
+          ],
+          abhilfen: const {Abhilfe.loeschen},
+        ),
+  ];
+}
+
+/// Je Konto ein Befund, wenn nur Anfangsstand oder nur Anfangsdatum gesetzt
+/// ist. 0,00 € mit Datum ist ein vollständiger Anfangsstand.
+List<Befund> _halbeAnfangsstaende(Datenbestand b) => [
+      for (final k in _kontenNachPosition(b.konten))
+        if ((k.anfangsstand == null) != (k.anfangsstandAm == null))
+          Befund(
+            art: Befundart.anfangsstandHalb,
+            bezug: k.name,
+            zeilen: [_kontozeile(k, datum: k.anfangsstandAm, betrag: k.anfangsstand)],
+            abhilfen: const {Abhilfe.loeschen},
+          ),
+    ];
+
+/// Buchungen, die ein eigenes Konto als Gegenkonto nennen, ohne Umbuchung zu
+/// sein: Einnahmen und Erstattungen immer, Ausgaben, wenn das Gegenkonto kein
+/// Sparkonto ist (eine Ausgabe auf ein Sparkonto ist eine Sparrate). Je
+/// Gegenkonto und Typ ein Hinweis; ein fehlendes Gegenkonto meldet
+/// [_kontoverweiseUnbekannt]. Eine Buchung mit ihrem eigenen Konto als
+/// Gegenkonto zählt nicht: Zur Umbuchung gemacht, hätte sie keine Gegenseite.
+List<Befund> _bewegungenAnEigeneKonten(Datenbestand b) {
+  const typen = [_typAusgabe, _typEinnahme, _typErstattung];
+  final konten = {for (final k in b.konten) k.id: k};
+  final gruppen = <({int konto, String typ}), List<Pruefkontoverweis>>{};
+  for (final v in b.kontoverweise) {
+    if (v.eigenes || v.tabelle != Prueftabelle.buchungen) continue;
+    if (v.konto == v.eigenesKonto) continue;
+    final konto = konten[v.konto];
+    final typ = v.typ;
+    if (konto == null || typ == null || !typen.contains(typ)) continue;
+    if (typ == _typAusgabe && istSparkonto(konto.art)) continue;
+    gruppen.putIfAbsent((konto: v.konto, typ: typ), () => []).add(v);
+  }
+  final schluessel = gruppen.keys.toList()
+    ..sort((x, y) {
+      final nachKonto = _nachPosition(konten[x.konto]!, konten[y.konto]!);
+      return nachKonto != 0 ? nachKonto : typen.indexOf(x.typ).compareTo(typen.indexOf(y.typ));
+    });
+  return [
+    for (final s in schluessel)
+      Befund(
+        art: Befundart.bewegungAnEigenesKonto,
+        bezug: konten[s.konto]!.name,
+        buchungstyp: s.typ,
+        zeilen: [for (final v in gruppen[s]!..sort(_verweisNachTag)) _verweiszeile(v)],
+        // „Zuordnen“ heißt hier: die Buchung zur Umbuchung auf das Konto machen.
+        abhilfen: const {Abhilfe.zuordnen},
+      ),
+  ];
+}
+
+/// Die Konten, die „Zuordnen …“ zu [befund] anbieten darf, nach
+/// (position, id). Leer heißt: kein Knopf „Zuordnen …“.
+///
+/// Ein geschlossenes Konto kommt nur in Frage, wenn keine Zeile des Befunds
+/// nach seiner Schließung liegt.
+List<Pruefkonto> zuordenbareKonten(Befund befund, Datenbestand bestand) {
+  final zeilen = befund.zeilen;
+  final grundmenge = [
+    for (final k in _kontenNachPosition(bestand.konten))
+      if (k.geschlossenAm == null ||
+          !zeilen.any((z) => z.datum != null && z.datum!.isAfter(k.geschlossenAm!)))
+        k,
+  ];
+  final offen = [
+    for (final k in grundmenge)
+      if (k.geschlossenAm == null) k,
+  ];
+
+  /// Der Verweis der Zeile [z] – nicht ihre eigene Kontospalte.
+  Pruefkontoverweis? verweisVon(Befundzeile z) {
+    for (final v in bestand.kontoverweise) {
+      if (!v.eigenes && v.tabelle == z.tabelle && '${v.id}' == z.kennung) return v;
+    }
+    return null;
+  }
+
+  switch (befund.art) {
+    case Befundart.bewegungOhneKonto:
+      // Ein Konto, das die Bewegung als Gegenkonto nennt, kann nicht ihr
+      // eigenes sein.
+      final gegenkonten = {
+        for (final z in zeilen)
+          if (verweisVon(z) case final v? when _verweistAufKonto(v)) v.konto,
+      };
+      return [
+        for (final k in grundmenge)
+          if (!gegenkonten.contains(k.id)) k,
+      ];
+    case Befundart.kontoverweisUnbekannt:
+      if (zeilen.isEmpty) return const [];
+      switch (zeilen.first.tabelle) {
+        case Prueftabelle.buchungen:
+          Set<int> passend(Befundzeile z) {
+            final v = verweisVon(z);
+            final eigenes = v?.eigenesKonto;
+            return switch (v?.typ) {
+              _typUmbuchungAbgang || _typUmbuchungZugang => {
+                  for (final k in grundmenge)
+                    if (k.id != eigenes) k.id,
+                },
+              _typAusgabe => {
+                  for (final k in grundmenge)
+                    if (istSparkonto(k.art) && k.id != eigenes) k.id,
+                },
+              _ => const {},
+            };
+          }
+          final erlaubt = zeilen.map(passend).reduce((a, c) => a.intersection(c));
+          return [
+            for (final k in grundmenge)
+              if (erlaubt.contains(k.id)) k,
+          ];
+        case Prueftabelle.importzeilen:
+          final eigene = {for (final z in zeilen) verweisVon(z)?.eigenesKonto};
+          return [
+            for (final k in offen)
+              if (!eigene.contains(k.id)) k,
+          ];
+        case Prueftabelle.stichworte:
+          // Dieselben Konten wie das Feld „Gegenkonto“ im Stichwortdialog.
+          Set<int> passend(Befundzeile z) {
+            final id = int.tryParse(z.kennung);
+            if (bestand.stichwortziele[id] == Importziel.zahlungen.bezeichnung) return const {};
+            final kategorie = bestand.traeger
+                .where((t) => t.tabelle == Prueftabelle.stichworte && t.kennung == z.kennung)
+                .firstOrNull
+                ?.kategorie;
+            if (kategorie == kategorieUmbuchung) return {for (final k in offen) k.id};
+            if (bestand.kategorienAusgaben.contains(kategorie)) {
+              return {
+                for (final k in offen)
+                  if (istSparkonto(k.art)) k.id,
+              };
+            }
+            return const {};
+          }
+          final erlaubt = zeilen.map(passend).reduce((a, c) => a.intersection(c));
+          return [
+            for (final k in offen)
+              if (erlaubt.contains(k.id)) k,
+          ];
+        case Prueftabelle.ausgaben || Prueftabelle.vertraege:
+          // Ein Zielkonto ist ein Sparkonto, dessen Stand die App schon kennt.
+          return [
+            for (final k in offen)
+              if (istSparkonto(k.art) && k.anfangsstand != null && k.anfangsstandAm != null) k,
+          ];
+        case Prueftabelle.vermoegenspositionen:
+          return offen;
+      }
+      return const [];
+    case _:
+      return const [];
+  }
+}
 
 /// Einnahmen vor Ausgaben, Verträge vor Krediten – wie die App sie aufführt.
 int _zuerst(bool a, bool b) => a == b ? 0 : (a ? -1 : 1);
@@ -465,8 +939,21 @@ List<Befund> _umbuchungInListen(Datenbestand b) => [
 /// Buchungen, die als Einnahme wirken, unter einer Kategorie, die nur die
 /// Ausgaben führen – je Kategorie ein Angebot, sie als Erstattung zu führen.
 List<Befund> _einnahmenUnterAusgaben(Datenbestand b) {
+  // Eine Buchung mit Gegenkonto – vorhanden oder nicht – ist keine Erstattung
+  // von außen; sie steht beim Hinweis zum eigenen Konto bzw. beim fehlenden
+  // Verweis. Das eigene Konto als Gegenkonto zählt wie keines: Es steht bei
+  // keinem Hinweis und ist kein Geld von einem anderen Konto.
+  final mitGegenkonto = {
+    for (final v in b.kontoverweise)
+      if (v.tabelle == Prueftabelle.buchungen &&
+          !v.eigenes &&
+          _verweistAufKonto(v) &&
+          v.konto != v.eigenesKonto)
+        v.id,
+  };
   final jeKategorie = <String, List<Pruefbuchung>>{};
   for (final p in b.buchungen) {
+    if (mitGegenkonto.contains(p.id)) continue;
     if (p.einnahme &&
         b.kategorienAusgaben.contains(p.kategorie) &&
         !b.kategorienEinnahmen.contains(p.kategorie) &&
@@ -518,6 +1005,7 @@ List<Befund> _fehlendeKategorien(Datenbestand b) {
       // beim Übernehmen eine Erstattung dieser Kategorie.
       continue;
     } else if ((t.tabelle == Prueftabelle.buchungen ||
+            t.tabelle == Prueftabelle.buchungenVorher ||
             t.tabelle == Prueftabelle.budgets ||
             t.tabelle == Prueftabelle.budgetstaende) &&
         (alsAusgabeBekannt || alsEinnahmeBekannt)) {

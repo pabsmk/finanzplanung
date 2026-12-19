@@ -5,8 +5,11 @@ import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/buchung_dialog.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_screen.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
@@ -119,9 +122,19 @@ class _WartendesRepository extends BuchungenRepository {
   final completer = Completer<void>();
 
   @override
-  Future<void> speichern(BuchungenCompanion daten, {int? id}) async {
+  Future<void> speichern(
+    BuchungenCompanion daten, {
+    int? id,
+    int? kontoId,
+    bool gegenbuchungAnlegen = false,
+    int? gegenbuchungUmstellen,
+  }) async {
     await completer.future;
-    await super.speichern(daten, id: id);
+    await super.speichern(daten,
+        id: id,
+        kontoId: kontoId,
+        gegenbuchungAnlegen: gegenbuchungAnlegen,
+        gegenbuchungUmstellen: gegenbuchungUmstellen);
   }
 }
 
@@ -659,6 +672,75 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
       expect(find.text(euro(90)), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Konto', () {
+    /// Legt ein zweites Konto an und liefert seine id.
+    Future<int> zweitesKonto(AppDatenbank db) => db.into(db.konten).insert(
+          KontenCompanion.insert(name: 'Tagesgeld', art: kontoartTagesgeld),
+        );
+
+    /// Öffnet [dialog] über dem Haushaltsbuch, wie es die Ansichten tun.
+    Future<void> oeffne(WidgetTester tester, BuchungDialog dialog) async {
+      await _settle(tester, find.text('Haushaltsbuch'));
+      unawaited(showDialog<DateTime>(
+        context: tester.element(find.byType(HaushaltsbuchScreen)),
+        builder: (_) => dialog,
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('eine neue Buchung mit vorgabeKonto steht bei diesem Konto', (tester) async {
+      late int tagesgeld;
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        tagesgeld = await zweitesKonto(db);
+      });
+      await oeffne(
+        tester,
+        BuchungDialog(vorgabeDatum: DateTime.utc(2026, 11, 20), vorgabeKonto: tagesgeld),
+      );
+      expect(find.text('Neue Buchung'), findsWidgets);
+      await tester.enterText(_feld('Beschreibung'), 'Wochenmarkt');
+      await tester.enterText(_feld('Betrag'), '23,50');
+      await _kategorie(tester, 'Lebensmittel');
+      await _settle(tester, find.text('Speichern'));
+
+      expect(find.byType(Dialog), findsNothing);
+      final zeile = (await _gespeichert(tester, db)).single;
+      expect(zeile.beschreibung, 'Wochenmarkt');
+      expect(zeile.kontoId, tagesgeld);
+      await beendeApp(tester);
+    });
+
+    testWidgets('beim Bearbeiten bleibt das Konto der Buchung, auch mit vorgabeKonto',
+        (tester) async {
+      late int tagesgeld;
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        tagesgeld = await zweitesKonto(db);
+        await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 11, 25),
+              beschreibung: 'Supermarkt Musterstadt',
+              kategorie: 'Lebensmittel',
+              typ: buchungstypAusgabe,
+              betrag: 86.40,
+              kontoId: Value(tagesgeld),
+            ));
+      });
+      final bisher = (await _gespeichert(tester, db)).single;
+      await oeffne(
+        tester,
+        BuchungDialog(bisher: bisher, vorgabeDatum: DateTime.utc(2026, 11, 20), vorgabeKonto: 1),
+      );
+      expect(find.text('Buchung bearbeiten'), findsOneWidget);
+      await tester.enterText(_feld('Betrag'), '90');
+      await _settle(tester, find.text('Speichern'));
+
+      expect(find.byType(Dialog), findsNothing);
+      final zeile = (await _gespeichert(tester, db)).single;
+      expect(zeile.betrag, closeTo(90, 0.001));
+      expect(zeile.kontoId, tagesgeld);
       await beendeApp(tester);
     });
   });

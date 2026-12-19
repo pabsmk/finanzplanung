@@ -12,7 +12,11 @@ import '../design/tokens.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/rueckfrage.dart';
+import 'gegenkontofeld.dart';
+import 'konten_anbieter.dart';
 import 'kontoimport_anbieter.dart';
+import 'uebertrag_abschnitt.dart' show Kaestchenzeile;
+import 'uebertragstexte.dart';
 
 const _pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
 
@@ -59,6 +63,14 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
       ? Importziel.haushaltsbuch
       : Importziel.von(widget.bisher?.ziel ?? '') ?? Importziel.haushaltsbuch;
   late _Gemerkt? _gemerkt = _gespeichert;
+
+  /// Das Konto, auf das das Geld geht – nur ab zwei Konten zu wählen.
+  late int? _gegenkonto = widget.bisher?.gegenkontoId;
+
+  /// Die Merkmale des Stichworts; ein Kästchen dafür steht nur, wenn das
+  /// gespeicherte Stichwort das Merkmal hat.
+  late bool _nurText = widget.bisher?.nurText ?? false;
+  late bool _keinUebertrag = widget.bisher?.keinUebertrag ?? false;
   bool _speichert = false;
   String? _fehler;
 
@@ -82,6 +94,32 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
   /// Ob das Feld „Vertrag oder Kredit“ steht – nur das zählt beim Speichern.
   bool get _mitVertrag => _ziel == Importziel.zahlungen && !_umbuchung;
 
+  /// Das Feld „Gegenkonto“ ab zwei Konten: welche Konten es anbietet und
+  /// welches es zeigt. Das gespeicherte Konto bleibt gewählt, auch wenn es
+  /// geschlossen ist oder es nicht mehr gibt, bis etwas anderes gewählt ist;
+  /// danach steht es nicht mehr zur Wahl. Passt die Wahl nicht mehr zur
+  /// Kategorie, zeigt das Feld „–“.
+  ({Gegenkontoangebot angebot, int? wert}) _gegenkontofeld() {
+    final konten = ref.read(kontenProvider).value ?? const <KontoZeile>[];
+    final bisher = widget.bisher?.gegenkontoId;
+    final gespeichert = _gegenkonto != null && _gegenkonto == bisher ? bisher : null;
+    final angebot = gegenkontoangebot(
+      konten: konten,
+      kategorie: _kategorie,
+      einnahmen: ref.read(listenwerteProvider(Listen.kategorienEinnahmen)).value ?? const [],
+      ausgaben: ref.read(listenwerteProvider(Listen.kategorienAusgaben)).value ?? const [],
+      abgang: true,
+      gespeichert: gespeichert,
+    );
+    if (angebot.gesperrt) return (angebot: angebot, wert: null);
+    final passt = angebot.konten.any((k) => k.id == _gegenkonto) ||
+        (gespeichert != null && !konten.any((k) => k.id == gespeichert));
+    return (angebot: angebot, wert: passt ? _gegenkonto : null);
+  }
+
+  /// Ob das Feld „Gegenkonto“ steht: ab zwei Konten bei Ziel „Haushaltsbuch“.
+  bool _mitGegenkonto(bool mehrere) => mehrere && _ziel == Importziel.haushaltsbuch;
+
   /// Das Ende des Vertrags [name], wenn er am Stichtag schon beendet ist.
   DateTime? _beendetAm(String name, DateTime stichtag) {
     for (final z in widget.ziele) {
@@ -95,6 +133,14 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     final gemerkt = _mitVertrag ? _gemerkt : null;
+    // Mit einem Konto bleiben Gegenkonto und Merkmale, wie sie gespeichert sind.
+    final mehrere = ref.read(mehrereKontenProvider);
+    final bisher = widget.bisher;
+    final gegenkonto = mehrere
+        ? (_mitGegenkonto(true) ? _gegenkontofeld().wert : null)
+        : bisher?.gegenkontoId;
+    final nurText = mehrere ? _nurText : bisher?.nurText ?? false;
+    final keinUebertrag = mehrere ? _keinUebertrag : bisher?.keinUebertrag ?? false;
     setState(() {
       _speichert = true;
       _fehler = null;
@@ -109,6 +155,9 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
             zahlungsart: gemerkt?.zahlungsart,
             zuordnung: gemerkt?.name,
             position: int.parse(_position.text.trim()),
+            gegenkontoId: gegenkonto,
+            nurText: nurText,
+            keinUebertrag: keinUebertrag,
           );
     } catch (fehler) {
       if (!mounted) return;
@@ -151,6 +200,12 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final stichtag = ref.watch(stichtagProvider);
+    final mehrere = ref.watch(mehrereKontenProvider);
+    // Das Feld „Gegenkonto“ liest diese Werte; sie bauen den Dialog neu.
+    ref.watch(kontenProvider);
+    ref.watch(listenwerteProvider(Listen.kategorienEinnahmen));
+    ref.watch(listenwerteProvider(Listen.kategorienAusgaben));
+    final bisher = widget.bisher;
     // Wer eine Kategorie in beiden Listen führt, sieht sie nur einmal – an
     // ihrer ersten Stelle. „Umbuchung“ steht immer genau einmal am Ende.
     final grundliste = [
@@ -197,40 +252,59 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
                 'wähle selbst.'
             : 'Gilt nur für Abbuchungen, bei Verträgen bis zum Vertragsende';
 
+    final stichwortfeld = TextFormField(
+      controller: _stichwort,
+      autofocus: widget.bisher == null,
+      decoration: const InputDecoration(
+        labelText: 'Stichwort',
+        helperText: 'Groß/klein ist egal',
+      ),
+      validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
+    );
+    final positionsfeld = TextFormField(
+      controller: _position,
+      keyboardType: TextInputType.number,
+      // Ab zwei Konten ist das Feld schmal: Der Hilfetext darf umbrechen.
+      decoration: InputDecoration(
+        labelText: 'Position',
+        helperText: '1 wird zuerst geprüft',
+        helperMaxLines: mehrere ? 3 : null,
+      ),
+      validator: (t) {
+        final position = int.tryParse((t ?? '').trim());
+        return position == null || position < 1 ? 'Ganze Zahl ab 1' : null;
+      },
+    );
+    final gegenkontofeld = _mitGegenkonto(mehrere) ? _gegenkontofeld() : null;
+
     return Dialograhmen(
       titel: widget.bisher == null ? 'Neues Stichwort' : 'Stichwort bearbeiten',
       formular: _formular,
       onSpeichern: _speichert ? null : _speichern,
       onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
       kinder: [
-        const Dialoghinweis(
-          'Steht das Stichwort im Text einer Buchung, bekommt sie diese Kategorie. '
-          'Das erste passende Stichwort zählt. Bei einem Eingang wird aus einer Kategorie, '
-          'die nur in der Liste der Ausgaben steht, eine Erstattung.',
+        Dialoghinweis(
+          mehrere
+              ? '$stichwortHinweisErsterSatz $stichwortHinweisMehrereKonten'
+              : 'Steht das Stichwort im Text einer Buchung, bekommt sie diese Kategorie. '
+                  'Das erste passende Stichwort zählt. Bei einem Eingang wird aus einer '
+                  'Kategorie, die nur in der Liste der Ausgaben steht, eine Erstattung.',
         ),
-        Formularzeile(felder: [
-          TextFormField(
-            controller: _stichwort,
-            autofocus: widget.bisher == null,
-            decoration: const InputDecoration(
-              labelText: 'Stichwort',
-              helperText: 'Groß/klein ist egal',
+        if (mehrere)
+          // Ab zwei Konten braucht das Stichwort die Breite: Position ist schmal.
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: stichwortfeld),
+                const SizedBox(width: Mass.abstand16),
+                SizedBox(width: 100, child: positionsfeld),
+              ],
             ),
-            validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
-          ),
-          TextFormField(
-            controller: _position,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Position',
-              helperText: '1 wird zuerst geprüft',
-            ),
-            validator: (t) {
-              final position = int.tryParse((t ?? '').trim());
-              return position == null || position < 1 ? 'Ganze Zahl ab 1' : null;
-            },
-          ),
-        ]),
+          )
+        else
+          Formularzeile(felder: [stichwortfeld, positionsfeld]),
         Formularzeile(felder: [
           DropdownButtonFormField<String>(
             isExpanded: true,
@@ -250,6 +324,8 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
             ],
             onChanged: (k) => setState(() {
               _kategorie = k;
+              // Passt das Gegenkonto nicht mehr zur Kategorie, steht „–“.
+              if (mehrere) _gegenkonto = _gegenkontofeld().wert;
               // Eine Umbuchung geht ins Haushaltsbuch und auf keinen Vertrag.
               if (_umbuchung) {
                 _ziel = Importziel.haushaltsbuch;
@@ -302,6 +378,31 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
               onChanged: (g) => setState(() => _gemerkt = g),
             ),
           ]),
+        if (gegenkontofeld != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Gegenkontofeld(
+              angebot: gegenkontofeld.angebot,
+              wert: gegenkontofeld.wert,
+              hilfetext: stichwortGegenkontoHilfe,
+              onChanged: (k) => setState(() => _gegenkonto = k),
+            ),
+          ),
+        // Ein Kästchen steht, solange der Dialog offen ist, auch abgehakt da.
+        if (mehrere && (bisher?.nurText ?? false))
+          Kaestchenzeile(
+            titel: nurTextTitel,
+            satz: nurTextSatz,
+            angehakt: _nurText,
+            onChanged: (v) => setState(() => _nurText = v),
+          ),
+        if (mehrere && (bisher?.keinUebertrag ?? false))
+          Kaestchenzeile(
+            titel: keinUebertragTitel,
+            satz: keinUebertragSatz,
+            angehakt: _keinUebertrag,
+            onChanged: (v) => setState(() => _keinUebertrag = v),
+          ),
         if (_fehler case final fehler?)
           Padding(
             padding: const EdgeInsets.only(bottom: Mass.abstand20),

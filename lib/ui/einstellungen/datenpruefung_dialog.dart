@@ -6,6 +6,8 @@ import '../../app/datenbankstart.dart';
 import '../../app/sicherungslauf.dart';
 import '../../core/excel/datum.dart' show plusTage;
 import '../../core/format.dart';
+import '../../data/buchungen_repository.dart'
+    show buchungstypAusgabe, buchungstypEinnahme, buchungstypErstattung;
 import '../../data/datenpruefung_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
@@ -13,13 +15,20 @@ import '../../data/posten_repository.dart';
 import '../../data/vertraege_repository.dart';
 import '../../data/zahlungsziel.dart';
 import '../../domain/datenpruefung/datenpruefung.dart';
+import '../../domain/konten/konten.dart' show bestandskontoName;
 import '../design/tokens.dart';
+import '../haushaltsbuch/buchungshinweise.dart' show Kontoseite, abgleichtext;
+import '../haushaltsbuch/gegenbuchungstexte.dart'
+    show festeAusgabeImAbgleich, umstellwirkung, zurUmbuchungText;
 import '../haushaltsbuch/importbuchung_dialog.dart' show zuordnungText;
+import '../haushaltsbuch/konten_anbieter.dart'
+    show kontenRepositoryProvider, kontostaendeLadenProvider, kontostaendeProvider;
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../zaehler/zaehler_hilfen.dart' show Dialogfusstext, auswahlpfeil;
@@ -123,6 +132,10 @@ const _oeffnetNichtVonSelbst = {
   Befundart.stichwortOhneZiel,
   Befundart.einnahmeUnterAusgaben,
   Befundart.postenGeteilt,
+  Befundart.kontoverweisUnbekannt,
+  Befundart.kontozeileOhneKonto,
+  Befundart.anfangsstandHalb,
+  Befundart.bewegungAnEigenesKonto,
 };
 
 /// In diesem Abstand sieht die Datenprüfung nach einem Update nach, ob der
@@ -136,6 +149,7 @@ const _traegerworte = {
   Prueftabelle.ausgaben: ('Ausgabe', 'Ausgaben'),
   Prueftabelle.vertraege: ('Vertrag', 'Verträgen'),
   Prueftabelle.buchungen: ('Buchung', 'Buchungen'),
+  Prueftabelle.buchungenVorher: ('Buchung vor dem Umstellen', 'Buchungen vor dem Umstellen'),
   Prueftabelle.budgets: ('Budget', 'Budgets'),
   Prueftabelle.budgetstaende: ('Budgetänderung', 'Budgetänderungen'),
   Prueftabelle.stichworte: ('Stichwort', 'Stichwörtern'),
@@ -222,6 +236,64 @@ const _erstattungErklaerung = 'Diese Buchungen sind als Einnahme unter einer Kat
     'Als Erstattung geführt, mindern sie die Ausgaben der Kategorie, statt als Einnahme zu '
     'zählen; die Einnahmen im Haushaltsbuch und im Jahresplan sinken entsprechend.';
 
+/// Kopf des Abschnitts mit den Buchungen, die ein eigenes Konto als
+/// Gegenkonto nennen, ohne Umbuchung zu sein.
+const _eigenesKontoTitel = 'Buchungen mit eigenem Konto als Gegenkonto';
+const _eigenesKontoErklaerung = 'Diese Buchungen nennen ein eigenes Konto als Gegenkonto – '
+    'als Einnahme, als Erstattung oder als Ausgabe an ein Konto, das kein Sparkonto ist. Geld '
+    'zwischen deinen Konten ist eine Umbuchung.';
+
+/// Wie die Zeilen einer Tabelle heißen, die auf ein Konto verweisen.
+const _verweisworte = {
+  Prueftabelle.buchungen: ('Buchung', 'Buchungen'),
+  Prueftabelle.stichworte: ('Stichwort', 'Stichwörter'),
+  Prueftabelle.importzeilen: ('offene Importzeile', 'offene Importzeilen'),
+  Prueftabelle.ausgaben: ('Ausgabe', 'Ausgaben'),
+  Prueftabelle.vertraege: ('Vertrag', 'Verträge'),
+  Prueftabelle.vermoegenspositionen: ('Vermögensposition', 'Vermögenspositionen'),
+};
+
+/// Wie die Zeilen einer Tabelle heißen, die nur mit ihrem Konto etwas
+/// bedeuten – lang für Titel und Meldungen, kurz für den Titel der Rückfrage.
+const _kontozeilenworte = {
+  Prueftabelle.kontoabgleiche: (
+    einzahl: 'Abgleich',
+    mehrzahl: 'Abgleiche',
+    kurzEinzahl: 'Abgleich',
+    kurzMehrzahl: 'Abgleiche',
+  ),
+  Prueftabelle.importlaeufe: (
+    einzahl: 'Einlesevorgang',
+    mehrzahl: 'Einlesevorgänge',
+    kurzEinzahl: 'Einlesevorgang',
+    kurzMehrzahl: 'Einlesevorgänge',
+  ),
+  Prueftabelle.importverlauf: (
+    einzahl: 'Eintrag im Importverlauf',
+    mehrzahl: 'Einträge im Importverlauf',
+    kurzEinzahl: 'Eintrag',
+    kurzMehrzahl: 'Einträge',
+  ),
+};
+
+/// Die Worte zu den Zeilen ohne Konto aus [tabelle].
+({String einzahl, String mehrzahl, String kurzEinzahl, String kurzMehrzahl}) _kontozeilen(
+  String tabelle,
+) =>
+    _kontozeilenworte[tabelle] ??
+    (einzahl: 'Eintrag', mehrzahl: 'Einträge', kurzEinzahl: 'Eintrag', kurzMehrzahl: 'Einträge');
+
+/// „1 Abgleich“, „1.874 Buchungen“ – neue Texte schreiben Anzahlen mit
+/// Tausenderpunkt.
+String _anzahl(int n, String einzahl, String mehrzahl) =>
+    n == 1 ? '1 $einzahl' : '${ganzzahlText(n)} $mehrzahl';
+
+/// Ein Konto, wie die Auswahl der Unterdialoge es nennt.
+String _kontoname(Pruefkonto k) => switch (k.geschlossenAm) {
+      null => k.name,
+      final am => '${k.name} (geschlossen am ${datumText(am)})',
+    };
+
 /// Die Sicherung vor einer Abhilfe, die sich nicht rückgängig machen lässt,
 /// ließ sich nicht anlegen.
 class _SicherungFehlt implements Exception {
@@ -232,6 +304,14 @@ class _SicherungFehlt implements Exception {
 
   @override
   String toString() => 'Die Sicherung ließ sich nicht anlegen – es wurde nichts $was.';
+}
+
+/// Das gewählte Hauptkonto ist seit der Wahl geschlossen oder gelöscht worden.
+class _HauptkontoGehtNicht implements Exception {
+  const _HauptkontoGehtNicht();
+
+  @override
+  String toString() => 'Das Konto ist geschlossen oder gelöscht – es wurde nichts geändert.';
 }
 
 /// „2 Betragsänderungen“ – so viele hat ein geteilter Eintrag nach dem Zusammenführen.
@@ -426,6 +506,109 @@ bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
         erklaerung: '${_listenname(b)} · ${bis.join(', ')}, danach ${euro(z.last.betrag!)}. '
             'Zusammengeführt: 1 Eintrag mit ${_betragsaenderungen(b)}.',
       );
+    case Befundart.bestandskontoUngueltig:
+      // Ein einzelnes Konto mit Zeile meldet die Prüfung nie; es kann nur aus
+      // einem veralteten Befund kommen und heißt dann wie „keines“.
+      if (n < 2) {
+        return (
+          titel: 'Kein Konto ist Konto aus der Umstellung',
+          erklaerung: 'Es gibt kein oder mehr als ein Konto mit den Buchungen aus der Zeit vor '
+              'den Konten.',
+        );
+      }
+      return (
+        titel: '${ganzzahlText(n)} Konten gelten als Konto aus der Umstellung',
+        erklaerung: 'Nur ein Konto kann das sein, bei dem die Buchungen aus der Zeit vor den '
+            'Konten stehen: ${aufzaehlung([for (final z in b.zeilen) '„${z.bezeichnung}“'])}.',
+      );
+    case Befundart.hauptkontoUngueltig:
+      return (
+        titel: switch (b.zeilen) {
+          [] => 'Kein offenes Konto ist Hauptkonto',
+          [final erste, ...] when erste.datum != null =>
+            'Das Hauptkonto „${erste.bezeichnung}“ ist geschlossen',
+          _ => 'Mehrere offene Konten sind Hauptkonto',
+        },
+        erklaerung: 'Neue Buchungen und Zahlungen brauchen ein Hauptkonto als Vorgabe.',
+      );
+    case Befundart.bewegungOhneKonto:
+      int zahl(String tabelle) => b.zeilen.where((z) => z.tabelle == tabelle).length;
+      final buchungen = zahl(Prueftabelle.buchungen);
+      final zahlungenOhne = zahl(Prueftabelle.zahlungen);
+      final importzeilen = zahl(Prueftabelle.importzeilen);
+      final teile = aufzaehlung([
+        if (buchungen > 0) _anzahl(buchungen, 'Buchung', 'Buchungen'),
+        if (zahlungenOhne > 0) _anzahl(zahlungenOhne, 'Zahlung', 'Zahlungen'),
+        if (importzeilen > 0) _anzahl(importzeilen, 'Importzeile', 'Importzeilen'),
+      ]);
+      return (
+        titel: '$teile ${einer ? 'gehört' : 'gehören'} zu einem Konto, das es nicht gibt',
+        erklaerung: einer
+            ? 'Sie verweist auf ein Konto, das es nicht mehr gibt.'
+            : 'Diese Buchungen, Zahlungen und Importzeilen verweisen auf ein Konto, das es '
+                'nicht mehr gibt.',
+      );
+    case Befundart.kontoverweisUnbekannt:
+      final tabelle = b.zeilen.isEmpty ? '' : b.zeilen.first.tabelle;
+      if (tabelle == Prueftabelle.stichworte) {
+        final stichworte = aufzaehlung([for (final z in b.zeilen) '„${z.bezeichnung}“']);
+        return (
+          titel: einer
+              ? '1 Stichwort nennt ein Gegenkonto, das es nicht gibt'
+              : '${ganzzahlText(n)} Stichwörter nennen ein Gegenkonto, das es nicht gibt',
+          erklaerung: einer
+              ? 'Stichwort $stichworte. Solange der Verweis besteht, schlägt der Kontoimport '
+                  'dafür kein Gegenkonto vor.'
+              : 'Stichwörter $stichworte. Solange die Verweise bestehen, schlägt der '
+                  'Kontoimport dafür kein Gegenkonto vor.',
+        );
+      }
+      final (einzahl, mehrzahl) = _verweisworte[tabelle] ?? ('Eintrag', 'Einträge');
+      return (
+        titel: einer
+            ? '1 $einzahl nennt ein Konto, das es nicht gibt'
+            : '${ganzzahlText(n)} $mehrzahl nennen ein Konto, das es nicht gibt',
+        erklaerung: 'Hier ist ein Gegenkonto, ein Zielkonto oder ein verknüpftes Konto '
+            'eingetragen, das es nicht mehr gibt.',
+      );
+    case Befundart.kontozeileOhneKonto:
+      final worte = _kontozeilen(b.bezug);
+      return (
+        titel: einer
+            ? '1 ${worte.einzahl} gehört zu keinem Konto'
+            : '${ganzzahlText(n)} ${worte.mehrzahl} gehören zu keinem Konto',
+        erklaerung: 'Abgleiche, Einlesevorgänge oder Einträge im Importverlauf gehören zu keinem '
+            'Konto mehr.',
+      );
+    case Befundart.anfangsstandHalb:
+      const folge = 'Erst mit Betrag und Datum rechnet das Konto einen Stand.';
+      final z = b.zeilen.isEmpty ? null : b.zeilen.first;
+      return (
+        titel: 'Anfangsstand von „${b.bezug}“ nur halb eingetragen',
+        erklaerung: switch ((z?.betrag, z?.datum)) {
+          (final betrag?, _) =>
+            'Eingetragen ist der Anfangsstand ${euro(betrag)}, aber kein Anfangsdatum. $folge',
+          (null, final am?) =>
+            'Eingetragen ist das Anfangsdatum ${datumText(am)}, aber kein Betrag. $folge',
+          _ => folge,
+        },
+      );
+    case Befundart.bewegungAnEigenesKonto:
+      final (einzahl, mehrzahl) = switch (b.buchungstyp) {
+        buchungstypAusgabe => ('Ausgabe', 'Ausgaben'),
+        buchungstypEinnahme => ('Einnahme', 'Einnahmen'),
+        buchungstypErstattung => ('Erstattung', 'Erstattungen'),
+        _ => ('Buchung', 'Buchungen'),
+      };
+      final z = b.zeilen.isEmpty ? null : b.zeilen.first;
+      return (
+        titel: '${_anzahl(n, einzahl, mehrzahl)} mit dem Gegenkonto „${b.bezug}“',
+        erklaerung: switch (z) {
+          final z? when einer && z.betrag != null && z.datum != null =>
+            '${euro(z.betrag!)} am ${datumText(z.datum!)} · ${z.bezeichnung}.',
+          _ => _betragUndZeitraum(b),
+        },
+      );
   }
 }
 
@@ -462,10 +645,35 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
   /// Rückfrage – noch nicht zu Ende.
   bool _angestossen = false;
 
+  /// Was die letzte Prüfung gelesen hat – für die Abhilfen, die Konten zur
+  /// Wahl stellen. `null`, solange nichts gelesen ist oder das Lesen
+  /// scheiterte; dann fehlen diese Knöpfe.
+  Datenbestand? _bestand;
+
   @override
   void initState() {
     super.initState();
-    if (_befunde == null) _pruefen();
+    if (_befunde == null) {
+      _pruefen();
+    } else {
+      _bestandLaden();
+    }
+  }
+
+  /// Mit mitgegebenen Befunden prüft der Dialog nicht selbst. Die Konten zur
+  /// Wahl braucht er trotzdem – gerade die Befunde, die ihn nach einem Update
+  /// öffnen, bieten sonst nichts an.
+  Future<void> _bestandLaden() async {
+    final Datenbestand bestand;
+    try {
+      bestand = await ref.read(datenpruefungRepositoryProvider).ladeBestand();
+    } catch (_) {
+      // Ohne Bestand fehlen nur die Knöpfe, die ihn brauchen; die Befunde
+      // stehen trotzdem da.
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _bestand = bestand);
   }
 
   /// Führt [aktion] nur aus, wenn gerade keine andere läuft. Die Knöpfe sperrt
@@ -484,17 +692,30 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
   Future<void> _pruefen() async {
     var befunde = const <Befund>[];
     String? nichtLesbar;
+    Datenbestand? bestand;
+    DatenpruefungRepository? repo;
     try {
-      befunde = await ref.read(datenpruefungRepositoryProvider).pruefe();
+      final gelesen = ref.read(datenpruefungRepositoryProvider);
+      repo = gelesen;
+      befunde = await gelesen.pruefe();
     } catch (fehler) {
       // Die Prüfung ist nicht gelaufen. Das sagt nichts über die Daten – aber
       // der Dialog soll es sagen, statt für immer „wird geprüft“ zu zeigen.
       nichtLesbar = fehler is DatenNichtLesbar ? fehler.meldung : '$fehler';
     }
+    if (repo != null && nichtLesbar == null) {
+      // Erst nach der Prüfung: Fällt sie aus, braucht es keinen Bestand.
+      try {
+        bestand = await repo.ladeBestand();
+      } catch (_) {
+        // Ohne Bestand fehlen nur die Knöpfe, die Konten zur Wahl stellen.
+      }
+    }
     if (!mounted) return;
     setState(() {
       _befunde = befunde;
       _nichtLesbar = nichtLesbar;
+      _bestand = bestand;
       _beschaeftigt = false;
     });
   }
@@ -524,6 +745,9 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
         ..showSnackBar(SnackBar(content: Text(meldung)));
     } on ZahlungszielFehlt catch (fehler) {
       // Der Vertrag oder Kredit ist verschwunden, seit er zur Wahl stand.
+      fehlschlag = '$fehler Es wurde nichts zugeordnet.';
+    } on KontoFehlt catch (fehler) {
+      // Ebenso das Konto, seit es zur Wahl stand.
       fehlschlag = '$fehler Es wurde nichts zugeordnet.';
     } catch (fehler) {
       fehlschlag = '$fehler';
@@ -660,7 +884,9 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     final bestaetigt = await rueckfrage(
       context,
       titel: 'Als Erstattung führen?',
-      text: '$was\n\nVorher legt die App eine Sicherung an.',
+      text: '$was\n\nKommt das Geld von einem eigenen Konto, ist es eine Umbuchung – lies dessen '
+          'Auszug ein, die App bietet das Umstellen dann an.\n\nVorher legt die App eine '
+          'Sicherung an.',
       bestaetigen: 'Als Erstattung führen',
       // Archivierte Jahre rechnet die App nicht neu; das soll der Nutzer vorher wissen.
       hinweis: festhaltetext(
@@ -686,6 +912,74 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     });
   }
 
+  /// Macht die älteste Buchung der Karte zur Umbuchung auf bzw. von dem
+  /// eigenen Konto, das sie als Gegenkonto nennt.
+  Future<void> _zurUmbuchung(Befund b) async {
+    final bestand = _bestand;
+    if (bestand == null || b.zeilen.isEmpty) return;
+    final id = int.tryParse(b.zeilen.first.kennung);
+    final buchung = bestand.buchungen.where((x) => x.id == id).firstOrNull;
+    final verweis = bestand.kontoverweise
+        .where((v) => !v.eigenes && v.tabelle == Prueftabelle.buchungen && v.id == id)
+        .firstOrNull;
+    if (id == null || buchung == null || verweis == null) return;
+    String? festeAusgabe;
+    final posten = ref.read(postenuebersichtProvider(Postenart.ausgabe));
+    if (buchung.typ == buchungstypAusgabe && !posten.isLoading && !posten.hasError) {
+      festeAusgabe = festeAusgabeImAbgleich(
+        kategorie: buchung.kategorie,
+        betrag: buchung.betrag,
+        feste: [
+          for (final p in posten.value ?? const <PostenMitStand>[])
+            if (p.posten.kostenart == kostenartFix && p.verlauf.zahlungenProJahr == 12)
+              if (p.abschnittAmStichtag case final a?)
+                (name: p.posten.bezeichnung, kategorie: p.posten.kategorie, betrag: a.betrag),
+        ],
+      );
+    }
+    final eigenes = verweis.eigenesKonto;
+    final bestaetigt = await rueckfrage(
+      context,
+      titel: 'Zur Umbuchung machen?',
+      text: zurUmbuchungText(
+        beschreibung: buchung.beschreibung,
+        datum: buchung.datum,
+        betrag: buchung.betrag,
+        typ: buchung.typ,
+        gegenkonto: b.bezug,
+        wirkung: umstellwirkung(
+          vorherTyp: buchung.typ,
+          kategorie: buchung.kategorie,
+          datum: buchung.datum,
+          betrag: buchung.betrag,
+          konto: eigenes == null ? '' : _nameVon(bestand, eigenes),
+          festeAusgabe: festeAusgabe,
+        ),
+      ),
+      bestaetigen: 'Umstellen',
+      // Archivierte Jahre rechnet die App nicht neu; das soll der Nutzer vorher wissen.
+      hinweis: festhaltetext(
+        daten: [buchung.datum],
+        restschuld: false,
+        festgehalten: ref.read(festgehaltenProvider),
+      ),
+      hinweisTyp: StatusTyp.warnung,
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(() async {
+      // Ohne Sicherung wird nichts geändert, wie bei „Als Erstattung führen“.
+      if (await ref.read(sicherungslaufProvider.notifier).jetzt() == null) {
+        throw const _SicherungFehlt('umgestellt');
+      }
+      final umgestellt = await ref
+          .read(datenpruefungRepositoryProvider)
+          .zurUmbuchungMachen(id, typ: buchung.typ, gegenkontoId: verweis.konto);
+      return umgestellt
+          ? '„${buchung.beschreibung}“ ist jetzt eine Umbuchung.'
+          : 'Nichts umgestellt – die Buchung ist inzwischen anders.';
+    });
+  }
+
   Future<void> _stichwortzuordnungVerwerfen(Befund b) => _abhelfen(() async {
         final n =
             await ref.read(datenpruefungRepositoryProvider).stichwortzuordnungVerwerfen(_ids(b));
@@ -696,15 +990,173 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
         };
       });
 
+  /// Der Name eines Kontos aus dem gelesenen Bestand.
+  static String _nameVon(Datenbestand bestand, int id) => [
+        for (final k in bestand.konten)
+          if (k.id == id) k.name,
+      ].firstOrNull ?? '';
+
+  Future<void> _bestandskontoFestlegen(Befund b) async {
+    final bestand = _bestand;
+    if (bestand == null) return;
+    final id = await showDialog<int>(
+      context: context,
+      builder: (_) => _KontoFestlegenDialog(hauptkonto: false, befund: b, bestand: bestand),
+    );
+    if (id == null || !mounted) return;
+    final name = _nameVon(bestand, id);
+    await _abhelfen(() async {
+      final n = await ref.read(datenpruefungRepositoryProvider).bestandskontoFestlegen(id);
+      if (n == 0) return 'Nichts festgelegt – das Konto gibt es nicht mehr.';
+      return '„$name“ ist jetzt das Konto für die Buchungen aus der Zeit vor den Konten.';
+    });
+  }
+
+  Future<void> _bestandskontoAnlegen() => _abhelfen(() async {
+        final angelegt = await ref.read(datenpruefungRepositoryProvider).bestandskontoAnlegen();
+        return angelegt
+            ? 'Konto „$bestandskontoName“ angelegt.'
+            : 'Nichts angelegt – es gibt inzwischen ein Konto.';
+      });
+
+  Future<void> _hauptkontoFestlegen(Befund b) async {
+    final bestand = _bestand;
+    if (bestand == null) return;
+    final id = await showDialog<int>(
+      context: context,
+      builder: (_) => _KontoFestlegenDialog(hauptkonto: true, befund: b, bestand: bestand),
+    );
+    if (id == null || !mounted) return;
+    final name = _nameVon(bestand, id);
+    await _abhelfen(() async {
+      try {
+        await ref.read(kontenRepositoryProvider).hauptkontoSetzen(id);
+      } on StateError {
+        // Das Konto ist seit der Wahl geschlossen oder gelöscht worden; der
+        // Satz dazu soll deutsch dastehen, nicht als „Bad state“.
+        throw const _HauptkontoGehtNicht();
+      }
+      return '„$name“ ist jetzt das Hauptkonto.';
+    });
+  }
+
+  Future<void> _bewegungenZuordnen(Befund b) async {
+    final bestand = _bestand;
+    if (bestand == null) return;
+    final id = await showDialog<int>(
+      context: context,
+      builder: (_) => _KontoZuordnenDialog(befund: b, bestand: bestand),
+    );
+    if (id == null || !mounted) return;
+    final name = _nameVon(bestand, id);
+    List<int> aus(String tabelle) => [
+          for (final z in b.zeilen)
+            if (z.tabelle == tabelle) int.parse(z.kennung),
+        ];
+    await _abhelfen(() async {
+      final n = await ref.read(datenpruefungRepositoryProvider).bewegungenZuordnen(
+            buchungen: aus(Prueftabelle.buchungen),
+            zahlungen: aus(Prueftabelle.zahlungen),
+            importzeilen: aus(Prueftabelle.importzeilen),
+            kontoId: id,
+          );
+      if (n == 0) return 'Nichts zugeordnet – die Einträge gehören wieder zu einem Konto.';
+      return '${_anzahl(n, 'Eintrag', 'Einträge')} dem Konto „$name“ zugeordnet.';
+    });
+  }
+
+  /// Die Tabelle, aus der die Zeilen eines Kontoverweis-Befunds stammen.
+  static String _verweistabelle(Befund b) => b.zeilen.isEmpty ? '' : b.zeilen.first.tabelle;
+
+  Future<void> _kontoverweiseZuordnen(Befund b) async {
+    final bestand = _bestand;
+    if (bestand == null) return;
+    final id = await showDialog<int>(
+      context: context,
+      builder: (_) => _KontoZuordnenDialog(befund: b, bestand: bestand),
+    );
+    if (id == null || !mounted) return;
+    final name = _nameVon(bestand, id);
+    await _abhelfen(() async {
+      final n = await ref
+          .read(datenpruefungRepositoryProvider)
+          .kontoverweiseZuordnen(_verweistabelle(b), _ids(b), id);
+      if (n == 0) return 'Nichts geändert – die Verweise zeigen nicht mehr ins Leere.';
+      return '${_anzahl(n, 'Verweis', 'Verweise')} auf „$name“ gesetzt.';
+    });
+  }
+
+  // Wie „Handwahl verwerfen“ ohne Rückfrage: Es geht nur ein Verweis ins
+  // Leere verloren.
+  Future<void> _kontoverweiseEntfernen(Befund b) => _abhelfen(() async {
+        final n = await ref
+            .read(datenpruefungRepositoryProvider)
+            .kontoverweiseEntfernen(_verweistabelle(b), _ids(b));
+        if (n == 0) return 'Nichts geändert – die Verweise zeigen nicht mehr ins Leere.';
+        return '${_anzahl(n, 'Verweis', 'Verweise')} entfernt.';
+      });
+
+  Future<void> _kontozeilenLoeschen(Befund b) async {
+    final n = b.zeilen.length;
+    final worte = _kontozeilen(b.bezug);
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      n == 1 ? '${worte.kurzEinzahl} löschen?' : '${worte.kurzMehrzahl} löschen?',
+      n == 1
+          ? '1 ${worte.einzahl} ohne Konto wird gelöscht. Das lässt sich nicht rückgängig machen.'
+          : '${ganzzahlText(n)} ${worte.mehrzahl} ohne Konto werden gelöscht. Das lässt sich '
+              'nicht rückgängig machen.',
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(() async {
+      final geloescht =
+          await ref.read(datenpruefungRepositoryProvider).kontozeilenLoeschen(b.bezug, _ids(b));
+      if (geloescht == 0) return 'Nichts gelöscht – die Einträge gehören wieder zu einem Konto.';
+      return '${_anzahl(geloescht, worte.einzahl, worte.mehrzahl)} gelöscht.';
+    });
+  }
+
+  Future<void> _anfangsstandEntfernen(Befund b) async {
+    if (b.zeilen.isEmpty) return;
+    final z = b.zeilen.first;
+    final name = b.bezug;
+    final was = switch ((z.betrag, z.datum)) {
+      (final betrag?, _) => 'der Anfangsstand ${euro(betrag)}',
+      (null, final am?) => 'das Anfangsdatum ${datumText(am)}',
+      _ => 'der Anfangsstand',
+    };
+    final bestaetigt = await rueckfrage(
+      context,
+      titel: 'Anfangsstand entfernen?',
+      text: 'Beim Konto „$name“ wird $was entfernt. Trag danach im Konto Anfangsstand und '
+          'Anfangsdatum zusammen ein.',
+      bestaetigen: 'Anfangsstand entfernen',
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(() async {
+      final n = await ref
+          .read(datenpruefungRepositoryProvider)
+          .anfangsstandEntfernen(int.parse(z.kennung));
+      if (n == 0) return 'Nichts entfernt – der Anfangsstand ist inzwischen vollständig oder leer.';
+      return 'Anfangsstand bei „$name“ entfernt.';
+    });
+  }
+
   /// Die Textknöpfe eines Befunds – was die Prüfung als Abhilfe nennt, in der
   /// Reihenfolge anlegen, zuordnen, löschen.
   List<Widget> _knoepfe(Befund b) {
-    Widget knopf(String text, Future<void> Function() aktion, {bool rot = false}) => TextButton(
+    Widget knopf(String text, Future<void> Function() aktion,
+            {bool rot = false, bool gesperrt = false}) =>
+        TextButton(
           style: rot ? TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch) : null,
-          onPressed: _beschaeftigt ? null : () => _einmal(aktion),
+          onPressed: _beschaeftigt || gesperrt ? null : () => _einmal(aktion),
           child: Text(text),
         );
     bool mit(Abhilfe abhilfe) => b.abhilfen.contains(abhilfe);
+    // Ohne gelesenen Bestand gibt es keine Konten zur Wahl.
+    final bestand = _bestand;
+    final zuordenbar =
+        bestand != null && mit(Abhilfe.zuordnen) && zuordenbareKonten(b, bestand).isNotEmpty;
 
     return switch (b.art) {
       Befundart.zahlungOhneVertrag ||
@@ -742,6 +1194,38 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
       Befundart.buchungstypUnbekannt ||
       Befundart.kategorieUmbuchungInListe =>
         const [],
+      Befundart.bestandskontoUngueltig => [
+          if (bestand != null && mit(Abhilfe.festlegen))
+            bestand.konten.isEmpty
+                ? knopf('Konto anlegen', _bestandskontoAnlegen)
+                : knopf('Festlegen …', () => _bestandskontoFestlegen(b)),
+        ],
+      Befundart.hauptkontoUngueltig => [
+          if (bestand != null && mit(Abhilfe.festlegen))
+            knopf('Festlegen …', () => _hauptkontoFestlegen(b)),
+        ],
+      Befundart.bewegungOhneKonto => [
+          if (zuordenbar) knopf('Zuordnen …', () => _bewegungenZuordnen(b)),
+        ],
+      Befundart.kontoverweisUnbekannt => [
+          if (zuordenbar) knopf('Zuordnen …', () => _kontoverweiseZuordnen(b)),
+          if (mit(Abhilfe.loeschen))
+            knopf('Verweis entfernen', () => _kontoverweiseEntfernen(b)),
+        ],
+      Befundart.kontozeileOhneKonto => [
+          if (mit(Abhilfe.loeschen)) knopf('Löschen', () => _kontozeilenLoeschen(b), rot: true),
+        ],
+      Befundart.anfangsstandHalb => [
+          if (mit(Abhilfe.loeschen))
+            knopf('Anfangsstand entfernen', () => _anfangsstandEntfernen(b)),
+        ],
+      Befundart.bewegungAnEigenesKonto => [
+          if (bestand != null && mit(Abhilfe.zuordnen))
+            // Gesperrt wie „Festlegen …“ und „Zuordnen …“, solange die
+            // Kontostände laden.
+            knopf('Zur Umbuchung machen …', () => _zurUmbuchung(b),
+                gesperrt: ref.watch(kontostaendeLadenProvider)),
+        ],
     };
   }
 
@@ -754,9 +1238,19 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     // Die Rückfrage „Als Erstattung führen?“ liest die archivierten Jahre; so
     // stehen sie bereit, wenn der Nutzer den Knopf drückt.
     ref.watch(festgehaltenProvider);
-    // Einnahmen unter Ausgaben-Kategorien und früher geteilte Einträge sind
-    // keine Auffälligkeit, nur ein Angebot: Sie stehen in eigenen Abschnitten
-    // unter den übrigen Befunden.
+    // Buchungen mit eigenem Konto als Gegenkonto, Einnahmen unter
+    // Ausgaben-Kategorien und früher geteilte Einträge sind keine
+    // Auffälligkeit, nur ein Hinweis oder Angebot: Sie stehen in eigenen
+    // Abschnitten unter den übrigen Befunden.
+    final eigenesKonto = [
+      for (final b in befunde ?? const <Befund>[])
+        if (b.art == Befundart.bewegungAnEigenesKonto) b,
+    ];
+    // Die Rückfrage „Zur Umbuchung machen?“ nennt bei einer Ausgabe die feste
+    // Ausgabe, deren Abgleich sie danach nicht mehr findet.
+    if (eigenesKonto.any((b) => b.buchungstyp == buchungstypAusgabe)) {
+      ref.watch(postenuebersichtProvider(Postenart.ausgabe));
+    }
     final erstattung = [
       for (final b in befunde ?? const <Befund>[])
         if (b.art == Befundart.einnahmeUnterAusgaben) b,
@@ -767,7 +1261,10 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     ];
     final andere = [
       for (final b in befunde ?? const <Befund>[])
-        if (b.art != Befundart.postenGeteilt && b.art != Befundart.einnahmeUnterAusgaben) b,
+        if (b.art != Befundart.postenGeteilt &&
+            b.art != Befundart.einnahmeUnterAusgaben &&
+            b.art != Befundart.bewegungAnEigenesKonto)
+          b,
     ];
     final beschaedigt = andere.any((b) => b.art == Befundart.dateiBeschaedigt);
     // Die beschädigte Datei hat ihr eigenes Band und zählt nicht zu den Auffälligkeiten.
@@ -845,8 +1342,25 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
                             if (i > 0) const SizedBox(height: Mass.abstand12),
                             _Befundkarte(text: befundText(b), knoepfe: _knoepfe(b)),
                           ],
-                          if (erstattung.isNotEmpty) ...[
+                          if (eigenesKonto.isNotEmpty) ...[
                             if (andere.isNotEmpty) const SizedBox(height: Mass.abstand20),
+                            Text(
+                              _eigenesKontoTitel,
+                              style: text.titleSmall?.copyWith(color: AppFarben.textPrimaer),
+                            ),
+                            const SizedBox(height: Mass.abstand4),
+                            Text(
+                              _eigenesKontoErklaerung,
+                              style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+                            ),
+                            for (final b in eigenesKonto) ...[
+                              const SizedBox(height: Mass.abstand12),
+                              _Befundkarte(text: befundText(b), knoepfe: _knoepfe(b)),
+                            ],
+                          ],
+                          if (erstattung.isNotEmpty) ...[
+                            if (andere.isNotEmpty || eigenesKonto.isNotEmpty)
+                              const SizedBox(height: Mass.abstand20),
                             Text(
                               _erstattungTitel,
                               style: text.titleSmall?.copyWith(color: AppFarben.textPrimaer),
@@ -862,7 +1376,9 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
                             ],
                           ],
                           if (geteilt.isNotEmpty) ...[
-                            if (andere.isNotEmpty || erstattung.isNotEmpty)
+                            if (andere.isNotEmpty ||
+                                eigenesKonto.isNotEmpty ||
+                                erstattung.isNotEmpty)
                               const SizedBox(height: Mass.abstand20),
                             Text(
                               _geteiltTitel,
@@ -1121,6 +1637,272 @@ class _ZahlungenZuordnenDialogState extends ConsumerState<_ZahlungenZuordnenDial
           einer
               ? 'Die Zahlung wandert zu dem gewählten Vertrag oder Kredit.'
               : 'Alle $n Zahlungen wandern zu dem gewählten Vertrag oder Kredit.',
+        ),
+      ],
+    );
+  }
+}
+
+/// Der Satz zum Abgleich, wenn Bewegungen von [vorher] nach [nachher]
+/// wandern; `null`, solange die Kontostände nicht frisch gelesen sind.
+String? _abgleichband(
+  WidgetRef ref, {
+  required List<Kontoseite> vorher,
+  required List<Kontoseite> nachher,
+}) {
+  final staende = ref.watch(kontostaendeProvider);
+  if (ref.watch(kontostaendeLadenProvider) || staende.hasError || !staende.hasValue) {
+    return null;
+  }
+  return abgleichtext(vorher: vorher, nachher: nachher, staende: staende.requireValue);
+}
+
+/// Unterdialog „Konto für die Buchungen aus der Zeit vor den Konten“ bzw.
+/// „Hauptkonto festlegen“. Liefert die id des gewählten Kontos.
+class _KontoFestlegenDialog extends ConsumerStatefulWidget {
+  const _KontoFestlegenDialog({
+    required this.hauptkonto,
+    required this.befund,
+    required this.bestand,
+  });
+
+  final bool hauptkonto;
+  final Befund befund;
+  final Datenbestand bestand;
+
+  @override
+  ConsumerState<_KontoFestlegenDialog> createState() => _KontoFestlegenDialogState();
+}
+
+class _KontoFestlegenDialogState extends ConsumerState<_KontoFestlegenDialog> {
+  final _formular = GlobalKey<FormState>();
+
+  /// Die Konten zur Wahl, in der Reihenfolge der Auswahl.
+  late final List<Pruefkonto> _konten = _zurWahl();
+
+  /// Das Konto, mit dem die App bisher die Buchungen aus der Zeit vor den
+  /// Konten rechnet: das kleinste mit dem Merkmal.
+  late final int? _bisher = _kleinste([
+    for (final k in widget.bestand.konten)
+      if (k.bestand) k,
+  ]);
+
+  late int? _wahl = _vorwahl();
+
+  static int? _kleinste(Iterable<Pruefkonto> konten) => konten.isEmpty
+      ? null
+      : konten.map((k) => k.id).reduce((a, c) => a < c ? a : c);
+
+  List<Pruefkonto> _zurWahl() {
+    final alle = widget.bestand.konten;
+    if (widget.hauptkonto) {
+      return [
+        for (final k in alle)
+          if (k.geschlossenAm == null) k,
+      ];
+    }
+    final ids = [for (final z in widget.befund.zeilen) int.tryParse(z.kennung)];
+    final genannt = [
+      for (final id in ids)
+        for (final k in alle)
+          if (k.id == id) k,
+    ];
+    // Ohne Zeilen – oder sind die genannten Konten inzwischen fort – stehen
+    // alle zur Wahl.
+    return genannt.isEmpty ? alle : genannt;
+  }
+
+  int? _vorwahl() {
+    if (widget.hauptkonto) {
+      return [
+        for (final k in _konten)
+          if (k.hauptkonto) k.id,
+      ].firstOrNull ?? _konten.firstOrNull?.id;
+    }
+    return _kleinste(_konten.where((k) => k.bestand)) ?? _kleinste(_konten);
+  }
+
+  void _festlegen() {
+    final wahl = _wahl;
+    if (wahl == null) return;
+    Navigator.of(context).pop(wahl);
+  }
+
+  /// Das Band, wenn die Wahl Buchungen und Zahlungen ohne Konto in ein
+  /// anderes Konto verschiebt und dort ein Abgleich danach nicht mehr stimmt.
+  String? _band() {
+    final wahl = _wahl;
+    if (wahl == null || wahl == _bisher) return null;
+    final bisher = _bisher;
+    final bewegungen = widget.bestand.ohneKontoId;
+    return _abgleichband(
+      ref,
+      vorher: [
+        if (bisher != null)
+          for (final x in bewegungen) (kontoId: bisher, datum: x.datum, betrag: x.wirkung),
+      ],
+      nachher: [for (final x in bewegungen) (kontoId: wahl, datum: x.datum, betrag: x.wirkung)],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.hauptkonto && _konten.isEmpty) {
+      // Nichts zur Wahl: kein Festlegen, nur der Satz und „OK“.
+      return AlertDialog(
+        title: const Text('Hauptkonto festlegen'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: rueckfrageTextbreite),
+          child: const Text('Es gibt kein offenes Konto. Öffne zuerst ein Konto wieder.'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('OK')),
+        ],
+      );
+    }
+    final zeilen = widget.befund.zeilen;
+    final laedt = !widget.hauptkonto && ref.watch(kontostaendeLadenProvider);
+    // Die Wahl des Hauptkontos verschiebt keine Bewegung.
+    final band = widget.hauptkonto ? null : _band();
+
+    return Dialograhmen(
+      titel: widget.hauptkonto
+          ? 'Hauptkonto festlegen'
+          : 'Konto für die Buchungen aus der Zeit vor den Konten',
+      formular: _formular,
+      speichernText: 'Festlegen',
+      // Wie jede Abhilfe der Datenprüfung: nur per Knopf.
+      enterSpeichert: false,
+      // Gegen halb gelesene Kontostände ließe sich kein Abgleich prüfen.
+      onSpeichern: laedt ? null : _festlegen,
+      kinder: [
+        Dialoghinweis(
+          widget.hauptkonto
+              ? 'Das Hauptkonto ist die Vorgabe in neuen Buchungen und Zahlungen.'
+              : zeilen.isEmpty
+                  ? 'Die Buchungen aus der Zeit vor den Konten stehen danach bei dem Konto, das '
+                      'du hier festlegst.'
+                  : 'Bisher rechnet die App mit „${zeilen.first.bezeichnung}“ (dem ältesten). '
+                      'Die anderen gelten danach nicht mehr als Konto aus der Umstellung; ihre '
+                      'eigenen Buchungen bleiben bei ihnen.',
+        ),
+        RadioGroup<int>(
+          groupValue: _wahl,
+          onChanged: (v) => setState(() => _wahl = v),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final k in _konten)
+                RadioListTile<int>(value: k.id, title: Text(_kontoname(k))),
+            ],
+          ),
+        ),
+        if (band != null) ...[
+          const SizedBox(height: Mass.abstand16),
+          Hinweisband(typ: StatusTyp.warnung, text: band),
+        ],
+      ],
+    );
+  }
+}
+
+/// Unterdialog „Konto zuordnen“ (Bewegungen und Kontoverweise, die auf ein
+/// Konto zeigen, das es nicht gibt). Liefert die id des gewählten Kontos.
+class _KontoZuordnenDialog extends ConsumerStatefulWidget {
+  const _KontoZuordnenDialog({required this.befund, required this.bestand});
+
+  final Befund befund;
+  final Datenbestand bestand;
+
+  @override
+  ConsumerState<_KontoZuordnenDialog> createState() => _KontoZuordnenDialogState();
+}
+
+class _KontoZuordnenDialogState extends ConsumerState<_KontoZuordnenDialog> {
+  final _formular = GlobalKey<FormState>();
+  int? _wahl;
+
+  late final List<Pruefkonto> _konten = zuordenbareKonten(widget.befund, widget.bestand);
+
+  bool get _bewegungen => widget.befund.art == Befundart.bewegungOhneKonto;
+
+  void _zuordnen() {
+    if (!_formular.currentState!.validate()) return;
+    Navigator.of(context).pop(_wahl);
+  }
+
+  /// Das Band, wenn die Buchungen und Zahlungen des Befunds im gewählten
+  /// Konto einen Abgleich verschieben. Die fehlende Kennung hat keinen Stand,
+  /// Importzeilen zählen zu keinem.
+  String? _band() {
+    final wahl = _wahl;
+    if (wahl == null) return null;
+    final eigene = {
+      for (final v in widget.bestand.kontoverweise)
+        if (v.eigenes) (v.tabelle, '${v.id}'): v,
+    };
+    return _abgleichband(
+      ref,
+      vorher: const [],
+      nachher: [
+        for (final z in widget.befund.zeilen)
+          if (z.tabelle == Prueftabelle.buchungen || z.tabelle == Prueftabelle.zahlungen)
+            if (eigene[(z.tabelle, z.kennung)] case final v?)
+              if ((v.wirkung, v.datum ?? z.datum) case (final wirkung?, final datum?))
+                (kontoId: wahl, datum: datum, betrag: wirkung),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = widget.befund;
+    final n = b.zeilen.length;
+    final einer = n == 1;
+    final laedt = _bewegungen && ref.watch(kontostaendeLadenProvider);
+    final band = _bewegungen ? _band() : null;
+
+    return Dialograhmen(
+      titel: 'Konto zuordnen',
+      formular: _formular,
+      speichernText: 'Zuordnen',
+      // Eine Abhilfe der Datenprüfung ändert viele Einträge auf einmal: nur per Knopf.
+      enterSpeichert: false,
+      // Gegen halb gelesene Kontostände ließe sich kein Abgleich prüfen.
+      onSpeichern: laedt ? null : _zuordnen,
+      kinder: [
+        Dialoghinweis('${befundText(b).titel}.'),
+        Formularzeile(felder: [
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            icon: auswahlpfeil,
+            initialValue: _wahl,
+            decoration: const InputDecoration(labelText: 'Konto'),
+            items: [
+              for (final k in _konten)
+                DropdownMenuItem(
+                  value: k.id,
+                  child: Text(_kontoname(k), overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            // Das Band hängt an der Wahl.
+            onChanged: (id) => setState(() => _wahl = id),
+            validator: (id) => id == null ? 'Pflichtfeld' : null,
+          ),
+        ]),
+        if (band != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Hinweisband(typ: StatusTyp.warnung, text: band),
+          ),
+        Dialogfusstext(
+          _bewegungen
+              ? (einer
+                  ? 'Der Eintrag wandert zu dem gewählten Konto.'
+                  : 'Alle ${ganzzahlText(n)} Einträge wandern zu dem gewählten Konto.')
+              : (einer
+                  ? 'Der Verweis zeigt danach auf das gewählte Konto.'
+                  : 'Alle ${ganzzahlText(n)} Verweise zeigen danach auf das gewählte Konto.'),
         ),
       ],
     );

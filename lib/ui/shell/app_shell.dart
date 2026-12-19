@@ -10,6 +10,7 @@ import '../budget/budget_screen.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../einstellungen/einstellungen_screen.dart';
 import '../haushaltsbuch/haushaltsbuch_screen.dart';
+import '../haushaltsbuch/kontoimport_anbieter.dart';
 import '../hilfe/hilfe_screen.dart';
 import '../jahresabschluss/jahresabschluss_screen.dart';
 import '../steuer/steuer_screen.dart';
@@ -42,9 +43,15 @@ class AusgewaehltesModul extends Notifier<Modul> {
   bool get ausgabenZuerst => _ausgabenZuerst;
   bool _ausgabenZuerst = false;
 
+  /// Das Haushaltsbuch öffnet sich beim nächsten Wechsel in der Ansicht
+  /// „Konten“. Ein späterer Weg in den Kontoimport geht vor.
+  bool get kontenZuerst => _kontenZuerst && !_kontoimportZuerst;
+  bool _kontenZuerst = false;
+
   void waehle(Modul modul) {
     _kontoimportZuerst = false;
     _ausgabenZuerst = false;
+    _kontenZuerst = false;
     state = modul;
   }
 
@@ -52,6 +59,7 @@ class AusgewaehltesModul extends Notifier<Modul> {
   void oeffneKontoimport() {
     _kontoimportZuerst = true;
     _ausgabenZuerst = false;
+    ref.read(kontoimportFilterProvider.notifier).zuruecksetzen();
     state = Modul.haushaltsbuch;
   }
 
@@ -59,7 +67,16 @@ class AusgewaehltesModul extends Notifier<Modul> {
   void oeffneAusgaben() {
     _ausgabenZuerst = true;
     _kontoimportZuerst = false;
+    _kontenZuerst = false;
     state = Modul.posten;
+  }
+
+  /// Öffnet das Haushaltsbuch in der Ansicht „Konten“.
+  void oeffneKonten() {
+    _kontenZuerst = true;
+    _kontoimportZuerst = false;
+    _ausgabenZuerst = false;
+    state = Modul.haushaltsbuch;
   }
 }
 
@@ -145,8 +162,10 @@ class _AppShellState extends ConsumerState<AppShell> {
               Modul.posten => PostenScreen(mitAusgaben: auswahl.ausgabenZuerst),
               Modul.vertraege => const VertraegeScreen(),
               Modul.kredite => const KrediteScreen(),
-              Modul.haushaltsbuch =>
-                HaushaltsbuchScreen(mitKontoimport: auswahl.kontoimportZuerst),
+              Modul.haushaltsbuch => HaushaltsbuchScreen(
+                  mitKontoimport: auswahl.kontoimportZuerst,
+                  mitKonten: auswahl.kontenZuerst,
+                ),
               Modul.budget => const BudgetScreen(),
               Modul.vermoegen => const VermoegenScreen(),
               Modul.zaehler => const ZaehlerScreen(),

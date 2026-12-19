@@ -7,6 +7,7 @@ import 'package:finanzplanung/ui/jahresplan/abrechnung_dialog.dart';
 import 'package:finanzplanung/ui/kredite/kredit_dialog.dart';
 import 'package:finanzplanung/ui/kredite/kreditzahlung_dialog.dart';
 import 'package:finanzplanung/ui/posten/posten_dialog.dart';
+import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/shell/umstellung_dialog.dart';
@@ -19,6 +20,7 @@ import 'package:finanzplanung/ui/vertraege/zahlung_dialog.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/zaehler/zaehler_dialoge.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -389,5 +391,30 @@ void main() {
       expect(feld.bottom, lessThanOrEqualTo(fenster.height));
       await beendeApp(tester);
     });
+  });
+
+  test('„Konten“ und „Kontoimport“ setzen sich gegenseitig zurück', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final auswahl = container.read(ausgewaehltesModulProvider.notifier);
+
+    auswahl.oeffneKontoimport();
+    auswahl.oeffneKonten();
+    expect(container.read(ausgewaehltesModulProvider), Modul.haushaltsbuch);
+    expect(auswahl.kontenZuerst, isTrue);
+    expect(auswahl.kontoimportZuerst, isFalse);
+
+    auswahl.oeffneKontoimport();
+    expect(auswahl.kontenZuerst, isFalse);
+    expect(auswahl.kontoimportZuerst, isTrue);
+
+    auswahl.oeffneKonten();
+    auswahl.waehle(Modul.haushaltsbuch);
+    expect((auswahl.kontenZuerst, auswahl.kontoimportZuerst), (false, false));
+
+    auswahl.oeffneKonten();
+    auswahl.oeffneAusgaben();
+    expect((auswahl.kontenZuerst, auswahl.kontoimportZuerst), (false, false));
+    expect(auswahl.ausgabenZuerst, isTrue);
   });
 }

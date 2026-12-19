@@ -9,6 +9,7 @@ import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellung_dialoge.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/parameteruebersicht_dialog.dart';
+import 'package:finanzplanung/ui/widgets/detailzeile.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
@@ -1118,6 +1119,36 @@ void main() {
     expect(find.text('Kategorien Ausgaben'), findsOneWidget);
     final ausgaben = await tester.runAsync(() => db.listenwerteVon(Listen.kategorienAusgaben));
     expect(ausgaben!.where((k) => k == 'Haustier'), hasLength(1));
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Zeile „Konten“ folgt „Anfangssaldo Girokonto“ und öffnet die Kontenliste',
+      (tester) async {
+    await starteApp(tester);
+    await _oeffne(tester);
+
+    final konten = find.widgetWithText(Detailzeile, 'Konten');
+    expect(konten, findsOneWidget);
+    expect(
+      find.descendant(
+        of: konten,
+        matching: find.text(
+            'Name, Anfangsstand und Abgleich deiner Konten verwaltest du im Haushaltsbuch.'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: konten, matching: find.text('Konten verwalten …')),
+        findsOneWidget);
+    final zeilen = tester.widgetList<Detailzeile>(find.byType(Detailzeile)).toList();
+    final saldo = zeilen.indexWhere((z) => z.titel == 'Anfangssaldo Girokonto');
+    expect(zeilen[saldo + 1].titel, 'Konten');
+    expect(zeilen.last.titel, 'Daten prüfen');
+
+    await _tippe(tester, konten);
+    expect(find.text('Anfangsstand, Kontostand und Abgleich deiner Konten'), findsOneWidget);
+    expect(find.text('Girokonto · Gemeinsam · Hauptkonto'), findsOneWidget);
+    await _tippe(tester, find.widgetWithText(TextButton, 'Haushaltsbuch'));
+    expect(find.text('Noch keine Buchungen'), findsOneWidget);
     await beendeApp(tester);
   });
 }

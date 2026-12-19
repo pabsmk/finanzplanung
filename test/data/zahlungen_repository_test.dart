@@ -328,4 +328,24 @@ void main() {
       expect((await zeile(sondertilgung)).notiz, 'aus Weihnachtsgeld');
     });
   });
+
+  test('aendern mit eingang schreibt true, mit false leer, ohne lässt es den Wert', () async {
+    Future<void> aendere({bool? eingang}) => repo.aendern(rate,
+        kredit: true,
+        zuordnung: 'Autokredit',
+        zahlungsart: zahlungsartKreditrate,
+        datum: DateTime.utc(2026, 11, 15),
+        betrag: 340,
+        notiz: '',
+        eingang: eingang);
+
+    await aendere(eingang: true);
+    expect((await zeile(rate)).zufluss, isTrue);
+    await aendere();
+    expect((await zeile(rate)).zufluss, isTrue);
+    await aendere(eingang: false);
+    expect((await zeile(rate)).zufluss, null);
+    await aendere();
+    expect((await zeile(rate)).zufluss, null);
+  });
 }

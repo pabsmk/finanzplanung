@@ -3,6 +3,8 @@ import 'package:drift/drift.dart';
 import '../core/excel/datum.dart';
 import '../domain/posten/betragsaenderung.dart';
 import 'db/datenbank.dart';
+import 'konten_repository.dart' show bestandskontoIdLesen;
+import 'kredite_repository.dart' show gezahltVonGemeinsam;
 import 'zahlungsziel.dart';
 
 /// Wert von [Zahlungen.zahlungsart] für Zahlungen auf Verträge.
@@ -150,21 +152,34 @@ class VertraegeRepository {
   }
 
   /// Erfasst eine Zahlung auf den Vertrag mit dem Namen [vertrag]. Wirft
-  /// [ZahlungszielFehlt], wenn es ihn nicht gibt.
+  /// [ZahlungszielFehlt], wenn es ihn nicht gibt. Die Zahlung steht beim Konto
+  /// [kontoId], ohne es beim Konto aus der Umstellung (leer, wenn es keines
+  /// gibt). Gezahlt hat sie der Inhaber dieses Kontos, ohne Konto „Gemeinsam“.
+  /// Mit [eingang] zählt sie auf dem Konto als Eingang.
   Future<void> zahlungErfassen({
     required String vertrag,
     required DateTime datum,
     required double betrag,
     String notiz = '',
+    int? kontoId,
+    bool eingang = false,
   }) {
     return _db.transaction(() async {
       await pruefeZahlungsziel(_db, kredit: false, name: vertrag);
+      final konto = kontoId ?? await bestandskontoIdLesen(_db);
+      final inhaber = konto == null
+          ? null
+          : (await (_db.select(_db.konten)..where((k) => k.id.equals(konto))).getSingleOrNull())
+              ?.inhaber;
       await _db.into(_db.zahlungen).insert(ZahlungenCompanion.insert(
             datum: datum,
             zahlungsart: zahlungsartVertrag,
             zuordnung: vertrag,
             betrag: betrag,
+            gezahltVon: Value(inhaber ?? gezahltVonGemeinsam),
             notiz: Value(notiz),
+            kontoId: Value(konto),
+            zufluss: eingang ? const Value(true) : const Value.absent(),
           ));
     });
   }

@@ -133,9 +133,15 @@ class _BudgetDialogState extends ConsumerState<BudgetDialog> {
     if (_speichert) return;
     final repo = ref.read(budgetRepositoryProvider);
     final kategorie = widget.kategorie;
-    // Ein späterer Monat gibt das Datum vor; sonst der Erste nach dem Stichtag.
-    final vorgabeAb =
-        widget.monat.isAfter(monatsanfang(ref.read(stichtagProvider))) ? widget.monat : null;
+    // Ein späterer Monat gibt das Datum vor. Im Januar gilt der Erste des
+    // Jahres, solange die Kategorie für dieses Jahr noch keinen Stand hat –
+    // sonst der Erste nach dem Stichtag.
+    final stichtag = ref.read(stichtagProvider);
+    final vorgabeAb = widget.monat.isAfter(monatsanfang(stichtag))
+        ? widget.monat
+        : stichtag.month == 1 && !verlauf.staende.any((s) => s.gueltigAb.year == stichtag.year)
+            ? DateTime.utc(stichtag.year)
+            : null;
     final fertig = await showDialog<bool>(
       context: context,
       builder: (_) => VerlaufsstandDialog(

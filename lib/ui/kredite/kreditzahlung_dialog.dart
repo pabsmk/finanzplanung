@@ -8,7 +8,13 @@ import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
 import '../../data/zahlungen_repository.dart';
 import '../../data/zahlungsziel.dart';
+import '../../domain/konten/konten.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/buchung_dialog.dart' show kontoanfang, kontofeld, kontoname;
+import '../haushaltsbuch/buchungshinweise.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
+import '../haushaltsbuch/kontoimport_anbieter.dart' show zahlungenImVerlaufProvider;
+import '../vertraege/zahlung_dialog.dart' show eingangAnbieten, eingangskaestchen;
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -52,6 +58,14 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
       widget.bisher == null ? widget.vorauswahl ?? widget.kredite.first : _kreditAlt;
   late bool _sondertilgung = widget.bisher?.zahlungsart == zahlungsartSondertilgung;
   late String _gezahltVon = widget.bisher?.gezahltVon ?? gezahltVonGemeinsam;
+
+  /// „Gezahlt von“ folgt beim Erfassen dem Inhaber des Kontos, bis der
+  /// Nutzer selbst wählt; beim Bearbeiten bleibt der gespeicherte Wert.
+  late bool _gezahltVonGewaehlt = widget.bisher != null;
+
+  /// Zählt, wie oft der Dialog „Gezahlt von“ selbst gesetzt hat – für den
+  /// Schlüssel des Felds.
+  int _gezahltVonFassung = 0;
   late final _datum = DatumController(
     art: Datumsart.vergangen,
     text: datumText(widget.bisher?.datum ?? ref.read(stichtagProvider)),
@@ -61,6 +75,18 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
   );
   late final _notiz = TextEditingController(text: widget.bisher?.notiz ?? '');
   bool _speichert = false;
+
+  /// Feld „Konto“ (ab zwei Konten); gesetzt, sobald die Konten geladen sind.
+  int? _konto;
+  bool _kontoGesetzt = false;
+  bool _kontoGewaehlt = false;
+  int _kontoFassung = 0;
+
+  /// Kästchen „Eingang aufs Konto“.
+  late bool _eingang = widget.bisher?.zufluss == true;
+
+  /// Ob der letzte Aufbau das Kästchen gezeigt hat.
+  bool _eingangGezeigt = false;
 
   bool get _bearbeiten => widget.bisher != null;
 
@@ -72,10 +98,8 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
   void initState() {
     super.initState();
     // Die Hinweise folgen jeder Eingabe in Datum und Betrag sofort.
-    if (_bearbeiten) {
-      _datum.addListener(_neuZeichnen);
-      _betrag.addListener(_neuZeichnen);
-    }
+    _datum.addListener(_neuZeichnen);
+    _betrag.addListener(_neuZeichnen);
   }
 
   void _neuZeichnen() => setState(() {});
@@ -98,12 +122,20 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
     _betrag.text = _sondertilgung ? '' : _ratenvorschlag;
   }
 
+  /// Das gespeicherte Konto der bearbeiteten Zahlung.
+  int? _bisherKonto(int? bestand) {
+    final bisher = widget.bisher;
+    if (bisher == null) return null;
+    return bestand == null ? bisher.kontoId : kontoVon(bisher.kontoId, bestand);
+  }
+
   String get _zahlungsart => _sondertilgung ? zahlungsartSondertilgung : zahlungsartKreditrate;
 
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
     final bisher = widget.bisher;
     final kredit = _kredit!;
+    final kontoId = ref.read(mehrereKontenProvider) ? _konto : null;
     setState(() => _speichert = true);
     final melder = ScaffoldMessenger.of(context);
     try {
@@ -115,6 +147,8 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
               sondertilgung: _sondertilgung,
               gezahltVon: _gezahltVon,
               notiz: _notiz.text.trim(),
+              kontoId: kontoId,
+              eingang: _eingangGezeigt && _eingang,
             );
       } else {
         await ref.read(zahlungenRepositoryProvider).aendern(
@@ -126,6 +160,8 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
               betrag: zahlAusText(_betrag.text)!,
               notiz: _notiz.text.trim(),
               gezahltVon: _gezahltVon,
+              kontoId: kontoId,
+              eingang: _eingangGezeigt ? _eingang : null,
             );
       }
       if (mounted) Navigator.of(context).pop();
@@ -146,6 +182,21 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
   Future<void> _loeschen() async {
     final bisher = widget.bisher!;
     final stichtag = ref.read(stichtagProvider);
+    final staende = ref.read(kontostaendeProvider);
+    final konto = _bisherKonto(ref.read(bestandskontoProvider).value?.id);
+    final abgleich = staende.hasError || staende.value == null || konto == null
+        ? null
+        : abgleichtext(
+            vorher: [
+              (
+                kontoId: konto,
+                datum: bisher.datum,
+                betrag: kontobewegungAusZahlung(bisher).betrag,
+              ),
+            ],
+            nachher: const [],
+            staende: staende.value!,
+          );
     // Löschen betrifft immer eine Rechnung; das Band sagt, was dabei
     // festgehalten bleibt.
     final bestaetigt = await loeschenBestaetigen(
@@ -159,6 +210,9 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
         festgehalten: ref.read(festgehaltenProvider),
       ),
       hinweisTyp: StatusTyp.warnung,
+      hinweise: [
+        if (abgleich != null) Rueckfragehinweis(StatusTyp.warnung, abgleich),
+      ],
     );
     if (!bestaetigt || !mounted) return;
     final melder = ScaffoldMessenger.of(context);
@@ -190,6 +244,10 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
         ),
         festgehalten: ref.watch(festgehaltenProvider),
         stichtag: ref.watch(stichtagProvider),
+        imVerlauf: switch (ref.watch(zahlungenImVerlaufProvider)) {
+          AsyncData(:final value) => value.containsKey(bisher.id),
+          _ => false,
+        },
       );
 
   @override
@@ -200,19 +258,126 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
     final bisher = widget.bisher;
     final kredit = _kredit;
     final baender = bisher == null ? const <Zahlungsband>[] : _baender(bisher);
-    // Ein gespeicherter Wert außerhalb der drei festen bleibt wählbar.
-    final gezahltVonFrei = bisher != null &&
-            !const [gezahltVonGemeinsam, gezahltVonPerson1, gezahltVonPerson2]
-                .contains(bisher.gezahltVon)
-        ? bisher.gezahltVon
-        : null;
+    final kontenWert = ref.watch(kontenProvider);
+    final konten = kontenWert.value ?? const <KontoZeile>[];
+    final hauptkonto = ref.watch(hauptkontoProvider);
+    final bestand = ref.watch(bestandskontoProvider).value?.id;
+    final mehrere = ref.watch(mehrereKontenProvider);
+    final laden = ref.watch(kontostaendeLadenProvider);
+    final staendeWert = ref.watch(kontostaendeProvider);
+    final verlaufWert = ref.watch(zahlungenImVerlaufProvider);
+    KontoZeile? mitId(int? id) => konten.where((k) => k.id == id).firstOrNull;
+    if (!_kontoGesetzt && !_kontoGewaehlt && !kontenWert.isLoading && !kontenWert.hasError) {
+      if (bisher != null) {
+        _konto = _bisherKonto(bestand);
+        _kontoGesetzt = true;
+      } else if (hauptkonto case AsyncData(:final value)) {
+        _konto = value?.id;
+        _kontoGesetzt = true;
+      }
+      if (_kontoGesetzt) _kontoFassung++;
+    }
+
+    // „Gezahlt von“ folgt dem Inhaber – erst, wenn das Hauptkonto feststeht.
+    final hauptkontoBereit = hauptkonto is AsyncData<KontoZeile?>;
+    final inhaberKonto = mitId(mehrere ? _konto : hauptkonto.value?.id);
+    final folgt = !_gezahltVonGewaehlt && hauptkontoBereit && inhaberKonto != null;
+    if (folgt && _gezahltVon != inhaberKonto.inhaber) {
+      _gezahltVon = inhaberKonto.inhaber;
+      _gezahltVonFassung++;
+    }
+    // Ein Wert außerhalb der drei festen bleibt wählbar.
+    final gezahltVonFrei =
+        !const [gezahltVonGemeinsam, gezahltVonPerson1, gezahltVonPerson2].contains(_gezahltVon)
+            ? _gezahltVon
+            : null;
+
+    final eingangGezeigt = eingangAnbieten(konten, bisher);
+    _eingangGezeigt = eingangGezeigt;
+    final vorzeichen = zahlungsvorzeichen(eingangGezeigt && _eingang ? true : null);
+    final datum = _datum.datum(ref);
+    final betrag = zahlAusText(_betrag.text);
+
+    // Kontowechsel beim Bearbeiten.
+    final bisherKonto = _bisherKonto(bestand);
+    String? wechseltext;
+    if (mehrere && bisher != null && bisherKonto != null && _konto != null &&
+        _konto != bisherKonto) {
+      final verlauf = switch (verlaufWert) {
+        AsyncData(:final value) => value,
+        _ => const <int, DateTime?>{},
+      };
+      final neu = mitId(_konto);
+      wechseltext = kontowechseltext(
+        alt: kontoname(bisherKonto, konten),
+        altAnfang: kontoanfang(mitId(bisherKonto)),
+        neu: kontoname(_konto!, konten),
+        neuAnfang: kontoanfang(neu),
+        datum: datum ?? bisher.datum,
+        betrag: betrag ?? bisher.betrag,
+        vorzeichen: vorzeichen,
+        zahlung: true,
+        ausAuszug: verlauf.containsKey(bisher.id),
+        eingelesenAm: verlauf[bisher.id],
+        gezahltVonBleibt: neu != null && neu.inhaber != _gezahltVon
+            ? inhaberAnzeige(_gezahltVon, (name1, name2))
+            : null,
+      );
+    }
+
+    // Abgleich je Konto; unlesbare Felder zählen beim Bearbeiten mit den
+    // gespeicherten Werten.
+    final staende = staendeWert.hasError ? null : staendeWert.value;
+    final ziel = mehrere ? _konto : (bisher == null ? bestand : bisherKonto);
+    final zahltag = datum ?? bisher?.datum;
+    final summe = betrag ?? bisher?.betrag;
+    final abgleiche = staende == null
+        ? const <String>[]
+        : abgleichsaetze(
+            konten: konten,
+            staende: staende,
+            vorher: [
+              if (bisher != null && bisherKonto != null)
+                (
+                  kontoId: bisherKonto,
+                  datum: bisher.datum,
+                  betrag: kontobewegungAusZahlung(bisher).betrag,
+                ),
+            ],
+            nachher: [
+              if (ziel != null && zahltag != null && summe != null)
+                (kontoId: ziel, datum: zahltag, betrag: summe * vorzeichen),
+            ],
+          );
+    final alleBaender = [
+      if (wechseltext != null) (typ: StatusTyp.info, text: wechseltext),
+      for (final satz in abgleiche) (typ: StatusTyp.warnung, text: satz),
+      ...baender,
+    ];
 
     return Dialograhmen(
       titel: bisher == null ? 'Zahlung erfassen' : 'Zahlung bearbeiten',
       formular: _formular,
-      onSpeichern: _speichert ? null : _speichern,
+      // Solange die Kontostände laden, stimmten die Bänder nicht.
+      onSpeichern: _speichert || laden ? null : _speichern,
       onLoeschen: bisher == null || _speichert ? null : _loeschen,
       kinder: [
+        if (mehrere)
+          Formularzeile(felder: [
+            kontofeld(
+              key: ValueKey(('konto', _kontoFassung)),
+              konten: konten,
+              wert: _konto,
+              datum: () => _datum.datum(ref),
+              onChanged: (id) {
+                if (id == null) return;
+                setState(() {
+                  _konto = id;
+                  _kontoGewaehlt = true;
+                });
+              },
+            ),
+          ]),
         Formularzeile(felder: [
           DropdownButtonFormField<KreditMitStand>(
             isExpanded: true,
@@ -257,10 +422,19 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
             },
           ),
           DropdownButtonFormField<String>(
+            // Setzt der Dialog den Wert selbst, beginnt das Feld neu; die eigene
+            // Wahl lässt es stehen, damit es den Fokus behält.
+            key: ValueKey(('gezahltVon', _gezahltVonFassung)),
             isExpanded: true,
             icon: pfeil,
             initialValue: _gezahltVon,
-            decoration: const InputDecoration(labelText: 'Gezahlt von'),
+            decoration: InputDecoration(
+              labelText: 'Gezahlt von',
+              helperText: folgt && mehrere
+                  ? 'Vom Inhaber von „${inhaberKonto.name}“ übernommen – du kannst es ändern.'
+                  : null,
+              helperMaxLines: 3,
+            ),
             items: [
               const DropdownMenuItem(
                 value: gezahltVonGemeinsam,
@@ -280,7 +454,10 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
                   child: Text(gezahltVonFrei, overflow: TextOverflow.ellipsis),
                 ),
             ],
-            onChanged: (v) => setState(() => _gezahltVon = v ?? gezahltVonGemeinsam),
+            onChanged: (v) => setState(() {
+              _gezahltVon = v ?? gezahltVonGemeinsam;
+              _gezahltVonGewaehlt = true;
+            }),
           ),
         ]),
         Formularzeile(felder: [
@@ -301,17 +478,23 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
             },
           ),
         ]),
+        if (eingangGezeigt)
+          eingangskaestchen(
+            context,
+            wert: _eingang,
+            onChanged: (wert) => setState(() => _eingang = wert),
+          ),
         Formularzeile(felder: [
           TextFormField(
             controller: _notiz,
             decoration: const InputDecoration(labelText: 'Notiz'),
           ),
         ]),
-        for (final (i, band) in baender.indexed) ...[
+        for (final (i, band) in alleBaender.indexed) ...[
           if (i > 0) const SizedBox(height: Mass.abstand12),
           Hinweisband(typ: band.typ, text: band.text),
         ],
-        if (baender.isNotEmpty) const SizedBox(height: Mass.abstand20),
+        if (alleBaender.isNotEmpty) const SizedBox(height: Mass.abstand20),
         if (kredit != null) ...[
           Text(
             'Vereinbarte Rate: ${euro(kredit.stand.monatsrate)}',

@@ -8,6 +8,10 @@ import '../data/db/datenbank.dart';
 import 'datendateien.dart';
 import 'speicherort.dart';
 
+/// Ab diesem Stand kennt die Datenbank Konten. Ältere Sicherungen stehen
+/// nach dem Wiederherstellen bei einem einzigen Konto.
+const ersterStandMitKonten = 20;
+
 /// Ob sich eine Sicherung mit dieser Version der App zurückholen lässt.
 enum Eignung {
   /// Sie hat den Stand dieser Version.

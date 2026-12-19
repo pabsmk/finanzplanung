@@ -989,6 +989,7 @@ class _Jahrestabelle extends StatelessWidget {
       rollend: false,
       zeilenhoehe: 44,
       mindestbreite: 1104,
+      kopfFest: true,
       spaltenabstand: Mass.abstand12,
       kopf: Tabellenkopf(
         'Jahre',

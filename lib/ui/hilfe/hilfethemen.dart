@@ -40,7 +40,8 @@ const hilfethemen = [
         'Zahlungen. Beim Kredit wählst du dort zwischen „Tilgungsplan“ und „Zahlungen“. Ein '
         'Klick auf eine Zahlung öffnet „Zahlung bearbeiten“: Dort änderst du Datum, Betrag, '
         'Notiz und den Vertrag bzw. Kredit – beim Kredit auch Art und Zahler – oder löschst '
-        'sie. Die Vertragsliste findet einen Vertrag auch über seine Vertragsnummer und seine '
+        'sie. „Gezahlt von“ kommt vom Inhaber des Kontos; du kannst es in der Zahlung ändern. Die '
+        'Vertragsliste findet einen Vertrag auch über seine Vertragsnummer und seine '
         'Notiz. Im Vertragsdialog hältst du eine Notiz fest, und mit „Erlaubte Abweichung“ '
         'meldet der Zahlungscheck nur Abweichungen über diesem Betrag; leer meldet er jede.\n\n'
         'Unter jeder monatlichen Einnahme und jeder festen monatlichen Ausgabe (Kostenart „Fix“) '
@@ -63,8 +64,9 @@ const hilfethemen = [
         'Neben Ausgabe und Einnahme gibt es zwei weitere Typen. Eine Erstattung – Rücksendung, '
         'Pfand, Kassenleistung – mindert die Ausgaben ihrer Kategorie im Monat des Datums; in der '
         'Liste steht sie mit Minus. Eine Umbuchung verschiebt Geld zwischen eigenen Konten und '
-        'zählt weder als Einnahme noch als Ausgabe; das andere Konto schreibst du in die '
-        'Beschreibung. Sparraten bleiben Ausgaben unter „Sparen & Vorsorge“. Die Chips über der '
+        'zählt weder als Einnahme noch als Ausgabe; mit einem Konto nennst du das andere Konto in '
+        'der Beschreibung, ab zwei Konten wählst du es im Feld „Gegenkonto“. Sparraten bleiben '
+        'Ausgaben unter „Sparen & Vorsorge“. Die Chips über der '
         'Liste zeigen „Alle“, nur „Einnahmen“, „Ausgaben“ oder „Umbuchungen“. Der Kontoimport '
         'macht aus einem Eingang nie von selbst eine Zahlung: Er wird eine Einnahme, eine '
         'Erstattung (unter einer Kategorie, die nur in der Liste der Ausgaben steht) oder eine '
@@ -74,7 +76,67 @@ const hilfethemen = [
         'gilt für Abbuchungen, bei Verträgen bis zum Vertragsende. Eine Wahl an der Zeile geht '
         'vor; „vom Stichwort“ zeigt die gemerkte Zuordnung, „Stichwort-Vertrag beendet“ einen '
         'Vertrag, der am Buchungstag schon geendet hat, und „Stichwort zeigt ins Leere“ einen '
-        'Vertrag oder Kredit, den es nicht mehr gibt.',
+        'Vertrag oder Kredit, den es nicht mehr gibt.\n\n'
+        'Ab zwei Konten wählst du in jeder Buchung und Zahlung das Konto; die Liste zeigt die '
+        'Spalte „Konto“, und der Kontofilter zeigt nur die Buchungen eines Kontos. Wechselst du '
+        'das Konto einer Buchung, sagt der Dialog, wie sich die Stände beider Konten ändern. Mit '
+        '„Gegenbuchung anlegen“ legt die App bei einer Umbuchung die Buchung auf dem Gegenkonto '
+        'gleich mit an; liest du für dieses Konto Auszüge ein, kommt sie aus der Datei. Eine '
+        'Zahlung, die als Eingang aufs Konto kommt, kennzeichnest du mit „Eingang aufs Konto '
+        '(z. B. Erstattung)“; Restschuld und Ausgaben rechnen wie bisher.',
+    [Modul.haushaltsbuch, Modul.einstellungen],
+  ),
+  Hilfethema(
+    'Konten rückwirkend einrichten',
+    'Nach dem Update stehen alle bisherigen Buchungen und Zahlungen beim Konto „Girokonto“ – dem '
+        'Konto aus der Umstellung, bei dem die Buchungen aus der Zeit vor den Konten stehen. Gib '
+        'ihm im Haushaltsbuch unter „Konten“ zuerst den Namen deines Kontos und trag seinen '
+        'Anfangsstand ein: den Stand laut Kontoauszug am Ende des Tags vor dem Anfangsdatum. Leg '
+        'dieses Konto nicht neu an – sonst stehen die bisherigen Buchungen bei einem anderen Konto '
+        'als die neuen.\n\n'
+        'Leg danach die weiteren Konten an, jedes mit Art, Inhaber, Kennung und Anfangsstand. An '
+        'der Kennung – den letzten Stellen der IBAN – erkennt der Kontoimport, zu welchem Konto '
+        'eine Datei gehört. Bei einer Kreditkarte ist der Anfangsstand der offene Betrag mit '
+        'Minus, auch mit Umsätzen, die noch nicht abgerechnet sind. Die Kartenumsätze aus dem '
+        'Anfangsstand zählen in keinem Jahr; das Jahr des Anfangsdatums enthält genau die '
+        'Kartenumsätze ab diesem Tag.\n\n'
+        'Lies dann die Auszüge jedes Kontos ein. Im Dialog „Kontoauszug einlesen“ wählst du das '
+        'Konto der Datei – nennt die Datei eine IBAN, erkennt die App es selbst –, den Betrag in '
+        'einer oder in zwei Spalten („Abbuchung (Soll)“ und „Gutschrift (Haben)“) und die Spalte '
+        '„Status“: Zeilen mit „vorgemerkt“ werden übersprungen. Liefert die Bank Abbuchungen ohne '
+        'Minus, schalte „Vorzeichen umkehren“ ein. Hat der Auszug einer Kreditkarte zwei '
+        'Datumsspalten, wähle für „Buchungstag“ die Spalte mit dem Buchungsdatum. Die App merkt '
+        'sich je Konto Spalten und Vorzeichen der zuletzt eingelesenen Datei. Was du übernommen, '
+        'als erledigt gemerkt oder entfernt hast, kommt beim nächsten Einlesen nicht wieder – lass '
+        'die Zeiträume beim Export deshalb lieber ein paar Tage überlappen als eine Lücke.\n\n'
+        'Prüf danach die Überträge: Geld zwischen deinen Konten steht in zwei Auszügen. „Überträge '
+        'prüfen“ in der Importliste zeigt die Paare und fragt, was sie sind. Steht im '
+        'Haushaltsbuch „Gegenbuchung fehlt“, klick darauf: Dort trägst du die Gegenbuchung ein, '
+        'sagst, dass das Geld vor deinem Anfangsstand ankam oder nie ankam, oder verbindest einen '
+        'Umsatz, der schon auf dem anderen Konto steht. Liest du für ein Konto keine Auszüge ein, '
+        'buchst du seine Umsätze von Hand. Steht die Abbuchung seiner Abrechnung ab dem '
+        'Anfangsdatum noch als Ausgabe auf dem Girokonto, stell sie im Buchungsdialog auf '
+        '„Umbuchung (Abgang)“ mit diesem Konto als Gegenkonto und lass „Gegenbuchung anlegen“ an '
+        '– sonst zählen die Umsätze doppelt.\n\n'
+        'Gleiche zum Schluss jedes Konto von vorn nach hinten ab, Auszug für Auszug. Ein Abgleich '
+        'hält den Stand laut Bank an einem Tag fest; die App vergleicht ihn mit dem Stand, den sie '
+        'aus Anfangsstand und Bewegungen rechnet. „abgestimmt bis“ nennt den Tag, bis zu dem alle '
+        'Abgleiche eines Kontos der Reihe nach auf den Cent stimmen. Weichen alle Abgleiche um '
+        'denselben Betrag ab, stimmt meist der Anfangsstand nicht. Buchungen und Zahlungen vor dem '
+        'Anfangsdatum zählen weiter im Haushalt, aber nicht zum Kontostand.\n\n'
+        '„Umschichten“ zählt nicht als Ausgabe. „Sparrate“ auf ein Sparkonto bleibt Ausgabe in '
+        'Budget und Sparquote; auf dem Sparkonto steht der Eingang als Umbuchung. Zahlt ein '
+        'Vertrag auf ein Sparkonto ein, trag es im Vertrag unter „Zielkonto (optional)“ ein.\n\n'
+        '„Entfernen“ nimmt eine Zeile aus der Importliste und überspringt den Umsatz beim nächsten '
+        'Einlesen; im Dialog „Kontoauszug einlesen“ nimmst du früher entfernte Umsätze wieder auf. '
+        '„Bereits erfasste als erledigt merken“ nimmt Zeilen aus der Liste, deren Buchung oder '
+        'Zahlung schon erfasst ist. „Zurücknehmen“ in der Tabelle „Einlesevorgänge“ nimmt die '
+        'offenen Zeilen einer Datei wieder aus der Importliste; schon Übernommenes bleibt auf '
+        'seinem Konto, und liest du die Datei noch einmal ein, kommen die zurückgenommenen Zeilen '
+        'wieder.\n\n'
+        'Hast du eine Ausgabe oder Einnahme zur Umbuchung gemacht, steht im Buchungsdialog '
+        '„Umgestellt aus …“; „Wieder als … führen“ nimmt das zurück. Die Gegenbuchung und ein '
+        'gemerktes Stichwort bleiben, wie sie sind.',
     [Modul.haushaltsbuch, Modul.einstellungen],
   ),
   Hilfethema(
@@ -187,12 +249,24 @@ const hilfethemen = [
         'Jahresende ab; diese Datei räumt sie nie weg. Unter „Einstellungen › Sicherungen“ '
         'änderst du die Zahl, wählst einen '
         'zweiten Ordner, etwa einen USB-Stick, und holst einen früheren Stand zurück – der '
-        'jetzige bleibt als „Vor Wiederherstellung“ liegen.\n\n'
+        'jetzige bleibt als „Vor Wiederherstellung“ liegen. Eine Sicherung aus einer Version vor '
+        '1.7.0 kennt keine Konten: Danach stehen alle Buchungen und Zahlungen wieder bei einem '
+        'Konto, und Konten, Anfangsstände, Abgleiche, gemerkte Spalten und der Importverlauf sind '
+        'nicht mehr da.\n\n'
         'Stellt ein Update die Datenbank um, legt die App vorher nach Möglichkeit eine Kopie an '
         'und meldet das einmal; danach sucht sie einmal nach Einträgen, die ins Leere zeigen, '
         'und meldet sich nur bei einem Fund („Einstellungen › Daten prüfen“). Früher mit '
         '„Betrag ändern ab …“ geteilte Einträge bietet „Daten prüfen“ an, zu einem Eintrag mit '
-        'Betragsverlauf zusammenzuführen; dafür öffnet es sich nicht von selbst. Zurück zu einer '
+        'Betragsverlauf zusammenzuführen; dafür öffnet es sich nicht von selbst. Seit 1.6.0 meldet '
+        'es auch Buchungen mit unbekanntem Typ, eine Kategorie „Umbuchung“ in deinen Listen und '
+        'Stichwörter, deren gemerkter Vertrag oder Kredit fehlt, und es bietet an, Buchungen vom '
+        'Typ „Einnahme“ unter einer Kategorie der Ausgaben als Erstattung zu führen. Seit 1.7.0 '
+        'meldet es, wenn kein oder mehr als ein Konto als Konto aus der Umstellung gilt, wenn '
+        'nicht genau ein offenes Konto Hauptkonto ist und wenn Buchungen, Zahlungen oder '
+        'Importzeilen zu einem Konto gehören, das es nicht gibt. Verweise auf gelöschte Konten, '
+        'Abgleiche und Einlesevorgänge ohne Konto, halb eingetragene Anfangsstände und Buchungen '
+        'mit einem eigenen Konto als Gegenkonto meldet es ebenfalls; dafür öffnet es sich nicht '
+        'von selbst. Zurück zu einer '
         'älteren Version geht nur von Hand: Schließ die App, benenne finanzplanung.sqlite im '
         'Datenordner um und gib der Kopie vom Stand vor dem Update (finanzplanung-vor-update-…) '
         'den Namen finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. '
@@ -226,3 +300,19 @@ const hilfethemen = [
     [Modul.haushaltsbuch, Modul.posten, Modul.termine],
   ),
 ];
+
+/// Der Absatz zu den Überträgen zwischen eigenen Konten. Die Kurzanleitung hängt ihn an
+/// das Thema zum Buchen, sobald es mindestens zwei Konten gibt.
+const hilfeUebertraege = 'Geld zwischen deinen eigenen Konten steht in zwei Auszügen. Die App '
+    'sucht das Gegenstück und fragt in „Überträge prüfen“: „Umschichten“ zählt nicht als Ausgabe, '
+    '„Sparrate“ auf ein Sparkonto bleibt Ausgabe. Lies alle Konten ein, die du angelegt hast – bis '
+    'dahin kann eine Abbuchung als Ausgabe stehen, die keine ist. „Gegenbuchung fehlt“ heißt: Auf '
+    'dem anderen Konto fehlt das Gegenstück.';
+
+/// Der Text eines Themas, wie die Kurzanleitung ihn zeigt: Ab zwei Konten steht unter
+/// dem Thema zum Buchen zusätzlich [hilfeUebertraege], mit einem Konto nur [Hilfethema.text].
+String hilfetext(Hilfethema t, {required bool mehrereKonten}) {
+  // Das Thema zum Buchen steht fest an dritter Stelle der Kurzanleitung.
+  if (!mehrereKonten || !identical(t, hilfethemen[2])) return t.text;
+  return '${t.text}\n\n$hilfeUebertraege';
+}

@@ -273,4 +273,11 @@ void main() {
     expect(faelligText(-1), 'gestern');
     expect(faelligText(-19), 'vor 19 Tagen');
   });
+
+  test('eine Anzahl mit Punkt als Tausendertrenner', () {
+    expect(ganzzahlText(999), '999');
+    expect(ganzzahlText(1000), '1.000');
+    expect(ganzzahlText(1874), '1.874');
+    expect(ganzzahlText(0), '0');
+  });
 }

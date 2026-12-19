@@ -362,6 +362,22 @@ class EinstellungenRepository {
                     ]),
                 ].reduce((x, y) => x | y)))
           .write(BuchungenCompanion(kategorie: Value(neu)));
+      // Die Kategorie vor dem Umstellen zur Umbuchung zieht mit um, damit die
+      // Rücknahme sie wiederfindet; es gilt dieselbe Mengenregel, nur auf den
+      // Typ vor dem Umstellen. Kategorie und Typ der Umbuchung bleiben.
+      await (_db.update(_db.buchungen)
+            ..where((b) =>
+                b.vorherKategorie.equals(alt) &
+                [
+                  if (zuEinnahme) b.vorherTyp.equals(buchungstypEinnahme),
+                  if (zuAusgabe)
+                    b.vorherTyp.isNotIn(const [
+                      buchungstypEinnahme,
+                      buchungstypUmbuchungAbgang,
+                      buchungstypUmbuchungZugang,
+                    ]),
+                ].reduce((x, y) => x | y)))
+          .write(BuchungenCompanion(vorherKategorie: Value(neu)));
     }
     await _kontoimportUmhaengen(liste, alt, neu);
   }

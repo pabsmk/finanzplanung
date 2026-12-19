@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -553,6 +554,57 @@ void main() {
       await repo.abschlussZuruecknehmen();
 
       expect(await zeile(2026), bisher);
+    });
+
+    test('ein Merkwert aus der Zeit vor den Konten lässt sich lesen und zurücknehmen',
+        () async {
+      await repo.speichereJahr(_voll(2026, abgeschlossenAm: DateTime.utc(2025, 3, 1)));
+      final bisher = (await zeile(2026))!;
+      await repo.jahrAbschliessen(
+        werte: _jahr(2026, einnahmen: 1).copyWith(abgeschlossenAm: Value(DateTime.utc(2027))),
+        anfangssaldo: 0,
+      );
+      // So stand der Merkwert vor den Konten da: Die Zeile kennt die Quelle
+      // des Kontostands noch nicht.
+      final json = jsonDecode(await db.einstellung(Einstellung.abschlussVorher))
+          as Map<String, dynamic>;
+      final zeileBisher = json['zeileBisher'] as Map<String, dynamic>;
+      expect(zeileBisher.containsKey('kontostandQuelle'), isTrue);
+      zeileBisher.remove('kontostandQuelle');
+      final alt = jsonEncode(json);
+      await db.setzeEinstellung(Einstellung.abschlussVorher, alt);
+
+      final gelesen = Abschlussvorher.ausJson(alt);
+      expect(gelesen, isNotNull);
+      expect(gelesen!.zeileBisher!.kontostandQuelle, isNull);
+
+      // Was inzwischen in der Zeile steht, ersetzt die Rücknahme ganz.
+      await db.customStatement(
+          "UPDATE jahre SET kontostand_quelle = 'konten' WHERE jahr = 2026");
+      await repo.abschlussZuruecknehmen();
+
+      final zurueck = (await zeile(2026))!;
+      expect(zurueck.kontostandQuelle, isNull);
+      expect(zurueck, bisher);
+    });
+
+    test('Zurückstellen behält die Quelle des Kontostands', () async {
+      await repo.speichereJahr(_voll(2026, abgeschlossenAm: DateTime.utc(2025, 3, 1)));
+      await db.customStatement(
+          "UPDATE jahre SET kontostand_quelle = 'konten' WHERE jahr = 2026");
+      final bisher = (await zeile(2026))!;
+      await db.customStatement('CREATE TRIGGER sperre BEFORE UPDATE ON einstellungen '
+          "WHEN NEW.schluessel = 'planjahr' BEGIN SELECT RAISE(ABORT, 'gesperrt'); END");
+
+      await expectLater(
+        abschliessen(2026),
+        throwsA(isA<AbschlussGescheitert>()
+            .having((f) => f.zurueckgestellt, 'zurückgestellt', isTrue)),
+      );
+
+      final danach = (await zeile(2026))!;
+      expect(danach.kontostandQuelle, 'konten');
+      expect(danach, bisher);
     });
 
     test('ein weitergeblättertes Steuerjahr bleibt, eine alte Liste beginnt neu', () async {

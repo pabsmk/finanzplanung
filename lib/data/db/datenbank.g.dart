@@ -607,6 +607,17 @@ class $AusgabenTable extends Ausgaben
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _zielkontoIdMeta = const VerificationMeta(
+    'zielkontoId',
+  );
+  @override
+  late final GeneratedColumn<int> zielkontoId = GeneratedColumn<int>(
+    'zielkonto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -618,6 +629,7 @@ class $AusgabenTable extends Ausgaben
     beginn,
     ende,
     notiz,
+    zielkontoId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -683,6 +695,15 @@ class $AusgabenTable extends Ausgaben
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('zielkonto_id')) {
+      context.handle(
+        _zielkontoIdMeta,
+        zielkontoId.isAcceptableOrUnknown(
+          data['zielkonto_id']!,
+          _zielkontoIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -732,6 +753,10 @@ class $AusgabenTable extends Ausgaben
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      zielkontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zielkonto_id'],
+      ),
     );
   }
 
@@ -762,6 +787,9 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
   final DateTime? beginn;
   final DateTime? ende;
   final String notiz;
+
+  /// Konto, auf das die Ausgabe spart; `NULL` heißt „kein Zielkonto“.
+  final int? zielkontoId;
   const AusgabeZeile({
     required this.id,
     required this.bezeichnung,
@@ -772,6 +800,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     this.beginn,
     this.ende,
     required this.notiz,
+    this.zielkontoId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -793,6 +822,9 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       );
     }
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || zielkontoId != null) {
+      map['zielkonto_id'] = Variable<int>(zielkontoId);
+    }
     return map;
   }
 
@@ -809,6 +841,9 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
           : Value(beginn),
       ende: ende == null && nullToAbsent ? const Value.absent() : Value(ende),
       notiz: Value(notiz),
+      zielkontoId: zielkontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zielkontoId),
     );
   }
 
@@ -827,6 +862,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       beginn: serializer.fromJson<DateTime?>(json['beginn']),
       ende: serializer.fromJson<DateTime?>(json['ende']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      zielkontoId: serializer.fromJson<int?>(json['zielkontoId']),
     );
   }
   @override
@@ -842,6 +878,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       'beginn': serializer.toJson<DateTime?>(beginn),
       'ende': serializer.toJson<DateTime?>(ende),
       'notiz': serializer.toJson<String>(notiz),
+      'zielkontoId': serializer.toJson<int?>(zielkontoId),
     };
   }
 
@@ -855,6 +892,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     Value<DateTime?> beginn = const Value.absent(),
     Value<DateTime?> ende = const Value.absent(),
     String? notiz,
+    Value<int?> zielkontoId = const Value.absent(),
   }) => AusgabeZeile(
     id: id ?? this.id,
     bezeichnung: bezeichnung ?? this.bezeichnung,
@@ -865,6 +903,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     beginn: beginn.present ? beginn.value : this.beginn,
     ende: ende.present ? ende.value : this.ende,
     notiz: notiz ?? this.notiz,
+    zielkontoId: zielkontoId.present ? zielkontoId.value : this.zielkontoId,
   );
   AusgabeZeile copyWithCompanion(AusgabenCompanion data) {
     return AusgabeZeile(
@@ -879,6 +918,9 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       beginn: data.beginn.present ? data.beginn.value : this.beginn,
       ende: data.ende.present ? data.ende.value : this.ende,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      zielkontoId: data.zielkontoId.present
+          ? data.zielkontoId.value
+          : this.zielkontoId,
     );
   }
 
@@ -893,7 +935,8 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
           ..write('intervall: $intervall, ')
           ..write('beginn: $beginn, ')
           ..write('ende: $ende, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('zielkontoId: $zielkontoId')
           ..write(')'))
         .toString();
   }
@@ -909,6 +952,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     beginn,
     ende,
     notiz,
+    zielkontoId,
   );
   @override
   bool operator ==(Object other) =>
@@ -922,7 +966,8 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
           other.intervall == this.intervall &&
           other.beginn == this.beginn &&
           other.ende == this.ende &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.zielkontoId == this.zielkontoId);
 }
 
 class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
@@ -935,6 +980,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
   final Value<DateTime?> beginn;
   final Value<DateTime?> ende;
   final Value<String> notiz;
+  final Value<int?> zielkontoId;
   const AusgabenCompanion({
     this.id = const Value.absent(),
     this.bezeichnung = const Value.absent(),
@@ -945,6 +991,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     this.beginn = const Value.absent(),
     this.ende = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.zielkontoId = const Value.absent(),
   });
   AusgabenCompanion.insert({
     this.id = const Value.absent(),
@@ -956,6 +1003,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     this.beginn = const Value.absent(),
     this.ende = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.zielkontoId = const Value.absent(),
   }) : bezeichnung = Value(bezeichnung),
        kategorie = Value(kategorie),
        art = Value(art),
@@ -971,6 +1019,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     Expression<String>? beginn,
     Expression<String>? ende,
     Expression<String>? notiz,
+    Expression<int>? zielkontoId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -982,6 +1031,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
       if (beginn != null) 'beginn': beginn,
       if (ende != null) 'ende': ende,
       if (notiz != null) 'notiz': notiz,
+      if (zielkontoId != null) 'zielkonto_id': zielkontoId,
     });
   }
 
@@ -995,6 +1045,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     Value<DateTime?>? beginn,
     Value<DateTime?>? ende,
     Value<String>? notiz,
+    Value<int?>? zielkontoId,
   }) {
     return AusgabenCompanion(
       id: id ?? this.id,
@@ -1006,6 +1057,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
       beginn: beginn ?? this.beginn,
       ende: ende ?? this.ende,
       notiz: notiz ?? this.notiz,
+      zielkontoId: zielkontoId ?? this.zielkontoId,
     );
   }
 
@@ -1043,6 +1095,9 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (zielkontoId.present) {
+      map['zielkonto_id'] = Variable<int>(zielkontoId.value);
+    }
     return map;
   }
 
@@ -1057,7 +1112,8 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
           ..write('intervall: $intervall, ')
           ..write('beginn: $beginn, ')
           ..write('ende: $ende, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('zielkontoId: $zielkontoId')
           ..write(')'))
         .toString();
   }
@@ -1269,6 +1325,17 @@ class $VertraegeTable extends Vertraege
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _zielkontoIdMeta = const VerificationMeta(
+    'zielkontoId',
+  );
+  @override
+  late final GeneratedColumn<int> zielkontoId = GeneratedColumn<int>(
+    'zielkonto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1290,6 +1357,7 @@ class $VertraegeTable extends Vertraege
     kuendigungsfristTage,
     laufzeitAb,
     betragstoleranz,
+    zielkontoId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1419,6 +1487,15 @@ class $VertraegeTable extends Vertraege
         ),
       );
     }
+    if (data.containsKey('zielkonto_id')) {
+      context.handle(
+        _zielkontoIdMeta,
+        zielkontoId.isAcceptableOrUnknown(
+          data['zielkonto_id']!,
+          _zielkontoIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1512,6 +1589,10 @@ class $VertraegeTable extends Vertraege
         DriftSqlType.double,
         data['${effectivePrefix}betragstoleranz'],
       ),
+      zielkontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zielkonto_id'],
+      ),
     );
   }
 
@@ -1578,6 +1659,9 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
   /// Erlaubte Abweichung des gezahlten Betrags in Euro; „Betrag weicht ab“
   /// erst darüber. Ohne Angabe gilt die feste Schwelle des Zahlungschecks.
   final double? betragstoleranz;
+
+  /// Konto, auf das der Vertrag einzahlt; `NULL` heißt „kein Zielkonto“.
+  final int? zielkontoId;
   const VertragZeile({
     required this.id,
     required this.name,
@@ -1598,6 +1682,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     this.kuendigungsfristTage,
     this.laufzeitAb,
     this.betragstoleranz,
+    this.zielkontoId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1645,6 +1730,9 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     if (!nullToAbsent || betragstoleranz != null) {
       map['betragstoleranz'] = Variable<double>(betragstoleranz);
     }
+    if (!nullToAbsent || zielkontoId != null) {
+      map['zielkonto_id'] = Variable<int>(zielkontoId);
+    }
     return map;
   }
 
@@ -1685,6 +1773,9 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       betragstoleranz: betragstoleranz == null && nullToAbsent
           ? const Value.absent()
           : Value(betragstoleranz),
+      zielkontoId: zielkontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zielkontoId),
     );
   }
 
@@ -1723,6 +1814,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       ),
       laufzeitAb: serializer.fromJson<DateTime?>(json['laufzeitAb']),
       betragstoleranz: serializer.fromJson<double?>(json['betragstoleranz']),
+      zielkontoId: serializer.fromJson<int?>(json['zielkontoId']),
     );
   }
   @override
@@ -1748,6 +1840,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       'kuendigungsfristTage': serializer.toJson<int?>(kuendigungsfristTage),
       'laufzeitAb': serializer.toJson<DateTime?>(laufzeitAb),
       'betragstoleranz': serializer.toJson<double?>(betragstoleranz),
+      'zielkontoId': serializer.toJson<int?>(zielkontoId),
     };
   }
 
@@ -1771,6 +1864,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     Value<int?> kuendigungsfristTage = const Value.absent(),
     Value<DateTime?> laufzeitAb = const Value.absent(),
     Value<double?> betragstoleranz = const Value.absent(),
+    Value<int?> zielkontoId = const Value.absent(),
   }) => VertragZeile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -1800,6 +1894,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     betragstoleranz: betragstoleranz.present
         ? betragstoleranz.value
         : this.betragstoleranz,
+    zielkontoId: zielkontoId.present ? zielkontoId.value : this.zielkontoId,
   );
   VertragZeile copyWithCompanion(VertraegeCompanion data) {
     return VertragZeile(
@@ -1840,6 +1935,9 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       betragstoleranz: data.betragstoleranz.present
           ? data.betragstoleranz.value
           : this.betragstoleranz,
+      zielkontoId: data.zielkontoId.present
+          ? data.zielkontoId.value
+          : this.zielkontoId,
     );
   }
 
@@ -1864,7 +1962,8 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
           ..write('fristGeprueftBis: $fristGeprueftBis, ')
           ..write('kuendigungsfristTage: $kuendigungsfristTage, ')
           ..write('laufzeitAb: $laufzeitAb, ')
-          ..write('betragstoleranz: $betragstoleranz')
+          ..write('betragstoleranz: $betragstoleranz, ')
+          ..write('zielkontoId: $zielkontoId')
           ..write(')'))
         .toString();
   }
@@ -1890,6 +1989,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     kuendigungsfristTage,
     laufzeitAb,
     betragstoleranz,
+    zielkontoId,
   );
   @override
   bool operator ==(Object other) =>
@@ -1913,7 +2013,8 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
           other.fristGeprueftBis == this.fristGeprueftBis &&
           other.kuendigungsfristTage == this.kuendigungsfristTage &&
           other.laufzeitAb == this.laufzeitAb &&
-          other.betragstoleranz == this.betragstoleranz);
+          other.betragstoleranz == this.betragstoleranz &&
+          other.zielkontoId == this.zielkontoId);
 }
 
 class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
@@ -1936,6 +2037,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
   final Value<int?> kuendigungsfristTage;
   final Value<DateTime?> laufzeitAb;
   final Value<double?> betragstoleranz;
+  final Value<int?> zielkontoId;
   const VertraegeCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
@@ -1956,6 +2058,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     this.kuendigungsfristTage = const Value.absent(),
     this.laufzeitAb = const Value.absent(),
     this.betragstoleranz = const Value.absent(),
+    this.zielkontoId = const Value.absent(),
   });
   VertraegeCompanion.insert({
     this.id = const Value.absent(),
@@ -1977,6 +2080,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     this.kuendigungsfristTage = const Value.absent(),
     this.laufzeitAb = const Value.absent(),
     this.betragstoleranz = const Value.absent(),
+    this.zielkontoId = const Value.absent(),
   }) : name = Value(name),
        kategorie = Value(kategorie),
        betrag = Value(betrag),
@@ -2001,6 +2105,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     Expression<int>? kuendigungsfristTage,
     Expression<String>? laufzeitAb,
     Expression<double>? betragstoleranz,
+    Expression<int>? zielkontoId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -2026,6 +2131,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
         'kuendigungsfrist_tage': kuendigungsfristTage,
       if (laufzeitAb != null) 'laufzeit_ab': laufzeitAb,
       if (betragstoleranz != null) 'betragstoleranz': betragstoleranz,
+      if (zielkontoId != null) 'zielkonto_id': zielkontoId,
     });
   }
 
@@ -2049,6 +2155,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     Value<int?>? kuendigungsfristTage,
     Value<DateTime?>? laufzeitAb,
     Value<double?>? betragstoleranz,
+    Value<int?>? zielkontoId,
   }) {
     return VertraegeCompanion(
       id: id ?? this.id,
@@ -2072,6 +2179,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
       kuendigungsfristTage: kuendigungsfristTage ?? this.kuendigungsfristTage,
       laufzeitAb: laufzeitAb ?? this.laufzeitAb,
       betragstoleranz: betragstoleranz ?? this.betragstoleranz,
+      zielkontoId: zielkontoId ?? this.zielkontoId,
     );
   }
 
@@ -2149,6 +2257,9 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     if (betragstoleranz.present) {
       map['betragstoleranz'] = Variable<double>(betragstoleranz.value);
     }
+    if (zielkontoId.present) {
+      map['zielkonto_id'] = Variable<int>(zielkontoId.value);
+    }
     return map;
   }
 
@@ -2173,7 +2284,8 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
           ..write('fristGeprueftBis: $fristGeprueftBis, ')
           ..write('kuendigungsfristTage: $kuendigungsfristTage, ')
           ..write('laufzeitAb: $laufzeitAb, ')
-          ..write('betragstoleranz: $betragstoleranz')
+          ..write('betragstoleranz: $betragstoleranz, ')
+          ..write('zielkontoId: $zielkontoId')
           ..write(')'))
         .toString();
   }
@@ -3869,6 +3981,31 @@ class $ZahlungenTable extends Zahlungen
     requiredDuringInsert: false,
     defaultValue: const Constant('Gemeinsam'),
   );
+  static const VerificationMeta _kontoIdMeta = const VerificationMeta(
+    'kontoId',
+  );
+  @override
+  late final GeneratedColumn<int> kontoId = GeneratedColumn<int>(
+    'konto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zuflussMeta = const VerificationMeta(
+    'zufluss',
+  );
+  @override
+  late final GeneratedColumn<bool> zufluss = GeneratedColumn<bool>(
+    'zufluss',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("zufluss" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -3878,6 +4015,8 @@ class $ZahlungenTable extends Zahlungen
     betrag,
     notiz,
     gezahltVon,
+    kontoId,
+    zufluss,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3933,6 +4072,18 @@ class $ZahlungenTable extends Zahlungen
         gezahltVon.isAcceptableOrUnknown(data['gezahlt_von']!, _gezahltVonMeta),
       );
     }
+    if (data.containsKey('konto_id')) {
+      context.handle(
+        _kontoIdMeta,
+        kontoId.isAcceptableOrUnknown(data['konto_id']!, _kontoIdMeta),
+      );
+    }
+    if (data.containsKey('zufluss')) {
+      context.handle(
+        _zuflussMeta,
+        zufluss.isAcceptableOrUnknown(data['zufluss']!, _zuflussMeta),
+      );
+    }
     return context;
   }
 
@@ -3972,6 +4123,14 @@ class $ZahlungenTable extends Zahlungen
         DriftSqlType.string,
         data['${effectivePrefix}gezahlt_von'],
       )!,
+      kontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}konto_id'],
+      ),
+      zufluss: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}zufluss'],
+      ),
     );
   }
 
@@ -3996,6 +4155,13 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
   final double betrag;
   final String notiz;
   final String gezahltVon;
+
+  /// Konto der Zahlung; `NULL` heißt „das Konto aus der Umstellung“.
+  final int? kontoId;
+
+  /// Eingang aufs Konto; nur `true` ist ein Eingang, `NULL` und `false` ein
+  /// Abgang.
+  final bool? zufluss;
   const ZahlungZeile({
     required this.id,
     required this.datum,
@@ -4004,6 +4170,8 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
     required this.betrag,
     required this.notiz,
     required this.gezahltVon,
+    this.kontoId,
+    this.zufluss,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4019,6 +4187,12 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
     map['betrag'] = Variable<double>(betrag);
     map['notiz'] = Variable<String>(notiz);
     map['gezahlt_von'] = Variable<String>(gezahltVon);
+    if (!nullToAbsent || kontoId != null) {
+      map['konto_id'] = Variable<int>(kontoId);
+    }
+    if (!nullToAbsent || zufluss != null) {
+      map['zufluss'] = Variable<bool>(zufluss);
+    }
     return map;
   }
 
@@ -4031,6 +4205,12 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
       betrag: Value(betrag),
       notiz: Value(notiz),
       gezahltVon: Value(gezahltVon),
+      kontoId: kontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontoId),
+      zufluss: zufluss == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zufluss),
     );
   }
 
@@ -4047,6 +4227,8 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
       betrag: serializer.fromJson<double>(json['betrag']),
       notiz: serializer.fromJson<String>(json['notiz']),
       gezahltVon: serializer.fromJson<String>(json['gezahltVon']),
+      kontoId: serializer.fromJson<int?>(json['kontoId']),
+      zufluss: serializer.fromJson<bool?>(json['zufluss']),
     );
   }
   @override
@@ -4060,6 +4242,8 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
       'betrag': serializer.toJson<double>(betrag),
       'notiz': serializer.toJson<String>(notiz),
       'gezahltVon': serializer.toJson<String>(gezahltVon),
+      'kontoId': serializer.toJson<int?>(kontoId),
+      'zufluss': serializer.toJson<bool?>(zufluss),
     };
   }
 
@@ -4071,6 +4255,8 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
     double? betrag,
     String? notiz,
     String? gezahltVon,
+    Value<int?> kontoId = const Value.absent(),
+    Value<bool?> zufluss = const Value.absent(),
   }) => ZahlungZeile(
     id: id ?? this.id,
     datum: datum ?? this.datum,
@@ -4079,6 +4265,8 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
     betrag: betrag ?? this.betrag,
     notiz: notiz ?? this.notiz,
     gezahltVon: gezahltVon ?? this.gezahltVon,
+    kontoId: kontoId.present ? kontoId.value : this.kontoId,
+    zufluss: zufluss.present ? zufluss.value : this.zufluss,
   );
   ZahlungZeile copyWithCompanion(ZahlungenCompanion data) {
     return ZahlungZeile(
@@ -4093,6 +4281,8 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
       gezahltVon: data.gezahltVon.present
           ? data.gezahltVon.value
           : this.gezahltVon,
+      kontoId: data.kontoId.present ? data.kontoId.value : this.kontoId,
+      zufluss: data.zufluss.present ? data.zufluss.value : this.zufluss,
     );
   }
 
@@ -4105,14 +4295,25 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
           ..write('zuordnung: $zuordnung, ')
           ..write('betrag: $betrag, ')
           ..write('notiz: $notiz, ')
-          ..write('gezahltVon: $gezahltVon')
+          ..write('gezahltVon: $gezahltVon, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('zufluss: $zufluss')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, datum, zahlungsart, zuordnung, betrag, notiz, gezahltVon);
+  int get hashCode => Object.hash(
+    id,
+    datum,
+    zahlungsart,
+    zuordnung,
+    betrag,
+    notiz,
+    gezahltVon,
+    kontoId,
+    zufluss,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -4123,7 +4324,9 @@ class ZahlungZeile extends DataClass implements Insertable<ZahlungZeile> {
           other.zuordnung == this.zuordnung &&
           other.betrag == this.betrag &&
           other.notiz == this.notiz &&
-          other.gezahltVon == this.gezahltVon);
+          other.gezahltVon == this.gezahltVon &&
+          other.kontoId == this.kontoId &&
+          other.zufluss == this.zufluss);
 }
 
 class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
@@ -4134,6 +4337,8 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
   final Value<double> betrag;
   final Value<String> notiz;
   final Value<String> gezahltVon;
+  final Value<int?> kontoId;
+  final Value<bool?> zufluss;
   const ZahlungenCompanion({
     this.id = const Value.absent(),
     this.datum = const Value.absent(),
@@ -4142,6 +4347,8 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
     this.betrag = const Value.absent(),
     this.notiz = const Value.absent(),
     this.gezahltVon = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.zufluss = const Value.absent(),
   });
   ZahlungenCompanion.insert({
     this.id = const Value.absent(),
@@ -4151,6 +4358,8 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
     required double betrag,
     this.notiz = const Value.absent(),
     this.gezahltVon = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.zufluss = const Value.absent(),
   }) : datum = Value(datum),
        zahlungsart = Value(zahlungsart),
        zuordnung = Value(zuordnung),
@@ -4163,6 +4372,8 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
     Expression<double>? betrag,
     Expression<String>? notiz,
     Expression<String>? gezahltVon,
+    Expression<int>? kontoId,
+    Expression<bool>? zufluss,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -4172,6 +4383,8 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
       if (betrag != null) 'betrag': betrag,
       if (notiz != null) 'notiz': notiz,
       if (gezahltVon != null) 'gezahlt_von': gezahltVon,
+      if (kontoId != null) 'konto_id': kontoId,
+      if (zufluss != null) 'zufluss': zufluss,
     });
   }
 
@@ -4183,6 +4396,8 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
     Value<double>? betrag,
     Value<String>? notiz,
     Value<String>? gezahltVon,
+    Value<int?>? kontoId,
+    Value<bool?>? zufluss,
   }) {
     return ZahlungenCompanion(
       id: id ?? this.id,
@@ -4192,6 +4407,8 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
       betrag: betrag ?? this.betrag,
       notiz: notiz ?? this.notiz,
       gezahltVon: gezahltVon ?? this.gezahltVon,
+      kontoId: kontoId ?? this.kontoId,
+      zufluss: zufluss ?? this.zufluss,
     );
   }
 
@@ -4221,6 +4438,12 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
     if (gezahltVon.present) {
       map['gezahlt_von'] = Variable<String>(gezahltVon.value);
     }
+    if (kontoId.present) {
+      map['konto_id'] = Variable<int>(kontoId.value);
+    }
+    if (zufluss.present) {
+      map['zufluss'] = Variable<bool>(zufluss.value);
+    }
     return map;
   }
 
@@ -4233,7 +4456,9 @@ class ZahlungenCompanion extends UpdateCompanion<ZahlungZeile> {
           ..write('zuordnung: $zuordnung, ')
           ..write('betrag: $betrag, ')
           ..write('notiz: $notiz, ')
-          ..write('gezahltVon: $gezahltVon')
+          ..write('gezahltVon: $gezahltVon, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('zufluss: $zufluss')
           ..write(')'))
         .toString();
   }
@@ -4307,6 +4532,50 @@ class $BuchungenTable extends Buchungen
     type: DriftSqlType.double,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _kontoIdMeta = const VerificationMeta(
+    'kontoId',
+  );
+  @override
+  late final GeneratedColumn<int> kontoId = GeneratedColumn<int>(
+    'konto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _gegenkontoIdMeta = const VerificationMeta(
+    'gegenkontoId',
+  );
+  @override
+  late final GeneratedColumn<int> gegenkontoId = GeneratedColumn<int>(
+    'gegenkonto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _vorherTypMeta = const VerificationMeta(
+    'vorherTyp',
+  );
+  @override
+  late final GeneratedColumn<String> vorherTyp = GeneratedColumn<String>(
+    'vorher_typ',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _vorherKategorieMeta = const VerificationMeta(
+    'vorherKategorie',
+  );
+  @override
+  late final GeneratedColumn<String> vorherKategorie = GeneratedColumn<String>(
+    'vorher_kategorie',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -4315,6 +4584,10 @@ class $BuchungenTable extends Buchungen
     kategorie,
     typ,
     betrag,
+    kontoId,
+    gegenkontoId,
+    vorherTyp,
+    vorherKategorie,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4366,6 +4639,36 @@ class $BuchungenTable extends Buchungen
     } else if (isInserting) {
       context.missing(_betragMeta);
     }
+    if (data.containsKey('konto_id')) {
+      context.handle(
+        _kontoIdMeta,
+        kontoId.isAcceptableOrUnknown(data['konto_id']!, _kontoIdMeta),
+      );
+    }
+    if (data.containsKey('gegenkonto_id')) {
+      context.handle(
+        _gegenkontoIdMeta,
+        gegenkontoId.isAcceptableOrUnknown(
+          data['gegenkonto_id']!,
+          _gegenkontoIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('vorher_typ')) {
+      context.handle(
+        _vorherTypMeta,
+        vorherTyp.isAcceptableOrUnknown(data['vorher_typ']!, _vorherTypMeta),
+      );
+    }
+    if (data.containsKey('vorher_kategorie')) {
+      context.handle(
+        _vorherKategorieMeta,
+        vorherKategorie.isAcceptableOrUnknown(
+          data['vorher_kategorie']!,
+          _vorherKategorieMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -4401,6 +4704,22 @@ class $BuchungenTable extends Buchungen
         DriftSqlType.double,
         data['${effectivePrefix}betrag'],
       )!,
+      kontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}konto_id'],
+      ),
+      gegenkontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}gegenkonto_id'],
+      ),
+      vorherTyp: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}vorher_typ'],
+      ),
+      vorherKategorie: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}vorher_kategorie'],
+      ),
     );
   }
 
@@ -4423,6 +4742,19 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
   /// (lib/data/buchungen_repository.dart); ein anderer Text zählt als Ausgabe.
   final String typ;
   final double betrag;
+
+  /// Konto der Buchung; `NULL` heißt „das Konto aus der Umstellung“.
+  final int? kontoId;
+
+  /// Geführtes Konto auf der anderen Seite; `NULL` heißt „kein geführtes
+  /// Gegenkonto“.
+  final int? gegenkontoId;
+
+  /// Typ vor dem Umstellen zur Umbuchung; `NULL` heißt „nie umgestellt“.
+  final String? vorherTyp;
+
+  /// Kategorie vor dem Umstellen zur Umbuchung; `NULL` heißt „nie umgestellt“.
+  final String? vorherKategorie;
   const BuchungZeile({
     required this.id,
     required this.datum,
@@ -4430,6 +4762,10 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
     required this.kategorie,
     required this.typ,
     required this.betrag,
+    this.kontoId,
+    this.gegenkontoId,
+    this.vorherTyp,
+    this.vorherKategorie,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4444,6 +4780,18 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
     map['kategorie'] = Variable<String>(kategorie);
     map['typ'] = Variable<String>(typ);
     map['betrag'] = Variable<double>(betrag);
+    if (!nullToAbsent || kontoId != null) {
+      map['konto_id'] = Variable<int>(kontoId);
+    }
+    if (!nullToAbsent || gegenkontoId != null) {
+      map['gegenkonto_id'] = Variable<int>(gegenkontoId);
+    }
+    if (!nullToAbsent || vorherTyp != null) {
+      map['vorher_typ'] = Variable<String>(vorherTyp);
+    }
+    if (!nullToAbsent || vorherKategorie != null) {
+      map['vorher_kategorie'] = Variable<String>(vorherKategorie);
+    }
     return map;
   }
 
@@ -4455,6 +4803,18 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
       kategorie: Value(kategorie),
       typ: Value(typ),
       betrag: Value(betrag),
+      kontoId: kontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontoId),
+      gegenkontoId: gegenkontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gegenkontoId),
+      vorherTyp: vorherTyp == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vorherTyp),
+      vorherKategorie: vorherKategorie == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vorherKategorie),
     );
   }
 
@@ -4470,6 +4830,10 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
       kategorie: serializer.fromJson<String>(json['kategorie']),
       typ: serializer.fromJson<String>(json['typ']),
       betrag: serializer.fromJson<double>(json['betrag']),
+      kontoId: serializer.fromJson<int?>(json['kontoId']),
+      gegenkontoId: serializer.fromJson<int?>(json['gegenkontoId']),
+      vorherTyp: serializer.fromJson<String?>(json['vorherTyp']),
+      vorherKategorie: serializer.fromJson<String?>(json['vorherKategorie']),
     );
   }
   @override
@@ -4482,6 +4846,10 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
       'kategorie': serializer.toJson<String>(kategorie),
       'typ': serializer.toJson<String>(typ),
       'betrag': serializer.toJson<double>(betrag),
+      'kontoId': serializer.toJson<int?>(kontoId),
+      'gegenkontoId': serializer.toJson<int?>(gegenkontoId),
+      'vorherTyp': serializer.toJson<String?>(vorherTyp),
+      'vorherKategorie': serializer.toJson<String?>(vorherKategorie),
     };
   }
 
@@ -4492,6 +4860,10 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
     String? kategorie,
     String? typ,
     double? betrag,
+    Value<int?> kontoId = const Value.absent(),
+    Value<int?> gegenkontoId = const Value.absent(),
+    Value<String?> vorherTyp = const Value.absent(),
+    Value<String?> vorherKategorie = const Value.absent(),
   }) => BuchungZeile(
     id: id ?? this.id,
     datum: datum ?? this.datum,
@@ -4499,6 +4871,12 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
     kategorie: kategorie ?? this.kategorie,
     typ: typ ?? this.typ,
     betrag: betrag ?? this.betrag,
+    kontoId: kontoId.present ? kontoId.value : this.kontoId,
+    gegenkontoId: gegenkontoId.present ? gegenkontoId.value : this.gegenkontoId,
+    vorherTyp: vorherTyp.present ? vorherTyp.value : this.vorherTyp,
+    vorherKategorie: vorherKategorie.present
+        ? vorherKategorie.value
+        : this.vorherKategorie,
   );
   BuchungZeile copyWithCompanion(BuchungenCompanion data) {
     return BuchungZeile(
@@ -4510,6 +4888,14 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
       kategorie: data.kategorie.present ? data.kategorie.value : this.kategorie,
       typ: data.typ.present ? data.typ.value : this.typ,
       betrag: data.betrag.present ? data.betrag.value : this.betrag,
+      kontoId: data.kontoId.present ? data.kontoId.value : this.kontoId,
+      gegenkontoId: data.gegenkontoId.present
+          ? data.gegenkontoId.value
+          : this.gegenkontoId,
+      vorherTyp: data.vorherTyp.present ? data.vorherTyp.value : this.vorherTyp,
+      vorherKategorie: data.vorherKategorie.present
+          ? data.vorherKategorie.value
+          : this.vorherKategorie,
     );
   }
 
@@ -4521,14 +4907,28 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
           ..write('beschreibung: $beschreibung, ')
           ..write('kategorie: $kategorie, ')
           ..write('typ: $typ, ')
-          ..write('betrag: $betrag')
+          ..write('betrag: $betrag, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('gegenkontoId: $gegenkontoId, ')
+          ..write('vorherTyp: $vorherTyp, ')
+          ..write('vorherKategorie: $vorherKategorie')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, datum, beschreibung, kategorie, typ, betrag);
+  int get hashCode => Object.hash(
+    id,
+    datum,
+    beschreibung,
+    kategorie,
+    typ,
+    betrag,
+    kontoId,
+    gegenkontoId,
+    vorherTyp,
+    vorherKategorie,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -4538,7 +4938,11 @@ class BuchungZeile extends DataClass implements Insertable<BuchungZeile> {
           other.beschreibung == this.beschreibung &&
           other.kategorie == this.kategorie &&
           other.typ == this.typ &&
-          other.betrag == this.betrag);
+          other.betrag == this.betrag &&
+          other.kontoId == this.kontoId &&
+          other.gegenkontoId == this.gegenkontoId &&
+          other.vorherTyp == this.vorherTyp &&
+          other.vorherKategorie == this.vorherKategorie);
 }
 
 class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
@@ -4548,6 +4952,10 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
   final Value<String> kategorie;
   final Value<String> typ;
   final Value<double> betrag;
+  final Value<int?> kontoId;
+  final Value<int?> gegenkontoId;
+  final Value<String?> vorherTyp;
+  final Value<String?> vorherKategorie;
   const BuchungenCompanion({
     this.id = const Value.absent(),
     this.datum = const Value.absent(),
@@ -4555,6 +4963,10 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
     this.kategorie = const Value.absent(),
     this.typ = const Value.absent(),
     this.betrag = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.gegenkontoId = const Value.absent(),
+    this.vorherTyp = const Value.absent(),
+    this.vorherKategorie = const Value.absent(),
   });
   BuchungenCompanion.insert({
     this.id = const Value.absent(),
@@ -4563,6 +4975,10 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
     required String kategorie,
     required String typ,
     required double betrag,
+    this.kontoId = const Value.absent(),
+    this.gegenkontoId = const Value.absent(),
+    this.vorherTyp = const Value.absent(),
+    this.vorherKategorie = const Value.absent(),
   }) : datum = Value(datum),
        beschreibung = Value(beschreibung),
        kategorie = Value(kategorie),
@@ -4575,6 +4991,10 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
     Expression<String>? kategorie,
     Expression<String>? typ,
     Expression<double>? betrag,
+    Expression<int>? kontoId,
+    Expression<int>? gegenkontoId,
+    Expression<String>? vorherTyp,
+    Expression<String>? vorherKategorie,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -4583,6 +5003,10 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
       if (kategorie != null) 'kategorie': kategorie,
       if (typ != null) 'typ': typ,
       if (betrag != null) 'betrag': betrag,
+      if (kontoId != null) 'konto_id': kontoId,
+      if (gegenkontoId != null) 'gegenkonto_id': gegenkontoId,
+      if (vorherTyp != null) 'vorher_typ': vorherTyp,
+      if (vorherKategorie != null) 'vorher_kategorie': vorherKategorie,
     });
   }
 
@@ -4593,6 +5017,10 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
     Value<String>? kategorie,
     Value<String>? typ,
     Value<double>? betrag,
+    Value<int?>? kontoId,
+    Value<int?>? gegenkontoId,
+    Value<String?>? vorherTyp,
+    Value<String?>? vorherKategorie,
   }) {
     return BuchungenCompanion(
       id: id ?? this.id,
@@ -4601,6 +5029,10 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
       kategorie: kategorie ?? this.kategorie,
       typ: typ ?? this.typ,
       betrag: betrag ?? this.betrag,
+      kontoId: kontoId ?? this.kontoId,
+      gegenkontoId: gegenkontoId ?? this.gegenkontoId,
+      vorherTyp: vorherTyp ?? this.vorherTyp,
+      vorherKategorie: vorherKategorie ?? this.vorherKategorie,
     );
   }
 
@@ -4627,6 +5059,18 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
     if (betrag.present) {
       map['betrag'] = Variable<double>(betrag.value);
     }
+    if (kontoId.present) {
+      map['konto_id'] = Variable<int>(kontoId.value);
+    }
+    if (gegenkontoId.present) {
+      map['gegenkonto_id'] = Variable<int>(gegenkontoId.value);
+    }
+    if (vorherTyp.present) {
+      map['vorher_typ'] = Variable<String>(vorherTyp.value);
+    }
+    if (vorherKategorie.present) {
+      map['vorher_kategorie'] = Variable<String>(vorherKategorie.value);
+    }
     return map;
   }
 
@@ -4638,7 +5082,11 @@ class BuchungenCompanion extends UpdateCompanion<BuchungZeile> {
           ..write('beschreibung: $beschreibung, ')
           ..write('kategorie: $kategorie, ')
           ..write('typ: $typ, ')
-          ..write('betrag: $betrag')
+          ..write('betrag: $betrag, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('gegenkontoId: $gegenkontoId, ')
+          ..write('vorherTyp: $vorherTyp, ')
+          ..write('vorherKategorie: $vorherKategorie')
           ..write(')'))
         .toString();
   }
@@ -5960,6 +6408,17 @@ class $VermoegenspositionenTable extends Vermoegenspositionen
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _kontoIdMeta = const VerificationMeta(
+    'kontoId',
+  );
+  @override
+  late final GeneratedColumn<int> kontoId = GeneratedColumn<int>(
+    'konto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -5970,6 +6429,7 @@ class $VermoegenspositionenTable extends Vermoegenspositionen
     standPer,
     liquide,
     notiz,
+    kontoId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -6031,6 +6491,12 @@ class $VermoegenspositionenTable extends Vermoegenspositionen
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('konto_id')) {
+      context.handle(
+        _kontoIdMeta,
+        kontoId.isAcceptableOrUnknown(data['konto_id']!, _kontoIdMeta),
+      );
+    }
     return context;
   }
 
@@ -6074,6 +6540,10 @@ class $VermoegenspositionenTable extends Vermoegenspositionen
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      kontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}konto_id'],
+      ),
     );
   }
 
@@ -6101,6 +6571,9 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
   /// Kurzfristig verfügbar.
   final bool liquide;
   final String notiz;
+
+  /// Verknüpftes Konto; `NULL` heißt „keine Verknüpfung“.
+  final int? kontoId;
   const VermoegenZeile({
     required this.id,
     required this.bezeichnung,
@@ -6110,6 +6583,7 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
     this.standPer,
     required this.liquide,
     required this.notiz,
+    this.kontoId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -6126,6 +6600,9 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
     }
     map['liquide'] = Variable<bool>(liquide);
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || kontoId != null) {
+      map['konto_id'] = Variable<int>(kontoId);
+    }
     return map;
   }
 
@@ -6141,6 +6618,9 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
           : Value(standPer),
       liquide: Value(liquide),
       notiz: Value(notiz),
+      kontoId: kontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontoId),
     );
   }
 
@@ -6158,6 +6638,7 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
       standPer: serializer.fromJson<DateTime?>(json['standPer']),
       liquide: serializer.fromJson<bool>(json['liquide']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      kontoId: serializer.fromJson<int?>(json['kontoId']),
     );
   }
   @override
@@ -6172,6 +6653,7 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
       'standPer': serializer.toJson<DateTime?>(standPer),
       'liquide': serializer.toJson<bool>(liquide),
       'notiz': serializer.toJson<String>(notiz),
+      'kontoId': serializer.toJson<int?>(kontoId),
     };
   }
 
@@ -6184,6 +6666,7 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
     Value<DateTime?> standPer = const Value.absent(),
     bool? liquide,
     String? notiz,
+    Value<int?> kontoId = const Value.absent(),
   }) => VermoegenZeile(
     id: id ?? this.id,
     bezeichnung: bezeichnung ?? this.bezeichnung,
@@ -6193,6 +6676,7 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
     standPer: standPer.present ? standPer.value : this.standPer,
     liquide: liquide ?? this.liquide,
     notiz: notiz ?? this.notiz,
+    kontoId: kontoId.present ? kontoId.value : this.kontoId,
   );
   VermoegenZeile copyWithCompanion(VermoegenspositionenCompanion data) {
     return VermoegenZeile(
@@ -6206,6 +6690,7 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
       standPer: data.standPer.present ? data.standPer.value : this.standPer,
       liquide: data.liquide.present ? data.liquide.value : this.liquide,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      kontoId: data.kontoId.present ? data.kontoId.value : this.kontoId,
     );
   }
 
@@ -6219,7 +6704,8 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
           ..write('stand: $stand, ')
           ..write('standPer: $standPer, ')
           ..write('liquide: $liquide, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('kontoId: $kontoId')
           ..write(')'))
         .toString();
   }
@@ -6234,6 +6720,7 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
     standPer,
     liquide,
     notiz,
+    kontoId,
   );
   @override
   bool operator ==(Object other) =>
@@ -6246,7 +6733,8 @@ class VermoegenZeile extends DataClass implements Insertable<VermoegenZeile> {
           other.stand == this.stand &&
           other.standPer == this.standPer &&
           other.liquide == this.liquide &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.kontoId == this.kontoId);
 }
 
 class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
@@ -6258,6 +6746,7 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
   final Value<DateTime?> standPer;
   final Value<bool> liquide;
   final Value<String> notiz;
+  final Value<int?> kontoId;
   const VermoegenspositionenCompanion({
     this.id = const Value.absent(),
     this.bezeichnung = const Value.absent(),
@@ -6267,6 +6756,7 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
     this.standPer = const Value.absent(),
     this.liquide = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.kontoId = const Value.absent(),
   });
   VermoegenspositionenCompanion.insert({
     this.id = const Value.absent(),
@@ -6277,6 +6767,7 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
     this.standPer = const Value.absent(),
     this.liquide = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.kontoId = const Value.absent(),
   }) : bezeichnung = Value(bezeichnung),
        art = Value(art),
        stand = Value(stand);
@@ -6289,6 +6780,7 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
     Expression<String>? standPer,
     Expression<bool>? liquide,
     Expression<String>? notiz,
+    Expression<int>? kontoId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -6299,6 +6791,7 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
       if (standPer != null) 'stand_per': standPer,
       if (liquide != null) 'liquide': liquide,
       if (notiz != null) 'notiz': notiz,
+      if (kontoId != null) 'konto_id': kontoId,
     });
   }
 
@@ -6311,6 +6804,7 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
     Value<DateTime?>? standPer,
     Value<bool>? liquide,
     Value<String>? notiz,
+    Value<int?>? kontoId,
   }) {
     return VermoegenspositionenCompanion(
       id: id ?? this.id,
@@ -6321,6 +6815,7 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
       standPer: standPer ?? this.standPer,
       liquide: liquide ?? this.liquide,
       notiz: notiz ?? this.notiz,
+      kontoId: kontoId ?? this.kontoId,
     );
   }
 
@@ -6353,6 +6848,9 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (kontoId.present) {
+      map['konto_id'] = Variable<int>(kontoId.value);
+    }
     return map;
   }
 
@@ -6366,7 +6864,8 @@ class VermoegenspositionenCompanion extends UpdateCompanion<VermoegenZeile> {
           ..write('stand: $stand, ')
           ..write('standPer: $standPer, ')
           ..write('liquide: $liquide, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('kontoId: $kontoId')
           ..write(')'))
         .toString();
   }
@@ -13031,6 +13530,17 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
           'CHECK ("nebenkosten_vorlaeufig" IN (0, 1))',
         ),
       );
+  static const VerificationMeta _kontostandQuelleMeta = const VerificationMeta(
+    'kontostandQuelle',
+  );
+  @override
+  late final GeneratedColumn<String> kontostandQuelle = GeneratedColumn<String>(
+    'kontostand_quelle',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     jahr,
@@ -13064,6 +13574,7 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
     steuerVorlaeufig,
     nebenkostenSchaetzung,
     nebenkostenVorlaeufig,
+    kontostandQuelle,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -13313,6 +13824,15 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
         ),
       );
     }
+    if (data.containsKey('kontostand_quelle')) {
+      context.handle(
+        _kontostandQuelleMeta,
+        kontostandQuelle.isAcceptableOrUnknown(
+          data['kontostand_quelle']!,
+          _kontostandQuelleMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -13450,6 +13970,10 @@ class $JahreTable extends Jahre with TableInfo<$JahreTable, JahrZeile> {
         DriftSqlType.bool,
         data['${effectivePrefix}nebenkosten_vorlaeufig'],
       ),
+      kontostandQuelle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kontostand_quelle'],
+      ),
     );
   }
 
@@ -13553,6 +14077,10 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
 
   /// Die Nebenkostenabrechnung steht aus.
   final bool? nebenkostenVorlaeufig;
+
+  /// Woher der Kontostand des Abschlusses kommt; `NULL` heißt „Kontostand in
+  /// der alten Bedeutung“.
+  final String? kontostandQuelle;
   const JahrZeile({
     required this.jahr,
     required this.einnahmen,
@@ -13585,6 +14113,7 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     this.steuerVorlaeufig,
     this.nebenkostenSchaetzung,
     this.nebenkostenVorlaeufig,
+    this.kontostandQuelle,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -13672,6 +14201,9 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     if (!nullToAbsent || nebenkostenVorlaeufig != null) {
       map['nebenkosten_vorlaeufig'] = Variable<bool>(nebenkostenVorlaeufig);
     }
+    if (!nullToAbsent || kontostandQuelle != null) {
+      map['kontostand_quelle'] = Variable<String>(kontostandQuelle);
+    }
     return map;
   }
 
@@ -13756,6 +14288,9 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
       nebenkostenVorlaeufig: nebenkostenVorlaeufig == null && nullToAbsent
           ? const Value.absent()
           : Value(nebenkostenVorlaeufig),
+      kontostandQuelle: kontostandQuelle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontostandQuelle),
     );
   }
 
@@ -13806,6 +14341,7 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
       nebenkostenVorlaeufig: serializer.fromJson<bool?>(
         json['nebenkostenVorlaeufig'],
       ),
+      kontostandQuelle: serializer.fromJson<String?>(json['kontostandQuelle']),
     );
   }
   @override
@@ -13847,6 +14383,7 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
         nebenkostenSchaetzung,
       ),
       'nebenkostenVorlaeufig': serializer.toJson<bool?>(nebenkostenVorlaeufig),
+      'kontostandQuelle': serializer.toJson<String?>(kontostandQuelle),
     };
   }
 
@@ -13882,6 +14419,7 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     Value<bool?> steuerVorlaeufig = const Value.absent(),
     Value<double?> nebenkostenSchaetzung = const Value.absent(),
     Value<bool?> nebenkostenVorlaeufig = const Value.absent(),
+    Value<String?> kontostandQuelle = const Value.absent(),
   }) => JahrZeile(
     jahr: jahr ?? this.jahr,
     einnahmen: einnahmen ?? this.einnahmen,
@@ -13940,6 +14478,9 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     nebenkostenVorlaeufig: nebenkostenVorlaeufig.present
         ? nebenkostenVorlaeufig.value
         : this.nebenkostenVorlaeufig,
+    kontostandQuelle: kontostandQuelle.present
+        ? kontostandQuelle.value
+        : this.kontostandQuelle,
   );
   JahrZeile copyWithCompanion(JahreCompanion data) {
     return JahrZeile(
@@ -14014,6 +14555,9 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
       nebenkostenVorlaeufig: data.nebenkostenVorlaeufig.present
           ? data.nebenkostenVorlaeufig.value
           : this.nebenkostenVorlaeufig,
+      kontostandQuelle: data.kontostandQuelle.present
+          ? data.kontostandQuelle.value
+          : this.kontostandQuelle,
     );
   }
 
@@ -14050,7 +14594,8 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
           ..write('steuerSchaetzung: $steuerSchaetzung, ')
           ..write('steuerVorlaeufig: $steuerVorlaeufig, ')
           ..write('nebenkostenSchaetzung: $nebenkostenSchaetzung, ')
-          ..write('nebenkostenVorlaeufig: $nebenkostenVorlaeufig')
+          ..write('nebenkostenVorlaeufig: $nebenkostenVorlaeufig, ')
+          ..write('kontostandQuelle: $kontostandQuelle')
           ..write(')'))
         .toString();
   }
@@ -14088,6 +14633,7 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
     steuerVorlaeufig,
     nebenkostenSchaetzung,
     nebenkostenVorlaeufig,
+    kontostandQuelle,
   ]);
   @override
   bool operator ==(Object other) =>
@@ -14123,7 +14669,8 @@ class JahrZeile extends DataClass implements Insertable<JahrZeile> {
           other.steuerSchaetzung == this.steuerSchaetzung &&
           other.steuerVorlaeufig == this.steuerVorlaeufig &&
           other.nebenkostenSchaetzung == this.nebenkostenSchaetzung &&
-          other.nebenkostenVorlaeufig == this.nebenkostenVorlaeufig);
+          other.nebenkostenVorlaeufig == this.nebenkostenVorlaeufig &&
+          other.kontostandQuelle == this.kontostandQuelle);
 }
 
 class JahreCompanion extends UpdateCompanion<JahrZeile> {
@@ -14158,6 +14705,7 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
   final Value<bool?> steuerVorlaeufig;
   final Value<double?> nebenkostenSchaetzung;
   final Value<bool?> nebenkostenVorlaeufig;
+  final Value<String?> kontostandQuelle;
   const JahreCompanion({
     this.jahr = const Value.absent(),
     this.einnahmen = const Value.absent(),
@@ -14190,6 +14738,7 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     this.steuerVorlaeufig = const Value.absent(),
     this.nebenkostenSchaetzung = const Value.absent(),
     this.nebenkostenVorlaeufig = const Value.absent(),
+    this.kontostandQuelle = const Value.absent(),
   });
   JahreCompanion.insert({
     this.jahr = const Value.absent(),
@@ -14223,6 +14772,7 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     this.steuerVorlaeufig = const Value.absent(),
     this.nebenkostenSchaetzung = const Value.absent(),
     this.nebenkostenVorlaeufig = const Value.absent(),
+    this.kontostandQuelle = const Value.absent(),
   }) : einnahmen = Value(einnahmen),
        ausgaben = Value(ausgaben),
        gesamtvermoegen = Value(gesamtvermoegen),
@@ -14259,6 +14809,7 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     Expression<bool>? steuerVorlaeufig,
     Expression<double>? nebenkostenSchaetzung,
     Expression<bool>? nebenkostenVorlaeufig,
+    Expression<String>? kontostandQuelle,
   }) {
     return RawValuesInsertable({
       if (jahr != null) 'jahr': jahr,
@@ -14296,6 +14847,7 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
         'nebenkosten_schaetzung': nebenkostenSchaetzung,
       if (nebenkostenVorlaeufig != null)
         'nebenkosten_vorlaeufig': nebenkostenVorlaeufig,
+      if (kontostandQuelle != null) 'kontostand_quelle': kontostandQuelle,
     });
   }
 
@@ -14331,6 +14883,7 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
     Value<bool?>? steuerVorlaeufig,
     Value<double?>? nebenkostenSchaetzung,
     Value<bool?>? nebenkostenVorlaeufig,
+    Value<String?>? kontostandQuelle,
   }) {
     return JahreCompanion(
       jahr: jahr ?? this.jahr,
@@ -14367,6 +14920,7 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
           nebenkostenSchaetzung ?? this.nebenkostenSchaetzung,
       nebenkostenVorlaeufig:
           nebenkostenVorlaeufig ?? this.nebenkostenVorlaeufig,
+      kontostandQuelle: kontostandQuelle ?? this.kontostandQuelle,
     );
   }
 
@@ -14476,6 +15030,9 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
         nebenkostenVorlaeufig.value,
       );
     }
+    if (kontostandQuelle.present) {
+      map['kontostand_quelle'] = Variable<String>(kontostandQuelle.value);
+    }
     return map;
   }
 
@@ -14512,7 +15069,8 @@ class JahreCompanion extends UpdateCompanion<JahrZeile> {
           ..write('steuerSchaetzung: $steuerSchaetzung, ')
           ..write('steuerVorlaeufig: $steuerVorlaeufig, ')
           ..write('nebenkostenSchaetzung: $nebenkostenSchaetzung, ')
-          ..write('nebenkostenVorlaeufig: $nebenkostenVorlaeufig')
+          ..write('nebenkostenVorlaeufig: $nebenkostenVorlaeufig, ')
+          ..write('kontostandQuelle: $kontostandQuelle')
           ..write(')'))
         .toString();
   }
@@ -19955,6 +20513,45 @@ class $StichworteTable extends Stichworte
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _gegenkontoIdMeta = const VerificationMeta(
+    'gegenkontoId',
+  );
+  @override
+  late final GeneratedColumn<int> gegenkontoId = GeneratedColumn<int>(
+    'gegenkonto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _nurTextMeta = const VerificationMeta(
+    'nurText',
+  );
+  @override
+  late final GeneratedColumn<bool> nurText = GeneratedColumn<bool>(
+    'nur_text',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("nur_text" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _keinUebertragMeta = const VerificationMeta(
+    'keinUebertrag',
+  );
+  @override
+  late final GeneratedColumn<bool> keinUebertrag = GeneratedColumn<bool>(
+    'kein_uebertrag',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("kein_uebertrag" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -19964,6 +20561,9 @@ class $StichworteTable extends Stichworte
     ziel,
     zahlungsart,
     zuordnung,
+    gegenkontoId,
+    nurText,
+    keinUebertrag,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -20025,6 +20625,30 @@ class $StichworteTable extends Stichworte
         zuordnung.isAcceptableOrUnknown(data['zuordnung']!, _zuordnungMeta),
       );
     }
+    if (data.containsKey('gegenkonto_id')) {
+      context.handle(
+        _gegenkontoIdMeta,
+        gegenkontoId.isAcceptableOrUnknown(
+          data['gegenkonto_id']!,
+          _gegenkontoIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('nur_text')) {
+      context.handle(
+        _nurTextMeta,
+        nurText.isAcceptableOrUnknown(data['nur_text']!, _nurTextMeta),
+      );
+    }
+    if (data.containsKey('kein_uebertrag')) {
+      context.handle(
+        _keinUebertragMeta,
+        keinUebertrag.isAcceptableOrUnknown(
+          data['kein_uebertrag']!,
+          _keinUebertragMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -20062,6 +20686,18 @@ class $StichworteTable extends Stichworte
         DriftSqlType.string,
         data['${effectivePrefix}zuordnung'],
       ),
+      gegenkontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}gegenkonto_id'],
+      ),
+      nurText: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}nur_text'],
+      ),
+      keinUebertrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}kein_uebertrag'],
+      ),
     );
   }
 
@@ -20092,6 +20728,15 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
   /// „automatisch“. Ohne `references`: Bezug über den Namen wie bei
   /// [Zahlungen.zuordnung].
   final String? zuordnung;
+
+  /// Gegenkonto des Stichworts; `NULL` heißt „kein Gegenkonto“.
+  final int? gegenkontoId;
+
+  /// `NULL` heißt: Das Stichwort wirkt wie bisher.
+  final bool? nurText;
+
+  /// `NULL` heißt: Ein Übertrag ist erlaubt.
+  final bool? keinUebertrag;
   const StichwortZeile({
     required this.id,
     required this.position,
@@ -20100,6 +20745,9 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
     required this.ziel,
     this.zahlungsart,
     this.zuordnung,
+    this.gegenkontoId,
+    this.nurText,
+    this.keinUebertrag,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -20114,6 +20762,15 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
     }
     if (!nullToAbsent || zuordnung != null) {
       map['zuordnung'] = Variable<String>(zuordnung);
+    }
+    if (!nullToAbsent || gegenkontoId != null) {
+      map['gegenkonto_id'] = Variable<int>(gegenkontoId);
+    }
+    if (!nullToAbsent || nurText != null) {
+      map['nur_text'] = Variable<bool>(nurText);
+    }
+    if (!nullToAbsent || keinUebertrag != null) {
+      map['kein_uebertrag'] = Variable<bool>(keinUebertrag);
     }
     return map;
   }
@@ -20131,6 +20788,15 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
       zuordnung: zuordnung == null && nullToAbsent
           ? const Value.absent()
           : Value(zuordnung),
+      gegenkontoId: gegenkontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gegenkontoId),
+      nurText: nurText == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nurText),
+      keinUebertrag: keinUebertrag == null && nullToAbsent
+          ? const Value.absent()
+          : Value(keinUebertrag),
     );
   }
 
@@ -20147,6 +20813,9 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
       ziel: serializer.fromJson<String>(json['ziel']),
       zahlungsart: serializer.fromJson<String?>(json['zahlungsart']),
       zuordnung: serializer.fromJson<String?>(json['zuordnung']),
+      gegenkontoId: serializer.fromJson<int?>(json['gegenkontoId']),
+      nurText: serializer.fromJson<bool?>(json['nurText']),
+      keinUebertrag: serializer.fromJson<bool?>(json['keinUebertrag']),
     );
   }
   @override
@@ -20160,6 +20829,9 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
       'ziel': serializer.toJson<String>(ziel),
       'zahlungsart': serializer.toJson<String?>(zahlungsart),
       'zuordnung': serializer.toJson<String?>(zuordnung),
+      'gegenkontoId': serializer.toJson<int?>(gegenkontoId),
+      'nurText': serializer.toJson<bool?>(nurText),
+      'keinUebertrag': serializer.toJson<bool?>(keinUebertrag),
     };
   }
 
@@ -20171,6 +20843,9 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
     String? ziel,
     Value<String?> zahlungsart = const Value.absent(),
     Value<String?> zuordnung = const Value.absent(),
+    Value<int?> gegenkontoId = const Value.absent(),
+    Value<bool?> nurText = const Value.absent(),
+    Value<bool?> keinUebertrag = const Value.absent(),
   }) => StichwortZeile(
     id: id ?? this.id,
     position: position ?? this.position,
@@ -20179,6 +20854,11 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
     ziel: ziel ?? this.ziel,
     zahlungsart: zahlungsart.present ? zahlungsart.value : this.zahlungsart,
     zuordnung: zuordnung.present ? zuordnung.value : this.zuordnung,
+    gegenkontoId: gegenkontoId.present ? gegenkontoId.value : this.gegenkontoId,
+    nurText: nurText.present ? nurText.value : this.nurText,
+    keinUebertrag: keinUebertrag.present
+        ? keinUebertrag.value
+        : this.keinUebertrag,
   );
   StichwortZeile copyWithCompanion(StichworteCompanion data) {
     return StichwortZeile(
@@ -20191,6 +20871,13 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
           ? data.zahlungsart.value
           : this.zahlungsart,
       zuordnung: data.zuordnung.present ? data.zuordnung.value : this.zuordnung,
+      gegenkontoId: data.gegenkontoId.present
+          ? data.gegenkontoId.value
+          : this.gegenkontoId,
+      nurText: data.nurText.present ? data.nurText.value : this.nurText,
+      keinUebertrag: data.keinUebertrag.present
+          ? data.keinUebertrag.value
+          : this.keinUebertrag,
     );
   }
 
@@ -20203,7 +20890,10 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
           ..write('kategorie: $kategorie, ')
           ..write('ziel: $ziel, ')
           ..write('zahlungsart: $zahlungsart, ')
-          ..write('zuordnung: $zuordnung')
+          ..write('zuordnung: $zuordnung, ')
+          ..write('gegenkontoId: $gegenkontoId, ')
+          ..write('nurText: $nurText, ')
+          ..write('keinUebertrag: $keinUebertrag')
           ..write(')'))
         .toString();
   }
@@ -20217,6 +20907,9 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
     ziel,
     zahlungsart,
     zuordnung,
+    gegenkontoId,
+    nurText,
+    keinUebertrag,
   );
   @override
   bool operator ==(Object other) =>
@@ -20228,7 +20921,10 @@ class StichwortZeile extends DataClass implements Insertable<StichwortZeile> {
           other.kategorie == this.kategorie &&
           other.ziel == this.ziel &&
           other.zahlungsart == this.zahlungsart &&
-          other.zuordnung == this.zuordnung);
+          other.zuordnung == this.zuordnung &&
+          other.gegenkontoId == this.gegenkontoId &&
+          other.nurText == this.nurText &&
+          other.keinUebertrag == this.keinUebertrag);
 }
 
 class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
@@ -20239,6 +20935,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
   final Value<String> ziel;
   final Value<String?> zahlungsart;
   final Value<String?> zuordnung;
+  final Value<int?> gegenkontoId;
+  final Value<bool?> nurText;
+  final Value<bool?> keinUebertrag;
   const StichworteCompanion({
     this.id = const Value.absent(),
     this.position = const Value.absent(),
@@ -20247,6 +20946,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     this.ziel = const Value.absent(),
     this.zahlungsart = const Value.absent(),
     this.zuordnung = const Value.absent(),
+    this.gegenkontoId = const Value.absent(),
+    this.nurText = const Value.absent(),
+    this.keinUebertrag = const Value.absent(),
   });
   StichworteCompanion.insert({
     this.id = const Value.absent(),
@@ -20256,6 +20958,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     this.ziel = const Value.absent(),
     this.zahlungsart = const Value.absent(),
     this.zuordnung = const Value.absent(),
+    this.gegenkontoId = const Value.absent(),
+    this.nurText = const Value.absent(),
+    this.keinUebertrag = const Value.absent(),
   }) : position = Value(position),
        stichwort = Value(stichwort),
        kategorie = Value(kategorie);
@@ -20267,6 +20972,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     Expression<String>? ziel,
     Expression<String>? zahlungsart,
     Expression<String>? zuordnung,
+    Expression<int>? gegenkontoId,
+    Expression<bool>? nurText,
+    Expression<bool>? keinUebertrag,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -20276,6 +20984,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
       if (ziel != null) 'ziel': ziel,
       if (zahlungsart != null) 'zahlungsart': zahlungsart,
       if (zuordnung != null) 'zuordnung': zuordnung,
+      if (gegenkontoId != null) 'gegenkonto_id': gegenkontoId,
+      if (nurText != null) 'nur_text': nurText,
+      if (keinUebertrag != null) 'kein_uebertrag': keinUebertrag,
     });
   }
 
@@ -20287,6 +20998,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     Value<String>? ziel,
     Value<String?>? zahlungsart,
     Value<String?>? zuordnung,
+    Value<int?>? gegenkontoId,
+    Value<bool?>? nurText,
+    Value<bool?>? keinUebertrag,
   }) {
     return StichworteCompanion(
       id: id ?? this.id,
@@ -20296,6 +21010,9 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
       ziel: ziel ?? this.ziel,
       zahlungsart: zahlungsart ?? this.zahlungsart,
       zuordnung: zuordnung ?? this.zuordnung,
+      gegenkontoId: gegenkontoId ?? this.gegenkontoId,
+      nurText: nurText ?? this.nurText,
+      keinUebertrag: keinUebertrag ?? this.keinUebertrag,
     );
   }
 
@@ -20323,6 +21040,15 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
     if (zuordnung.present) {
       map['zuordnung'] = Variable<String>(zuordnung.value);
     }
+    if (gegenkontoId.present) {
+      map['gegenkonto_id'] = Variable<int>(gegenkontoId.value);
+    }
+    if (nurText.present) {
+      map['nur_text'] = Variable<bool>(nurText.value);
+    }
+    if (keinUebertrag.present) {
+      map['kein_uebertrag'] = Variable<bool>(keinUebertrag.value);
+    }
     return map;
   }
 
@@ -20335,7 +21061,10 @@ class StichworteCompanion extends UpdateCompanion<StichwortZeile> {
           ..write('kategorie: $kategorie, ')
           ..write('ziel: $ziel, ')
           ..write('zahlungsart: $zahlungsart, ')
-          ..write('zuordnung: $zuordnung')
+          ..write('zuordnung: $zuordnung, ')
+          ..write('gegenkontoId: $gegenkontoId, ')
+          ..write('nurText: $nurText, ')
+          ..write('keinUebertrag: $keinUebertrag')
           ..write(')'))
         .toString();
   }
@@ -20437,6 +21166,39 @@ class $ImportzeilenTable extends Importzeilen
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _kontoIdMeta = const VerificationMeta(
+    'kontoId',
+  );
+  @override
+  late final GeneratedColumn<int> kontoId = GeneratedColumn<int>(
+    'konto_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _gegenkontoManuellMeta = const VerificationMeta(
+    'gegenkontoManuell',
+  );
+  @override
+  late final GeneratedColumn<int> gegenkontoManuell = GeneratedColumn<int>(
+    'gegenkonto_manuell',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _importlaufIdMeta = const VerificationMeta(
+    'importlaufId',
+  );
+  @override
+  late final GeneratedColumn<int> importlaufId = GeneratedColumn<int>(
+    'importlauf_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -20447,6 +21209,9 @@ class $ImportzeilenTable extends Importzeilen
     zielManuell,
     zahlungsart,
     zuordnung,
+    kontoId,
+    gegenkontoManuell,
+    importlaufId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -20515,6 +21280,30 @@ class $ImportzeilenTable extends Importzeilen
         zuordnung.isAcceptableOrUnknown(data['zuordnung']!, _zuordnungMeta),
       );
     }
+    if (data.containsKey('konto_id')) {
+      context.handle(
+        _kontoIdMeta,
+        kontoId.isAcceptableOrUnknown(data['konto_id']!, _kontoIdMeta),
+      );
+    }
+    if (data.containsKey('gegenkonto_manuell')) {
+      context.handle(
+        _gegenkontoManuellMeta,
+        gegenkontoManuell.isAcceptableOrUnknown(
+          data['gegenkonto_manuell']!,
+          _gegenkontoManuellMeta,
+        ),
+      );
+    }
+    if (data.containsKey('importlauf_id')) {
+      context.handle(
+        _importlaufIdMeta,
+        importlaufId.isAcceptableOrUnknown(
+          data['importlauf_id']!,
+          _importlaufIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -20558,6 +21347,18 @@ class $ImportzeilenTable extends Importzeilen
         DriftSqlType.string,
         data['${effectivePrefix}zuordnung'],
       )!,
+      kontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}konto_id'],
+      ),
+      gegenkontoManuell: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}gegenkonto_manuell'],
+      ),
+      importlaufId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}importlauf_id'],
+      ),
     );
   }
 
@@ -20591,6 +21392,17 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
   /// des Vertrags oder Kredits. Leer heißt „nach Vorschlag“.
   final String zahlungsart;
   final String zuordnung;
+
+  /// Konto der eingelesenen Zeile; `NULL` heißt „das Konto aus der Umstellung“.
+  final int? kontoId;
+
+  /// Von Hand gewähltes Gegenkonto; `NULL` heißt „nach Vorschlag“,
+  /// `0` „ausdrücklich keines“.
+  final int? gegenkontoManuell;
+
+  /// Einlesevorgang der Zeile; `NULL` heißt „vor den Einlesevorgängen
+  /// eingelesen“.
+  final int? importlaufId;
   const ImportZeile({
     required this.id,
     required this.buchungstag,
@@ -20600,6 +21412,9 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
     required this.zielManuell,
     required this.zahlungsart,
     required this.zuordnung,
+    this.kontoId,
+    this.gegenkontoManuell,
+    this.importlaufId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -20616,6 +21431,15 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
     map['ziel_manuell'] = Variable<String>(zielManuell);
     map['zahlungsart'] = Variable<String>(zahlungsart);
     map['zuordnung'] = Variable<String>(zuordnung);
+    if (!nullToAbsent || kontoId != null) {
+      map['konto_id'] = Variable<int>(kontoId);
+    }
+    if (!nullToAbsent || gegenkontoManuell != null) {
+      map['gegenkonto_manuell'] = Variable<int>(gegenkontoManuell);
+    }
+    if (!nullToAbsent || importlaufId != null) {
+      map['importlauf_id'] = Variable<int>(importlaufId);
+    }
     return map;
   }
 
@@ -20629,6 +21453,15 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
       zielManuell: Value(zielManuell),
       zahlungsart: Value(zahlungsart),
       zuordnung: Value(zuordnung),
+      kontoId: kontoId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kontoId),
+      gegenkontoManuell: gegenkontoManuell == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gegenkontoManuell),
+      importlaufId: importlaufId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(importlaufId),
     );
   }
 
@@ -20646,6 +21479,9 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
       zielManuell: serializer.fromJson<String>(json['zielManuell']),
       zahlungsart: serializer.fromJson<String>(json['zahlungsart']),
       zuordnung: serializer.fromJson<String>(json['zuordnung']),
+      kontoId: serializer.fromJson<int?>(json['kontoId']),
+      gegenkontoManuell: serializer.fromJson<int?>(json['gegenkontoManuell']),
+      importlaufId: serializer.fromJson<int?>(json['importlaufId']),
     );
   }
   @override
@@ -20660,6 +21496,9 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
       'zielManuell': serializer.toJson<String>(zielManuell),
       'zahlungsart': serializer.toJson<String>(zahlungsart),
       'zuordnung': serializer.toJson<String>(zuordnung),
+      'kontoId': serializer.toJson<int?>(kontoId),
+      'gegenkontoManuell': serializer.toJson<int?>(gegenkontoManuell),
+      'importlaufId': serializer.toJson<int?>(importlaufId),
     };
   }
 
@@ -20672,6 +21511,9 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
     String? zielManuell,
     String? zahlungsart,
     String? zuordnung,
+    Value<int?> kontoId = const Value.absent(),
+    Value<int?> gegenkontoManuell = const Value.absent(),
+    Value<int?> importlaufId = const Value.absent(),
   }) => ImportZeile(
     id: id ?? this.id,
     buchungstag: buchungstag ?? this.buchungstag,
@@ -20681,6 +21523,11 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
     zielManuell: zielManuell ?? this.zielManuell,
     zahlungsart: zahlungsart ?? this.zahlungsart,
     zuordnung: zuordnung ?? this.zuordnung,
+    kontoId: kontoId.present ? kontoId.value : this.kontoId,
+    gegenkontoManuell: gegenkontoManuell.present
+        ? gegenkontoManuell.value
+        : this.gegenkontoManuell,
+    importlaufId: importlaufId.present ? importlaufId.value : this.importlaufId,
   );
   ImportZeile copyWithCompanion(ImportzeilenCompanion data) {
     return ImportZeile(
@@ -20702,6 +21549,13 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
           ? data.zahlungsart.value
           : this.zahlungsart,
       zuordnung: data.zuordnung.present ? data.zuordnung.value : this.zuordnung,
+      kontoId: data.kontoId.present ? data.kontoId.value : this.kontoId,
+      gegenkontoManuell: data.gegenkontoManuell.present
+          ? data.gegenkontoManuell.value
+          : this.gegenkontoManuell,
+      importlaufId: data.importlaufId.present
+          ? data.importlaufId.value
+          : this.importlaufId,
     );
   }
 
@@ -20715,7 +21569,10 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
           ..write('kategorieManuell: $kategorieManuell, ')
           ..write('zielManuell: $zielManuell, ')
           ..write('zahlungsart: $zahlungsart, ')
-          ..write('zuordnung: $zuordnung')
+          ..write('zuordnung: $zuordnung, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('gegenkontoManuell: $gegenkontoManuell, ')
+          ..write('importlaufId: $importlaufId')
           ..write(')'))
         .toString();
   }
@@ -20730,6 +21587,9 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
     zielManuell,
     zahlungsart,
     zuordnung,
+    kontoId,
+    gegenkontoManuell,
+    importlaufId,
   );
   @override
   bool operator ==(Object other) =>
@@ -20742,7 +21602,10 @@ class ImportZeile extends DataClass implements Insertable<ImportZeile> {
           other.kategorieManuell == this.kategorieManuell &&
           other.zielManuell == this.zielManuell &&
           other.zahlungsart == this.zahlungsart &&
-          other.zuordnung == this.zuordnung);
+          other.zuordnung == this.zuordnung &&
+          other.kontoId == this.kontoId &&
+          other.gegenkontoManuell == this.gegenkontoManuell &&
+          other.importlaufId == this.importlaufId);
 }
 
 class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
@@ -20754,6 +21617,9 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
   final Value<String> zielManuell;
   final Value<String> zahlungsart;
   final Value<String> zuordnung;
+  final Value<int?> kontoId;
+  final Value<int?> gegenkontoManuell;
+  final Value<int?> importlaufId;
   const ImportzeilenCompanion({
     this.id = const Value.absent(),
     this.buchungstag = const Value.absent(),
@@ -20763,6 +21629,9 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
     this.zielManuell = const Value.absent(),
     this.zahlungsart = const Value.absent(),
     this.zuordnung = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.gegenkontoManuell = const Value.absent(),
+    this.importlaufId = const Value.absent(),
   });
   ImportzeilenCompanion.insert({
     this.id = const Value.absent(),
@@ -20773,6 +21642,9 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
     this.zielManuell = const Value.absent(),
     this.zahlungsart = const Value.absent(),
     this.zuordnung = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.gegenkontoManuell = const Value.absent(),
+    this.importlaufId = const Value.absent(),
   }) : buchungstag = Value(buchungstag),
        verwendungszweck = Value(verwendungszweck),
        betrag = Value(betrag);
@@ -20785,6 +21657,9 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
     Expression<String>? zielManuell,
     Expression<String>? zahlungsart,
     Expression<String>? zuordnung,
+    Expression<int>? kontoId,
+    Expression<int>? gegenkontoManuell,
+    Expression<int>? importlaufId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -20795,6 +21670,9 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
       if (zielManuell != null) 'ziel_manuell': zielManuell,
       if (zahlungsart != null) 'zahlungsart': zahlungsart,
       if (zuordnung != null) 'zuordnung': zuordnung,
+      if (kontoId != null) 'konto_id': kontoId,
+      if (gegenkontoManuell != null) 'gegenkonto_manuell': gegenkontoManuell,
+      if (importlaufId != null) 'importlauf_id': importlaufId,
     });
   }
 
@@ -20807,6 +21685,9 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
     Value<String>? zielManuell,
     Value<String>? zahlungsart,
     Value<String>? zuordnung,
+    Value<int?>? kontoId,
+    Value<int?>? gegenkontoManuell,
+    Value<int?>? importlaufId,
   }) {
     return ImportzeilenCompanion(
       id: id ?? this.id,
@@ -20817,6 +21698,9 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
       zielManuell: zielManuell ?? this.zielManuell,
       zahlungsart: zahlungsart ?? this.zahlungsart,
       zuordnung: zuordnung ?? this.zuordnung,
+      kontoId: kontoId ?? this.kontoId,
+      gegenkontoManuell: gegenkontoManuell ?? this.gegenkontoManuell,
+      importlaufId: importlaufId ?? this.importlaufId,
     );
   }
 
@@ -20849,6 +21733,15 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
     if (zuordnung.present) {
       map['zuordnung'] = Variable<String>(zuordnung.value);
     }
+    if (kontoId.present) {
+      map['konto_id'] = Variable<int>(kontoId.value);
+    }
+    if (gegenkontoManuell.present) {
+      map['gegenkonto_manuell'] = Variable<int>(gegenkontoManuell.value);
+    }
+    if (importlaufId.present) {
+      map['importlauf_id'] = Variable<int>(importlaufId.value);
+    }
     return map;
   }
 
@@ -20862,7 +21755,10 @@ class ImportzeilenCompanion extends UpdateCompanion<ImportZeile> {
           ..write('kategorieManuell: $kategorieManuell, ')
           ..write('zielManuell: $zielManuell, ')
           ..write('zahlungsart: $zahlungsart, ')
-          ..write('zuordnung: $zuordnung')
+          ..write('zuordnung: $zuordnung, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('gegenkontoManuell: $gegenkontoManuell, ')
+          ..write('importlaufId: $importlaufId')
           ..write(')'))
         .toString();
   }
@@ -22360,6 +23256,2610 @@ class ParameterwerteCompanion extends UpdateCompanion<ParameterwertZeile> {
   }
 }
 
+class $KontenTable extends Konten with TableInfo<$KontenTable, KontoZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $KontenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _artMeta = const VerificationMeta('art');
+  @override
+  late final GeneratedColumn<String> art = GeneratedColumn<String>(
+    'art',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _inhaberMeta = const VerificationMeta(
+    'inhaber',
+  );
+  @override
+  late final GeneratedColumn<String> inhaber = GeneratedColumn<String>(
+    'inhaber',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('Gemeinsam'),
+  );
+  static const VerificationMeta _anfangsstandMeta = const VerificationMeta(
+    'anfangsstand',
+  );
+  @override
+  late final GeneratedColumn<double> anfangsstand = GeneratedColumn<double>(
+    'anfangsstand',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  anfangsstandAm = GeneratedColumn<String>(
+    'anfangsstand_am',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<DateTime?>($KontenTable.$converteranfangsstandAmn);
+  static const VerificationMeta _hauptkontoMeta = const VerificationMeta(
+    'hauptkonto',
+  );
+  @override
+  late final GeneratedColumn<bool> hauptkonto = GeneratedColumn<bool>(
+    'hauptkonto',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("hauptkonto" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _bestandMeta = const VerificationMeta(
+    'bestand',
+  );
+  @override
+  late final GeneratedColumn<bool> bestand = GeneratedColumn<bool>(
+    'bestand',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("bestand" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> geschlossenAm =
+      GeneratedColumn<String>(
+        'geschlossen_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($KontenTable.$convertergeschlossenAmn);
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _kennungMeta = const VerificationMeta(
+    'kennung',
+  );
+  @override
+  late final GeneratedColumn<String> kennung = GeneratedColumn<String>(
+    'kennung',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    art,
+    inhaber,
+    anfangsstand,
+    anfangsstandAm,
+    hauptkonto,
+    bestand,
+    geschlossenAm,
+    position,
+    kennung,
+    notiz,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'konten';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<KontoZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('art')) {
+      context.handle(
+        _artMeta,
+        art.isAcceptableOrUnknown(data['art']!, _artMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_artMeta);
+    }
+    if (data.containsKey('inhaber')) {
+      context.handle(
+        _inhaberMeta,
+        inhaber.isAcceptableOrUnknown(data['inhaber']!, _inhaberMeta),
+      );
+    }
+    if (data.containsKey('anfangsstand')) {
+      context.handle(
+        _anfangsstandMeta,
+        anfangsstand.isAcceptableOrUnknown(
+          data['anfangsstand']!,
+          _anfangsstandMeta,
+        ),
+      );
+    }
+    if (data.containsKey('hauptkonto')) {
+      context.handle(
+        _hauptkontoMeta,
+        hauptkonto.isAcceptableOrUnknown(data['hauptkonto']!, _hauptkontoMeta),
+      );
+    }
+    if (data.containsKey('bestand')) {
+      context.handle(
+        _bestandMeta,
+        bestand.isAcceptableOrUnknown(data['bestand']!, _bestandMeta),
+      );
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    }
+    if (data.containsKey('kennung')) {
+      context.handle(
+        _kennungMeta,
+        kennung.isAcceptableOrUnknown(data['kennung']!, _kennungMeta),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  KontoZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return KontoZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      art: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}art'],
+      )!,
+      inhaber: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}inhaber'],
+      )!,
+      anfangsstand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}anfangsstand'],
+      ),
+      anfangsstandAm: $KontenTable.$converteranfangsstandAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}anfangsstand_am'],
+        ),
+      ),
+      hauptkonto: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}hauptkonto'],
+      )!,
+      bestand: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}bestand'],
+      )!,
+      geschlossenAm: $KontenTable.$convertergeschlossenAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}geschlossen_am'],
+        ),
+      ),
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      kennung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kennung'],
+      )!,
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $KontenTable createAlias(String alias) {
+    return $KontenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converteranfangsstandAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converteranfangsstandAmn =
+      NullAwareTypeConverter.wrap($converteranfangsstandAm);
+  static TypeConverter<DateTime, String> $convertergeschlossenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertergeschlossenAmn =
+      NullAwareTypeConverter.wrap($convertergeschlossenAm);
+}
+
+class KontoZeile extends DataClass implements Insertable<KontoZeile> {
+  final int id;
+
+  /// Anzeigename, eindeutig. Die Umstellung legt [bestandskontoName] an.
+  final String name;
+
+  /// Ein Wert aus `kontoarten` (lib/domain/konten/konten.dart). Ändert keine
+  /// Zahl.
+  final String art;
+
+  /// 'Gemeinsam', 'Person 1' oder 'Person 2' (wie `gezahltVon` an den Zahlungen).
+  final String inhaber;
+
+  /// Stand laut Bank zu Beginn des Tags [anfangsstandAm]; beide gesetzt oder
+  /// beide leer.
+  final double? anfangsstand;
+  final DateTime? anfangsstandAm;
+
+  /// Vorgabe für neue Eingaben; genau eines, offen.
+  final bool hauptkonto;
+
+  /// Konto aus der Umstellung: Zeilen mit leerer Kontospalte gehören zu ihm.
+  final bool bestand;
+
+  /// Tag der Schließung; `NULL` heißt „offen“.
+  final DateTime? geschlossenAm;
+
+  /// Reihenfolge in Kontenliste und Auswahl, geordnet nach (position, id).
+  final int position;
+
+  /// Freie Kennung, etwa die IBAN. Sie dient nur dem Abgleich mit der Kennung
+  /// im Kopf einer eingelesenen Datei; keine Rechnung hängt von ihr ab.
+  final String kennung;
+  final String notiz;
+  const KontoZeile({
+    required this.id,
+    required this.name,
+    required this.art,
+    required this.inhaber,
+    this.anfangsstand,
+    this.anfangsstandAm,
+    required this.hauptkonto,
+    required this.bestand,
+    this.geschlossenAm,
+    required this.position,
+    required this.kennung,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['name'] = Variable<String>(name);
+    map['art'] = Variable<String>(art);
+    map['inhaber'] = Variable<String>(inhaber);
+    if (!nullToAbsent || anfangsstand != null) {
+      map['anfangsstand'] = Variable<double>(anfangsstand);
+    }
+    if (!nullToAbsent || anfangsstandAm != null) {
+      map['anfangsstand_am'] = Variable<String>(
+        $KontenTable.$converteranfangsstandAmn.toSql(anfangsstandAm),
+      );
+    }
+    map['hauptkonto'] = Variable<bool>(hauptkonto);
+    map['bestand'] = Variable<bool>(bestand);
+    if (!nullToAbsent || geschlossenAm != null) {
+      map['geschlossen_am'] = Variable<String>(
+        $KontenTable.$convertergeschlossenAmn.toSql(geschlossenAm),
+      );
+    }
+    map['position'] = Variable<int>(position);
+    map['kennung'] = Variable<String>(kennung);
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  KontenCompanion toCompanion(bool nullToAbsent) {
+    return KontenCompanion(
+      id: Value(id),
+      name: Value(name),
+      art: Value(art),
+      inhaber: Value(inhaber),
+      anfangsstand: anfangsstand == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anfangsstand),
+      anfangsstandAm: anfangsstandAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anfangsstandAm),
+      hauptkonto: Value(hauptkonto),
+      bestand: Value(bestand),
+      geschlossenAm: geschlossenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(geschlossenAm),
+      position: Value(position),
+      kennung: Value(kennung),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory KontoZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return KontoZeile(
+      id: serializer.fromJson<int>(json['id']),
+      name: serializer.fromJson<String>(json['name']),
+      art: serializer.fromJson<String>(json['art']),
+      inhaber: serializer.fromJson<String>(json['inhaber']),
+      anfangsstand: serializer.fromJson<double?>(json['anfangsstand']),
+      anfangsstandAm: serializer.fromJson<DateTime?>(json['anfangsstandAm']),
+      hauptkonto: serializer.fromJson<bool>(json['hauptkonto']),
+      bestand: serializer.fromJson<bool>(json['bestand']),
+      geschlossenAm: serializer.fromJson<DateTime?>(json['geschlossenAm']),
+      position: serializer.fromJson<int>(json['position']),
+      kennung: serializer.fromJson<String>(json['kennung']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'name': serializer.toJson<String>(name),
+      'art': serializer.toJson<String>(art),
+      'inhaber': serializer.toJson<String>(inhaber),
+      'anfangsstand': serializer.toJson<double?>(anfangsstand),
+      'anfangsstandAm': serializer.toJson<DateTime?>(anfangsstandAm),
+      'hauptkonto': serializer.toJson<bool>(hauptkonto),
+      'bestand': serializer.toJson<bool>(bestand),
+      'geschlossenAm': serializer.toJson<DateTime?>(geschlossenAm),
+      'position': serializer.toJson<int>(position),
+      'kennung': serializer.toJson<String>(kennung),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  KontoZeile copyWith({
+    int? id,
+    String? name,
+    String? art,
+    String? inhaber,
+    Value<double?> anfangsstand = const Value.absent(),
+    Value<DateTime?> anfangsstandAm = const Value.absent(),
+    bool? hauptkonto,
+    bool? bestand,
+    Value<DateTime?> geschlossenAm = const Value.absent(),
+    int? position,
+    String? kennung,
+    String? notiz,
+  }) => KontoZeile(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    art: art ?? this.art,
+    inhaber: inhaber ?? this.inhaber,
+    anfangsstand: anfangsstand.present ? anfangsstand.value : this.anfangsstand,
+    anfangsstandAm: anfangsstandAm.present
+        ? anfangsstandAm.value
+        : this.anfangsstandAm,
+    hauptkonto: hauptkonto ?? this.hauptkonto,
+    bestand: bestand ?? this.bestand,
+    geschlossenAm: geschlossenAm.present
+        ? geschlossenAm.value
+        : this.geschlossenAm,
+    position: position ?? this.position,
+    kennung: kennung ?? this.kennung,
+    notiz: notiz ?? this.notiz,
+  );
+  KontoZeile copyWithCompanion(KontenCompanion data) {
+    return KontoZeile(
+      id: data.id.present ? data.id.value : this.id,
+      name: data.name.present ? data.name.value : this.name,
+      art: data.art.present ? data.art.value : this.art,
+      inhaber: data.inhaber.present ? data.inhaber.value : this.inhaber,
+      anfangsstand: data.anfangsstand.present
+          ? data.anfangsstand.value
+          : this.anfangsstand,
+      anfangsstandAm: data.anfangsstandAm.present
+          ? data.anfangsstandAm.value
+          : this.anfangsstandAm,
+      hauptkonto: data.hauptkonto.present
+          ? data.hauptkonto.value
+          : this.hauptkonto,
+      bestand: data.bestand.present ? data.bestand.value : this.bestand,
+      geschlossenAm: data.geschlossenAm.present
+          ? data.geschlossenAm.value
+          : this.geschlossenAm,
+      position: data.position.present ? data.position.value : this.position,
+      kennung: data.kennung.present ? data.kennung.value : this.kennung,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KontoZeile(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('art: $art, ')
+          ..write('inhaber: $inhaber, ')
+          ..write('anfangsstand: $anfangsstand, ')
+          ..write('anfangsstandAm: $anfangsstandAm, ')
+          ..write('hauptkonto: $hauptkonto, ')
+          ..write('bestand: $bestand, ')
+          ..write('geschlossenAm: $geschlossenAm, ')
+          ..write('position: $position, ')
+          ..write('kennung: $kennung, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    art,
+    inhaber,
+    anfangsstand,
+    anfangsstandAm,
+    hauptkonto,
+    bestand,
+    geschlossenAm,
+    position,
+    kennung,
+    notiz,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is KontoZeile &&
+          other.id == this.id &&
+          other.name == this.name &&
+          other.art == this.art &&
+          other.inhaber == this.inhaber &&
+          other.anfangsstand == this.anfangsstand &&
+          other.anfangsstandAm == this.anfangsstandAm &&
+          other.hauptkonto == this.hauptkonto &&
+          other.bestand == this.bestand &&
+          other.geschlossenAm == this.geschlossenAm &&
+          other.position == this.position &&
+          other.kennung == this.kennung &&
+          other.notiz == this.notiz);
+}
+
+class KontenCompanion extends UpdateCompanion<KontoZeile> {
+  final Value<int> id;
+  final Value<String> name;
+  final Value<String> art;
+  final Value<String> inhaber;
+  final Value<double?> anfangsstand;
+  final Value<DateTime?> anfangsstandAm;
+  final Value<bool> hauptkonto;
+  final Value<bool> bestand;
+  final Value<DateTime?> geschlossenAm;
+  final Value<int> position;
+  final Value<String> kennung;
+  final Value<String> notiz;
+  const KontenCompanion({
+    this.id = const Value.absent(),
+    this.name = const Value.absent(),
+    this.art = const Value.absent(),
+    this.inhaber = const Value.absent(),
+    this.anfangsstand = const Value.absent(),
+    this.anfangsstandAm = const Value.absent(),
+    this.hauptkonto = const Value.absent(),
+    this.bestand = const Value.absent(),
+    this.geschlossenAm = const Value.absent(),
+    this.position = const Value.absent(),
+    this.kennung = const Value.absent(),
+    this.notiz = const Value.absent(),
+  });
+  KontenCompanion.insert({
+    this.id = const Value.absent(),
+    required String name,
+    required String art,
+    this.inhaber = const Value.absent(),
+    this.anfangsstand = const Value.absent(),
+    this.anfangsstandAm = const Value.absent(),
+    this.hauptkonto = const Value.absent(),
+    this.bestand = const Value.absent(),
+    this.geschlossenAm = const Value.absent(),
+    this.position = const Value.absent(),
+    this.kennung = const Value.absent(),
+    this.notiz = const Value.absent(),
+  }) : name = Value(name),
+       art = Value(art);
+  static Insertable<KontoZeile> custom({
+    Expression<int>? id,
+    Expression<String>? name,
+    Expression<String>? art,
+    Expression<String>? inhaber,
+    Expression<double>? anfangsstand,
+    Expression<String>? anfangsstandAm,
+    Expression<bool>? hauptkonto,
+    Expression<bool>? bestand,
+    Expression<String>? geschlossenAm,
+    Expression<int>? position,
+    Expression<String>? kennung,
+    Expression<String>? notiz,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (name != null) 'name': name,
+      if (art != null) 'art': art,
+      if (inhaber != null) 'inhaber': inhaber,
+      if (anfangsstand != null) 'anfangsstand': anfangsstand,
+      if (anfangsstandAm != null) 'anfangsstand_am': anfangsstandAm,
+      if (hauptkonto != null) 'hauptkonto': hauptkonto,
+      if (bestand != null) 'bestand': bestand,
+      if (geschlossenAm != null) 'geschlossen_am': geschlossenAm,
+      if (position != null) 'position': position,
+      if (kennung != null) 'kennung': kennung,
+      if (notiz != null) 'notiz': notiz,
+    });
+  }
+
+  KontenCompanion copyWith({
+    Value<int>? id,
+    Value<String>? name,
+    Value<String>? art,
+    Value<String>? inhaber,
+    Value<double?>? anfangsstand,
+    Value<DateTime?>? anfangsstandAm,
+    Value<bool>? hauptkonto,
+    Value<bool>? bestand,
+    Value<DateTime?>? geschlossenAm,
+    Value<int>? position,
+    Value<String>? kennung,
+    Value<String>? notiz,
+  }) {
+    return KontenCompanion(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      art: art ?? this.art,
+      inhaber: inhaber ?? this.inhaber,
+      anfangsstand: anfangsstand ?? this.anfangsstand,
+      anfangsstandAm: anfangsstandAm ?? this.anfangsstandAm,
+      hauptkonto: hauptkonto ?? this.hauptkonto,
+      bestand: bestand ?? this.bestand,
+      geschlossenAm: geschlossenAm ?? this.geschlossenAm,
+      position: position ?? this.position,
+      kennung: kennung ?? this.kennung,
+      notiz: notiz ?? this.notiz,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (art.present) {
+      map['art'] = Variable<String>(art.value);
+    }
+    if (inhaber.present) {
+      map['inhaber'] = Variable<String>(inhaber.value);
+    }
+    if (anfangsstand.present) {
+      map['anfangsstand'] = Variable<double>(anfangsstand.value);
+    }
+    if (anfangsstandAm.present) {
+      map['anfangsstand_am'] = Variable<String>(
+        $KontenTable.$converteranfangsstandAmn.toSql(anfangsstandAm.value),
+      );
+    }
+    if (hauptkonto.present) {
+      map['hauptkonto'] = Variable<bool>(hauptkonto.value);
+    }
+    if (bestand.present) {
+      map['bestand'] = Variable<bool>(bestand.value);
+    }
+    if (geschlossenAm.present) {
+      map['geschlossen_am'] = Variable<String>(
+        $KontenTable.$convertergeschlossenAmn.toSql(geschlossenAm.value),
+      );
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (kennung.present) {
+      map['kennung'] = Variable<String>(kennung.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KontenCompanion(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('art: $art, ')
+          ..write('inhaber: $inhaber, ')
+          ..write('anfangsstand: $anfangsstand, ')
+          ..write('anfangsstandAm: $anfangsstandAm, ')
+          ..write('hauptkonto: $hauptkonto, ')
+          ..write('bestand: $bestand, ')
+          ..write('geschlossenAm: $geschlossenAm, ')
+          ..write('position: $position, ')
+          ..write('kennung: $kennung, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $KontoabgleicheTable extends Kontoabgleiche
+    with TableInfo<$KontoabgleicheTable, KontoabgleichZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $KontoabgleicheTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _kontoIdMeta = const VerificationMeta(
+    'kontoId',
+  );
+  @override
+  late final GeneratedColumn<int> kontoId = GeneratedColumn<int>(
+    'konto_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> datum =
+      GeneratedColumn<String>(
+        'datum',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($KontoabgleicheTable.$converterdatum);
+  static const VerificationMeta _kontostandMeta = const VerificationMeta(
+    'kontostand',
+  );
+  @override
+  late final GeneratedColumn<double> kontostand = GeneratedColumn<double>(
+    'kontostand',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, kontoId, datum, kontostand, notiz];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'kontoabgleiche';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<KontoabgleichZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('konto_id')) {
+      context.handle(
+        _kontoIdMeta,
+        kontoId.isAcceptableOrUnknown(data['konto_id']!, _kontoIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kontoIdMeta);
+    }
+    if (data.containsKey('kontostand')) {
+      context.handle(
+        _kontostandMeta,
+        kontostand.isAcceptableOrUnknown(data['kontostand']!, _kontostandMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kontostandMeta);
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {kontoId, datum},
+  ];
+  @override
+  KontoabgleichZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return KontoabgleichZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      kontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}konto_id'],
+      )!,
+      datum: $KontoabgleicheTable.$converterdatum.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}datum'],
+        )!,
+      ),
+      kontostand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kontostand'],
+      )!,
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $KontoabgleicheTable createAlias(String alias) {
+    return $KontoabgleicheTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converterdatum =
+      const DatumConverter();
+}
+
+class KontoabgleichZeile extends DataClass
+    implements Insertable<KontoabgleichZeile> {
+  final int id;
+
+  /// Kennung in [Konten]; ohne `references`, wie alle Verweise auf Konten.
+  final int kontoId;
+  final DateTime datum;
+
+  /// Stand laut Bank, negativ erlaubt.
+  final double kontostand;
+  final String notiz;
+  const KontoabgleichZeile({
+    required this.id,
+    required this.kontoId,
+    required this.datum,
+    required this.kontostand,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['konto_id'] = Variable<int>(kontoId);
+    {
+      map['datum'] = Variable<String>(
+        $KontoabgleicheTable.$converterdatum.toSql(datum),
+      );
+    }
+    map['kontostand'] = Variable<double>(kontostand);
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  KontoabgleicheCompanion toCompanion(bool nullToAbsent) {
+    return KontoabgleicheCompanion(
+      id: Value(id),
+      kontoId: Value(kontoId),
+      datum: Value(datum),
+      kontostand: Value(kontostand),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory KontoabgleichZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return KontoabgleichZeile(
+      id: serializer.fromJson<int>(json['id']),
+      kontoId: serializer.fromJson<int>(json['kontoId']),
+      datum: serializer.fromJson<DateTime>(json['datum']),
+      kontostand: serializer.fromJson<double>(json['kontostand']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'kontoId': serializer.toJson<int>(kontoId),
+      'datum': serializer.toJson<DateTime>(datum),
+      'kontostand': serializer.toJson<double>(kontostand),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  KontoabgleichZeile copyWith({
+    int? id,
+    int? kontoId,
+    DateTime? datum,
+    double? kontostand,
+    String? notiz,
+  }) => KontoabgleichZeile(
+    id: id ?? this.id,
+    kontoId: kontoId ?? this.kontoId,
+    datum: datum ?? this.datum,
+    kontostand: kontostand ?? this.kontostand,
+    notiz: notiz ?? this.notiz,
+  );
+  KontoabgleichZeile copyWithCompanion(KontoabgleicheCompanion data) {
+    return KontoabgleichZeile(
+      id: data.id.present ? data.id.value : this.id,
+      kontoId: data.kontoId.present ? data.kontoId.value : this.kontoId,
+      datum: data.datum.present ? data.datum.value : this.datum,
+      kontostand: data.kontostand.present
+          ? data.kontostand.value
+          : this.kontostand,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KontoabgleichZeile(')
+          ..write('id: $id, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('datum: $datum, ')
+          ..write('kontostand: $kontostand, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, kontoId, datum, kontostand, notiz);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is KontoabgleichZeile &&
+          other.id == this.id &&
+          other.kontoId == this.kontoId &&
+          other.datum == this.datum &&
+          other.kontostand == this.kontostand &&
+          other.notiz == this.notiz);
+}
+
+class KontoabgleicheCompanion extends UpdateCompanion<KontoabgleichZeile> {
+  final Value<int> id;
+  final Value<int> kontoId;
+  final Value<DateTime> datum;
+  final Value<double> kontostand;
+  final Value<String> notiz;
+  const KontoabgleicheCompanion({
+    this.id = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.datum = const Value.absent(),
+    this.kontostand = const Value.absent(),
+    this.notiz = const Value.absent(),
+  });
+  KontoabgleicheCompanion.insert({
+    this.id = const Value.absent(),
+    required int kontoId,
+    required DateTime datum,
+    required double kontostand,
+    this.notiz = const Value.absent(),
+  }) : kontoId = Value(kontoId),
+       datum = Value(datum),
+       kontostand = Value(kontostand);
+  static Insertable<KontoabgleichZeile> custom({
+    Expression<int>? id,
+    Expression<int>? kontoId,
+    Expression<String>? datum,
+    Expression<double>? kontostand,
+    Expression<String>? notiz,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kontoId != null) 'konto_id': kontoId,
+      if (datum != null) 'datum': datum,
+      if (kontostand != null) 'kontostand': kontostand,
+      if (notiz != null) 'notiz': notiz,
+    });
+  }
+
+  KontoabgleicheCompanion copyWith({
+    Value<int>? id,
+    Value<int>? kontoId,
+    Value<DateTime>? datum,
+    Value<double>? kontostand,
+    Value<String>? notiz,
+  }) {
+    return KontoabgleicheCompanion(
+      id: id ?? this.id,
+      kontoId: kontoId ?? this.kontoId,
+      datum: datum ?? this.datum,
+      kontostand: kontostand ?? this.kontostand,
+      notiz: notiz ?? this.notiz,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (kontoId.present) {
+      map['konto_id'] = Variable<int>(kontoId.value);
+    }
+    if (datum.present) {
+      map['datum'] = Variable<String>(
+        $KontoabgleicheTable.$converterdatum.toSql(datum.value),
+      );
+    }
+    if (kontostand.present) {
+      map['kontostand'] = Variable<double>(kontostand.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KontoabgleicheCompanion(')
+          ..write('id: $id, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('datum: $datum, ')
+          ..write('kontostand: $kontostand, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ImportlaeufeTable extends Importlaeufe
+    with TableInfo<$ImportlaeufeTable, ImportlaufZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ImportlaeufeTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _kontoIdMeta = const VerificationMeta(
+    'kontoId',
+  );
+  @override
+  late final GeneratedColumn<int> kontoId = GeneratedColumn<int>(
+    'konto_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _dateinameMeta = const VerificationMeta(
+    'dateiname',
+  );
+  @override
+  late final GeneratedColumn<String> dateiname = GeneratedColumn<String>(
+    'dateiname',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> eingelesenAm =
+      GeneratedColumn<String>(
+        'eingelesen_am',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ImportlaeufeTable.$convertereingelesenAm);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> von =
+      GeneratedColumn<String>(
+        'von',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ImportlaeufeTable.$convertervon);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> bis =
+      GeneratedColumn<String>(
+        'bis',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ImportlaeufeTable.$converterbis);
+  static const VerificationMeta _gelesenMeta = const VerificationMeta(
+    'gelesen',
+  );
+  @override
+  late final GeneratedColumn<int> gelesen = GeneratedColumn<int>(
+    'gelesen',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _neuMeta = const VerificationMeta('neu');
+  @override
+  late final GeneratedColumn<int> neu = GeneratedColumn<int>(
+    'neu',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _uebersprungenMeta = const VerificationMeta(
+    'uebersprungen',
+  );
+  @override
+  late final GeneratedColumn<int> uebersprungen = GeneratedColumn<int>(
+    'uebersprungen',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _vorgemerktMeta = const VerificationMeta(
+    'vorgemerkt',
+  );
+  @override
+  late final GeneratedColumn<int> vorgemerkt = GeneratedColumn<int>(
+    'vorgemerkt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _vorAnfangMeta = const VerificationMeta(
+    'vorAnfang',
+  );
+  @override
+  late final GeneratedColumn<int> vorAnfang = GeneratedColumn<int>(
+    'vor_anfang',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _nachSchlussMeta = const VerificationMeta(
+    'nachSchluss',
+  );
+  @override
+  late final GeneratedColumn<int> nachSchluss = GeneratedColumn<int>(
+    'nach_schluss',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _bekanntMeta = const VerificationMeta(
+    'bekannt',
+  );
+  @override
+  late final GeneratedColumn<int> bekannt = GeneratedColumn<int>(
+    'bekannt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _bankstandMeta = const VerificationMeta(
+    'bankstand',
+  );
+  @override
+  late final GeneratedColumn<double> bankstand = GeneratedColumn<double>(
+    'bankstand',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> bankstandAm =
+      GeneratedColumn<String>(
+        'bankstand_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($ImportlaeufeTable.$converterbankstandAmn);
+  static const VerificationMeta _importformatMeta = const VerificationMeta(
+    'importformat',
+  );
+  @override
+  late final GeneratedColumn<String> importformat = GeneratedColumn<String>(
+    'importformat',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    kontoId,
+    dateiname,
+    eingelesenAm,
+    von,
+    bis,
+    gelesen,
+    neu,
+    uebersprungen,
+    vorgemerkt,
+    vorAnfang,
+    nachSchluss,
+    bekannt,
+    bankstand,
+    bankstandAm,
+    importformat,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'importlaeufe';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImportlaufZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('konto_id')) {
+      context.handle(
+        _kontoIdMeta,
+        kontoId.isAcceptableOrUnknown(data['konto_id']!, _kontoIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kontoIdMeta);
+    }
+    if (data.containsKey('dateiname')) {
+      context.handle(
+        _dateinameMeta,
+        dateiname.isAcceptableOrUnknown(data['dateiname']!, _dateinameMeta),
+      );
+    }
+    if (data.containsKey('gelesen')) {
+      context.handle(
+        _gelesenMeta,
+        gelesen.isAcceptableOrUnknown(data['gelesen']!, _gelesenMeta),
+      );
+    }
+    if (data.containsKey('neu')) {
+      context.handle(
+        _neuMeta,
+        neu.isAcceptableOrUnknown(data['neu']!, _neuMeta),
+      );
+    }
+    if (data.containsKey('uebersprungen')) {
+      context.handle(
+        _uebersprungenMeta,
+        uebersprungen.isAcceptableOrUnknown(
+          data['uebersprungen']!,
+          _uebersprungenMeta,
+        ),
+      );
+    }
+    if (data.containsKey('vorgemerkt')) {
+      context.handle(
+        _vorgemerktMeta,
+        vorgemerkt.isAcceptableOrUnknown(data['vorgemerkt']!, _vorgemerktMeta),
+      );
+    }
+    if (data.containsKey('vor_anfang')) {
+      context.handle(
+        _vorAnfangMeta,
+        vorAnfang.isAcceptableOrUnknown(data['vor_anfang']!, _vorAnfangMeta),
+      );
+    }
+    if (data.containsKey('nach_schluss')) {
+      context.handle(
+        _nachSchlussMeta,
+        nachSchluss.isAcceptableOrUnknown(
+          data['nach_schluss']!,
+          _nachSchlussMeta,
+        ),
+      );
+    }
+    if (data.containsKey('bekannt')) {
+      context.handle(
+        _bekanntMeta,
+        bekannt.isAcceptableOrUnknown(data['bekannt']!, _bekanntMeta),
+      );
+    }
+    if (data.containsKey('bankstand')) {
+      context.handle(
+        _bankstandMeta,
+        bankstand.isAcceptableOrUnknown(data['bankstand']!, _bankstandMeta),
+      );
+    }
+    if (data.containsKey('importformat')) {
+      context.handle(
+        _importformatMeta,
+        importformat.isAcceptableOrUnknown(
+          data['importformat']!,
+          _importformatMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ImportlaufZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImportlaufZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      kontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}konto_id'],
+      )!,
+      dateiname: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}dateiname'],
+      )!,
+      eingelesenAm: $ImportlaeufeTable.$convertereingelesenAm.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}eingelesen_am'],
+        )!,
+      ),
+      von: $ImportlaeufeTable.$convertervon.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}von'],
+        )!,
+      ),
+      bis: $ImportlaeufeTable.$converterbis.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bis'],
+        )!,
+      ),
+      gelesen: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}gelesen'],
+      )!,
+      neu: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}neu'],
+      )!,
+      uebersprungen: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}uebersprungen'],
+      )!,
+      vorgemerkt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}vorgemerkt'],
+      )!,
+      vorAnfang: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}vor_anfang'],
+      )!,
+      nachSchluss: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}nach_schluss'],
+      )!,
+      bekannt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bekannt'],
+      )!,
+      bankstand: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}bankstand'],
+      ),
+      bankstandAm: $ImportlaeufeTable.$converterbankstandAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bankstand_am'],
+        ),
+      ),
+      importformat: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}importformat'],
+      )!,
+    );
+  }
+
+  @override
+  $ImportlaeufeTable createAlias(String alias) {
+    return $ImportlaeufeTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertereingelesenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime, String> $convertervon = const DatumConverter();
+  static TypeConverter<DateTime, String> $converterbis = const DatumConverter();
+  static TypeConverter<DateTime, String> $converterbankstandAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbankstandAmn =
+      NullAwareTypeConverter.wrap($converterbankstandAm);
+}
+
+class ImportlaufZeile extends DataClass implements Insertable<ImportlaufZeile> {
+  final int id;
+  final int kontoId;
+  final String dateiname;
+
+  /// Stichtag beim Einlesen.
+  final DateTime eingelesenAm;
+
+  /// Frühester und spätester Buchungstag der lesbaren Umsätze der Datei ohne
+  /// die vorgemerkten; die Grenzen des Kontos bleiben außer Acht.
+  final DateTime von;
+  final DateTime bis;
+  final int gelesen;
+  final int neu;
+
+  /// Die unlesbaren Zeilen der Datei.
+  final int uebersprungen;
+  final int vorgemerkt;
+  final int vorAnfang;
+  final int nachSchluss;
+  final int bekannt;
+
+  /// Bankstand aus der Datei, wenn sie einen nennt.
+  final double? bankstand;
+  final DateTime? bankstandAm;
+
+  /// Gemerkte Spaltenwahl der Datei als JSON; '' heißt „nichts gemerkt“.
+  final String importformat;
+  const ImportlaufZeile({
+    required this.id,
+    required this.kontoId,
+    required this.dateiname,
+    required this.eingelesenAm,
+    required this.von,
+    required this.bis,
+    required this.gelesen,
+    required this.neu,
+    required this.uebersprungen,
+    required this.vorgemerkt,
+    required this.vorAnfang,
+    required this.nachSchluss,
+    required this.bekannt,
+    this.bankstand,
+    this.bankstandAm,
+    required this.importformat,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['konto_id'] = Variable<int>(kontoId);
+    map['dateiname'] = Variable<String>(dateiname);
+    {
+      map['eingelesen_am'] = Variable<String>(
+        $ImportlaeufeTable.$convertereingelesenAm.toSql(eingelesenAm),
+      );
+    }
+    {
+      map['von'] = Variable<String>(
+        $ImportlaeufeTable.$convertervon.toSql(von),
+      );
+    }
+    {
+      map['bis'] = Variable<String>(
+        $ImportlaeufeTable.$converterbis.toSql(bis),
+      );
+    }
+    map['gelesen'] = Variable<int>(gelesen);
+    map['neu'] = Variable<int>(neu);
+    map['uebersprungen'] = Variable<int>(uebersprungen);
+    map['vorgemerkt'] = Variable<int>(vorgemerkt);
+    map['vor_anfang'] = Variable<int>(vorAnfang);
+    map['nach_schluss'] = Variable<int>(nachSchluss);
+    map['bekannt'] = Variable<int>(bekannt);
+    if (!nullToAbsent || bankstand != null) {
+      map['bankstand'] = Variable<double>(bankstand);
+    }
+    if (!nullToAbsent || bankstandAm != null) {
+      map['bankstand_am'] = Variable<String>(
+        $ImportlaeufeTable.$converterbankstandAmn.toSql(bankstandAm),
+      );
+    }
+    map['importformat'] = Variable<String>(importformat);
+    return map;
+  }
+
+  ImportlaeufeCompanion toCompanion(bool nullToAbsent) {
+    return ImportlaeufeCompanion(
+      id: Value(id),
+      kontoId: Value(kontoId),
+      dateiname: Value(dateiname),
+      eingelesenAm: Value(eingelesenAm),
+      von: Value(von),
+      bis: Value(bis),
+      gelesen: Value(gelesen),
+      neu: Value(neu),
+      uebersprungen: Value(uebersprungen),
+      vorgemerkt: Value(vorgemerkt),
+      vorAnfang: Value(vorAnfang),
+      nachSchluss: Value(nachSchluss),
+      bekannt: Value(bekannt),
+      bankstand: bankstand == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bankstand),
+      bankstandAm: bankstandAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bankstandAm),
+      importformat: Value(importformat),
+    );
+  }
+
+  factory ImportlaufZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImportlaufZeile(
+      id: serializer.fromJson<int>(json['id']),
+      kontoId: serializer.fromJson<int>(json['kontoId']),
+      dateiname: serializer.fromJson<String>(json['dateiname']),
+      eingelesenAm: serializer.fromJson<DateTime>(json['eingelesenAm']),
+      von: serializer.fromJson<DateTime>(json['von']),
+      bis: serializer.fromJson<DateTime>(json['bis']),
+      gelesen: serializer.fromJson<int>(json['gelesen']),
+      neu: serializer.fromJson<int>(json['neu']),
+      uebersprungen: serializer.fromJson<int>(json['uebersprungen']),
+      vorgemerkt: serializer.fromJson<int>(json['vorgemerkt']),
+      vorAnfang: serializer.fromJson<int>(json['vorAnfang']),
+      nachSchluss: serializer.fromJson<int>(json['nachSchluss']),
+      bekannt: serializer.fromJson<int>(json['bekannt']),
+      bankstand: serializer.fromJson<double?>(json['bankstand']),
+      bankstandAm: serializer.fromJson<DateTime?>(json['bankstandAm']),
+      importformat: serializer.fromJson<String>(json['importformat']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'kontoId': serializer.toJson<int>(kontoId),
+      'dateiname': serializer.toJson<String>(dateiname),
+      'eingelesenAm': serializer.toJson<DateTime>(eingelesenAm),
+      'von': serializer.toJson<DateTime>(von),
+      'bis': serializer.toJson<DateTime>(bis),
+      'gelesen': serializer.toJson<int>(gelesen),
+      'neu': serializer.toJson<int>(neu),
+      'uebersprungen': serializer.toJson<int>(uebersprungen),
+      'vorgemerkt': serializer.toJson<int>(vorgemerkt),
+      'vorAnfang': serializer.toJson<int>(vorAnfang),
+      'nachSchluss': serializer.toJson<int>(nachSchluss),
+      'bekannt': serializer.toJson<int>(bekannt),
+      'bankstand': serializer.toJson<double?>(bankstand),
+      'bankstandAm': serializer.toJson<DateTime?>(bankstandAm),
+      'importformat': serializer.toJson<String>(importformat),
+    };
+  }
+
+  ImportlaufZeile copyWith({
+    int? id,
+    int? kontoId,
+    String? dateiname,
+    DateTime? eingelesenAm,
+    DateTime? von,
+    DateTime? bis,
+    int? gelesen,
+    int? neu,
+    int? uebersprungen,
+    int? vorgemerkt,
+    int? vorAnfang,
+    int? nachSchluss,
+    int? bekannt,
+    Value<double?> bankstand = const Value.absent(),
+    Value<DateTime?> bankstandAm = const Value.absent(),
+    String? importformat,
+  }) => ImportlaufZeile(
+    id: id ?? this.id,
+    kontoId: kontoId ?? this.kontoId,
+    dateiname: dateiname ?? this.dateiname,
+    eingelesenAm: eingelesenAm ?? this.eingelesenAm,
+    von: von ?? this.von,
+    bis: bis ?? this.bis,
+    gelesen: gelesen ?? this.gelesen,
+    neu: neu ?? this.neu,
+    uebersprungen: uebersprungen ?? this.uebersprungen,
+    vorgemerkt: vorgemerkt ?? this.vorgemerkt,
+    vorAnfang: vorAnfang ?? this.vorAnfang,
+    nachSchluss: nachSchluss ?? this.nachSchluss,
+    bekannt: bekannt ?? this.bekannt,
+    bankstand: bankstand.present ? bankstand.value : this.bankstand,
+    bankstandAm: bankstandAm.present ? bankstandAm.value : this.bankstandAm,
+    importformat: importformat ?? this.importformat,
+  );
+  ImportlaufZeile copyWithCompanion(ImportlaeufeCompanion data) {
+    return ImportlaufZeile(
+      id: data.id.present ? data.id.value : this.id,
+      kontoId: data.kontoId.present ? data.kontoId.value : this.kontoId,
+      dateiname: data.dateiname.present ? data.dateiname.value : this.dateiname,
+      eingelesenAm: data.eingelesenAm.present
+          ? data.eingelesenAm.value
+          : this.eingelesenAm,
+      von: data.von.present ? data.von.value : this.von,
+      bis: data.bis.present ? data.bis.value : this.bis,
+      gelesen: data.gelesen.present ? data.gelesen.value : this.gelesen,
+      neu: data.neu.present ? data.neu.value : this.neu,
+      uebersprungen: data.uebersprungen.present
+          ? data.uebersprungen.value
+          : this.uebersprungen,
+      vorgemerkt: data.vorgemerkt.present
+          ? data.vorgemerkt.value
+          : this.vorgemerkt,
+      vorAnfang: data.vorAnfang.present ? data.vorAnfang.value : this.vorAnfang,
+      nachSchluss: data.nachSchluss.present
+          ? data.nachSchluss.value
+          : this.nachSchluss,
+      bekannt: data.bekannt.present ? data.bekannt.value : this.bekannt,
+      bankstand: data.bankstand.present ? data.bankstand.value : this.bankstand,
+      bankstandAm: data.bankstandAm.present
+          ? data.bankstandAm.value
+          : this.bankstandAm,
+      importformat: data.importformat.present
+          ? data.importformat.value
+          : this.importformat,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportlaufZeile(')
+          ..write('id: $id, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('dateiname: $dateiname, ')
+          ..write('eingelesenAm: $eingelesenAm, ')
+          ..write('von: $von, ')
+          ..write('bis: $bis, ')
+          ..write('gelesen: $gelesen, ')
+          ..write('neu: $neu, ')
+          ..write('uebersprungen: $uebersprungen, ')
+          ..write('vorgemerkt: $vorgemerkt, ')
+          ..write('vorAnfang: $vorAnfang, ')
+          ..write('nachSchluss: $nachSchluss, ')
+          ..write('bekannt: $bekannt, ')
+          ..write('bankstand: $bankstand, ')
+          ..write('bankstandAm: $bankstandAm, ')
+          ..write('importformat: $importformat')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kontoId,
+    dateiname,
+    eingelesenAm,
+    von,
+    bis,
+    gelesen,
+    neu,
+    uebersprungen,
+    vorgemerkt,
+    vorAnfang,
+    nachSchluss,
+    bekannt,
+    bankstand,
+    bankstandAm,
+    importformat,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImportlaufZeile &&
+          other.id == this.id &&
+          other.kontoId == this.kontoId &&
+          other.dateiname == this.dateiname &&
+          other.eingelesenAm == this.eingelesenAm &&
+          other.von == this.von &&
+          other.bis == this.bis &&
+          other.gelesen == this.gelesen &&
+          other.neu == this.neu &&
+          other.uebersprungen == this.uebersprungen &&
+          other.vorgemerkt == this.vorgemerkt &&
+          other.vorAnfang == this.vorAnfang &&
+          other.nachSchluss == this.nachSchluss &&
+          other.bekannt == this.bekannt &&
+          other.bankstand == this.bankstand &&
+          other.bankstandAm == this.bankstandAm &&
+          other.importformat == this.importformat);
+}
+
+class ImportlaeufeCompanion extends UpdateCompanion<ImportlaufZeile> {
+  final Value<int> id;
+  final Value<int> kontoId;
+  final Value<String> dateiname;
+  final Value<DateTime> eingelesenAm;
+  final Value<DateTime> von;
+  final Value<DateTime> bis;
+  final Value<int> gelesen;
+  final Value<int> neu;
+  final Value<int> uebersprungen;
+  final Value<int> vorgemerkt;
+  final Value<int> vorAnfang;
+  final Value<int> nachSchluss;
+  final Value<int> bekannt;
+  final Value<double?> bankstand;
+  final Value<DateTime?> bankstandAm;
+  final Value<String> importformat;
+  const ImportlaeufeCompanion({
+    this.id = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.dateiname = const Value.absent(),
+    this.eingelesenAm = const Value.absent(),
+    this.von = const Value.absent(),
+    this.bis = const Value.absent(),
+    this.gelesen = const Value.absent(),
+    this.neu = const Value.absent(),
+    this.uebersprungen = const Value.absent(),
+    this.vorgemerkt = const Value.absent(),
+    this.vorAnfang = const Value.absent(),
+    this.nachSchluss = const Value.absent(),
+    this.bekannt = const Value.absent(),
+    this.bankstand = const Value.absent(),
+    this.bankstandAm = const Value.absent(),
+    this.importformat = const Value.absent(),
+  });
+  ImportlaeufeCompanion.insert({
+    this.id = const Value.absent(),
+    required int kontoId,
+    this.dateiname = const Value.absent(),
+    required DateTime eingelesenAm,
+    required DateTime von,
+    required DateTime bis,
+    this.gelesen = const Value.absent(),
+    this.neu = const Value.absent(),
+    this.uebersprungen = const Value.absent(),
+    this.vorgemerkt = const Value.absent(),
+    this.vorAnfang = const Value.absent(),
+    this.nachSchluss = const Value.absent(),
+    this.bekannt = const Value.absent(),
+    this.bankstand = const Value.absent(),
+    this.bankstandAm = const Value.absent(),
+    this.importformat = const Value.absent(),
+  }) : kontoId = Value(kontoId),
+       eingelesenAm = Value(eingelesenAm),
+       von = Value(von),
+       bis = Value(bis);
+  static Insertable<ImportlaufZeile> custom({
+    Expression<int>? id,
+    Expression<int>? kontoId,
+    Expression<String>? dateiname,
+    Expression<String>? eingelesenAm,
+    Expression<String>? von,
+    Expression<String>? bis,
+    Expression<int>? gelesen,
+    Expression<int>? neu,
+    Expression<int>? uebersprungen,
+    Expression<int>? vorgemerkt,
+    Expression<int>? vorAnfang,
+    Expression<int>? nachSchluss,
+    Expression<int>? bekannt,
+    Expression<double>? bankstand,
+    Expression<String>? bankstandAm,
+    Expression<String>? importformat,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kontoId != null) 'konto_id': kontoId,
+      if (dateiname != null) 'dateiname': dateiname,
+      if (eingelesenAm != null) 'eingelesen_am': eingelesenAm,
+      if (von != null) 'von': von,
+      if (bis != null) 'bis': bis,
+      if (gelesen != null) 'gelesen': gelesen,
+      if (neu != null) 'neu': neu,
+      if (uebersprungen != null) 'uebersprungen': uebersprungen,
+      if (vorgemerkt != null) 'vorgemerkt': vorgemerkt,
+      if (vorAnfang != null) 'vor_anfang': vorAnfang,
+      if (nachSchluss != null) 'nach_schluss': nachSchluss,
+      if (bekannt != null) 'bekannt': bekannt,
+      if (bankstand != null) 'bankstand': bankstand,
+      if (bankstandAm != null) 'bankstand_am': bankstandAm,
+      if (importformat != null) 'importformat': importformat,
+    });
+  }
+
+  ImportlaeufeCompanion copyWith({
+    Value<int>? id,
+    Value<int>? kontoId,
+    Value<String>? dateiname,
+    Value<DateTime>? eingelesenAm,
+    Value<DateTime>? von,
+    Value<DateTime>? bis,
+    Value<int>? gelesen,
+    Value<int>? neu,
+    Value<int>? uebersprungen,
+    Value<int>? vorgemerkt,
+    Value<int>? vorAnfang,
+    Value<int>? nachSchluss,
+    Value<int>? bekannt,
+    Value<double?>? bankstand,
+    Value<DateTime?>? bankstandAm,
+    Value<String>? importformat,
+  }) {
+    return ImportlaeufeCompanion(
+      id: id ?? this.id,
+      kontoId: kontoId ?? this.kontoId,
+      dateiname: dateiname ?? this.dateiname,
+      eingelesenAm: eingelesenAm ?? this.eingelesenAm,
+      von: von ?? this.von,
+      bis: bis ?? this.bis,
+      gelesen: gelesen ?? this.gelesen,
+      neu: neu ?? this.neu,
+      uebersprungen: uebersprungen ?? this.uebersprungen,
+      vorgemerkt: vorgemerkt ?? this.vorgemerkt,
+      vorAnfang: vorAnfang ?? this.vorAnfang,
+      nachSchluss: nachSchluss ?? this.nachSchluss,
+      bekannt: bekannt ?? this.bekannt,
+      bankstand: bankstand ?? this.bankstand,
+      bankstandAm: bankstandAm ?? this.bankstandAm,
+      importformat: importformat ?? this.importformat,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (kontoId.present) {
+      map['konto_id'] = Variable<int>(kontoId.value);
+    }
+    if (dateiname.present) {
+      map['dateiname'] = Variable<String>(dateiname.value);
+    }
+    if (eingelesenAm.present) {
+      map['eingelesen_am'] = Variable<String>(
+        $ImportlaeufeTable.$convertereingelesenAm.toSql(eingelesenAm.value),
+      );
+    }
+    if (von.present) {
+      map['von'] = Variable<String>(
+        $ImportlaeufeTable.$convertervon.toSql(von.value),
+      );
+    }
+    if (bis.present) {
+      map['bis'] = Variable<String>(
+        $ImportlaeufeTable.$converterbis.toSql(bis.value),
+      );
+    }
+    if (gelesen.present) {
+      map['gelesen'] = Variable<int>(gelesen.value);
+    }
+    if (neu.present) {
+      map['neu'] = Variable<int>(neu.value);
+    }
+    if (uebersprungen.present) {
+      map['uebersprungen'] = Variable<int>(uebersprungen.value);
+    }
+    if (vorgemerkt.present) {
+      map['vorgemerkt'] = Variable<int>(vorgemerkt.value);
+    }
+    if (vorAnfang.present) {
+      map['vor_anfang'] = Variable<int>(vorAnfang.value);
+    }
+    if (nachSchluss.present) {
+      map['nach_schluss'] = Variable<int>(nachSchluss.value);
+    }
+    if (bekannt.present) {
+      map['bekannt'] = Variable<int>(bekannt.value);
+    }
+    if (bankstand.present) {
+      map['bankstand'] = Variable<double>(bankstand.value);
+    }
+    if (bankstandAm.present) {
+      map['bankstand_am'] = Variable<String>(
+        $ImportlaeufeTable.$converterbankstandAmn.toSql(bankstandAm.value),
+      );
+    }
+    if (importformat.present) {
+      map['importformat'] = Variable<String>(importformat.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportlaeufeCompanion(')
+          ..write('id: $id, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('dateiname: $dateiname, ')
+          ..write('eingelesenAm: $eingelesenAm, ')
+          ..write('von: $von, ')
+          ..write('bis: $bis, ')
+          ..write('gelesen: $gelesen, ')
+          ..write('neu: $neu, ')
+          ..write('uebersprungen: $uebersprungen, ')
+          ..write('vorgemerkt: $vorgemerkt, ')
+          ..write('vorAnfang: $vorAnfang, ')
+          ..write('nachSchluss: $nachSchluss, ')
+          ..write('bekannt: $bekannt, ')
+          ..write('bankstand: $bankstand, ')
+          ..write('bankstandAm: $bankstandAm, ')
+          ..write('importformat: $importformat')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ImportverlaufTable extends Importverlauf
+    with TableInfo<$ImportverlaufTable, ImportverlaufZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ImportverlaufTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _kontoIdMeta = const VerificationMeta(
+    'kontoId',
+  );
+  @override
+  late final GeneratedColumn<int> kontoId = GeneratedColumn<int>(
+    'konto_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _importlaufIdMeta = const VerificationMeta(
+    'importlaufId',
+  );
+  @override
+  late final GeneratedColumn<int> importlaufId = GeneratedColumn<int>(
+    'importlauf_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> buchungstag =
+      GeneratedColumn<String>(
+        'buchungstag',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ImportverlaufTable.$converterbuchungstag);
+  static const VerificationMeta _verwendungszweckMeta = const VerificationMeta(
+    'verwendungszweck',
+  );
+  @override
+  late final GeneratedColumn<String> verwendungszweck = GeneratedColumn<String>(
+    'verwendungszweck',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _betragMeta = const VerificationMeta('betrag');
+  @override
+  late final GeneratedColumn<double> betrag = GeneratedColumn<double>(
+    'betrag',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _buchungIdMeta = const VerificationMeta(
+    'buchungId',
+  );
+  @override
+  late final GeneratedColumn<int> buchungId = GeneratedColumn<int>(
+    'buchung_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zahlungIdMeta = const VerificationMeta(
+    'zahlungId',
+  );
+  @override
+  late final GeneratedColumn<int> zahlungId = GeneratedColumn<int>(
+    'zahlung_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> verarbeitetAm =
+      GeneratedColumn<String>(
+        'verarbeitet_am',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ImportverlaufTable.$converterverarbeitetAm);
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    kontoId,
+    importlaufId,
+    buchungstag,
+    verwendungszweck,
+    betrag,
+    status,
+    buchungId,
+    zahlungId,
+    verarbeitetAm,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'importverlauf';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImportverlaufZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('konto_id')) {
+      context.handle(
+        _kontoIdMeta,
+        kontoId.isAcceptableOrUnknown(data['konto_id']!, _kontoIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kontoIdMeta);
+    }
+    if (data.containsKey('importlauf_id')) {
+      context.handle(
+        _importlaufIdMeta,
+        importlaufId.isAcceptableOrUnknown(
+          data['importlauf_id']!,
+          _importlaufIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('verwendungszweck')) {
+      context.handle(
+        _verwendungszweckMeta,
+        verwendungszweck.isAcceptableOrUnknown(
+          data['verwendungszweck']!,
+          _verwendungszweckMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_verwendungszweckMeta);
+    }
+    if (data.containsKey('betrag')) {
+      context.handle(
+        _betragMeta,
+        betrag.isAcceptableOrUnknown(data['betrag']!, _betragMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_betragMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_statusMeta);
+    }
+    if (data.containsKey('buchung_id')) {
+      context.handle(
+        _buchungIdMeta,
+        buchungId.isAcceptableOrUnknown(data['buchung_id']!, _buchungIdMeta),
+      );
+    }
+    if (data.containsKey('zahlung_id')) {
+      context.handle(
+        _zahlungIdMeta,
+        zahlungId.isAcceptableOrUnknown(data['zahlung_id']!, _zahlungIdMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ImportverlaufZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImportverlaufZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      kontoId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}konto_id'],
+      )!,
+      importlaufId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}importlauf_id'],
+      ),
+      buchungstag: $ImportverlaufTable.$converterbuchungstag.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}buchungstag'],
+        )!,
+      ),
+      verwendungszweck: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}verwendungszweck'],
+      )!,
+      betrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      buchungId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}buchung_id'],
+      ),
+      zahlungId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zahlung_id'],
+      ),
+      verarbeitetAm: $ImportverlaufTable.$converterverarbeitetAm.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}verarbeitet_am'],
+        )!,
+      ),
+    );
+  }
+
+  @override
+  $ImportverlaufTable createAlias(String alias) {
+    return $ImportverlaufTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converterbuchungstag =
+      const DatumConverter();
+  static TypeConverter<DateTime, String> $converterverarbeitetAm =
+      const DatumConverter();
+}
+
+class ImportverlaufZeile extends DataClass
+    implements Insertable<ImportverlaufZeile> {
+  final int id;
+  final int kontoId;
+
+  /// Einlesevorgang, aus dem die Zeile kam; ohne `references`.
+  final int? importlaufId;
+  final DateTime buchungstag;
+  final String verwendungszweck;
+
+  /// Wie [Importzeilen.betrag] nach „Vorzeichen umkehren“: positiv = Eingang.
+  final double betrag;
+
+  /// 'übernommen', 'erledigt' oder 'entfernt'.
+  final String status;
+
+  /// Angelegte bzw. verknüpfte Buchung oder Zahlung; ohne `references`.
+  final int? buchungId;
+  final int? zahlungId;
+
+  /// Stichtag der Verarbeitung.
+  final DateTime verarbeitetAm;
+  const ImportverlaufZeile({
+    required this.id,
+    required this.kontoId,
+    this.importlaufId,
+    required this.buchungstag,
+    required this.verwendungszweck,
+    required this.betrag,
+    required this.status,
+    this.buchungId,
+    this.zahlungId,
+    required this.verarbeitetAm,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['konto_id'] = Variable<int>(kontoId);
+    if (!nullToAbsent || importlaufId != null) {
+      map['importlauf_id'] = Variable<int>(importlaufId);
+    }
+    {
+      map['buchungstag'] = Variable<String>(
+        $ImportverlaufTable.$converterbuchungstag.toSql(buchungstag),
+      );
+    }
+    map['verwendungszweck'] = Variable<String>(verwendungszweck);
+    map['betrag'] = Variable<double>(betrag);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || buchungId != null) {
+      map['buchung_id'] = Variable<int>(buchungId);
+    }
+    if (!nullToAbsent || zahlungId != null) {
+      map['zahlung_id'] = Variable<int>(zahlungId);
+    }
+    {
+      map['verarbeitet_am'] = Variable<String>(
+        $ImportverlaufTable.$converterverarbeitetAm.toSql(verarbeitetAm),
+      );
+    }
+    return map;
+  }
+
+  ImportverlaufCompanion toCompanion(bool nullToAbsent) {
+    return ImportverlaufCompanion(
+      id: Value(id),
+      kontoId: Value(kontoId),
+      importlaufId: importlaufId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(importlaufId),
+      buchungstag: Value(buchungstag),
+      verwendungszweck: Value(verwendungszweck),
+      betrag: Value(betrag),
+      status: Value(status),
+      buchungId: buchungId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(buchungId),
+      zahlungId: zahlungId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlungId),
+      verarbeitetAm: Value(verarbeitetAm),
+    );
+  }
+
+  factory ImportverlaufZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImportverlaufZeile(
+      id: serializer.fromJson<int>(json['id']),
+      kontoId: serializer.fromJson<int>(json['kontoId']),
+      importlaufId: serializer.fromJson<int?>(json['importlaufId']),
+      buchungstag: serializer.fromJson<DateTime>(json['buchungstag']),
+      verwendungszweck: serializer.fromJson<String>(json['verwendungszweck']),
+      betrag: serializer.fromJson<double>(json['betrag']),
+      status: serializer.fromJson<String>(json['status']),
+      buchungId: serializer.fromJson<int?>(json['buchungId']),
+      zahlungId: serializer.fromJson<int?>(json['zahlungId']),
+      verarbeitetAm: serializer.fromJson<DateTime>(json['verarbeitetAm']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'kontoId': serializer.toJson<int>(kontoId),
+      'importlaufId': serializer.toJson<int?>(importlaufId),
+      'buchungstag': serializer.toJson<DateTime>(buchungstag),
+      'verwendungszweck': serializer.toJson<String>(verwendungszweck),
+      'betrag': serializer.toJson<double>(betrag),
+      'status': serializer.toJson<String>(status),
+      'buchungId': serializer.toJson<int?>(buchungId),
+      'zahlungId': serializer.toJson<int?>(zahlungId),
+      'verarbeitetAm': serializer.toJson<DateTime>(verarbeitetAm),
+    };
+  }
+
+  ImportverlaufZeile copyWith({
+    int? id,
+    int? kontoId,
+    Value<int?> importlaufId = const Value.absent(),
+    DateTime? buchungstag,
+    String? verwendungszweck,
+    double? betrag,
+    String? status,
+    Value<int?> buchungId = const Value.absent(),
+    Value<int?> zahlungId = const Value.absent(),
+    DateTime? verarbeitetAm,
+  }) => ImportverlaufZeile(
+    id: id ?? this.id,
+    kontoId: kontoId ?? this.kontoId,
+    importlaufId: importlaufId.present ? importlaufId.value : this.importlaufId,
+    buchungstag: buchungstag ?? this.buchungstag,
+    verwendungszweck: verwendungszweck ?? this.verwendungszweck,
+    betrag: betrag ?? this.betrag,
+    status: status ?? this.status,
+    buchungId: buchungId.present ? buchungId.value : this.buchungId,
+    zahlungId: zahlungId.present ? zahlungId.value : this.zahlungId,
+    verarbeitetAm: verarbeitetAm ?? this.verarbeitetAm,
+  );
+  ImportverlaufZeile copyWithCompanion(ImportverlaufCompanion data) {
+    return ImportverlaufZeile(
+      id: data.id.present ? data.id.value : this.id,
+      kontoId: data.kontoId.present ? data.kontoId.value : this.kontoId,
+      importlaufId: data.importlaufId.present
+          ? data.importlaufId.value
+          : this.importlaufId,
+      buchungstag: data.buchungstag.present
+          ? data.buchungstag.value
+          : this.buchungstag,
+      verwendungszweck: data.verwendungszweck.present
+          ? data.verwendungszweck.value
+          : this.verwendungszweck,
+      betrag: data.betrag.present ? data.betrag.value : this.betrag,
+      status: data.status.present ? data.status.value : this.status,
+      buchungId: data.buchungId.present ? data.buchungId.value : this.buchungId,
+      zahlungId: data.zahlungId.present ? data.zahlungId.value : this.zahlungId,
+      verarbeitetAm: data.verarbeitetAm.present
+          ? data.verarbeitetAm.value
+          : this.verarbeitetAm,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportverlaufZeile(')
+          ..write('id: $id, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('importlaufId: $importlaufId, ')
+          ..write('buchungstag: $buchungstag, ')
+          ..write('verwendungszweck: $verwendungszweck, ')
+          ..write('betrag: $betrag, ')
+          ..write('status: $status, ')
+          ..write('buchungId: $buchungId, ')
+          ..write('zahlungId: $zahlungId, ')
+          ..write('verarbeitetAm: $verarbeitetAm')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kontoId,
+    importlaufId,
+    buchungstag,
+    verwendungszweck,
+    betrag,
+    status,
+    buchungId,
+    zahlungId,
+    verarbeitetAm,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImportverlaufZeile &&
+          other.id == this.id &&
+          other.kontoId == this.kontoId &&
+          other.importlaufId == this.importlaufId &&
+          other.buchungstag == this.buchungstag &&
+          other.verwendungszweck == this.verwendungszweck &&
+          other.betrag == this.betrag &&
+          other.status == this.status &&
+          other.buchungId == this.buchungId &&
+          other.zahlungId == this.zahlungId &&
+          other.verarbeitetAm == this.verarbeitetAm);
+}
+
+class ImportverlaufCompanion extends UpdateCompanion<ImportverlaufZeile> {
+  final Value<int> id;
+  final Value<int> kontoId;
+  final Value<int?> importlaufId;
+  final Value<DateTime> buchungstag;
+  final Value<String> verwendungszweck;
+  final Value<double> betrag;
+  final Value<String> status;
+  final Value<int?> buchungId;
+  final Value<int?> zahlungId;
+  final Value<DateTime> verarbeitetAm;
+  const ImportverlaufCompanion({
+    this.id = const Value.absent(),
+    this.kontoId = const Value.absent(),
+    this.importlaufId = const Value.absent(),
+    this.buchungstag = const Value.absent(),
+    this.verwendungszweck = const Value.absent(),
+    this.betrag = const Value.absent(),
+    this.status = const Value.absent(),
+    this.buchungId = const Value.absent(),
+    this.zahlungId = const Value.absent(),
+    this.verarbeitetAm = const Value.absent(),
+  });
+  ImportverlaufCompanion.insert({
+    this.id = const Value.absent(),
+    required int kontoId,
+    this.importlaufId = const Value.absent(),
+    required DateTime buchungstag,
+    required String verwendungszweck,
+    required double betrag,
+    required String status,
+    this.buchungId = const Value.absent(),
+    this.zahlungId = const Value.absent(),
+    required DateTime verarbeitetAm,
+  }) : kontoId = Value(kontoId),
+       buchungstag = Value(buchungstag),
+       verwendungszweck = Value(verwendungszweck),
+       betrag = Value(betrag),
+       status = Value(status),
+       verarbeitetAm = Value(verarbeitetAm);
+  static Insertable<ImportverlaufZeile> custom({
+    Expression<int>? id,
+    Expression<int>? kontoId,
+    Expression<int>? importlaufId,
+    Expression<String>? buchungstag,
+    Expression<String>? verwendungszweck,
+    Expression<double>? betrag,
+    Expression<String>? status,
+    Expression<int>? buchungId,
+    Expression<int>? zahlungId,
+    Expression<String>? verarbeitetAm,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kontoId != null) 'konto_id': kontoId,
+      if (importlaufId != null) 'importlauf_id': importlaufId,
+      if (buchungstag != null) 'buchungstag': buchungstag,
+      if (verwendungszweck != null) 'verwendungszweck': verwendungszweck,
+      if (betrag != null) 'betrag': betrag,
+      if (status != null) 'status': status,
+      if (buchungId != null) 'buchung_id': buchungId,
+      if (zahlungId != null) 'zahlung_id': zahlungId,
+      if (verarbeitetAm != null) 'verarbeitet_am': verarbeitetAm,
+    });
+  }
+
+  ImportverlaufCompanion copyWith({
+    Value<int>? id,
+    Value<int>? kontoId,
+    Value<int?>? importlaufId,
+    Value<DateTime>? buchungstag,
+    Value<String>? verwendungszweck,
+    Value<double>? betrag,
+    Value<String>? status,
+    Value<int?>? buchungId,
+    Value<int?>? zahlungId,
+    Value<DateTime>? verarbeitetAm,
+  }) {
+    return ImportverlaufCompanion(
+      id: id ?? this.id,
+      kontoId: kontoId ?? this.kontoId,
+      importlaufId: importlaufId ?? this.importlaufId,
+      buchungstag: buchungstag ?? this.buchungstag,
+      verwendungszweck: verwendungszweck ?? this.verwendungszweck,
+      betrag: betrag ?? this.betrag,
+      status: status ?? this.status,
+      buchungId: buchungId ?? this.buchungId,
+      zahlungId: zahlungId ?? this.zahlungId,
+      verarbeitetAm: verarbeitetAm ?? this.verarbeitetAm,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (kontoId.present) {
+      map['konto_id'] = Variable<int>(kontoId.value);
+    }
+    if (importlaufId.present) {
+      map['importlauf_id'] = Variable<int>(importlaufId.value);
+    }
+    if (buchungstag.present) {
+      map['buchungstag'] = Variable<String>(
+        $ImportverlaufTable.$converterbuchungstag.toSql(buchungstag.value),
+      );
+    }
+    if (verwendungszweck.present) {
+      map['verwendungszweck'] = Variable<String>(verwendungszweck.value);
+    }
+    if (betrag.present) {
+      map['betrag'] = Variable<double>(betrag.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (buchungId.present) {
+      map['buchung_id'] = Variable<int>(buchungId.value);
+    }
+    if (zahlungId.present) {
+      map['zahlung_id'] = Variable<int>(zahlungId.value);
+    }
+    if (verarbeitetAm.present) {
+      map['verarbeitet_am'] = Variable<String>(
+        $ImportverlaufTable.$converterverarbeitetAm.toSql(verarbeitetAm.value),
+      );
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImportverlaufCompanion(')
+          ..write('id: $id, ')
+          ..write('kontoId: $kontoId, ')
+          ..write('importlaufId: $importlaufId, ')
+          ..write('buchungstag: $buchungstag, ')
+          ..write('verwendungszweck: $verwendungszweck, ')
+          ..write('betrag: $betrag, ')
+          ..write('status: $status, ')
+          ..write('buchungId: $buchungId, ')
+          ..write('zahlungId: $zahlungId, ')
+          ..write('verarbeitetAm: $verarbeitetAm')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatenbank extends GeneratedDatabase {
   _$AppDatenbank(QueryExecutor e) : super(e);
   $AppDatenbankManager get managers => $AppDatenbankManager(this);
@@ -22425,6 +25925,10 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
   late final $ListenwerteTable listenwerte = $ListenwerteTable(this);
   late final $EinstellungenTable einstellungen = $EinstellungenTable(this);
   late final $ParameterwerteTable parameterwerte = $ParameterwerteTable(this);
+  late final $KontenTable konten = $KontenTable(this);
+  late final $KontoabgleicheTable kontoabgleiche = $KontoabgleicheTable(this);
+  late final $ImportlaeufeTable importlaeufe = $ImportlaeufeTable(this);
+  late final $ImportverlaufTable importverlauf = $ImportverlaufTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -22473,6 +25977,10 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
     listenwerte,
     einstellungen,
     parameterwerte,
+    konten,
+    kontoabgleiche,
+    importlaeufe,
+    importverlauf,
   ];
 }
 
@@ -22846,6 +26354,7 @@ typedef $$AusgabenTableCreateCompanionBuilder = AusgabenCompanion Function({
   Value<DateTime?> beginn,
   Value<DateTime?> ende,
   Value<String> notiz,
+  Value<int?> zielkontoId,
 });
 typedef $$AusgabenTableUpdateCompanionBuilder = AusgabenCompanion Function({
   Value<int> id,
@@ -22857,6 +26366,7 @@ typedef $$AusgabenTableUpdateCompanionBuilder = AusgabenCompanion Function({
   Value<DateTime?> beginn,
   Value<DateTime?> ende,
   Value<String> notiz,
+  Value<int?> zielkontoId,
 });
 
 final class $$AusgabenTableReferences
@@ -22940,6 +26450,11 @@ class $$AusgabenTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get zielkontoId => $composableBuilder(
+    column: $table.zielkontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> ausgabenstaendeRefs(
     Expression<bool> Function($$AusgabenstaendeTableFilterComposer f) f,
   ) {
@@ -23019,6 +26534,11 @@ class $$AusgabenTableOrderingComposer
     column: $table.notiz,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get zielkontoId => $composableBuilder(
+    column: $table.zielkontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AusgabenTableAnnotationComposer
@@ -23058,6 +26578,11 @@ class $$AusgabenTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<int> get zielkontoId => $composableBuilder(
+    column: $table.zielkontoId,
+    builder: (column) => column,
+  );
 
   Expression<T> ausgabenstaendeRefs<T extends Object>(
     Expression<T> Function($$AusgabenstaendeTableAnnotationComposer a) f,
@@ -23122,6 +26647,7 @@ class $$AusgabenTableTableManager
                 Value<DateTime?> beginn = const Value.absent(),
                 Value<DateTime?> ende = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<int?> zielkontoId = const Value.absent(),
               }) => AusgabenCompanion(
                 id: id,
                 bezeichnung: bezeichnung,
@@ -23132,6 +26658,7 @@ class $$AusgabenTableTableManager
                 beginn: beginn,
                 ende: ende,
                 notiz: notiz,
+                zielkontoId: zielkontoId,
               ),
           createCompanionCallback:
               ({
@@ -23144,6 +26671,7 @@ class $$AusgabenTableTableManager
                 Value<DateTime?> beginn = const Value.absent(),
                 Value<DateTime?> ende = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<int?> zielkontoId = const Value.absent(),
               }) => AusgabenCompanion.insert(
                 id: id,
                 bezeichnung: bezeichnung,
@@ -23154,6 +26682,7 @@ class $$AusgabenTableTableManager
                 beginn: beginn,
                 ende: ende,
                 notiz: notiz,
+                zielkontoId: zielkontoId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -23233,6 +26762,7 @@ typedef $$VertraegeTableCreateCompanionBuilder = VertraegeCompanion Function({
   Value<int?> kuendigungsfristTage,
   Value<DateTime?> laufzeitAb,
   Value<double?> betragstoleranz,
+  Value<int?> zielkontoId,
 });
 typedef $$VertraegeTableUpdateCompanionBuilder = VertraegeCompanion Function({
   Value<int> id,
@@ -23254,6 +26784,7 @@ typedef $$VertraegeTableUpdateCompanionBuilder = VertraegeCompanion Function({
   Value<int?> kuendigungsfristTage,
   Value<DateTime?> laufzeitAb,
   Value<double?> betragstoleranz,
+  Value<int?> zielkontoId,
 });
 
 final class $$VertraegeTableReferences
@@ -23393,6 +26924,11 @@ class $$VertraegeTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get zielkontoId => $composableBuilder(
+    column: $table.zielkontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> beitragsaenderungenRefs(
     Expression<bool> Function($$BeitragsaenderungenTableFilterComposer f) f,
   ) {
@@ -23522,6 +27058,11 @@ class $$VertraegeTableOrderingComposer
     column: $table.betragstoleranz,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get zielkontoId => $composableBuilder(
+    column: $table.zielkontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$VertraegeTableAnnotationComposer
@@ -23610,6 +27151,11 @@ class $$VertraegeTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get zielkontoId => $composableBuilder(
+    column: $table.zielkontoId,
+    builder: (column) => column,
+  );
+
   Expression<T> beitragsaenderungenRefs<T extends Object>(
     Expression<T> Function($$BeitragsaenderungenTableAnnotationComposer a) f,
   ) {
@@ -23684,6 +27230,7 @@ class $$VertraegeTableTableManager
                 Value<int?> kuendigungsfristTage = const Value.absent(),
                 Value<DateTime?> laufzeitAb = const Value.absent(),
                 Value<double?> betragstoleranz = const Value.absent(),
+                Value<int?> zielkontoId = const Value.absent(),
               }) => VertraegeCompanion(
                 id: id,
                 name: name,
@@ -23704,6 +27251,7 @@ class $$VertraegeTableTableManager
                 kuendigungsfristTage: kuendigungsfristTage,
                 laufzeitAb: laufzeitAb,
                 betragstoleranz: betragstoleranz,
+                zielkontoId: zielkontoId,
               ),
           createCompanionCallback:
               ({
@@ -23726,6 +27274,7 @@ class $$VertraegeTableTableManager
                 Value<int?> kuendigungsfristTage = const Value.absent(),
                 Value<DateTime?> laufzeitAb = const Value.absent(),
                 Value<double?> betragstoleranz = const Value.absent(),
+                Value<int?> zielkontoId = const Value.absent(),
               }) => VertraegeCompanion.insert(
                 id: id,
                 name: name,
@@ -23746,6 +27295,7 @@ class $$VertraegeTableTableManager
                 kuendigungsfristTage: kuendigungsfristTage,
                 laufzeitAb: laufzeitAb,
                 betragstoleranz: betragstoleranz,
+                zielkontoId: zielkontoId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -25055,6 +28605,8 @@ typedef $$ZahlungenTableCreateCompanionBuilder = ZahlungenCompanion Function({
   required double betrag,
   Value<String> notiz,
   Value<String> gezahltVon,
+  Value<int?> kontoId,
+  Value<bool?> zufluss,
 });
 typedef $$ZahlungenTableUpdateCompanionBuilder = ZahlungenCompanion Function({
   Value<int> id,
@@ -25064,6 +28616,8 @@ typedef $$ZahlungenTableUpdateCompanionBuilder = ZahlungenCompanion Function({
   Value<double> betrag,
   Value<String> notiz,
   Value<String> gezahltVon,
+  Value<int?> kontoId,
+  Value<bool?> zufluss,
 });
 
 class $$ZahlungenTableFilterComposer
@@ -25108,6 +28662,16 @@ class $$ZahlungenTableFilterComposer
 
   ColumnFilters<String> get gezahltVon => $composableBuilder(
     column: $table.gezahltVon,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get zufluss => $composableBuilder(
+    column: $table.zufluss,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -25155,6 +28719,16 @@ class $$ZahlungenTableOrderingComposer
     column: $table.gezahltVon,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get zufluss => $composableBuilder(
+    column: $table.zufluss,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ZahlungenTableAnnotationComposer
@@ -25190,6 +28764,12 @@ class $$ZahlungenTableAnnotationComposer
     column: $table.gezahltVon,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get kontoId =>
+      $composableBuilder(column: $table.kontoId, builder: (column) => column);
+
+  GeneratedColumn<bool> get zufluss =>
+      $composableBuilder(column: $table.zufluss, builder: (column) => column);
 }
 
 class $$ZahlungenTableTableManager
@@ -25230,6 +28810,8 @@ class $$ZahlungenTableTableManager
                 Value<double> betrag = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
                 Value<String> gezahltVon = const Value.absent(),
+                Value<int?> kontoId = const Value.absent(),
+                Value<bool?> zufluss = const Value.absent(),
               }) => ZahlungenCompanion(
                 id: id,
                 datum: datum,
@@ -25238,6 +28820,8 @@ class $$ZahlungenTableTableManager
                 betrag: betrag,
                 notiz: notiz,
                 gezahltVon: gezahltVon,
+                kontoId: kontoId,
+                zufluss: zufluss,
               ),
           createCompanionCallback:
               ({
@@ -25248,6 +28832,8 @@ class $$ZahlungenTableTableManager
                 required double betrag,
                 Value<String> notiz = const Value.absent(),
                 Value<String> gezahltVon = const Value.absent(),
+                Value<int?> kontoId = const Value.absent(),
+                Value<bool?> zufluss = const Value.absent(),
               }) => ZahlungenCompanion.insert(
                 id: id,
                 datum: datum,
@@ -25256,6 +28842,8 @@ class $$ZahlungenTableTableManager
                 betrag: betrag,
                 notiz: notiz,
                 gezahltVon: gezahltVon,
+                kontoId: kontoId,
+                zufluss: zufluss,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -25298,6 +28886,10 @@ typedef $$BuchungenTableCreateCompanionBuilder = BuchungenCompanion Function({
   required String kategorie,
   required String typ,
   required double betrag,
+  Value<int?> kontoId,
+  Value<int?> gegenkontoId,
+  Value<String?> vorherTyp,
+  Value<String?> vorherKategorie,
 });
 typedef $$BuchungenTableUpdateCompanionBuilder = BuchungenCompanion Function({
   Value<int> id,
@@ -25306,6 +28898,10 @@ typedef $$BuchungenTableUpdateCompanionBuilder = BuchungenCompanion Function({
   Value<String> kategorie,
   Value<String> typ,
   Value<double> betrag,
+  Value<int?> kontoId,
+  Value<int?> gegenkontoId,
+  Value<String?> vorherTyp,
+  Value<String?> vorherKategorie,
 });
 
 class $$BuchungenTableFilterComposer
@@ -25345,6 +28941,26 @@ class $$BuchungenTableFilterComposer
 
   ColumnFilters<double> get betrag => $composableBuilder(
     column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get gegenkontoId => $composableBuilder(
+    column: $table.gegenkontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get vorherTyp => $composableBuilder(
+    column: $table.vorherTyp,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get vorherKategorie => $composableBuilder(
+    column: $table.vorherKategorie,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -25387,6 +29003,26 @@ class $$BuchungenTableOrderingComposer
     column: $table.betrag,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get gegenkontoId => $composableBuilder(
+    column: $table.gegenkontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get vorherTyp => $composableBuilder(
+    column: $table.vorherTyp,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get vorherKategorie => $composableBuilder(
+    column: $table.vorherKategorie,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$BuchungenTableAnnotationComposer
@@ -25417,6 +29053,22 @@ class $$BuchungenTableAnnotationComposer
 
   GeneratedColumn<double> get betrag =>
       $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  GeneratedColumn<int> get kontoId =>
+      $composableBuilder(column: $table.kontoId, builder: (column) => column);
+
+  GeneratedColumn<int> get gegenkontoId => $composableBuilder(
+    column: $table.gegenkontoId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get vorherTyp =>
+      $composableBuilder(column: $table.vorherTyp, builder: (column) => column);
+
+  GeneratedColumn<String> get vorherKategorie => $composableBuilder(
+    column: $table.vorherKategorie,
+    builder: (column) => column,
+  );
 }
 
 class $$BuchungenTableTableManager
@@ -25456,6 +29108,10 @@ class $$BuchungenTableTableManager
                 Value<String> kategorie = const Value.absent(),
                 Value<String> typ = const Value.absent(),
                 Value<double> betrag = const Value.absent(),
+                Value<int?> kontoId = const Value.absent(),
+                Value<int?> gegenkontoId = const Value.absent(),
+                Value<String?> vorherTyp = const Value.absent(),
+                Value<String?> vorherKategorie = const Value.absent(),
               }) => BuchungenCompanion(
                 id: id,
                 datum: datum,
@@ -25463,6 +29119,10 @@ class $$BuchungenTableTableManager
                 kategorie: kategorie,
                 typ: typ,
                 betrag: betrag,
+                kontoId: kontoId,
+                gegenkontoId: gegenkontoId,
+                vorherTyp: vorherTyp,
+                vorherKategorie: vorherKategorie,
               ),
           createCompanionCallback:
               ({
@@ -25472,6 +29132,10 @@ class $$BuchungenTableTableManager
                 required String kategorie,
                 required String typ,
                 required double betrag,
+                Value<int?> kontoId = const Value.absent(),
+                Value<int?> gegenkontoId = const Value.absent(),
+                Value<String?> vorherTyp = const Value.absent(),
+                Value<String?> vorherKategorie = const Value.absent(),
               }) => BuchungenCompanion.insert(
                 id: id,
                 datum: datum,
@@ -25479,6 +29143,10 @@ class $$BuchungenTableTableManager
                 kategorie: kategorie,
                 typ: typ,
                 betrag: betrag,
+                kontoId: kontoId,
+                gegenkontoId: gegenkontoId,
+                vorherTyp: vorherTyp,
+                vorherKategorie: vorherKategorie,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -26265,6 +29933,7 @@ typedef $$VermoegenspositionenTableCreateCompanionBuilder =
       Value<DateTime?> standPer,
       Value<bool> liquide,
       Value<String> notiz,
+      Value<int?> kontoId,
     });
 typedef $$VermoegenspositionenTableUpdateCompanionBuilder =
     VermoegenspositionenCompanion Function({
@@ -26276,6 +29945,7 @@ typedef $$VermoegenspositionenTableUpdateCompanionBuilder =
       Value<DateTime?> standPer,
       Value<bool> liquide,
       Value<String> notiz,
+      Value<int?> kontoId,
     });
 
 class $$VermoegenspositionenTableFilterComposer
@@ -26325,6 +29995,11 @@ class $$VermoegenspositionenTableFilterComposer
 
   ColumnFilters<String> get notiz => $composableBuilder(
     column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -26377,6 +30052,11 @@ class $$VermoegenspositionenTableOrderingComposer
     column: $table.notiz,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$VermoegenspositionenTableAnnotationComposer
@@ -26413,6 +30093,9 @@ class $$VermoegenspositionenTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<int> get kontoId =>
+      $composableBuilder(column: $table.kontoId, builder: (column) => column);
 }
 
 class $$VermoegenspositionenTableTableManager
@@ -26466,6 +30149,7 @@ class $$VermoegenspositionenTableTableManager
                 Value<DateTime?> standPer = const Value.absent(),
                 Value<bool> liquide = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<int?> kontoId = const Value.absent(),
               }) => VermoegenspositionenCompanion(
                 id: id,
                 bezeichnung: bezeichnung,
@@ -26475,6 +30159,7 @@ class $$VermoegenspositionenTableTableManager
                 standPer: standPer,
                 liquide: liquide,
                 notiz: notiz,
+                kontoId: kontoId,
               ),
           createCompanionCallback:
               ({
@@ -26486,6 +30171,7 @@ class $$VermoegenspositionenTableTableManager
                 Value<DateTime?> standPer = const Value.absent(),
                 Value<bool> liquide = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<int?> kontoId = const Value.absent(),
               }) => VermoegenspositionenCompanion.insert(
                 id: id,
                 bezeichnung: bezeichnung,
@@ -26495,6 +30181,7 @@ class $$VermoegenspositionenTableTableManager
                 standPer: standPer,
                 liquide: liquide,
                 notiz: notiz,
+                kontoId: kontoId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -31170,6 +34857,7 @@ typedef $$JahreTableCreateCompanionBuilder = JahreCompanion Function({
   Value<bool?> steuerVorlaeufig,
   Value<double?> nebenkostenSchaetzung,
   Value<bool?> nebenkostenVorlaeufig,
+  Value<String?> kontostandQuelle,
 });
 typedef $$JahreTableUpdateCompanionBuilder = JahreCompanion Function({
   Value<int> jahr,
@@ -31203,6 +34891,7 @@ typedef $$JahreTableUpdateCompanionBuilder = JahreCompanion Function({
   Value<bool?> steuerVorlaeufig,
   Value<double?> nebenkostenSchaetzung,
   Value<bool?> nebenkostenVorlaeufig,
+  Value<String?> kontostandQuelle,
 });
 
 class $$JahreTableFilterComposer extends Composer<_$AppDatenbank, $JahreTable> {
@@ -31367,6 +35056,11 @@ class $$JahreTableFilterComposer extends Composer<_$AppDatenbank, $JahreTable> {
 
   ColumnFilters<bool> get nebenkostenVorlaeufig => $composableBuilder(
     column: $table.nebenkostenVorlaeufig,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kontostandQuelle => $composableBuilder(
+    column: $table.kontostandQuelle,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -31534,6 +35228,11 @@ class $$JahreTableOrderingComposer
     column: $table.nebenkostenVorlaeufig,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get kontostandQuelle => $composableBuilder(
+    column: $table.kontostandQuelle,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$JahreTableAnnotationComposer
@@ -31678,6 +35377,11 @@ class $$JahreTableAnnotationComposer
     column: $table.nebenkostenVorlaeufig,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get kontostandQuelle => $composableBuilder(
+    column: $table.kontostandQuelle,
+    builder: (column) => column,
+  );
 }
 
 class $$JahreTableTableManager
@@ -31739,6 +35443,7 @@ class $$JahreTableTableManager
                 Value<bool?> steuerVorlaeufig = const Value.absent(),
                 Value<double?> nebenkostenSchaetzung = const Value.absent(),
                 Value<bool?> nebenkostenVorlaeufig = const Value.absent(),
+                Value<String?> kontostandQuelle = const Value.absent(),
               }) => JahreCompanion(
                 jahr: jahr,
                 einnahmen: einnahmen,
@@ -31771,6 +35476,7 @@ class $$JahreTableTableManager
                 steuerVorlaeufig: steuerVorlaeufig,
                 nebenkostenSchaetzung: nebenkostenSchaetzung,
                 nebenkostenVorlaeufig: nebenkostenVorlaeufig,
+                kontostandQuelle: kontostandQuelle,
               ),
           createCompanionCallback:
               ({
@@ -31805,6 +35511,7 @@ class $$JahreTableTableManager
                 Value<bool?> steuerVorlaeufig = const Value.absent(),
                 Value<double?> nebenkostenSchaetzung = const Value.absent(),
                 Value<bool?> nebenkostenVorlaeufig = const Value.absent(),
+                Value<String?> kontostandQuelle = const Value.absent(),
               }) => JahreCompanion.insert(
                 jahr: jahr,
                 einnahmen: einnahmen,
@@ -31837,6 +35544,7 @@ class $$JahreTableTableManager
                 steuerVorlaeufig: steuerVorlaeufig,
                 nebenkostenSchaetzung: nebenkostenSchaetzung,
                 nebenkostenVorlaeufig: nebenkostenVorlaeufig,
+                kontostandQuelle: kontostandQuelle,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -34633,6 +38341,9 @@ typedef $$StichworteTableCreateCompanionBuilder = StichworteCompanion Function({
   Value<String> ziel,
   Value<String?> zahlungsart,
   Value<String?> zuordnung,
+  Value<int?> gegenkontoId,
+  Value<bool?> nurText,
+  Value<bool?> keinUebertrag,
 });
 typedef $$StichworteTableUpdateCompanionBuilder = StichworteCompanion Function({
   Value<int> id,
@@ -34642,6 +38353,9 @@ typedef $$StichworteTableUpdateCompanionBuilder = StichworteCompanion Function({
   Value<String> ziel,
   Value<String?> zahlungsart,
   Value<String?> zuordnung,
+  Value<int?> gegenkontoId,
+  Value<bool?> nurText,
+  Value<bool?> keinUebertrag,
 });
 
 class $$StichworteTableFilterComposer
@@ -34685,6 +38399,21 @@ class $$StichworteTableFilterComposer
 
   ColumnFilters<String> get zuordnung => $composableBuilder(
     column: $table.zuordnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get gegenkontoId => $composableBuilder(
+    column: $table.gegenkontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get nurText => $composableBuilder(
+    column: $table.nurText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get keinUebertrag => $composableBuilder(
+    column: $table.keinUebertrag,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -34732,6 +38461,21 @@ class $$StichworteTableOrderingComposer
     column: $table.zuordnung,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get gegenkontoId => $composableBuilder(
+    column: $table.gegenkontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get nurText => $composableBuilder(
+    column: $table.nurText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get keinUebertrag => $composableBuilder(
+    column: $table.keinUebertrag,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$StichworteTableAnnotationComposer
@@ -34765,6 +38509,19 @@ class $$StichworteTableAnnotationComposer
 
   GeneratedColumn<String> get zuordnung =>
       $composableBuilder(column: $table.zuordnung, builder: (column) => column);
+
+  GeneratedColumn<int> get gegenkontoId => $composableBuilder(
+    column: $table.gegenkontoId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get nurText =>
+      $composableBuilder(column: $table.nurText, builder: (column) => column);
+
+  GeneratedColumn<bool> get keinUebertrag => $composableBuilder(
+    column: $table.keinUebertrag,
+    builder: (column) => column,
+  );
 }
 
 class $$StichworteTableTableManager
@@ -34805,6 +38562,9 @@ class $$StichworteTableTableManager
                 Value<String> ziel = const Value.absent(),
                 Value<String?> zahlungsart = const Value.absent(),
                 Value<String?> zuordnung = const Value.absent(),
+                Value<int?> gegenkontoId = const Value.absent(),
+                Value<bool?> nurText = const Value.absent(),
+                Value<bool?> keinUebertrag = const Value.absent(),
               }) => StichworteCompanion(
                 id: id,
                 position: position,
@@ -34813,6 +38573,9 @@ class $$StichworteTableTableManager
                 ziel: ziel,
                 zahlungsart: zahlungsart,
                 zuordnung: zuordnung,
+                gegenkontoId: gegenkontoId,
+                nurText: nurText,
+                keinUebertrag: keinUebertrag,
               ),
           createCompanionCallback:
               ({
@@ -34823,6 +38586,9 @@ class $$StichworteTableTableManager
                 Value<String> ziel = const Value.absent(),
                 Value<String?> zahlungsart = const Value.absent(),
                 Value<String?> zuordnung = const Value.absent(),
+                Value<int?> gegenkontoId = const Value.absent(),
+                Value<bool?> nurText = const Value.absent(),
+                Value<bool?> keinUebertrag = const Value.absent(),
               }) => StichworteCompanion.insert(
                 id: id,
                 position: position,
@@ -34831,6 +38597,9 @@ class $$StichworteTableTableManager
                 ziel: ziel,
                 zahlungsart: zahlungsart,
                 zuordnung: zuordnung,
+                gegenkontoId: gegenkontoId,
+                nurText: nurText,
+                keinUebertrag: keinUebertrag,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -34876,6 +38645,9 @@ typedef $$ImportzeilenTableCreateCompanionBuilder =
       Value<String> zielManuell,
       Value<String> zahlungsart,
       Value<String> zuordnung,
+      Value<int?> kontoId,
+      Value<int?> gegenkontoManuell,
+      Value<int?> importlaufId,
     });
 typedef $$ImportzeilenTableUpdateCompanionBuilder =
     ImportzeilenCompanion Function({
@@ -34887,6 +38659,9 @@ typedef $$ImportzeilenTableUpdateCompanionBuilder =
       Value<String> zielManuell,
       Value<String> zahlungsart,
       Value<String> zuordnung,
+      Value<int?> kontoId,
+      Value<int?> gegenkontoManuell,
+      Value<int?> importlaufId,
     });
 
 class $$ImportzeilenTableFilterComposer
@@ -34936,6 +38711,21 @@ class $$ImportzeilenTableFilterComposer
 
   ColumnFilters<String> get zuordnung => $composableBuilder(
     column: $table.zuordnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get gegenkontoManuell => $composableBuilder(
+    column: $table.gegenkontoManuell,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get importlaufId => $composableBuilder(
+    column: $table.importlaufId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -34988,6 +38778,21 @@ class $$ImportzeilenTableOrderingComposer
     column: $table.zuordnung,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get gegenkontoManuell => $composableBuilder(
+    column: $table.gegenkontoManuell,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get importlaufId => $composableBuilder(
+    column: $table.importlaufId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ImportzeilenTableAnnotationComposer
@@ -35033,6 +38838,19 @@ class $$ImportzeilenTableAnnotationComposer
 
   GeneratedColumn<String> get zuordnung =>
       $composableBuilder(column: $table.zuordnung, builder: (column) => column);
+
+  GeneratedColumn<int> get kontoId =>
+      $composableBuilder(column: $table.kontoId, builder: (column) => column);
+
+  GeneratedColumn<int> get gegenkontoManuell => $composableBuilder(
+    column: $table.gegenkontoManuell,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get importlaufId => $composableBuilder(
+    column: $table.importlaufId,
+    builder: (column) => column,
+  );
 }
 
 class $$ImportzeilenTableTableManager
@@ -35074,6 +38892,9 @@ class $$ImportzeilenTableTableManager
                 Value<String> zielManuell = const Value.absent(),
                 Value<String> zahlungsart = const Value.absent(),
                 Value<String> zuordnung = const Value.absent(),
+                Value<int?> kontoId = const Value.absent(),
+                Value<int?> gegenkontoManuell = const Value.absent(),
+                Value<int?> importlaufId = const Value.absent(),
               }) => ImportzeilenCompanion(
                 id: id,
                 buchungstag: buchungstag,
@@ -35083,6 +38904,9 @@ class $$ImportzeilenTableTableManager
                 zielManuell: zielManuell,
                 zahlungsart: zahlungsart,
                 zuordnung: zuordnung,
+                kontoId: kontoId,
+                gegenkontoManuell: gegenkontoManuell,
+                importlaufId: importlaufId,
               ),
           createCompanionCallback:
               ({
@@ -35094,6 +38918,9 @@ class $$ImportzeilenTableTableManager
                 Value<String> zielManuell = const Value.absent(),
                 Value<String> zahlungsart = const Value.absent(),
                 Value<String> zuordnung = const Value.absent(),
+                Value<int?> kontoId = const Value.absent(),
+                Value<int?> gegenkontoManuell = const Value.absent(),
+                Value<int?> importlaufId = const Value.absent(),
               }) => ImportzeilenCompanion.insert(
                 id: id,
                 buchungstag: buchungstag,
@@ -35103,6 +38930,9 @@ class $$ImportzeilenTableTableManager
                 zielManuell: zielManuell,
                 zahlungsart: zahlungsart,
                 zuordnung: zuordnung,
+                kontoId: kontoId,
+                gegenkontoManuell: gegenkontoManuell,
+                importlaufId: importlaufId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -36070,6 +39900,1309 @@ typedef $$ParameterwerteTableProcessedTableManager =
       ParameterwertZeile,
       PrefetchHooks Function()
     >;
+typedef $$KontenTableCreateCompanionBuilder = KontenCompanion Function({
+  Value<int> id,
+  required String name,
+  required String art,
+  Value<String> inhaber,
+  Value<double?> anfangsstand,
+  Value<DateTime?> anfangsstandAm,
+  Value<bool> hauptkonto,
+  Value<bool> bestand,
+  Value<DateTime?> geschlossenAm,
+  Value<int> position,
+  Value<String> kennung,
+  Value<String> notiz,
+});
+typedef $$KontenTableUpdateCompanionBuilder = KontenCompanion Function({
+  Value<int> id,
+  Value<String> name,
+  Value<String> art,
+  Value<String> inhaber,
+  Value<double?> anfangsstand,
+  Value<DateTime?> anfangsstandAm,
+  Value<bool> hauptkonto,
+  Value<bool> bestand,
+  Value<DateTime?> geschlossenAm,
+  Value<int> position,
+  Value<String> kennung,
+  Value<String> notiz,
+});
+
+class $$KontenTableFilterComposer
+    extends Composer<_$AppDatenbank, $KontenTable> {
+  $$KontenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get inhaber => $composableBuilder(
+    column: $table.inhaber,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get anfangsstand => $composableBuilder(
+    column: $table.anfangsstand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get anfangsstandAm => $composableBuilder(
+    column: $table.anfangsstandAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<bool> get hauptkonto => $composableBuilder(
+    column: $table.hauptkonto,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get bestand => $composableBuilder(
+    column: $table.bestand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get geschlossenAm => $composableBuilder(
+    column: $table.geschlossenAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kennung => $composableBuilder(
+    column: $table.kennung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$KontenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $KontenTable> {
+  $$KontenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get inhaber => $composableBuilder(
+    column: $table.inhaber,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get anfangsstand => $composableBuilder(
+    column: $table.anfangsstand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get anfangsstandAm => $composableBuilder(
+    column: $table.anfangsstandAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get hauptkonto => $composableBuilder(
+    column: $table.hauptkonto,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get bestand => $composableBuilder(
+    column: $table.bestand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get geschlossenAm => $composableBuilder(
+    column: $table.geschlossenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kennung => $composableBuilder(
+    column: $table.kennung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$KontenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $KontenTable> {
+  $$KontenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get art =>
+      $composableBuilder(column: $table.art, builder: (column) => column);
+
+  GeneratedColumn<String> get inhaber =>
+      $composableBuilder(column: $table.inhaber, builder: (column) => column);
+
+  GeneratedColumn<double> get anfangsstand => $composableBuilder(
+    column: $table.anfangsstand,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get anfangsstandAm =>
+      $composableBuilder(
+        column: $table.anfangsstandAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<bool> get hauptkonto => $composableBuilder(
+    column: $table.hauptkonto,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get bestand =>
+      $composableBuilder(column: $table.bestand, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get geschlossenAm =>
+      $composableBuilder(
+        column: $table.geschlossenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<String> get kennung =>
+      $composableBuilder(column: $table.kennung, builder: (column) => column);
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+}
+
+class $$KontenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $KontenTable,
+          KontoZeile,
+          $$KontenTableFilterComposer,
+          $$KontenTableOrderingComposer,
+          $$KontenTableAnnotationComposer,
+          $$KontenTableCreateCompanionBuilder,
+          $$KontenTableUpdateCompanionBuilder,
+          (
+            KontoZeile,
+            BaseReferences<_$AppDatenbank, $KontenTable, KontoZeile>,
+          ),
+          KontoZeile,
+          PrefetchHooks Function()
+        > {
+  $$KontenTableTableManager(_$AppDatenbank db, $KontenTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$KontenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$KontenTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$KontenTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> art = const Value.absent(),
+                Value<String> inhaber = const Value.absent(),
+                Value<double?> anfangsstand = const Value.absent(),
+                Value<DateTime?> anfangsstandAm = const Value.absent(),
+                Value<bool> hauptkonto = const Value.absent(),
+                Value<bool> bestand = const Value.absent(),
+                Value<DateTime?> geschlossenAm = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<String> kennung = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => KontenCompanion(
+                id: id,
+                name: name,
+                art: art,
+                inhaber: inhaber,
+                anfangsstand: anfangsstand,
+                anfangsstandAm: anfangsstandAm,
+                hauptkonto: hauptkonto,
+                bestand: bestand,
+                geschlossenAm: geschlossenAm,
+                position: position,
+                kennung: kennung,
+                notiz: notiz,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String name,
+                required String art,
+                Value<String> inhaber = const Value.absent(),
+                Value<double?> anfangsstand = const Value.absent(),
+                Value<DateTime?> anfangsstandAm = const Value.absent(),
+                Value<bool> hauptkonto = const Value.absent(),
+                Value<bool> bestand = const Value.absent(),
+                Value<DateTime?> geschlossenAm = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<String> kennung = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => KontenCompanion.insert(
+                id: id,
+                name: name,
+                art: art,
+                inhaber: inhaber,
+                anfangsstand: anfangsstand,
+                anfangsstandAm: anfangsstandAm,
+                hauptkonto: hauptkonto,
+                bestand: bestand,
+                geschlossenAm: geschlossenAm,
+                position: position,
+                kennung: kennung,
+                notiz: notiz,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$KontenTable, KontoZeile>(table),
+                  BaseReferences<_$AppDatenbank, $KontenTable, KontoZeile>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$KontenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $KontenTable,
+      KontoZeile,
+      $$KontenTableFilterComposer,
+      $$KontenTableOrderingComposer,
+      $$KontenTableAnnotationComposer,
+      $$KontenTableCreateCompanionBuilder,
+      $$KontenTableUpdateCompanionBuilder,
+      (KontoZeile, BaseReferences<_$AppDatenbank, $KontenTable, KontoZeile>),
+      KontoZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$KontoabgleicheTableCreateCompanionBuilder =
+    KontoabgleicheCompanion Function({
+      Value<int> id,
+      required int kontoId,
+      required DateTime datum,
+      required double kontostand,
+      Value<String> notiz,
+    });
+typedef $$KontoabgleicheTableUpdateCompanionBuilder =
+    KontoabgleicheCompanion Function({
+      Value<int> id,
+      Value<int> kontoId,
+      Value<DateTime> datum,
+      Value<double> kontostand,
+      Value<String> notiz,
+    });
+
+class $$KontoabgleicheTableFilterComposer
+    extends Composer<_$AppDatenbank, $KontoabgleicheTable> {
+  $$KontoabgleicheTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get datum =>
+      $composableBuilder(
+        column: $table.datum,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get kontostand => $composableBuilder(
+    column: $table.kontostand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$KontoabgleicheTableOrderingComposer
+    extends Composer<_$AppDatenbank, $KontoabgleicheTable> {
+  $$KontoabgleicheTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get datum => $composableBuilder(
+    column: $table.datum,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kontostand => $composableBuilder(
+    column: $table.kontostand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$KontoabgleicheTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $KontoabgleicheTable> {
+  $$KontoabgleicheTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get kontoId =>
+      $composableBuilder(column: $table.kontoId, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get datum =>
+      $composableBuilder(column: $table.datum, builder: (column) => column);
+
+  GeneratedColumn<double> get kontostand => $composableBuilder(
+    column: $table.kontostand,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+}
+
+class $$KontoabgleicheTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $KontoabgleicheTable,
+          KontoabgleichZeile,
+          $$KontoabgleicheTableFilterComposer,
+          $$KontoabgleicheTableOrderingComposer,
+          $$KontoabgleicheTableAnnotationComposer,
+          $$KontoabgleicheTableCreateCompanionBuilder,
+          $$KontoabgleicheTableUpdateCompanionBuilder,
+          (
+            KontoabgleichZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $KontoabgleicheTable,
+              KontoabgleichZeile
+            >,
+          ),
+          KontoabgleichZeile,
+          PrefetchHooks Function()
+        > {
+  $$KontoabgleicheTableTableManager(
+    _$AppDatenbank db,
+    $KontoabgleicheTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$KontoabgleicheTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$KontoabgleicheTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$KontoabgleicheTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> kontoId = const Value.absent(),
+                Value<DateTime> datum = const Value.absent(),
+                Value<double> kontostand = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => KontoabgleicheCompanion(
+                id: id,
+                kontoId: kontoId,
+                datum: datum,
+                kontostand: kontostand,
+                notiz: notiz,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int kontoId,
+                required DateTime datum,
+                required double kontostand,
+                Value<String> notiz = const Value.absent(),
+              }) => KontoabgleicheCompanion.insert(
+                id: id,
+                kontoId: kontoId,
+                datum: datum,
+                kontostand: kontostand,
+                notiz: notiz,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$KontoabgleicheTable, KontoabgleichZeile>(table),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $KontoabgleicheTable,
+                    KontoabgleichZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$KontoabgleicheTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $KontoabgleicheTable,
+      KontoabgleichZeile,
+      $$KontoabgleicheTableFilterComposer,
+      $$KontoabgleicheTableOrderingComposer,
+      $$KontoabgleicheTableAnnotationComposer,
+      $$KontoabgleicheTableCreateCompanionBuilder,
+      $$KontoabgleicheTableUpdateCompanionBuilder,
+      (
+        KontoabgleichZeile,
+        BaseReferences<
+          _$AppDatenbank,
+          $KontoabgleicheTable,
+          KontoabgleichZeile
+        >,
+      ),
+      KontoabgleichZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$ImportlaeufeTableCreateCompanionBuilder =
+    ImportlaeufeCompanion Function({
+      Value<int> id,
+      required int kontoId,
+      Value<String> dateiname,
+      required DateTime eingelesenAm,
+      required DateTime von,
+      required DateTime bis,
+      Value<int> gelesen,
+      Value<int> neu,
+      Value<int> uebersprungen,
+      Value<int> vorgemerkt,
+      Value<int> vorAnfang,
+      Value<int> nachSchluss,
+      Value<int> bekannt,
+      Value<double?> bankstand,
+      Value<DateTime?> bankstandAm,
+      Value<String> importformat,
+    });
+typedef $$ImportlaeufeTableUpdateCompanionBuilder =
+    ImportlaeufeCompanion Function({
+      Value<int> id,
+      Value<int> kontoId,
+      Value<String> dateiname,
+      Value<DateTime> eingelesenAm,
+      Value<DateTime> von,
+      Value<DateTime> bis,
+      Value<int> gelesen,
+      Value<int> neu,
+      Value<int> uebersprungen,
+      Value<int> vorgemerkt,
+      Value<int> vorAnfang,
+      Value<int> nachSchluss,
+      Value<int> bekannt,
+      Value<double?> bankstand,
+      Value<DateTime?> bankstandAm,
+      Value<String> importformat,
+    });
+
+class $$ImportlaeufeTableFilterComposer
+    extends Composer<_$AppDatenbank, $ImportlaeufeTable> {
+  $$ImportlaeufeTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get dateiname => $composableBuilder(
+    column: $table.dateiname,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get eingelesenAm =>
+      $composableBuilder(
+        column: $table.eingelesenAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get von =>
+      $composableBuilder(
+        column: $table.von,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get bis =>
+      $composableBuilder(
+        column: $table.bis,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<int> get gelesen => $composableBuilder(
+    column: $table.gelesen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get neu => $composableBuilder(
+    column: $table.neu,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get uebersprungen => $composableBuilder(
+    column: $table.uebersprungen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get vorgemerkt => $composableBuilder(
+    column: $table.vorgemerkt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get vorAnfang => $composableBuilder(
+    column: $table.vorAnfang,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get nachSchluss => $composableBuilder(
+    column: $table.nachSchluss,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bekannt => $composableBuilder(
+    column: $table.bekannt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get bankstand => $composableBuilder(
+    column: $table.bankstand,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get bankstandAm =>
+      $composableBuilder(
+        column: $table.bankstandAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get importformat => $composableBuilder(
+    column: $table.importformat,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ImportlaeufeTableOrderingComposer
+    extends Composer<_$AppDatenbank, $ImportlaeufeTable> {
+  $$ImportlaeufeTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get dateiname => $composableBuilder(
+    column: $table.dateiname,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get eingelesenAm => $composableBuilder(
+    column: $table.eingelesenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get von => $composableBuilder(
+    column: $table.von,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bis => $composableBuilder(
+    column: $table.bis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get gelesen => $composableBuilder(
+    column: $table.gelesen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get neu => $composableBuilder(
+    column: $table.neu,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get uebersprungen => $composableBuilder(
+    column: $table.uebersprungen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get vorgemerkt => $composableBuilder(
+    column: $table.vorgemerkt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get vorAnfang => $composableBuilder(
+    column: $table.vorAnfang,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get nachSchluss => $composableBuilder(
+    column: $table.nachSchluss,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get bekannt => $composableBuilder(
+    column: $table.bekannt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get bankstand => $composableBuilder(
+    column: $table.bankstand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bankstandAm => $composableBuilder(
+    column: $table.bankstandAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get importformat => $composableBuilder(
+    column: $table.importformat,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ImportlaeufeTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $ImportlaeufeTable> {
+  $$ImportlaeufeTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get kontoId =>
+      $composableBuilder(column: $table.kontoId, builder: (column) => column);
+
+  GeneratedColumn<String> get dateiname =>
+      $composableBuilder(column: $table.dateiname, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get eingelesenAm =>
+      $composableBuilder(
+        column: $table.eingelesenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get von =>
+      $composableBuilder(column: $table.von, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get bis =>
+      $composableBuilder(column: $table.bis, builder: (column) => column);
+
+  GeneratedColumn<int> get gelesen =>
+      $composableBuilder(column: $table.gelesen, builder: (column) => column);
+
+  GeneratedColumn<int> get neu =>
+      $composableBuilder(column: $table.neu, builder: (column) => column);
+
+  GeneratedColumn<int> get uebersprungen => $composableBuilder(
+    column: $table.uebersprungen,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get vorgemerkt => $composableBuilder(
+    column: $table.vorgemerkt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get vorAnfang =>
+      $composableBuilder(column: $table.vorAnfang, builder: (column) => column);
+
+  GeneratedColumn<int> get nachSchluss => $composableBuilder(
+    column: $table.nachSchluss,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get bekannt =>
+      $composableBuilder(column: $table.bekannt, builder: (column) => column);
+
+  GeneratedColumn<double> get bankstand =>
+      $composableBuilder(column: $table.bankstand, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get bankstandAm =>
+      $composableBuilder(
+        column: $table.bankstandAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get importformat => $composableBuilder(
+    column: $table.importformat,
+    builder: (column) => column,
+  );
+}
+
+class $$ImportlaeufeTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $ImportlaeufeTable,
+          ImportlaufZeile,
+          $$ImportlaeufeTableFilterComposer,
+          $$ImportlaeufeTableOrderingComposer,
+          $$ImportlaeufeTableAnnotationComposer,
+          $$ImportlaeufeTableCreateCompanionBuilder,
+          $$ImportlaeufeTableUpdateCompanionBuilder,
+          (
+            ImportlaufZeile,
+            BaseReferences<_$AppDatenbank, $ImportlaeufeTable, ImportlaufZeile>,
+          ),
+          ImportlaufZeile,
+          PrefetchHooks Function()
+        > {
+  $$ImportlaeufeTableTableManager(_$AppDatenbank db, $ImportlaeufeTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ImportlaeufeTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ImportlaeufeTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ImportlaeufeTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> kontoId = const Value.absent(),
+                Value<String> dateiname = const Value.absent(),
+                Value<DateTime> eingelesenAm = const Value.absent(),
+                Value<DateTime> von = const Value.absent(),
+                Value<DateTime> bis = const Value.absent(),
+                Value<int> gelesen = const Value.absent(),
+                Value<int> neu = const Value.absent(),
+                Value<int> uebersprungen = const Value.absent(),
+                Value<int> vorgemerkt = const Value.absent(),
+                Value<int> vorAnfang = const Value.absent(),
+                Value<int> nachSchluss = const Value.absent(),
+                Value<int> bekannt = const Value.absent(),
+                Value<double?> bankstand = const Value.absent(),
+                Value<DateTime?> bankstandAm = const Value.absent(),
+                Value<String> importformat = const Value.absent(),
+              }) => ImportlaeufeCompanion(
+                id: id,
+                kontoId: kontoId,
+                dateiname: dateiname,
+                eingelesenAm: eingelesenAm,
+                von: von,
+                bis: bis,
+                gelesen: gelesen,
+                neu: neu,
+                uebersprungen: uebersprungen,
+                vorgemerkt: vorgemerkt,
+                vorAnfang: vorAnfang,
+                nachSchluss: nachSchluss,
+                bekannt: bekannt,
+                bankstand: bankstand,
+                bankstandAm: bankstandAm,
+                importformat: importformat,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int kontoId,
+                Value<String> dateiname = const Value.absent(),
+                required DateTime eingelesenAm,
+                required DateTime von,
+                required DateTime bis,
+                Value<int> gelesen = const Value.absent(),
+                Value<int> neu = const Value.absent(),
+                Value<int> uebersprungen = const Value.absent(),
+                Value<int> vorgemerkt = const Value.absent(),
+                Value<int> vorAnfang = const Value.absent(),
+                Value<int> nachSchluss = const Value.absent(),
+                Value<int> bekannt = const Value.absent(),
+                Value<double?> bankstand = const Value.absent(),
+                Value<DateTime?> bankstandAm = const Value.absent(),
+                Value<String> importformat = const Value.absent(),
+              }) => ImportlaeufeCompanion.insert(
+                id: id,
+                kontoId: kontoId,
+                dateiname: dateiname,
+                eingelesenAm: eingelesenAm,
+                von: von,
+                bis: bis,
+                gelesen: gelesen,
+                neu: neu,
+                uebersprungen: uebersprungen,
+                vorgemerkt: vorgemerkt,
+                vorAnfang: vorAnfang,
+                nachSchluss: nachSchluss,
+                bekannt: bekannt,
+                bankstand: bankstand,
+                bankstandAm: bankstandAm,
+                importformat: importformat,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ImportlaeufeTable, ImportlaufZeile>(table),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $ImportlaeufeTable,
+                    ImportlaufZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ImportlaeufeTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $ImportlaeufeTable,
+      ImportlaufZeile,
+      $$ImportlaeufeTableFilterComposer,
+      $$ImportlaeufeTableOrderingComposer,
+      $$ImportlaeufeTableAnnotationComposer,
+      $$ImportlaeufeTableCreateCompanionBuilder,
+      $$ImportlaeufeTableUpdateCompanionBuilder,
+      (
+        ImportlaufZeile,
+        BaseReferences<_$AppDatenbank, $ImportlaeufeTable, ImportlaufZeile>,
+      ),
+      ImportlaufZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$ImportverlaufTableCreateCompanionBuilder =
+    ImportverlaufCompanion Function({
+      Value<int> id,
+      required int kontoId,
+      Value<int?> importlaufId,
+      required DateTime buchungstag,
+      required String verwendungszweck,
+      required double betrag,
+      required String status,
+      Value<int?> buchungId,
+      Value<int?> zahlungId,
+      required DateTime verarbeitetAm,
+    });
+typedef $$ImportverlaufTableUpdateCompanionBuilder =
+    ImportverlaufCompanion Function({
+      Value<int> id,
+      Value<int> kontoId,
+      Value<int?> importlaufId,
+      Value<DateTime> buchungstag,
+      Value<String> verwendungszweck,
+      Value<double> betrag,
+      Value<String> status,
+      Value<int?> buchungId,
+      Value<int?> zahlungId,
+      Value<DateTime> verarbeitetAm,
+    });
+
+class $$ImportverlaufTableFilterComposer
+    extends Composer<_$AppDatenbank, $ImportverlaufTable> {
+  $$ImportverlaufTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get importlaufId => $composableBuilder(
+    column: $table.importlaufId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get buchungstag =>
+      $composableBuilder(
+        column: $table.buchungstag,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get verwendungszweck => $composableBuilder(
+    column: $table.verwendungszweck,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get buchungId => $composableBuilder(
+    column: $table.buchungId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get zahlungId => $composableBuilder(
+    column: $table.zahlungId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String>
+  get verarbeitetAm => $composableBuilder(
+    column: $table.verarbeitetAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+}
+
+class $$ImportverlaufTableOrderingComposer
+    extends Composer<_$AppDatenbank, $ImportverlaufTable> {
+  $$ImportverlaufTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get kontoId => $composableBuilder(
+    column: $table.kontoId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get importlaufId => $composableBuilder(
+    column: $table.importlaufId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get buchungstag => $composableBuilder(
+    column: $table.buchungstag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get verwendungszweck => $composableBuilder(
+    column: $table.verwendungszweck,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betrag => $composableBuilder(
+    column: $table.betrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get buchungId => $composableBuilder(
+    column: $table.buchungId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get zahlungId => $composableBuilder(
+    column: $table.zahlungId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get verarbeitetAm => $composableBuilder(
+    column: $table.verarbeitetAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ImportverlaufTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $ImportverlaufTable> {
+  $$ImportverlaufTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get kontoId =>
+      $composableBuilder(column: $table.kontoId, builder: (column) => column);
+
+  GeneratedColumn<int> get importlaufId => $composableBuilder(
+    column: $table.importlaufId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get buchungstag =>
+      $composableBuilder(
+        column: $table.buchungstag,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get verwendungszweck => $composableBuilder(
+    column: $table.verwendungszweck,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get betrag =>
+      $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get buchungId =>
+      $composableBuilder(column: $table.buchungId, builder: (column) => column);
+
+  GeneratedColumn<int> get zahlungId =>
+      $composableBuilder(column: $table.zahlungId, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get verarbeitetAm =>
+      $composableBuilder(
+        column: $table.verarbeitetAm,
+        builder: (column) => column,
+      );
+}
+
+class $$ImportverlaufTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $ImportverlaufTable,
+          ImportverlaufZeile,
+          $$ImportverlaufTableFilterComposer,
+          $$ImportverlaufTableOrderingComposer,
+          $$ImportverlaufTableAnnotationComposer,
+          $$ImportverlaufTableCreateCompanionBuilder,
+          $$ImportverlaufTableUpdateCompanionBuilder,
+          (
+            ImportverlaufZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $ImportverlaufTable,
+              ImportverlaufZeile
+            >,
+          ),
+          ImportverlaufZeile,
+          PrefetchHooks Function()
+        > {
+  $$ImportverlaufTableTableManager(_$AppDatenbank db, $ImportverlaufTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ImportverlaufTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ImportverlaufTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ImportverlaufTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> kontoId = const Value.absent(),
+                Value<int?> importlaufId = const Value.absent(),
+                Value<DateTime> buchungstag = const Value.absent(),
+                Value<String> verwendungszweck = const Value.absent(),
+                Value<double> betrag = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int?> buchungId = const Value.absent(),
+                Value<int?> zahlungId = const Value.absent(),
+                Value<DateTime> verarbeitetAm = const Value.absent(),
+              }) => ImportverlaufCompanion(
+                id: id,
+                kontoId: kontoId,
+                importlaufId: importlaufId,
+                buchungstag: buchungstag,
+                verwendungszweck: verwendungszweck,
+                betrag: betrag,
+                status: status,
+                buchungId: buchungId,
+                zahlungId: zahlungId,
+                verarbeitetAm: verarbeitetAm,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int kontoId,
+                Value<int?> importlaufId = const Value.absent(),
+                required DateTime buchungstag,
+                required String verwendungszweck,
+                required double betrag,
+                required String status,
+                Value<int?> buchungId = const Value.absent(),
+                Value<int?> zahlungId = const Value.absent(),
+                required DateTime verarbeitetAm,
+              }) => ImportverlaufCompanion.insert(
+                id: id,
+                kontoId: kontoId,
+                importlaufId: importlaufId,
+                buchungstag: buchungstag,
+                verwendungszweck: verwendungszweck,
+                betrag: betrag,
+                status: status,
+                buchungId: buchungId,
+                zahlungId: zahlungId,
+                verarbeitetAm: verarbeitetAm,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ImportverlaufTable, ImportverlaufZeile>(table),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $ImportverlaufTable,
+                    ImportverlaufZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ImportverlaufTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $ImportverlaufTable,
+      ImportverlaufZeile,
+      $$ImportverlaufTableFilterComposer,
+      $$ImportverlaufTableOrderingComposer,
+      $$ImportverlaufTableAnnotationComposer,
+      $$ImportverlaufTableCreateCompanionBuilder,
+      $$ImportverlaufTableUpdateCompanionBuilder,
+      (
+        ImportverlaufZeile,
+        BaseReferences<_$AppDatenbank, $ImportverlaufTable, ImportverlaufZeile>,
+      ),
+      ImportverlaufZeile,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatenbankManager {
   final _$AppDatenbank _db;
@@ -36160,4 +41293,12 @@ class $AppDatenbankManager {
       $$EinstellungenTableTableManager(_db, _db.einstellungen);
   $$ParameterwerteTableTableManager get parameterwerte =>
       $$ParameterwerteTableTableManager(_db, _db.parameterwerte);
+  $$KontenTableTableManager get konten =>
+      $$KontenTableTableManager(_db, _db.konten);
+  $$KontoabgleicheTableTableManager get kontoabgleiche =>
+      $$KontoabgleicheTableTableManager(_db, _db.kontoabgleiche);
+  $$ImportlaeufeTableTableManager get importlaeufe =>
+      $$ImportlaeufeTableTableManager(_db, _db.importlaeufe);
+  $$ImportverlaufTableTableManager get importverlauf =>
+      $$ImportverlaufTableTableManager(_db, _db.importverlauf);
 }

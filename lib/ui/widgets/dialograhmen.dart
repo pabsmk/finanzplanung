@@ -11,12 +11,12 @@ typedef Dialogaktion = FutureOr<void> Function();
 
 /// Rahmen eines Formulardialogs (Figma: „Dialog · Beleg bearbeiten“): Titel,
 /// Formular und darunter die Knopfzeile. Links stehen „Löschen“ in Rot und
-/// eine neutrale Nebenaktion wie „Betrag ändern ab …“ – beide optional, mit
-/// 8 px Abstand –, rechts „Abbrechen“ und der Hauptknopf. Reicht die Breite
+/// eine neutrale Nebenaktion wie „Betrag ändern ab …“, dahinter eine zweite –
+/// alle optional, mit 8 px Abstand –, rechts „Abbrechen“ und der Hauptknopf. Reicht die Breite
 /// nicht, rücken die linken Knöpfe untereinander.
 ///
 /// Enter in einem einzeiligen Textfeld löst den Hauptknopf aus (siehe
-/// [enterSpeichert]). Hauptknopf, „Löschen“ und Nebenaktion teilen sich eine
+/// [enterSpeichert]). Hauptknopf, „Löschen“ und Nebenaktionen teilen sich eine
 /// Sperre: Solange eine ihrer Aktionen läuft, löst keine ein zweites Mal aus,
 /// und „Abbrechen“ wirkt nicht. Läuft eine Aktion mit Future, erscheinen
 /// außerdem alle Knöpfe gesperrt, und der Dialog schließt weder mit Escape
@@ -33,8 +33,13 @@ class Dialograhmen extends StatefulWidget {
     this.speichernText = 'Speichern',
     this.nebenaktionText,
     this.onNebenaktion,
+    this.zweiteNebenaktionText,
+    this.onZweiteNebenaktion,
     this.breite = 480,
+    this.aktionsabstand = 0,
     this.enterSpeichert = true,
+    this.fusshinweis,
+    this.abbrechenText = 'Abbrechen',
   });
 
   final String titel;
@@ -51,11 +56,27 @@ class Dialograhmen extends StatefulWidget {
   /// senden“; ohne [onNebenaktion] ist sie ausgegraut.
   final String? nebenaktionText;
   final Dialogaktion? onNebenaktion;
+
+  /// Eine zweite Nebenaktion hinter der ersten, mit derselben Sperre; ohne
+  /// [onZweiteNebenaktion] ist sie ausgegraut.
+  final String? zweiteNebenaktionText;
+  final Dialogaktion? onZweiteNebenaktion;
   final double breite;
+
+  /// Abstand zwischen den Reihen, wenn die linken Knöpfe umbrechen.
+  final double aktionsabstand;
 
   /// Enter in einem einzeiligen Textfeld löst den Hauptbutton aus. Aus für
   /// Dialoge, deren Hauptaktion sich nicht zurücknehmen lässt.
   final bool enterSpeichert;
+
+  /// Ein kurzer Satz links neben den Knöpfen, etwa was mit Einträgen ohne
+  /// Wahl geschieht.
+  final String? fusshinweis;
+
+  /// Beschriftung des Knopfs links neben dem Hauptknopf; er schließt immer
+  /// ohne Speichern.
+  final String abbrechenText;
 
   /// Löst den Hauptknopf des Rahmens um [context] aus – über dieselbe Sperre
   /// wie Knopf und Enter. Für Felder, die Enter selbst auswerten.
@@ -153,6 +174,7 @@ class _DialograhmenState extends State<Dialograhmen> {
     final gesperrt = _laeuft;
     final onLoeschen = widget.onLoeschen;
     final onNebenaktion = widget.onNebenaktion;
+    final onZweiteNebenaktion = widget.onZweiteNebenaktion;
     final onSpeichern = widget.onSpeichern;
     return PopScope(
       canPop: !gesperrt,
@@ -184,7 +206,15 @@ class _DialograhmenState extends State<Dialograhmen> {
                         Expanded(
                           child: Wrap(
                             spacing: Mass.abstand8,
+                            runSpacing: widget.aktionsabstand,
                             children: [
+                              if (widget.fusshinweis case final fusshinweis?)
+                                Text(
+                                  fusshinweis,
+                                  style: text.bodySmall?.copyWith(
+                                    color: AppFarben.textSekundaer,
+                                  ),
+                                ),
                               if (onLoeschen != null)
                                 TextButton(
                                   style: TextButton.styleFrom(
@@ -200,12 +230,19 @@ class _DialograhmenState extends State<Dialograhmen> {
                                       : () => _ausloesen(onNebenaktion),
                                   child: Text(widget.nebenaktionText!),
                                 ),
+                              if (widget.zweiteNebenaktionText != null)
+                                TextButton(
+                                  onPressed: gesperrt || onZweiteNebenaktion == null
+                                      ? null
+                                      : () => _ausloesen(onZweiteNebenaktion),
+                                  child: Text(widget.zweiteNebenaktionText!),
+                                ),
                             ],
                           ),
                         ),
                         TextButton(
                           onPressed: gesperrt ? null : _abbrechen,
-                          child: const Text('Abbrechen'),
+                          child: Text(widget.abbrechenText),
                         ),
                         const SizedBox(width: Mass.abstand8),
                         FilledButton(

@@ -1,17 +1,32 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show OrderingTerm, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart'
+    show
+        buchungskategorieUmbuchung,
+        buchungstypEinnahme,
+        buchungstypUmbuchungAbgang,
+        buchungstypUmbuchungZugang,
+        kontobewegungAusBuchung;
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
 import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/data/konten_repository.dart' show bestandskontoIdLesen;
+import 'package:finanzplanung/data/kredite_repository.dart'
+    show gezahltVonGemeinsam, zahlungsartKreditrate;
 import 'package:finanzplanung/data/seed/parameter_seed.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2027.dart';
 import 'package:finanzplanung/data/umstellungspruefung.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart' show zahlungsartVertrag;
 import 'package:finanzplanung/data/zaehler_repository.dart';
+import 'package:finanzplanung/data/zahlungen_repository.dart' show kontobewegungAusZahlung;
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
+import 'package:finanzplanung/domain/kontoimport/importformat.dart';
+import 'package:finanzplanung/domain/konten/konten.dart'
+    show kontoVon, kontoartGirokonto, kontoartKreditkarte, kontoartTagesgeld;
 import 'package:flutter_test/flutter_test.dart';
 
 /// Datenbanken mit Beispieldaten, wie die App sie im jeweiligen Stand des
@@ -24,6 +39,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// Angaben am Vertrag,
 /// `finanzplanung-v19.sqlite` mit einer Budgetänderung und einem Stichwort mit
 /// gemerktem Vertrag.
+/// `finanzplanung-v20.sqlite` mit Konten, Abgleichen, Einlesevorgängen und
+/// Importverlauf und allen Kontospalten.
 /// Mit jedem neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der
 /// Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
@@ -514,7 +531,7 @@ void main() {
       for (final (i, zeile) in jahre.indexed) {
         final alt = vorher[i];
         expect({for (final s in alt.keys) s: nachher[i][s]}, alt, reason: '${zeile.jahr}');
-        expect(nachher[i].keys.where((s) => !alt.containsKey(s)), hasLength(22));
+        expect(nachher[i].keys.where((s) => !alt.containsKey(s)), hasLength(23));
         expect(
           [
             zeile.planEinnahmen,
@@ -539,6 +556,7 @@ void main() {
             zeile.steuerVorlaeufig,
             zeile.nebenkostenSchaetzung,
             zeile.nebenkostenVorlaeufig,
+            zeile.kontostandQuelle,
           ],
           everyElement(isNull),
           reason: '${zeile.jahr}',
@@ -572,8 +590,20 @@ void main() {
       for (final z in await db.customSelect('SELECT * FROM jahre ORDER BY jahr').get())
         Map.of(z.data),
     ];
-    // Keine Spalte hat sich beim Öffnen verändert.
-    expect(nachher, jahreVorher);
+    // Keine Spalte hat sich beim Öffnen verändert; dazu kam nur die leere
+    // Quelle des Kontostands.
+    expect(nachher, hasLength(jahreVorher.length));
+    expect(
+      [
+        for (final (i, z) in nachher.indexed) {for (final s in jahreVorher[i].keys) s: z[s]},
+      ],
+      jahreVorher,
+    );
+    expect(
+      [for (final z in nachher) z.keys.toSet()],
+      everyElement({...jahreVorher.first.keys, 'kontostand_quelle'}),
+    );
+    expect([for (final z in nachher) z['kontostand_quelle']], everyElement(isNull));
 
     List<Object?> neueSpalten(JahrZeile z) => [
           z.planEinnahmen,
@@ -708,6 +738,7 @@ void main() {
           'kuendigungsfrist_tage',
           'laufzeit_ab',
           'betragstoleranz',
+          'zielkonto_id',
         ]);
         expect(neu.values, everyElement(isNull), reason: '${alt['name']}');
       }
@@ -723,6 +754,7 @@ void main() {
             v.kuendigungsfristTage,
             v.laufzeitAb,
             v.betragstoleranz,
+            v.zielkontoId,
           ],
           everyElement(isNull),
           reason: v.name,
@@ -839,11 +871,15 @@ void main() {
       final stichworte = await db.select(db.stichworte).get();
       expect(stichworte, hasLength(vorher.length));
       for (final s in stichworte) {
-        expect((s.zahlungsart, s.zuordnung), (null, null), reason: s.stichwort);
+        expect(
+          (s.zahlungsart, s.zuordnung, s.gegenkontoId, s.nurText, s.keinUebertrag),
+          (null, null, null, null, null),
+          reason: s.stichwort,
+        );
       }
       expect(await db.select(db.budgetstaende).get(), isEmpty);
       expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
-      expect(AppDatenbank.schema, 19);
+      expect(AppDatenbank.schema, 20);
     });
   }
 
@@ -867,7 +903,7 @@ void main() {
         reason: s.stichwort,
       );
     }
-    expect(_stand(File((await db.dateipfad())!)), 19);
+    expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
   });
 
   test('nach der Umstellung schreibt das nächste Öffnen nichts', () async {
@@ -1547,5 +1583,495 @@ void main() {
       await sperre.close();
       expect((await pruefe(db)).inOrdnung, isTrue);
     });
+  });
+
+  test('Stand 20: Konten, Abgleiche, Einlesevorgänge, Importverlauf und die Kontospalten '
+      'kommen zurück', () async {
+    final db = AppDatenbank(NativeDatabase(lege(20)));
+    addTearDown(db.close);
+    DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+
+    final konten = await (db.select(db.konten)
+          ..orderBy([(k) => OrderingTerm(expression: k.position)]))
+        .get();
+    expect(
+      [
+        for (final k in konten)
+          (
+            k.name,
+            k.art,
+            k.inhaber,
+            k.anfangsstand,
+            k.anfangsstandAm,
+            k.hauptkonto,
+            k.bestand,
+            k.geschlossenAm,
+            k.position,
+            k.kennung,
+            k.notiz,
+          ),
+      ],
+      [
+        (
+          'Girokonto',
+          kontoartGirokonto,
+          'Gemeinsam',
+          1850.0,
+          tag(2026, 1, 1),
+          false,
+          true,
+          null,
+          1,
+          'DE00 0000 0000 0000 0047 11',
+          'Hauptkonto bis Juli',
+        ),
+        (
+          'Tagesgeld Beispielbank',
+          kontoartTagesgeld,
+          'Person 2',
+          5000.0,
+          tag(2026, 7, 1),
+          true,
+          false,
+          null,
+          2,
+          '',
+          '',
+        ),
+        (
+          'Karte alt',
+          kontoartKreditkarte,
+          'Person 1',
+          -312.4,
+          tag(2026, 1, 1),
+          false,
+          false,
+          tag(2026, 6, 30),
+          3,
+          '',
+          '',
+        ),
+      ],
+    );
+    final [giro, tagesgeld, karte] = [for (final k in konten) k.id];
+    expect(await bestandskontoIdLesen(db), giro);
+
+    final buchungen = [
+      for (final b in await (db.select(db.buchungen)
+            ..orderBy([(b) => OrderingTerm(expression: b.id)]))
+          .get())
+        if (b.kontoId != null || b.gegenkontoId != null) b,
+    ];
+    expect(
+      [
+        for (final b in buchungen)
+          (
+            b.datum,
+            b.beschreibung,
+            b.typ,
+            b.kategorie,
+            b.betrag,
+            b.kontoId,
+            b.gegenkontoId,
+            b.vorherTyp,
+            b.vorherKategorie,
+          ),
+      ],
+      [
+        (
+          tag(2026, 2, 2),
+          'Ausgleich Karte alt',
+          buchungstypUmbuchungAbgang,
+          buchungskategorieUmbuchung,
+          312.40,
+          giro,
+          karte,
+          'Ausgabe',
+          'Sonstiges',
+        ),
+        (
+          tag(2026, 2, 2),
+          'Ausgleich vom Girokonto',
+          buchungstypUmbuchungZugang,
+          buchungskategorieUmbuchung,
+          312.40,
+          karte,
+          giro,
+          null,
+          null,
+        ),
+        (
+          tag(2026, 7, 15),
+          'Übertrag auf Tagesgeld',
+          buchungstypUmbuchungAbgang,
+          buchungskategorieUmbuchung,
+          500.0,
+          null,
+          tagesgeld,
+          null,
+          null,
+        ),
+        (
+          tag(2026, 7, 15),
+          'Übertrag vom Girokonto',
+          buchungstypUmbuchungZugang,
+          buchungskategorieUmbuchung,
+          500.0,
+          tagesgeld,
+          giro,
+          null,
+          null,
+        ),
+        (
+          tag(2026, 7, 31),
+          'Zinsgutschrift Beispielbank',
+          buchungstypEinnahme,
+          'Kapitalerträge',
+          1.25,
+          tagesgeld,
+          null,
+          null,
+          null,
+        ),
+      ],
+    );
+    final zinsen = buchungen.last.id;
+
+    final vertragszahlung = await (db.select(db.zahlungen)
+          ..where((z) => z.zahlungsart.equals(zahlungsartVertrag))
+          ..orderBy([(z) => OrderingTerm(expression: z.id)])
+          ..limit(1))
+        .getSingle();
+    final kredit = await (db.select(db.kredite)
+          ..orderBy([(k) => OrderingTerm(expression: k.id)])
+          ..limit(1))
+        .getSingle();
+    final mitKonto = [
+      for (final z in await (db.select(db.zahlungen)
+            ..orderBy([(z) => OrderingTerm(expression: z.id)]))
+          .get())
+        if (z.kontoId != null || z.zufluss != null) z,
+    ];
+    expect(
+      [
+        for (final z in mitKonto)
+          (z.id, z.datum, z.zahlungsart, z.zuordnung, z.betrag, z.notiz, z.gezahltVon,
+              z.kontoId, z.zufluss),
+      ],
+      [
+        (
+          vertragszahlung.id,
+          vertragszahlung.datum,
+          zahlungsartVertrag,
+          vertragszahlung.zuordnung,
+          vertragszahlung.betrag,
+          vertragszahlung.notiz,
+          vertragszahlung.gezahltVon,
+          giro,
+          null,
+        ),
+        (
+          mitKonto.last.id,
+          tag(2026, 9, 15),
+          zahlungsartKreditrate,
+          kredit.name,
+          150.0,
+          'Rückzahlung zu viel gezahlter Rate',
+          gezahltVonGemeinsam,
+          giro,
+          true,
+        ),
+      ],
+    );
+
+    const importformat = '{"v":1,"kopf":true,"spalten":5,'
+        '"datum":{"name":"buchungstag","nr":1},"betrag":{"name":"betrag","nr":1},'
+        '"soll":null,"haben":null,"empfaenger":{"name":"empfänger","nr":1},'
+        '"zweck":{"name":"verwendungszweck","nr":1},"status":null,"umkehren":false}';
+    final laeufe = await (db.select(db.importlaeufe)
+          ..orderBy([(l) => OrderingTerm(expression: l.id)]))
+        .get();
+    expect(laeufe, hasLength(2));
+    final [laufTagesgeld, laufGiro] = laeufe;
+    expect(
+      (
+        laufTagesgeld.kontoId,
+        laufTagesgeld.dateiname,
+        laufTagesgeld.eingelesenAm,
+        laufTagesgeld.von,
+        laufTagesgeld.bis,
+        laufTagesgeld.bankstand,
+        laufTagesgeld.bankstandAm,
+        laufTagesgeld.importformat,
+      ),
+      (
+        tagesgeld,
+        'umsaetze-tagesgeld-juli.csv',
+        tag(2026, 8, 2),
+        tag(2026, 6, 30),
+        tag(2026, 7, 31),
+        5501.25,
+        tag(2026, 7, 31),
+        importformat,
+      ),
+    );
+    expect(
+      (
+        laufTagesgeld.gelesen,
+        laufTagesgeld.neu,
+        laufTagesgeld.uebersprungen,
+        laufTagesgeld.vorgemerkt,
+        laufTagesgeld.vorAnfang,
+        laufTagesgeld.nachSchluss,
+        laufTagesgeld.bekannt,
+      ),
+      (5, 2, 1, 1, 1, 1, 1),
+    );
+    expect(
+      laufTagesgeld.gelesen,
+      laufTagesgeld.neu +
+          laufTagesgeld.bekannt +
+          laufTagesgeld.vorAnfang +
+          laufTagesgeld.nachSchluss,
+    );
+    final format = jsonDecode(laufTagesgeld.importformat) as Map<String, Object?>;
+    expect(format['v'], 1);
+    final giroEingelesen = vertragszahlung.datum.add(const Duration(days: 3));
+    expect(
+      (
+        laufGiro.kontoId,
+        laufGiro.dateiname,
+        laufGiro.eingelesenAm,
+        laufGiro.von,
+        laufGiro.bis,
+        laufGiro.gelesen,
+        laufGiro.neu,
+        laufGiro.uebersprungen,
+        laufGiro.vorgemerkt,
+        laufGiro.vorAnfang,
+        laufGiro.nachSchluss,
+        laufGiro.bekannt,
+        laufGiro.bankstand,
+        laufGiro.bankstandAm,
+        laufGiro.importformat,
+      ),
+      (
+        giro,
+        'umsaetze-giro.csv',
+        giroEingelesen,
+        vertragszahlung.datum,
+        vertragszahlung.datum,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        null,
+        null,
+        '',
+      ),
+    );
+
+    expect(
+      [
+        for (final v in await (db.select(db.importverlauf)
+              ..orderBy([(v) => OrderingTerm(expression: v.id)]))
+            .get())
+          (v.kontoId, v.importlaufId, v.buchungstag, v.verwendungszweck, v.betrag, v.status,
+              v.buchungId, v.zahlungId, v.verarbeitetAm),
+      ],
+      [
+        (
+          tagesgeld,
+          laufTagesgeld.id,
+          tag(2026, 7, 31),
+          'Zinsgutschrift Beispielbank',
+          1.25,
+          'übernommen',
+          zinsen,
+          null,
+          tag(2026, 8, 2),
+        ),
+        (
+          giro,
+          laufGiro.id,
+          vertragszahlung.datum,
+          'Lastschrift ${vertragszahlung.zuordnung}',
+          -vertragszahlung.betrag,
+          'erledigt',
+          null,
+          vertragszahlung.id,
+          giroEingelesen,
+        ),
+        (
+          tagesgeld,
+          laufTagesgeld.id,
+          tag(2026, 7, 15),
+          'Übertrag vom Girokonto',
+          500.0,
+          'entfernt',
+          null,
+          null,
+          tag(2026, 8, 2),
+        ),
+      ],
+    );
+
+    final importzeilen = await (db.select(db.importzeilen)
+          ..orderBy([(i) => OrderingTerm(expression: i.id)]))
+        .get();
+    for (final (nr, i) in importzeilen.indexed) {
+      expect(
+        (i.kontoId, i.gegenkontoManuell, i.importlaufId),
+        nr == 0 ? (tagesgeld, giro, laufTagesgeld.id) : (null, null, null),
+        reason: i.verwendungszweck,
+      );
+    }
+
+    const treuebonus = 'Gutschrift Beispielwerke Treuebonus';
+    final stichworte = await (db.select(db.stichworte)
+          ..orderBy([(s) => OrderingTerm(expression: s.position)]))
+        .get();
+    final mitGegenkonto = stichworte.firstWhere((s) => s.ziel == 'Haushaltsbuch');
+    final groesste = stichworte.map((s) => s.position).reduce((a, b) => a > b ? a : b);
+    for (final s in stichworte) {
+      final erwartet = s.id == mitGegenkonto.id
+          ? (tagesgeld, null, null)
+          : s.stichwort == treuebonus
+              ? (null, true, true)
+              : (null, null, null);
+      expect((s.gegenkontoId, s.nurText, s.keinUebertrag), erwartet, reason: s.stichwort);
+    }
+    final neu = stichworte.singleWhere((s) => s.stichwort == treuebonus);
+    expect(
+      (neu.position, neu.kategorie, neu.ziel, neu.zahlungsart, neu.zuordnung),
+      (groesste, 'Sonstiges', 'Haushaltsbuch', null, null),
+    );
+    for (final i in importzeilen) {
+      expect(i.verwendungszweck.toLowerCase(), isNot(contains(treuebonus.toLowerCase())));
+    }
+
+    final positionen = await (db.select(db.vermoegenspositionen)
+          ..orderBy([(v) => OrderingTerm(expression: v.id)]))
+        .get();
+    expect([for (final v in positionen) v.kontoId],
+        [tagesgeld, for (var n = 1; n < positionen.length; n++) null]);
+
+    final sparrate = await (db.select(db.ausgaben)
+          ..where((a) => a.zielkontoId.isNotNull()))
+        .getSingle();
+    expect(
+      (sparrate.bezeichnung, sparrate.kategorie, sparrate.art, sparrate.betrag,
+          sparrate.intervall, sparrate.beginn, sparrate.zielkontoId),
+      ('Sparrate Tagesgeld', 'Sparen & Vorsorge', 'Fix', 200.0, 'monatlich', tag(2026, 8, 1),
+          tagesgeld),
+    );
+    expect(
+      [
+        for (final v in await (db.select(db.vertraege)..where((v) => v.zielkontoId.isNotNull()))
+            .get())
+          (v.name, v.zielkontoId),
+      ],
+      [('Privathaftpflicht', tagesgeld)],
+    );
+
+    final abgleiche = await (db.select(db.kontoabgleiche)
+          ..orderBy([(a) => OrderingTerm(expression: a.id)]))
+        .get();
+    expect(
+      [for (final a in abgleiche) (a.kontoId, a.datum, a.notiz)],
+      [
+        (tagesgeld, tag(2026, 7, 31), 'Auszug Juli'),
+        (tagesgeld, tag(2026, 8, 31), ''),
+        (giro, tag(2026, 12, 31), ''),
+        (tagesgeld, tag(2026, 12, 31), ''),
+      ],
+    );
+    for (final a in abgleiche.where((a) => a.kontoId == tagesgeld)) {
+      expect(a.kontostand, closeTo(5501.25, 0.005));
+    }
+
+    final jahr = await (db.select(db.jahre)..where((j) => j.jahr.equals(2026))).getSingle();
+    expect(
+      (jahr.einnahmen, jahr.ausgaben, jahr.gesamtvermoegen, jahr.schulden, jahr.standZum,
+          jahr.abgeschlossenAm, jahr.kontostandQuelle, jahr.notiz),
+      (82400.0, 68150.0, 43800.0, 12950.0, tag(2026, 12, 31), tag(2027, 1, 15), 'konten',
+          'Beispiel mit Konten'),
+    );
+    expect(
+      [
+        for (final j in await db.select(db.jahre).get())
+          if (j.jahr != 2026) j.kontostandQuelle,
+      ],
+      everyElement(isNull),
+    );
+    expect(_stand(File((await db.dateipfad())!)), 20);
+  });
+
+  test('Stand 20: Die Summe laut Bank am 31.12.2026 ist der Kontostand der Zeile 2026',
+      () async {
+    final db = AppDatenbank(NativeDatabase(lege(20)));
+    addTearDown(db.close);
+    final jahresbeginn = DateTime.utc(2026, 1, 1);
+    final jahresende = DateTime.utc(2026, 12, 31);
+    bool imJahr(DateTime d) => !d.isBefore(jahresbeginn) && !d.isAfter(jahresende);
+
+    final konten = await (db.select(db.konten)
+          ..orderBy([(k) => OrderingTerm(expression: k.position)]))
+        .get();
+    final [giro, tagesgeld, karte] = konten;
+    final bestand = (await bestandskontoIdLesen(db))!;
+    expect(bestand, giro.id);
+    expect(karte.geschlossenAm, isNotNull);
+
+    final abgleiche = await (db.select(db.kontoabgleiche)
+          ..where((a) => a.datum.equalsValue(jahresende)))
+        .get();
+    double stand(int kontoId) => abgleiche.singleWhere((a) => a.kontoId == kontoId).kontostand;
+    expect(abgleiche.where((a) => a.kontoId == karte.id), isEmpty);
+
+    // Der Abgleich des Girokontos ist sein Stand aus Anfangsstand und
+    // Bewegungen des Jahres.
+    var girostand = giro.anfangsstand!;
+    for (final b in await db.select(db.buchungen).get()) {
+      if (kontoVon(b.kontoId, bestand) == bestand && imJahr(b.datum)) {
+        girostand += kontobewegungAusBuchung(b).betrag;
+      }
+    }
+    for (final z in await db.select(db.zahlungen).get()) {
+      if (kontoVon(z.kontoId, bestand) == bestand && imJahr(z.datum)) {
+        girostand += kontobewegungAusZahlung(z).betrag;
+      }
+    }
+    expect(stand(giro.id), closeTo(girostand, 0.005));
+    expect(stand(tagesgeld.id), closeTo(5000.0 + 500.0 + 1.25, 0.005));
+
+    final jahr = await (db.select(db.jahre)..where((j) => j.jahr.equals(2026))).getSingle();
+    expect(jahr.kontostandIst, closeTo(stand(giro.id) + stand(tagesgeld.id) + 0, 0.005));
+  });
+
+  test('Stand 20: das gemerkte Format liest Importformat.ausJson', () async {
+    final db = AppDatenbank(NativeDatabase(lege(20)));
+    addTearDown(db.close);
+    const importformat = '{"v":1,"kopf":true,"spalten":5,'
+        '"datum":{"name":"buchungstag","nr":1},"betrag":{"name":"betrag","nr":1},'
+        '"soll":null,"haben":null,"empfaenger":{"name":"empfänger","nr":1},'
+        '"zweck":{"name":"verwendungszweck","nr":1},"status":null,"umkehren":false}';
+
+    final laeufe = await (db.select(db.importlaeufe)
+          ..orderBy([(l) => OrderingTerm(expression: l.id)]))
+        .get();
+    final [laufTagesgeld, laufGiro] = laeufe;
+    expect(laufTagesgeld.importformat, importformat);
+    final format = Importformat.ausJson(laufTagesgeld.importformat);
+    expect(format, isNotNull);
+    expect(format!.betrag, isNotNull);
+    expect(format.umkehren, isFalse);
+    expect(format.zuJson(), importformat);
+    // Ein leeres Format heißt: nichts gemerkt.
+    expect(laufGiro.importformat, '');
+    expect(Importformat.ausJson(laufGiro.importformat), isNull);
   });
 }

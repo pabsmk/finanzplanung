@@ -11,6 +11,7 @@ class Zweizeilig extends StatelessWidget {
     this.rechts = false,
     this.ganz = false,
     this.obenFarbe = AppFarben.textPrimaer,
+    this.untenFarbe = AppFarben.textSekundaer,
   });
 
   final String oben;
@@ -23,6 +24,9 @@ class Zweizeilig extends StatelessWidget {
 
   /// Farbe der oberen Zeile; ohne Angabe wie bisher die Hauptfarbe.
   final Color obenFarbe;
+
+  /// Farbe der unteren Zeile; ohne Angabe wie bisher die Nebenfarbe.
+  final Color untenFarbe;
 
   Widget _zeile(String inhalt, TextStyle? stil) {
     if (!ganz) return Text(inhalt, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
@@ -41,7 +45,7 @@ class Zweizeilig extends StatelessWidget {
       crossAxisAlignment: rechts ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
         _zeile(oben, text.labelLarge?.copyWith(color: obenFarbe)),
-        _zeile(unten, text.bodySmall?.copyWith(color: AppFarben.textSekundaer)),
+        _zeile(unten, text.bodySmall?.copyWith(color: untenFarbe)),
       ],
     );
   }

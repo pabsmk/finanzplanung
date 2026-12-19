@@ -1350,6 +1350,59 @@ void main() {
       expect(mit(standard, 'finanzplanung-vor-wiederherstellung-'), hasLength(1));
     });
 
+    // Eine Sicherung aus der Zeit vor den Konten bekommt beim Umstellen genau
+    // das eine Konto; alles, was erst mit den Konten kam, steht leer.
+    for (final stand in [14, 19]) {
+      test('eine Sicherung mit Stand $stand steht danach bei genau einem Konto, ohne Konto an '
+          'den Zeilen', () async {
+        final alt = File('test/fixtures/schema/finanzplanung-v$stand.sqlite').copySync(
+            pfad(standard, 'finanzplanung-vor-update-schema$stand-2026-11-30.sqlite'));
+        datenbankDa();
+        final c = container();
+        await starte(c);
+        final gesichert = c.read(sicherungsdienstProvider).beschreibe(alt.path)!;
+        expect(gesichert.eignung, Eignung.aelter);
+
+        await lauf(c).stelleWiederHer(gesichert);
+
+        expect(AppDatenbank.standImKopf(hauptdatei()), AppDatenbank.schema);
+        final db = c.read(datenbankProvider);
+        final konten = await db.select(db.konten).get();
+        expect(konten, hasLength(1));
+        final konto = konten.single;
+        expect(
+          (konto.name, konto.art, konto.inhaber, konto.bestand, konto.hauptkonto),
+          ('Girokonto', 'Girokonto', 'Gemeinsam', true, true),
+        );
+        expect((konto.anfangsstand, konto.anfangsstandAm, konto.geschlossenAm),
+            (null, null, null));
+        expect(await db.select(db.zahlungen).get(), isNotEmpty);
+        const neueSpalten = {
+          'ausgaben': ['zielkonto_id'],
+          'vertraege': ['zielkonto_id'],
+          'zahlungen': ['konto_id', 'zufluss'],
+          'buchungen': ['konto_id', 'gegenkonto_id', 'vorher_typ', 'vorher_kategorie'],
+          'vermoegenspositionen': ['konto_id'],
+          'jahre': ['kontostand_quelle'],
+          'stichworte': ['gegenkonto_id', 'nur_text', 'kein_uebertrag'],
+          'importzeilen': ['konto_id', 'gegenkonto_manuell', 'importlauf_id'],
+        };
+        for (final MapEntry(key: tabelle, value: spalten) in neueSpalten.entries) {
+          for (final spalte in spalten) {
+            final gesetzt = await db
+                .customSelect('SELECT COUNT(*) AS n FROM $tabelle WHERE $spalte IS NOT NULL')
+                .getSingle();
+            expect(gesetzt.read<int>('n'), 0, reason: '$tabelle.$spalte');
+          }
+        }
+        for (final tabelle in ['kontoabgleiche', 'importlaeufe', 'importverlauf']) {
+          final zeilen =
+              await db.customSelect('SELECT COUNT(*) AS n FROM $tabelle').getSingle();
+          expect(zeilen.read<int>('n'), 0, reason: tabelle);
+        }
+      });
+    }
+
     test('ein Bericht, der in der Sicherung noch offen stand, wird nicht noch einmal gemeldet',
         () async {
       final vorab = await direkt(planjahr: '2030');

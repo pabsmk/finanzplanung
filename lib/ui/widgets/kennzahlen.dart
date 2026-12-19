@@ -4,11 +4,20 @@ import '../design/tokens.dart';
 
 /// Figma-Baustein „KPI-Karte“: Bezeichnung, großer Wert, erläuternder Zusatz.
 class KpiKarte extends StatelessWidget {
-  const KpiKarte({super.key, required this.bezeichnung, required this.wert, required this.zusatz});
+  const KpiKarte({
+    super.key,
+    required this.bezeichnung,
+    required this.wert,
+    required this.zusatz,
+    this.zusatzFarbe = AppFarben.textTertiaer,
+  });
 
   final String bezeichnung;
   final String wert;
   final String zusatz;
+
+  /// Farbe des Zusatzes; ohne Angabe wie bisher gedämpft.
+  final Color zusatzFarbe;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +46,7 @@ class KpiKarte extends StatelessWidget {
               zusatz,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: text.bodySmall?.copyWith(color: AppFarben.textTertiaer),
+              style: text.bodySmall?.copyWith(color: zusatzFarbe),
             ),
           ],
         ),
@@ -49,10 +58,18 @@ class KpiKarte extends StatelessWidget {
 /// Figma-Baustein „Dashboard/Kennzahlzeile“: Bezeichnung links, Wert rechts,
 /// darunter eine Trennlinie.
 class Kennzahlzeile extends StatelessWidget {
-  const Kennzahlzeile({super.key, required this.bezeichnung, required this.wert});
+  const Kennzahlzeile({
+    super.key,
+    required this.bezeichnung,
+    required this.wert,
+    this.wertFarbe = AppFarben.textPrimaer,
+  });
 
   final String bezeichnung;
   final String wert;
+
+  /// Farbe des Werts; ohne Angabe wie bisher die Hauptfarbe.
+  final Color wertFarbe;
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +90,7 @@ class Kennzahlzeile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Mass.abstand12),
-          Text(wert, style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer)),
+          Text(wert, style: text.labelLarge?.copyWith(color: wertFarbe)),
         ],
       ),
     );

@@ -588,6 +588,34 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('bei 1100 × 700 rollt die Tabelle „Jahre“ quer, ihr Kopf bleibt stehen',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+    await _oeffne(tester, 'Mehrjahresübersicht');
+
+    final zelle = _inJahren('2026');
+    await tester.ensureVisible(zelle);
+    await tester.pumpAndSettle();
+    final karte = find.ancestor(of: zelle, matching: find.byType(Card)).first;
+    expect(tester.getSize(karte).width, lessThan(1104));
+
+    final titel = _inJahren('Jahre');
+    final nachtragen = find.text('Jahr nachtragen');
+    final titelOben = tester.getTopLeft(titel);
+    final nachtragenOben = tester.getTopLeft(nachtragen);
+    final zelleLinks = tester.getTopLeft(zelle).dx;
+    await tester.drag(zelle, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(titel), titelOben);
+    expect(tester.getTopLeft(nachtragen), nachtragenOben);
+    expect(tester.getTopLeft(zelle).dx, lessThan(zelleLinks));
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
   testWidgets('Enter schließt das Jahr nicht ab', (tester) async {
     final db = await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffne(tester);

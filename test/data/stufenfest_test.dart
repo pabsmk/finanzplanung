@@ -325,6 +325,7 @@ void main() {
         "DELETE FROM parameterwerte WHERE schluessel = 'P_GFB'",
         'DELETE FROM versicherungen WHERE id = 1',
         'DELETE FROM stichworte WHERE id = 1',
+        'DELETE FROM konten',
       ]);
       late Map<String, _Zeilen> vorher;
 
@@ -401,8 +402,8 @@ void main() {
     });
 
     test('am Altstand 15, wie Version 1.1.0 ihn hinterlässt, ergänzt das erste Öffnen nur '
-        'Einstellungen, die Parameterwerte der Lieferung, leere neue Spalten und leere neue '
-        'Tabellen', () async {
+        'Einstellungen, die Parameterwerte der Lieferung, leere neue Spalten und neue '
+        'Tabellen, leer bis auf das Bestandskonto', () async {
       File('test/fixtures/schema/finanzplanung-v15.sqlite').copySync(datei.path);
       late Map<String, _Zeilen> vorher;
 
@@ -417,6 +418,10 @@ void main() {
           'ausgabenstaende': 0,
           'beitragsaenderungen': 0,
           'budgetstaende': 0,
+          'konten': 1,
+          'kontoabgleiche': 0,
+          'importlaeufe': 0,
+          'importverlauf': 0,
         },
       );
       for (final tabelle

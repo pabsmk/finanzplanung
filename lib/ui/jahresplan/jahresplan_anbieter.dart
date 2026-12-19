@@ -37,16 +37,6 @@ typedef _Planeingaben = ({
   List<Abrechnung> abrechnungen,
 });
 
-/// Der erste Fehler oder das erste Laden unter [quellen] in ihrer
-/// Reihenfolge; `null`, wenn alle einen Wert haben.
-AsyncValue<T>? _nochNicht<T>(List<AsyncValue<Object?>> quellen) {
-  for (final quelle in quellen) {
-    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
-    if (!quelle.hasValue) return AsyncLoading<T>();
-  }
-  return null;
-}
-
 final _planeingabenProvider = Provider<AsyncValue<_Planeingaben>>((ref) {
   final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
   final ausgaben = ref.watch(postenuebersichtProvider(Postenart.ausgabe));
@@ -54,7 +44,7 @@ final _planeingabenProvider = Provider<AsyncValue<_Planeingaben>>((ref) {
   final kredite = ref.watch(kredituebersichtProvider);
   final abrechnungen = ref.watch(abrechnungenProvider);
 
-  final offen = _nochNicht<_Planeingaben>([einnahmen, ausgaben, vertraege, kredite, abrechnungen]);
+  final offen = nochNicht<_Planeingaben>([einnahmen, ausgaben, vertraege, kredite, abrechnungen]);
   if (offen != null) return offen;
 
   return AsyncData((
@@ -92,7 +82,7 @@ final jahresplanProvider = Provider<AsyncValue<Jahresplan>>((ref) {
   final planjahr = ref.watch(planjahrProvider);
   final anfangssaldo = ref.watch(anfangssaldoProvider);
 
-  final offen = _nochNicht<Jahresplan>([eingaben, buchungen, zahlungen]);
+  final offen = nochNicht<Jahresplan>([eingaben, buchungen, zahlungen]);
   if (offen != null) return offen;
   if (planjahr == null || anfangssaldo == null) return const AsyncLoading();
 
@@ -116,7 +106,7 @@ final folgejahrplanProvider = Provider<AsyncValue<Jahresplan>>((ref) {
   final plan = ref.watch(jahresplanProvider);
   final eingaben = ref.watch(_planeingabenProvider);
 
-  final offen = _nochNicht<Jahresplan>([plan, eingaben]);
+  final offen = nochNicht<Jahresplan>([plan, eingaben]);
   if (offen != null) return offen;
 
   final e = eingaben.requireValue;

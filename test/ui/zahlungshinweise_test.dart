@@ -117,6 +117,108 @@ void main() {
           isEmpty);
       expect(importAnders(alt, _vertragszahlung(DateTime(2026, 3, 15, 23, 59), 105)), isFalse);
     });
+
+    test('steht die Zahlung im Importverlauf, entfällt der Hinweis zum Kontoimport', () {
+      final alt = _vertragszahlung(DateTime.utc(2025, 3, 15), 105);
+      final neu = _vertragszahlung(DateTime.utc(2025, 3, 16), 105);
+      final festgehalten = (typ: StatusTyp.warnung, text: '$_jahr2025 $_abhilfe');
+
+      expect(_baender(alt, neu, kredit: false, festgehalten: _mappe),
+          [(typ: StatusTyp.info, text: importsatzAendern), festgehalten]);
+      expect(
+        zahlungsbaender(
+          kredit: false,
+          alt: alt,
+          neu: neu,
+          festgehalten: _mappe,
+          stichtag: _stichtag,
+          imVerlauf: true,
+        ),
+        [festgehalten],
+      );
+      // Ohne Änderung bleibt es leer, mit und ohne Verlauf.
+      expect(
+        zahlungsbaender(
+          kredit: false,
+          alt: alt,
+          neu: alt,
+          festgehalten: _mappe,
+          stichtag: _stichtag,
+          imVerlauf: true,
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  group('kontosatzLoeschen', () {
+    KontoZeile konto(int id, String name, {double? anfangsstand, DateTime? am}) => KontoZeile(
+          id: id,
+          name: name,
+          art: 'Girokonto',
+          inhaber: 'Gemeinsam',
+          anfangsstand: anfangsstand,
+          anfangsstandAm: am,
+          hauptkonto: id == 1,
+          bestand: id == 1,
+          position: id,
+          kennung: '',
+          notiz: '',
+        );
+    final giro = konto(1, 'Giro Alltag', anfangsstand: 2350, am: DateTime.utc(2026));
+    final haushalt =
+        konto(2, 'Haushaltskonto', anfangsstand: 1000, am: DateTime.utc(2026, 7));
+    final visa = konto(3, 'Visa Beispielbank');
+
+    var naechsteId = 0;
+    ZahlungZeile zahlung(int? kontoId, DateTime datum) => ZahlungZeile(
+          id: ++naechsteId,
+          datum: datum,
+          zahlungsart: zahlungsartVertrag,
+          zuordnung: 'Strom Stadtwerke',
+          betrag: 95,
+          notiz: '',
+          gezahltVon: 'Gemeinsam',
+          kontoId: kontoId,
+        );
+
+    String? satz(List<ZahlungZeile> zahlungen, {int? bestand = 1}) => kontosatzLoeschen(
+        zahlungen: zahlungen, konten: [giro, haushalt, visa], bestand: bestand);
+
+    test('eine Zahlung, mehrere und je Konto ein Satz in der Reihenfolge der Konten', () {
+      expect(satz([zahlung(1, DateTime.utc(2026, 3, 2))]),
+          'Seine Zahlung verschwindet auch aus dem Kontostand von „Giro Alltag“.');
+      expect(
+        satz([
+          zahlung(2, DateTime.utc(2026, 10, 3)),
+          zahlung(1, DateTime.utc(2026, 3, 2)),
+          zahlung(1, DateTime.utc(2026, 4, 2)),
+        ]),
+        'Seine 2 Zahlungen verschwinden auch aus dem Kontostand von „Giro Alltag“. Seine '
+        'Zahlung verschwindet auch aus dem Kontostand von „Haushaltskonto“.',
+      );
+      expect(
+        satz([for (var i = 0; i < 1874; i++) zahlung(1, DateTime.utc(2026, 5, 2))]),
+        'Seine 1.874 Zahlungen verschwinden auch aus dem Kontostand von „Giro Alltag“.',
+      );
+    });
+
+    test('ohne Anfangsstand oder vor dem Anfangsdatum kein Satz', () {
+      expect(satz([zahlung(3, DateTime.utc(2026, 5, 2))]), isNull);
+      expect(satz([zahlung(2, DateTime.utc(2026, 6, 3))]), isNull);
+      // Am Anfangstag zählt sie, auch mit Uhrzeit.
+      expect(satz([zahlung(2, DateTime(2026, 7, 1, 9))]),
+          'Seine Zahlung verschwindet auch aus dem Kontostand von „Haushaltskonto“.');
+      expect(satz(const []), isNull);
+    });
+
+    test('eine Zahlung ohne Konto zählt beim Konto aus der Umstellung, ohne es nirgends', () {
+      expect(satz([zahlung(null, DateTime.utc(2026, 5, 2))]),
+          'Seine Zahlung verschwindet auch aus dem Kontostand von „Giro Alltag“.');
+      expect(satz([zahlung(null, DateTime.utc(2026, 5, 2))], bestand: null), isNull);
+      expect(satz([zahlung(2, DateTime.utc(2026, 8, 2))], bestand: null),
+          'Seine Zahlung verschwindet auch aus dem Kontostand von „Haushaltskonto“.');
+    });
   });
 
   group('zählt für die Restschuld', () {

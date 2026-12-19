@@ -169,7 +169,7 @@ void main() {
 
   test('die neuen Spalten der Verträge stehen hinten, leer erlaubt und ohne Vorgabe', () async {
     final spalten = await _roh(db, 'PRAGMA table_info("vertraege")');
-    final hinten = spalten.skip(spalten.length - 7).toList();
+    final hinten = spalten.skip(spalten.length - 8).take(7).toList();
     expect([for (final s in hinten) s['name']], [
       'endet_am',
       'notiz',
@@ -205,6 +205,16 @@ void main() {
         v.betragstoleranz,
       ],
       everyElement(isNull),
+    );
+  });
+
+  test('das Zielkonto steht als letzte Spalte der Verträge, leer erlaubt und ohne Vorgabe',
+      () async {
+    final spalten = await _roh(db, 'PRAGMA table_info("vertraege")');
+    final letzte = spalten.last;
+    expect(
+      (letzte['name'], letzte['type'], letzte['notnull'], letzte['dflt_value']),
+      ('zielkonto_id', 'INTEGER', 0, null),
     );
   });
 }

@@ -7,8 +7,10 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
+import '../../domain/konten/konten.dart' show istSparkonto;
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../haushaltsbuch/kontoimport_anbieter.dart' show kontoimportRepositoryProvider;
 import '../jahresabschluss/jahresabschluss_anbieter.dart' show archivjahreProvider;
 import '../widgets/archivhinweis.dart';
@@ -20,6 +22,7 @@ import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/verlaufstexte.dart';
+import '../zahlungen/zahlungshinweise.dart' show kontosatzLoeschen;
 import 'vertraege_anbieter.dart';
 
 /// Einheit, in der die Kündigungsfrist im Dialog erfasst wird. Wochen und
@@ -97,6 +100,11 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
   late String _status = widget.bisher?.status ?? statusAktiv;
   late bool _jederzeit = widget.bisher?.jederzeitKuendbar ?? false;
   bool _speichert = false;
+
+  /// Das Sparkonto, auf das der Vertrag einzahlt; geschrieben wird es nur,
+  /// wenn der letzte Aufbau das Feld „Zielkonto (optional)“ gezeigt hat.
+  late int? _zielkonto = widget.bisher?.zielkontoId;
+  bool _zielkontofeld = false;
 
   static String _datum(DateTime? datum) => datum == null ? '' : datumText(datum);
 
@@ -322,6 +330,8 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
       betragstoleranz: Value(Betragsfeld.wert(_toleranz)),
       // Immer mitschreiben, damit auch ein geleertes Feld gespeichert wird.
       notiz: Value(notiz.isEmpty ? null : notiz),
+      // Ohne Feld bleibt der gespeicherte Wert.
+      zielkontoId: _zielkontofeld ? Value(_zielkonto) : const Value.absent(),
     );
     try {
       await ref.read(vertraegeRepositoryProvider).speichern(daten, bisher: widget.bisher);
@@ -331,6 +341,23 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
       setState(() => _speichert = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
     }
+  }
+
+  /// Welche Kontostände das Löschen der Zahlungen auf [name] ändert; `null`,
+  /// wenn keiner oder Zahlungen und Konten noch nicht geladen sind.
+  String? _kontosatz(String name) {
+    final zahlungen = ref.read(alleZahlungenProvider);
+    final konten = ref.read(kontenProvider);
+    if (!zahlungen.hasValue || zahlungen.isLoading || zahlungen.hasError) return null;
+    if (!konten.hasValue || konten.isLoading || konten.hasError) return null;
+    return kontosatzLoeschen(
+      zahlungen: [
+        for (final z in zahlungen.requireValue)
+          if (z.zuordnung == name && z.zahlungsart == zahlungsartVertrag) z,
+      ],
+      konten: konten.requireValue,
+      bestand: ref.read(bestandskontoProvider).value?.id,
+    );
   }
 
   Future<void> _loeschen() async {
@@ -356,15 +383,103 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
       // Lassen sich die Stichwörter nicht zählen, fragt der Dialog wie ohne sie.
     }
     if (!mounted) return;
+    final kontosatz = _kontosatz(vertrag.name);
     final bestaetigt = await loeschenBestaetigen(
       context,
       'Vertrag löschen?',
       '„${vertrag.name}“ und alle dazu erfassten Zahlungen werden gelöscht. '
-          '$beitraege${stichwoerter}Das lässt sich nicht rückgängig machen.',
+          '$beitraege$stichwoerter${kontosatz == null ? '' : '$kontosatz '}'
+          'Das lässt sich nicht rückgängig machen.',
     );
     if (!bestaetigt) return;
     await ref.read(vertraegeRepositoryProvider).loeschen(vertrag);
     if (mounted) Navigator.of(context).pop();
+  }
+
+  /// Das Feld „Zielkonto (optional)“ über die volle Breite – ab zwei Konten,
+  /// wenn es ein offenes Sparkonto gibt oder der Vertrag ein Zielkonto hat;
+  /// sonst und solange die Konten laden `null`.
+  Widget? _zielkontofeldBauen({
+    required bool mehrere,
+    required List<KontoZeile>? konten,
+    required TextTheme text,
+  }) {
+    if (!mehrere || konten == null) return null;
+    final gespeichert = widget.bisher?.zielkontoId;
+    final offen = [
+      for (final k in konten)
+        if (istSparkonto(k.art) && k.geschlossenAm == null) k,
+    ];
+    if (offen.isEmpty && gespeichert == null) return null;
+    bool mitAnfangsstand(KontoZeile k) => k.anfangsstand != null && k.anfangsstandAm != null;
+    final angeboten = {
+      for (final k in offen)
+        if (mitAnfangsstand(k)) k.id,
+    };
+    // Ein gespeichertes Zielkonto, das nicht angeboten würde, bleibt als
+    // letzter Eintrag stehen.
+    final bleibt = gespeichert != null && !angeboten.contains(gespeichert) ? gespeichert : null;
+    final grau = text.bodyMedium?.copyWith(color: AppFarben.textTertiaer);
+    final eintraege = <(String, DropdownMenuItem<int?>)>[
+      ('–', const DropdownMenuItem(value: null, child: Text('–'))),
+      for (final k in offen)
+        if (mitAnfangsstand(k))
+          (
+            k.name,
+            DropdownMenuItem(
+                value: k.id, child: Text(k.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          )
+        else if (k.id != bleibt)
+          (
+            k.name,
+            DropdownMenuItem(
+              value: k.id,
+              enabled: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(k.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: grau),
+                  Text(
+                    'Trag zuerst einen Anfangsstand ein',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodySmall?.copyWith(color: AppFarben.textTertiaer),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      if (bleibt != null)
+        (
+          kontoAnzeigeZuId(bleibt, konten),
+          DropdownMenuItem(
+            value: bleibt,
+            child: Text(kontoAnzeigeZuId(bleibt, konten),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+    ];
+    return Formularzeile(felder: [
+      DropdownButtonFormField<int?>(
+        isExpanded: true,
+        icon: const Icon(Icons.keyboard_arrow_down, size: 20),
+        initialValue: _zielkonto,
+        decoration: const InputDecoration(
+          labelText: 'Zielkonto (optional)',
+          helperText: 'Das Sparkonto, auf das dieser Vertrag einzahlt. Dann erkennt die App die '
+              'Gutschrift dort als Teil der Sparrate.',
+          helperMaxLines: 2,
+        ),
+        items: [for (final (_, eintrag) in eintraege) eintrag],
+        // Im Feld steht der Name einzeilig, auch für einen grauen Eintrag.
+        selectedItemBuilder: (_) => [
+          for (final (name, _) in eintraege)
+            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+        onChanged: (id) => _zielkonto = id,
+      ),
+    ]);
   }
 
   @override
@@ -379,6 +494,10 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     final archivjahre = [
       for (final z in ref.watch(archivjahreProvider).value ?? const <JahrZeile>[]) z.jahr,
     ];
+    // Gehalten, damit die Rückfrage beim Löschen die Kontostände nennen kann.
+    if (widget.bisher != null) ref.watch(alleZahlungenProvider);
+    final kontenWert = ref.watch(kontenProvider);
+    final mehrere = ref.watch(mehrereKontenProvider);
 
     if (kategorien == null ||
         statuswerte == null ||
@@ -394,6 +513,12 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     _intervall ??= intervalle.contains('monatlich') ? 'monatlich' : intervalle.firstOrNull;
 
     final eintrag = _eintrag(uebersicht);
+    final zielkontofeld = _zielkontofeldBauen(
+      mehrere: mehrere,
+      konten: kontenWert.isLoading || kontenWert.hasError ? null : kontenWert.value,
+      text: text,
+    );
+    _zielkontofeld = zielkontofeld != null;
     final mitBeitraegen = eintrag != null && eintrag.beitraege.isNotEmpty;
     final hilfestil = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
 
@@ -439,6 +564,7 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
             decoration: const InputDecoration(labelText: 'Vertragsnummer'),
           ),
         ]),
+        ?zielkontofeld,
         Formularzeile(felder: [
           TextFormField(
             controller: _betrag,

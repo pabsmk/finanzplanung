@@ -130,26 +130,30 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   (Zugang)“ für Geld zwischen eigenen Konten unter der Kategorie „Umbuchung“;
   Umbuchungen zählen weder als Einnahme noch als Ausgabe. Ein unbekannter Typ
   zählt wie eine Ausgabe, steht in der Liste mit Warnung und wird in „Daten
-  prüfen“ gemeldet. **Kontoimport** wie im Blatt „Kontoimport“ der Mappe:
-  CSV-Datei der Bank wählen (sie wird nur auf diesem Rechner gelesen), Spalten
-  für Buchungstag, Betrag, Empfänger und Verwendungszweck prüfen und einlesen.
-  Erkannt werden Trennzeichen (Semikolon, Komma, Tabulator), Zeichensatz
-  (UTF-8, Windows-1252), Vorspann vor der Kopfzeile, deutsche und englische
-  Zahlen und getrennte Spalten für Soll und Haben. Jede Buchung bekommt die
-  Kategorie des ersten Stichworts, das in ihrem Text steht
-  (Groß-/Kleinschreibung egal, `*` und `?` wie in Excel), sonst „zuordnen“;
-  Abbuchungen gehen ins Haushaltsbuch oder – über das Stichwort oder die
-  Kategorie „Kreditraten“ – zu den Zahlungen auf Verträge und Kredite. Ein
+  prüfen“ gemeldet. Unteransicht „Konten“ mit Art, Inhaber, Kennung,
+  Anfangsstand, Abgleichen und „abgestimmt bis“; ab zwei Konten Kontofilter,
+  Spalte „Konto“ und Gegenkonto der Umbuchung. **Kontoimport** wie im Blatt
+  „Kontoimport“ der Mappe: CSV-Datei der Bank wählen (sie wird nur auf diesem
+  Rechner gelesen), Spalten für Buchungstag, Betrag, Empfänger und
+  Verwendungszweck prüfen und einlesen. Erkannt werden Trennzeichen (Semikolon,
+  Komma, Tabulator), Zeichensatz (UTF-8, Windows-1252), Vorspann vor der
+  Kopfzeile, deutsche und englische Zahlen und getrennte Spalten für Soll und
+  Haben. Jede Buchung bekommt die Kategorie des ersten Stichworts, das in ihrem
+  Text steht (Groß-/Kleinschreibung egal, `*` und `?` wie in Excel), sonst
+  „zuordnen“; Abbuchungen gehen ins Haushaltsbuch oder – über das Stichwort oder
+  die Kategorie „Kreditraten“ – zu den Zahlungen auf Verträge und Kredite. Ein
   Eingang geht von selbst immer ins Haushaltsbuch: als Einnahme, als
   Erstattung (bei einer Kategorie, die nur in der Liste der Ausgaben steht)
   oder als Umbuchung; ein Eingang zu einem Stichwort mit Ziel „Zahlungen“ wird
   eine Einnahme unter „Sonstiges“, einer zu einem Stichwort mit „Kreditraten“
   bekommt keine Kategorie, und zur Zahlung wird ein Eingang nur, wenn an der
   Zeile von Hand das Ziel „Zahlungen“ gewählt ist. Als „bereits erfasst“ gilt,
-  was mit gleichem Datum und gleichem Betrag schon im Haushaltsbuch oder bei
-  den Zahlungen steht; der Dialog der Zeile nennt diese Einträge, und ist es
-  doch eine andere Buchung, bucht „Trotzdem übernehmen“ sie sofort und nimmt
-  sie aus der Importliste. Kategorie, Ziel und der Vertrag oder Kredit einer
+  was mit gleichem Datum und gleichem Betrag schon im Haushaltsbuch oder bei den
+  Zahlungen steht – ab zwei Konten nur auf demselben Konto; ein Eintrag, zu dem
+  schon ein eingelesener Umsatz übernommen oder als erledigt gemerkt wurde,
+  zählt dafür nicht mehr. Der Dialog der Zeile nennt diese Einträge, und ist es
+  doch eine andere Buchung, bucht „Trotzdem übernehmen“ sie sofort und nimmt sie
+  aus der Importliste. Kategorie, Ziel und der Vertrag oder Kredit einer
   Zahlung lassen sich je Buchung von Hand wählen (der Vertrag oder Kredit wird
   vorgeschlagen, wenn sein Name, sonst sein Anbieter, sonst – bei Verträgen –
   seine Vertragsnummer eindeutig im Text steht (als eigenes Wort; reine
@@ -160,22 +164,25 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   der Vorschlag, bei Verträgen nur bis zum Vertragsende. Wird der Vertrag oder
   Kredit umbenannt, zieht das Stichwort mit; wird er gelöscht, verliert das
   Stichwort die Zuordnung. „Übernehmen“ schreibt alles Zugeordnete ins
-  Haushaltsbuch und zu den Zahlungen; der Rest bleibt in der Importliste.
+  Haushaltsbuch und zu den Zahlungen; vermutete Überträge und Umsätze, die einem
+  Eintrag auf einem anderen Konto gleichen, übergeht es – sie klärst du in der
+  Zeile oder in „Überträge prüfen“. Der Rest bleibt in der Importliste.
   Dieselbe Datei ein zweites Mal einzulesen nimmt nichts doppelt auf. Die
   Stichwortliste startet mit der Liste der Mappe (ohne deren
   Beispiel-Anbieter) und lässt sich ändern, ergänzen und umsortieren – das
   erste passende Stichwort zählt
-- **Einstellungen** – Planjahr, Anfangssaldo, Sparziel, Warnfrist, Toleranz,
-  Vorschau, angenommene Inflation und Benachrichtigungen; Personen; Kategorien
-  für Einnahmen und Ausgaben (Umbenennen zieht alle Einträge, die Stichwörter
-  und die Handwahl offener Importzeilen mit; eine Kategorie, die nur noch der
+- **Einstellungen** – Planjahr, Anfangssaldo, Konten (führt in die Unteransicht
+  „Konten“ des Haushaltsbuchs), Sparziel, Warnfrist, Toleranz, Vorschau,
+  angenommene Inflation und Benachrichtigungen; Personen; Kategorien für
+  Einnahmen und Ausgaben (Umbenennen zieht alle Einträge, die Stichwörter und
+  die Handwahl offener Importzeilen mit; eine Kategorie, die nur noch der
   Kontoimport verwendet, lässt sich löschen, wenn man eine Ersatzkategorie
   wählt; die festen Kategorien Gehalt, Nebeneinkommen, Rente, Kapitalerträge,
   Kindergeld & Zuschüsse und Versicherungen lassen sich weder umbenennen noch
-  löschen, weil Szenarien, Zuschüsse, Steuer und Versicherungscheck sie am
-  Namen erkennen); Steuer- und Sozialparameter mit Stand je Jahr (der früheste
-  Stand lässt sich nicht löschen); neue Jahreswerte kommen als Lieferung mit
-  einem Update (`lib/data/seed/parameterlieferungen.dart`).
+  löschen, weil Szenarien, Zuschüsse, Steuer und Versicherungscheck sie am Namen
+  erkennen); Steuer- und Sozialparameter mit Stand je Jahr (der früheste Stand
+  lässt sich nicht löschen); neue Jahreswerte kommen als Lieferung mit einem
+  Update (`lib/data/seed/parameterlieferungen.dart`).
   **Speicherort der Daten**: Der Ordner der Datenbank ist wählbar; die App
   kopiert Datenbank, Sicherungen und die übrigen Kopien dorthin und arbeitet
   sofort dort weiter. **Sicherungen**: täglich von selbst, von Hand, zweiter
@@ -196,7 +203,7 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   einen Schaden zu behaupten
 - **Hilfe** (auch über F1) – Version und Updates: nach Updates suchen, „Was ist
   neu“, das Update laden und einrichten, die Suche beim Start ein- und
-  ausschalten; eine Kurzanleitung in zehn Themen mit Sprung in das jeweilige
+  ausschalten; eine Kurzanleitung in elf Themen mit Sprung in das jeweilige
   Modul; „Über die App“ mit Lizenz, Quelltext und „Fehler melden“; der
   Speicherort der Daten mit „Ordner öffnen“, „Speicherort ändern“ und
   „Sicherungen“. Gibt es eine neue Version, trägt der Eintrag in der
@@ -420,6 +427,35 @@ Einnahme-Buchungen unter einer Kategorie, die nur in der Liste der Ausgaben
 steht, als Erstattung zu führen. Die Datenbank hat Stand 19 (eine neue Tabelle
 für Budgetänderungen, zwei neue Spalten in `Stichworte`).
 
+**Neu in 1.7.0.** Das Haushaltsbuch hat die Unteransicht „Konten“. Nach dem
+Update stehen alle Buchungen und Zahlungen beim Konto „Girokonto“, dem Konto aus
+der Umstellung; ohne neue Eingabe rechnet die App wie bisher. Jedes Konto hat
+Art, Inhaber, Kennung und einen Anfangsstand; Abgleiche mit dem Stand laut Bank
+zeigen, bis wann ein Konto abgestimmt ist, und eine Änderung im abgestimmten
+Zeitraum sagt, welcher Abgleich danach abweicht. Ab zwei Konten tragen Buchungen
+und Zahlungen ein Konto, das Haushaltsbuch zeigt die Spalte „Konto“ und einen
+Kontofilter, eine Umbuchung nennt ihr Gegenkonto, und der Kontoimport liest jede
+Datei für ein Konto ein. Geld zwischen eigenen Konten erkennt die App beim
+Einlesen als Übertrag: Sie sucht das Gegenstück auf dem anderen Konto, hält
+unklare Umsätze zurück und fragt in „Überträge prüfen“, ob es „Umschichten“
+(keine Ausgabe) oder eine „Sparrate“ (bleibt Ausgabe) ist. Fehlt auf dem anderen
+Konto das Gegenstück, zeigt das Haushaltsbuch „Gegenbuchung fehlt“; dort trägst
+du es nach, verbindest einen vorhandenen Umsatz oder sagst, dass das Geld vor
+deinem Anfangsstand ankam oder nie ankam.
+Ein Stichwort merkt sich das Gegenkonto, ein Vertrag sein Zielkonto, und „Daten
+prüfen“ macht eine Ausgabe an ein eigenes Konto auf Wunsch zur Umbuchung. Was
+übernommen, als erledigt gemerkt oder entfernt wurde, kommt beim nächsten
+Einlesen nicht wieder; die Tabelle „Einlesevorgänge“ zeigt jede eingelesene
+Datei. „Budget ändern ab …“ schlägt im Januar den 01.01. vor, das Fenster lässt
+sich nicht kleiner als 1100 × 700 ziehen, und ein unlesbares Planjahr meldet
+sich in Verträgen und Krediten mit einem Hinweis. „Daten prüfen“ meldet auch
+Unstimmigkeiten an den Konten. Jahresplan, Prognose, Jahresabschluss und
+Vermögen rechnen in dieser Version noch wie bisher; die Kontostände fließen dort
+mit der nächsten Version ein. Die Datenbank hat Stand 20 (vier neue Tabellen
+für Konten, Abgleiche, Einlesevorgänge und den Importverlauf, 16 neue Spalten,
+darunter am Stichwort ein Gegenkonto und zwei Merkmale für Überträge und am
+Vertrag ein Zielkonto).
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
 Zahlung), Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
@@ -460,7 +496,9 @@ Aufbau des Codes:
   geteilter Einträge, Abgleich der Einnahmen und der festen Ausgaben mit dem
   Haushaltsbuch, Rentenverlauf mit Anpassungen, Versionsnummern und
   Veröffentlichungen für die Suche nach Updates, Hinweis zum Alter der
-  Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge ohne Ziel
+  Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge ohne Ziel, Konten
+  (Konto aus der Umstellung, Hauptkonto, Kontostände und Abgleiche), gemerkte
+  Spalten des Kontoimports und Wiedererkennung eingelesener Umsätze
 - `lib/data` – SQLite-Datenbank (drift) für die Tabellen der Module, Grunddaten,
   Datenzugriff je Modul
 - `lib/ui` – Thema, Seitenleiste und Modul-Screens nach dem Figma-Entwurf
@@ -718,7 +756,13 @@ Kategorie, die nur in der Liste der Ausgaben steht, als Erstattung zu führen;
 dafür öffnet es sich nicht von selbst, ebenso wenig für eine Handwahl oder ein
 Stichwort, deren Vertrag oder Kredit es nicht mehr gibt. Nach dem Update auf
 1.6.0 öffnet es sich von selbst, wenn Buchungen einen unbekannten Typ tragen
-oder eine Liste eine Kategorie „Umbuchung“ führt.
+oder eine Liste eine Kategorie „Umbuchung“ führt. Nach dem Update auf 1.7.0
+öffnet es sich von selbst, wenn kein oder mehr als ein Konto als Konto aus der
+Umstellung gilt, wenn nicht genau ein offenes Konto Hauptkonto ist oder wenn
+Buchungen, Zahlungen oder Importzeilen zu einem Konto gehören, das es nicht
+gibt; Verweise auf gelöschte Konten, Abgleiche und Einlesevorgänge ohne Konto,
+halb eingetragene Anfangsstände und Buchungen mit einem eigenen Konto als
+Gegenkonto meldet es, ohne sich dafür von selbst zu öffnen.
 
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die
@@ -730,7 +774,7 @@ Mit einem neuen Stand kommt eine Datei dazu; die vorhandenen bleiben, wie sie
 sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 
 ```powershell
-$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v20.sqlite"; flutter test tool\altstand_test.dart
+$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v21.sqlite"; flutter test tool\altstand_test.dart
 ```
 
 **Regeln für einen neuen Stand.** Schritte in `onUpgrade`
@@ -741,8 +785,11 @@ neue Vorgabe-Kategorie kommt als Schritt über `listenwertAnhaengen`.
 `parameterwerte` wachsen beim Öffnen nur über die Lieferungen, jede genau
 einmal. Neue Spalten an vorhandenen Tabellen haben keine Vorgabe;
 `stufenfest_test.dart` verlangt, dass sie in alten Zeilen leer stehen. Neue
-Tabellen dürfen Vorgaben haben – sie haben keine alten Zeilen. Zu jedem Stand
-gehört ein Altstand für `test/data/umstellung_test.dart`.
+Tabellen dürfen Vorgaben haben – sie haben keine alten Zeilen. Ein Schritt darf
+Zeilen nur in eine Tabelle einfügen, die er selbst anlegt – so die Schritte 12,
+13, 15 und 20 (das Konto aus der Umstellung); bricht der Zug ab, gibt es weder
+Tabelle noch Zeile, und der nächste Start legt beides an. Zu jedem Stand gehört
+ein Altstand für `test/data/umstellung_test.dart`.
 Die Auswahlliste `buchungstypen` führt nur die Typen der Mappe (Einnahme,
 Ausgabe); Erstattung und Umbuchung stehen als Konstanten in
 `lib/data/buchungen_repository.dart` und nicht in `festeListen`.

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
@@ -9,6 +10,7 @@ import '../design/tokens.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/planjahrfehler.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/verlaufstexte.dart';
@@ -107,8 +109,9 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
   Widget build(BuildContext context) {
     return ref.watch(vertragsuebersichtProvider).when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (fehler, _) =>
-              Center(child: Text('Verträge konnten nicht geladen werden: $fehler')),
+          error: (fehler, _) => fehler is PlanjahrUnlesbar
+              ? _planjahrseite(fehler)
+              : Center(child: Text('Verträge konnten nicht geladen werden: $fehler')),
           data: (alle) {
             // Wird der geöffnete Vertrag gelöscht, erscheint wieder die Liste.
             final offen = alle.where((v) => v.vertrag.id == _geoeffnet).firstOrNull;
@@ -124,6 +127,35 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
             return _inhalt(context, alle);
           },
         );
+  }
+
+  /// Ohne lesbares Planjahr bleibt der Kopf stehen, aber nichts lässt sich
+  /// anlegen; auch Strg+N tut dann nichts.
+  Widget _planjahrseite(PlanjahrUnlesbar fehler) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Modulkuerzel(
+            child: Modulkopf(
+              titel: 'Verträge',
+              untertitel: '',
+              aktionen: [
+                const OutlinedButton(onPressed: null, child: Text('Zahlung erfassen')),
+                FilledButton.icon(
+                  onPressed: null,
+                  icon: const Icon(Icons.add, size: 20),
+                  label: const Text('Neuer Vertrag'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: Mass.abstand24),
+          Planjahrfehler(fehler: fehler),
+        ],
+      ),
+    );
   }
 
   Widget _inhalt(BuildContext context, List<VertragMitStand> alle) {

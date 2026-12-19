@@ -12,6 +12,7 @@ import '../../domain/sicherung/sicherungshinweis.dart';
 import '../../domain/termine/erinnerungen.dart';
 import '../design/tokens.dart';
 import '../jahresplan/abrechnung_dialog.dart';
+import '../shell/app_shell.dart';
 import '../shell/modulkuerzel.dart';
 import '../termine/benachrichtigungen_anbieter.dart';
 import '../termine/benachrichtigungen_dialog.dart';
@@ -294,6 +295,13 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
           context: context,
           builder: (_) => AnfangssaldoDialog(planjahr: planjahr, bisher: anfangssaldo),
         ),
+      ),
+      Detailzeile(
+        titel: 'Konten',
+        beschreibung:
+            'Name, Anfangsstand und Abgleich deiner Konten verwaltest du im Haushaltsbuch.',
+        wert: 'Konten verwalten …',
+        onTap: () => ref.read(ausgewaehltesModulProvider.notifier).oeffneKonten(),
       ),
       zeile(_Vorgabe.sparziel),
       zeile(_Vorgabe.warnfrist),

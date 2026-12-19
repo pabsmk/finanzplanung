@@ -2,6 +2,7 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart' show zahlungsartSondertilgung;
+import '../../domain/konten/konten.dart' show kontoVon;
 import '../widgets/archivhinweis.dart';
 import '../widgets/status_chip.dart' show StatusTyp;
 
@@ -81,12 +82,17 @@ bool wirktAufRestschuld(Zahlungswerte alt, Zahlungswerte neu, DateTime stichtag)
 /// Festgehaltenes nennt das Band nur, wenn die Änderung eine Rechnung
 /// betrifft: beim Vertrag ein anderer Tag oder Cent-Betrag, beim Kredit dazu
 /// jede Wirkung auf die Restschuld.
+///
+/// [imVerlauf]: Die Zahlung steht im Importverlauf. Ein erneut eingelesener
+/// Auszug erkennt sie dann auch mit anderem Tag oder Betrag, das Band zum
+/// erneuten Kontoimport entfällt.
 List<Zahlungsband> zahlungsbaender({
   required bool kredit,
   required Zahlungswerte alt,
   required Zahlungswerte neu,
   required Festgehalten festgehalten,
   required DateTime stichtag,
+  bool imVerlauf = false,
 }) {
   final anders = importAnders(alt, neu);
   final wirkt = kredit && wirktAufRestschuld(alt, neu, stichtag);
@@ -96,7 +102,7 @@ List<Zahlungsband> zahlungsbaender({
       : null;
   final art = kredit ? artsatz(bisherArt: alt.zahlungsart, neu: neu, stichtag: stichtag) : null;
   return [
-    if (anders) (typ: StatusTyp.info, text: importsatzAendern),
+    if (anders && !imVerlauf) (typ: StatusTyp.info, text: importsatzAendern),
     if (festgehaltenText != null) (typ: StatusTyp.warnung, text: festgehaltenText),
     if (art != null) (typ: StatusTyp.info, text: art),
   ];
@@ -182,3 +188,31 @@ String? festhaltetext({
 String loeschtext(ZahlungZeile bisher) =>
     'Die Zahlung vom ${datumText(bisher.datum)} über ${euro(bisher.betrag)} auf '
     '„${bisher.zuordnung}“ wird gelöscht. $importsatzLoeschen';
+
+/// Die Sätze zu den Konten beim Löschen eines Vertrags oder Kredits: je Konto
+/// mit Anfangsstand, wie viele der [zahlungen] aus seinem Kontostand
+/// verschwinden; `null`, wenn keine. [zahlungen] sind genau die Zahlungen,
+/// die das Löschen mitnimmt, [bestand] das Konto aus der Umstellung. Eine
+/// Zahlung vor dem Anfangsdatum zählt nicht zum Kontostand und fehlt hier.
+String? kontosatzLoeschen({
+  required List<ZahlungZeile> zahlungen,
+  required List<KontoZeile> konten,
+  required int? bestand,
+}) {
+  final saetze = <String>[];
+  for (final k in konten) {
+    final am = k.anfangsstandAm;
+    if (k.anfangsstand == null || am == null) continue;
+    final anfang = nurDatum(am);
+    final n = zahlungen.where((z) {
+      final konto = bestand == null ? z.kontoId : kontoVon(z.kontoId, bestand);
+      return konto == k.id && !nurDatum(z.datum).isBefore(anfang);
+    }).length;
+    if (n == 0) continue;
+    saetze.add(n == 1
+        ? 'Seine Zahlung verschwindet auch aus dem Kontostand von „${k.name}“.'
+        : 'Seine ${ganzzahlText(n)} Zahlungen verschwinden auch aus dem Kontostand von '
+            '„${k.name}“.');
+  }
+  return saetze.isEmpty ? null : saetze.join(' ');
+}

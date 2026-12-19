@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/aktualisierung_test.dart' show githubAntwort;
+import 'beispielhaushalt.dart';
 import 'test_app.dart';
 
 Future<void> _tippe(WidgetTester tester, Finder ziel) async {
@@ -62,6 +63,106 @@ class _System {
         installiertProvider.overrideWithValue(installiert),
       ];
 }
+
+// Die Wortlaute der Kurzanleitung zu den Konten stehen hier fest – nicht aus hilfethemen
+// gelesen, sonst prüften die Tests nichts.
+
+const _absatz1 = 'Nach dem Update stehen alle bisherigen Buchungen und Zahlungen beim Konto '
+    '„Girokonto“ – dem Konto aus der Umstellung, bei dem die Buchungen aus der Zeit vor den Konten '
+    'stehen. Gib ihm im Haushaltsbuch unter „Konten“ zuerst den Namen deines Kontos und trag '
+    'seinen Anfangsstand ein: den Stand laut Kontoauszug am Ende des Tags vor dem Anfangsdatum. '
+    'Leg dieses Konto nicht neu an – sonst stehen die bisherigen Buchungen bei einem anderen Konto '
+    'als die neuen.';
+
+const _absatz2 = 'Leg danach die weiteren Konten an, jedes mit Art, Inhaber, Kennung und '
+    'Anfangsstand. An der Kennung – den letzten Stellen der IBAN – erkennt der Kontoimport, zu '
+    'welchem Konto eine Datei gehört. Bei einer Kreditkarte ist der Anfangsstand der offene Betrag '
+    'mit Minus, auch mit Umsätzen, die noch nicht abgerechnet sind. Die Kartenumsätze aus dem '
+    'Anfangsstand zählen in keinem Jahr; das Jahr des Anfangsdatums enthält genau die '
+    'Kartenumsätze ab diesem Tag.';
+
+const _absatz3 = 'Lies dann die Auszüge jedes Kontos ein. Im Dialog „Kontoauszug einlesen“ wählst '
+    'du das Konto der Datei – nennt die Datei eine IBAN, erkennt die App es selbst –, den Betrag '
+    'in einer oder in zwei Spalten („Abbuchung (Soll)“ und „Gutschrift (Haben)“) und die Spalte '
+    '„Status“: Zeilen mit „vorgemerkt“ werden übersprungen. Liefert die Bank Abbuchungen ohne '
+    'Minus, schalte „Vorzeichen umkehren“ ein. Hat der Auszug einer Kreditkarte zwei '
+    'Datumsspalten, wähle für „Buchungstag“ die Spalte mit dem Buchungsdatum. Die App merkt sich '
+    'je Konto Spalten und Vorzeichen der zuletzt eingelesenen Datei. Was du übernommen, als '
+    'erledigt gemerkt oder entfernt hast, kommt beim nächsten Einlesen nicht wieder – lass die '
+    'Zeiträume beim Export deshalb lieber ein paar Tage überlappen als eine Lücke.';
+
+const _absatz4 = 'Prüf danach die Überträge: Geld zwischen deinen Konten steht in zwei Auszügen. '
+    '„Überträge prüfen“ in der Importliste zeigt die Paare und fragt, was sie sind. Steht im '
+    'Haushaltsbuch „Gegenbuchung fehlt“, klick darauf: Dort trägst du die Gegenbuchung ein, sagst, '
+    'dass das Geld vor deinem Anfangsstand ankam oder nie ankam, oder verbindest einen Umsatz, der '
+    'schon auf dem anderen Konto steht. Liest du für ein Konto keine Auszüge ein, buchst du '
+    'seine Umsätze von Hand. Steht die Abbuchung seiner Abrechnung ab dem Anfangsdatum noch als '
+    'Ausgabe auf dem Girokonto, stell sie im Buchungsdialog auf „Umbuchung (Abgang)“ mit diesem '
+    'Konto als Gegenkonto und lass „Gegenbuchung anlegen“ an – sonst zählen die Umsätze '
+    'doppelt.';
+
+const _absatz5 = 'Gleiche zum Schluss jedes Konto von vorn nach hinten ab, Auszug für Auszug. Ein '
+    'Abgleich hält den Stand laut Bank an einem Tag fest; die App vergleicht ihn mit dem Stand, '
+    'den sie aus Anfangsstand und Bewegungen rechnet. „abgestimmt bis“ nennt den Tag, bis zu dem '
+    'alle Abgleiche eines Kontos der Reihe nach auf den Cent stimmen. Weichen alle Abgleiche um '
+    'denselben Betrag ab, stimmt meist der Anfangsstand nicht. Buchungen und Zahlungen vor dem '
+    'Anfangsdatum zählen weiter im Haushalt, aber nicht zum Kontostand.';
+
+const _absatz6 = '„Umschichten“ zählt nicht als Ausgabe. „Sparrate“ auf ein Sparkonto bleibt '
+    'Ausgabe in Budget und Sparquote; auf dem Sparkonto steht der Eingang als Umbuchung. Zahlt ein '
+    'Vertrag auf ein Sparkonto ein, trag es im Vertrag unter „Zielkonto (optional)“ ein.';
+
+const _absatz7 = '„Entfernen“ nimmt eine Zeile aus der Importliste und überspringt den Umsatz beim '
+    'nächsten Einlesen; im Dialog „Kontoauszug einlesen“ nimmst du früher entfernte Umsätze wieder '
+    'auf. „Bereits erfasste als erledigt merken“ nimmt Zeilen aus der Liste, deren Buchung oder '
+    'Zahlung schon erfasst ist. „Zurücknehmen“ in der Tabelle „Einlesevorgänge“ nimmt die offenen '
+    'Zeilen einer Datei wieder aus der Importliste; schon Übernommenes bleibt auf seinem Konto, '
+    'und liest du die Datei noch einmal ein, kommen die zurückgenommenen Zeilen wieder.';
+
+const _absatz8 = 'Hast du eine Ausgabe oder Einnahme zur Umbuchung gemacht, steht im '
+    'Buchungsdialog „Umgestellt aus …“; „Wieder als … führen“ nimmt das zurück. Die Gegenbuchung '
+    'und ein gemerktes Stichwort bleiben, wie sie sind.';
+
+const _kreditkartensatz = 'Die Kartenumsätze aus dem Anfangsstand zählen in keinem Jahr; das '
+    'Jahr des Anfangsdatums enthält genau die Kartenumsätze ab diesem Tag.';
+
+const _uebertraege = 'Geld zwischen deinen eigenen Konten steht in zwei Auszügen. Die App sucht '
+    'das Gegenstück und fragt in „Überträge prüfen“: „Umschichten“ zählt nicht als Ausgabe, '
+    '„Sparrate“ auf ein Sparkonto bleibt Ausgabe. Lies alle Konten ein, die du angelegt hast – bis '
+    'dahin kann eine Abbuchung als Ausgabe stehen, die keine ist. „Gegenbuchung fehlt“ heißt: Auf '
+    'dem anderen Konto fehlt das Gegenstück.';
+
+const _umbuchungAlt = 'Eine Umbuchung verschiebt Geld zwischen eigenen Konten und zählt weder als '
+    'Einnahme noch als Ausgabe; das andere Konto schreibst du in die Beschreibung.';
+
+const _umbuchungNeu = 'Eine Umbuchung verschiebt Geld zwischen eigenen Konten und zählt weder als '
+    'Einnahme noch als Ausgabe; mit einem Konto nennst du das andere Konto in der Beschreibung, ab '
+    'zwei Konten wählst du es im Feld „Gegenkonto“.';
+
+const _abZweiKonten = 'Ab zwei Konten wählst du in jeder Buchung und Zahlung das Konto; die Liste '
+    'zeigt die Spalte „Konto“, und der Kontofilter zeigt nur die Buchungen eines Kontos. Wechselst '
+    'du das Konto einer Buchung, sagt der Dialog, wie sich die Stände beider Konten ändern. Mit '
+    '„Gegenbuchung anlegen“ legt die App bei einer Umbuchung die Buchung auf dem Gegenkonto gleich '
+    'mit an; liest du für dieses Konto Auszüge ein, kommt sie aus der Datei. Eine Zahlung, die als '
+    'Eingang aufs Konto kommt, kennzeichnest du mit „Eingang aufs Konto (z. B. Erstattung)“; '
+    'Restschuld und Ausgaben rechnen wie bisher.';
+
+const _gezahltVon = '„Gezahlt von“ kommt vom Inhaber des Kontos; du kannst es in der Zahlung '
+    'ändern.';
+
+const _sicherungVorKonten = 'Eine Sicherung aus einer Version vor 1.7.0 kennt keine Konten: Danach '
+    'stehen alle Buchungen und Zahlungen wieder bei einem Konto, und Konten, Anfangsstände, '
+    'Abgleiche, gemerkte Spalten und der Importverlauf sind nicht mehr da.';
+
+const _neueMeldungen = 'Seit 1.6.0 meldet es auch Buchungen mit unbekanntem Typ, eine Kategorie '
+    '„Umbuchung“ in deinen Listen und Stichwörter, deren gemerkter Vertrag oder Kredit fehlt, und '
+    'es bietet an, Buchungen vom Typ „Einnahme“ unter einer Kategorie der Ausgaben als Erstattung '
+    'zu führen. Seit 1.7.0 meldet es, wenn kein oder mehr als ein Konto als Konto aus der '
+    'Umstellung gilt, wenn nicht genau ein offenes Konto Hauptkonto ist und wenn Buchungen, '
+    'Zahlungen oder Importzeilen zu einem Konto gehören, das es nicht gibt. Verweise auf gelöschte '
+    'Konten, Abgleiche und Einlesevorgänge ohne Konto, halb eingetragene Anfangsstände und '
+    'Buchungen mit einem eigenen Konto als Gegenkonto meldet es ebenfalls; dafür öffnet es sich '
+    'nicht von selbst.';
 
 void main() {
   testWidgets('die Hilfe steht unter den Einstellungen in der Seitenleiste', (tester) async {
@@ -456,6 +557,94 @@ void main() {
         hilfethemen.singleWhere((t) => t.titel.startsWith('Auswerten')).module,
         [Modul.dashboard, Modul.jahresplan, Modul.budget],
       );
+    });
+
+    test('das Thema zum rückwirkenden Einrichten steht hinter Buchen und hat acht Absätze', () {
+      final thema = hilfethemen[3];
+      expect(thema.titel, 'Konten rückwirkend einrichten');
+      expect(thema.module, [Modul.haushaltsbuch, Modul.einstellungen]);
+      final absaetze = thema.text.split('\n\n');
+      expect(absaetze, hasLength(8));
+      expect(absaetze[0], _absatz1);
+      expect(absaetze[1], _absatz2);
+      expect(absaetze[1], endsWith(' $_kreditkartensatz'));
+      expect(absaetze[2], _absatz3);
+      expect(absaetze[4], _absatz5);
+      expect(absaetze[6], _absatz7);
+      expect(hilfethemen[2].titel, 'Buchen: Haushaltsbuch und Kontoimport');
+      expect(hilfethemen[4].titel, 'Auswerten: Dashboard, Jahresplan und Budget');
+    });
+
+    test('Buchen nennt für alle Haushalte Gegenkonto, Gegenbuchung und Eingang aufs Konto', () {
+      final buchen = hilfethemen[2].text;
+      expect(buchen, contains(_umbuchungNeu));
+      expect(buchen, endsWith('\n\n$_abZweiKonten'));
+      expect(buchen, isNot(contains(_umbuchungAlt)));
+      expect(buchen, isNot(contains('das andere Konto schreibst du in die Beschreibung')));
+      expect(buchen, isNot(contains(hilfeUebertraege)));
+    });
+
+    testWidgets('mit einem Konto steht der Absatz zu Überträgen nicht im Thema Buchen',
+        (tester) async {
+      await starteApp(tester);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneHilfe(tester);
+      await _tippe(tester, find.text(hilfethemen[2].titel));
+      expect(tester.takeException(), isNull);
+      expect(find.text(hilfethemen[2].text), findsOneWidget);
+      expect(find.textContaining('Geld zwischen deinen eigenen Konten'), findsNothing);
+      expect(hilfetext(hilfethemen[2], mehrereKonten: false), hilfethemen[2].text);
+      await beendeApp(tester);
+    });
+
+    testWidgets(
+        'Hilfe zu Überträgen ab zwei Konten und Absätze zum rückwirkenden Einrichten wörtlich',
+        (tester) async {
+      await starteBeispielhaushalt(tester);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneHilfe(tester);
+      await _tippe(tester, find.text(hilfethemen[2].titel));
+      expect(tester.takeException(), isNull);
+      expect(find.text('${hilfethemen[2].text}\n\n$hilfeUebertraege'), findsOneWidget);
+      expect(find.text(hilfethemen[2].text), findsNothing);
+      expect(hilfeUebertraege, _uebertraege);
+      expect(hilfetext(hilfethemen[2], mehrereKonten: true),
+          '${hilfethemen[2].text}\n\n$_uebertraege');
+      for (final thema in hilfethemen.where((t) => !identical(t, hilfethemen[2]))) {
+        expect(hilfetext(thema, mehrereKonten: true), thema.text, reason: thema.titel);
+      }
+      final absaetze = hilfethemen[3].text.split('\n\n');
+      expect(absaetze[3], _absatz4);
+      expect(absaetze[5], _absatz6);
+      expect(absaetze[7], _absatz8);
+      await beendeApp(tester);
+    });
+
+    test('Planen und Daten nennen Gezahlt von, Sicherungen ohne Konten und die neuen Meldungen',
+        () {
+      Hilfethema thema(String titel) => hilfethemen.singleWhere((t) => t.titel == titel);
+      expect(
+        thema('Planen: Einnahmen, Ausgaben, Verträge und Kredite').text,
+        contains('oder löschst sie. $_gezahltVon Die Vertragsliste'),
+      );
+      final daten = thema('Daten, Sicherung und Updates').text;
+      expect(daten, contains('liegen. $_sicherungVorKonten\n\n'));
+      expect(daten, contains('nicht von selbst. $_neueMeldungen Zurück zu einer'));
+    });
+
+    test('die Plätze der Themen bleiben, und kein Thema spricht von Kennzeichen oder vom '
+        'Bestandskonto', () {
+      expect(hilfethemen[0].titel, 'Erste Schritte');
+      expect(hilfethemen[0].text, contains('Anfangssaldo des Girokontos'));
+      expect(hilfethemen[2].titel, 'Buchen: Haushaltsbuch und Kontoimport');
+      expect(hilfethemen.last.titel, 'Tastatur und schnelle Eingabe');
+      for (final text in [...hilfethemen.map((t) => t.text), hilfeUebertraege]) {
+        for (final wort in ['Kennzeichen', 'Bestandskonto']) {
+          expect(text.toLowerCase(), isNot(contains(wort.toLowerCase())));
+        }
+      }
     });
   });
 

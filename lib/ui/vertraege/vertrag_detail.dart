@@ -5,10 +5,12 @@ import '../../core/excel/runden.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
+import '../../domain/konten/konten.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../../domain/vertraege/zahlungscheck.dart';
 import '../design/tokens.dart';
 import '../einstellungen/einstellung_dialoge.dart' show anzahlText;
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
@@ -281,9 +283,45 @@ class _Notizkarte extends StatelessWidget {
   }
 }
 
+/// Der Name des Kontos einer Zahlung: ohne eigenes Konto das Konto aus der
+/// Umstellung; „unbekanntes Konto“ für eine id, die es nicht gibt.
+String _kontoname(ZahlungZeile z, List<KontoZeile> konten, int? bestand) {
+  final id = bestand == null ? z.kontoId : kontoVon(z.kontoId, bestand);
+  if (id == null) return '–';
+  for (final k in konten) {
+    if (k.id == id) return k.name;
+  }
+  return 'unbekanntes Konto';
+}
+
+/// Die Notiz einer Zahlung; eine Zahlung, die aufs Konto eingeht, trägt davor
+/// den Chip „Eingang“.
+Widget _notizzelle(ZahlungZeile z, TextStyle? stil) {
+  final notiz = Text(z.notiz, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
+  if (z.zufluss != true) return notiz;
+  const chip = Tooltip(
+    message: 'Zählt auf dem Konto als Eingang. Restschuld und Ausgaben rechnen wie bisher.',
+    child: StatusChip(typ: StatusTyp.info, text: 'Eingang'),
+  );
+  // In einer schmalen Spalte (kleines Fenster) kürzen Chip und Notiz beide, der Chip weniger,
+  // statt über den Rand zu laufen; sonst behält der Chip seine Breite.
+  return LayoutBuilder(
+    builder: (context, platz) => Row(
+      children: [
+        if (platz.maxWidth < _schmaleNotiz) const Flexible(flex: 2, child: chip) else chip,
+        const SizedBox(width: Mass.abstand8),
+        Flexible(child: notiz),
+      ],
+    ),
+  );
+}
+
+/// Unter dieser Breite der Notizspalte kürzt auch der Chip „Eingang“.
+const _schmaleNotiz = 160.0;
+
 /// Die erfassten Zahlungen des Vertrags, neueste zuerst; eine Zeile öffnet
-/// „Zahlung bearbeiten“.
-class _Zahlungstabelle extends StatelessWidget {
+/// „Zahlung bearbeiten“. Ab zwei Konten steht vor dem Betrag das Konto.
+class _Zahlungstabelle extends ConsumerWidget {
   const _Zahlungstabelle({required this.zeilen, required this.onTap});
 
   /// `null`, solange die Zahlungen laden.
@@ -291,8 +329,11 @@ class _Zahlungstabelle extends StatelessWidget {
   final ValueChanged<ZahlungZeile> onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final zeilen = this.zeilen;
+    final mitKonten = ref.watch(mehrereKontenProvider);
+    final konten = ref.watch(kontenProvider).value ?? const <KontoZeile>[];
+    final bestand = ref.watch(bestandskontoProvider).value?.id;
     if (zeilen == null) {
       return const Padding(
         padding: EdgeInsets.all(Mass.abstand32),
@@ -302,6 +343,7 @@ class _Zahlungstabelle extends StatelessWidget {
 
     final text = Theme.of(context).textTheme;
     final normal = text.bodyMedium?.copyWith(color: AppFarben.textPrimaer);
+    final sekundaer = text.bodyMedium?.copyWith(color: AppFarben.textSekundaer);
     final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
     return Datentabelle(
       zeilenhoehe: 44,
@@ -312,10 +354,11 @@ class _Zahlungstabelle extends StatelessWidget {
       mindestbreite: 640,
       kopf: Tabellenkopf('Zahlungen', anzahlText(zeilen.length, 'Zahlung', 'Zahlungen')),
       leerText: 'Für diesen Vertrag ist noch keine Zahlung erfasst.',
-      spalten: const [
-        Tabellenspalte('Datum', breite: 92),
-        Tabellenspalte('Betrag', breite: 100, rechts: true),
-        Tabellenspalte('Notiz'),
+      spalten: [
+        const Tabellenspalte('Datum', breite: 92),
+        if (mitKonten) const Tabellenspalte('Konto', breite: 140),
+        const Tabellenspalte('Betrag', breite: 100, rechts: true),
+        const Tabellenspalte('Notiz'),
       ],
       zeilen: zeilen.length,
       onTap: (i) => onTap(zeilen[i]),
@@ -323,8 +366,15 @@ class _Zahlungstabelle extends StatelessWidget {
         final z = zeilen[i];
         return [
           Text(datumText(z.datum), style: normal),
+          if (mitKonten)
+            Text(
+              _kontoname(z, konten, bestand),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: sekundaer,
+            ),
           Text(euro(z.betrag), style: betont),
-          Text(z.notiz, maxLines: 1, overflow: TextOverflow.ellipsis, style: normal),
+          _notizzelle(z, normal),
         ];
       },
     );

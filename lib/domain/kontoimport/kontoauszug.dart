@@ -2,6 +2,81 @@ import 'dart:convert';
 
 import 'kontoimport.dart';
 
+/// Stand laut Bank aus der Datei; [am] ist null, wenn die Datei keinen Tag
+/// nennt.
+typedef Bankstand = ({double betrag, DateTime? am});
+
+/// Ein Konto, wie die Erkennung es braucht.
+typedef Kontokennung = ({int id, String kennung});
+
+/// Das Konto, dessen Kennung zur IBAN in der Datei passt; null bei keinem
+/// oder mehreren.
+///
+/// Gesucht wird im Vorspann und in Spalten, die „Auftragskonto“ heißen. Jede
+/// andere Spalte – auch eine mit „IBAN“ im Namen – nennt das Gegenüber. Eine
+/// Kennung passt, wenn ein IBAN-förmiger Teil einer Zelle mit ihr endet; sie
+/// zählt erst ab 4 Zeichen, damit kurze Nummern nicht zufällig treffen.
+///
+/// Erkannt ist das Konto nur, wenn die Datei genau eine IBAN nennt. Eine
+/// Vorspannzeile zu einem Abrechnungs-, Referenz-, Verrechnungs- oder
+/// Gegenkonto zählt nicht mit: Die Datei einer Kreditkarte nennt dort etwa
+/// das Girokonto, von dem ihre Abrechnung abgeht.
+int? kontoAusDatei(Kontoauszug auszug, Iterable<Kontokennung> konten) {
+  final zellen = [
+    for (final zeile in auszug.vorspann)
+      if (!_fremdesKonto(zeile)) ...zeile,
+    for (final (i, name) in auszug.spalten.indexed)
+      if (name.toLowerCase().contains('auftragskonto'))
+        for (final zeile in auszug.zeilen)
+          if (i < zeile.length) zeile[i],
+  ].map(kennungNormal).toList();
+  final treffer = <int>{
+    for (final k in konten)
+      if (kennungNormal(k.kennung) case final kennung
+          when kennung.length >= 4 && zellen.any((z) => _ibanEndetMit(z, kennung)))
+        k.id,
+  };
+  if (treffer.length != 1) return null;
+  final ibans = {
+    for (final z in zellen)
+      for (final m in _ibanTeil.allMatches(z)) m[0]!,
+  };
+  // Folgt einer IBAN in derselben Zelle Text, gehört er nach dem Entfernen
+  // des Leerraums mit zum Treffer; zwei IBANs desselben Landes sind gleich
+  // lang, also ist ein Text, der mit einer anderen beginnt, dieselbe.
+  final verschiedene = ibans.where((a) => !ibans.any((b) => b != a && a.startsWith(b)));
+  return verschiedene.length == 1 ? treffer.single : null;
+}
+
+/// Vorspannzeilen, die nach ihrer ersten Zelle ein anderes Konto nennen.
+bool _fremdesKonto(List<String> zeile) {
+  if (zeile.isEmpty) return false;
+  final name = zeile.first.toLowerCase();
+  return const ['abrechnung', 'referenz', 'verrechnung', 'gegenkonto'].any(name.contains);
+}
+
+/// Ohne Leerraum, groß geschrieben.
+String kennungNormal(String kennung) => kennung.replaceAll(RegExp(r'\s'), '').toUpperCase();
+
+final _iban = RegExp(r'^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$');
+
+/// IBAN-förmige Teile einer normalisierten Zelle.
+final _ibanTeil = RegExp(r'[A-Z]{2}\d{2}[A-Z0-9]{11,30}');
+
+/// Ob [zelle] einen zusammenhängenden Teil enthält, der ganz IBAN-förmig ist
+/// und mit [kennung] endet. Das Muster allein fände bei Text hinter der IBAN
+/// kein passendes Ende; deshalb geht die Suche von jedem Vorkommen der Kennung
+/// aus.
+bool _ibanEndetMit(String zelle, String kennung) {
+  for (var i = zelle.indexOf(kennung); i >= 0; i = zelle.indexOf(kennung, i + 1)) {
+    final bis = i + kennung.length;
+    for (var von = bis - 15; von >= 0 && von >= bis - 34; von--) {
+      if (_iban.hasMatch(zelle.substring(von, bis))) return true;
+    }
+  }
+  return false;
+}
+
 /// Zeichen 0x80–0x9F von Windows-1252; Latin-1 kennt an diesen Stellen nur
 /// Steuerzeichen. Nicht belegte Stellen bleiben, wie sie sind.
 const _windows1252 = <int, int>{
@@ -138,12 +213,24 @@ double? betragAusBanktext(String text) {
 
 /// Welche Spalte eines Kontoauszugs was enthält.
 class Spaltenzuordnung {
-  const Spaltenzuordnung({required this.datum, required this.betrag, this.empfaenger, this.zweck});
+  const Spaltenzuordnung({
+    required this.datum,
+    required this.betrag,
+    this.empfaenger,
+    this.zweck,
+    this.soll,
+    this.haben,
+    this.status,
+    this.umkehren = false,
+    this.zweiSpalten = false,
+  });
 
   /// Spalte mit dem Buchungstag.
   final int datum;
 
-  /// Spalte mit dem Betrag (mit Vorzeichen).
+  /// In einer Spalte die gewählte Betragsspalte (mit Vorzeichen). In zwei
+  /// Spalten gleich [haben], solange Haben gewählt ist; gelesen wird sie dort
+  /// nicht.
   final int betrag;
 
   /// Spalte mit dem Namen des Gegenübers.
@@ -152,18 +239,69 @@ class Spaltenzuordnung {
   /// Spalte mit dem Verwendungszweck.
   final int? zweck;
 
-  /// Dieselbe Zuordnung mit einzelnen anderen Spalten. Für [empfaenger] und
-  /// [zweck] steht `-1` für „keine Spalte“.
-  Spaltenzuordnung mit({int? datum, int? betrag, int? empfaenger, int? zweck}) => Spaltenzuordnung(
-        datum: datum ?? this.datum,
-        betrag: betrag ?? this.betrag,
-        empfaenger: empfaenger == null ? this.empfaenger : (empfaenger < 0 ? null : empfaenger),
-        zweck: zweck == null ? this.zweck : (zweck < 0 ? null : zweck),
-      );
+  /// In zwei Spalten die gewählten Spalten „Abbuchung (Soll)“ und „Gutschrift
+  /// (Haben)“. In einer Spalte der unsichtbare Rückfall für leere
+  /// Betragszellen; leer, wenn [betrag] selbst die Soll- oder die Haben-Spalte
+  /// ist.
+  final int? soll, haben;
+
+  /// Spalte mit „gebucht“ oder „vorgemerkt“.
+  final int? status;
+
+  /// Dreht jedes Vorzeichen der Datei – für Banken, die Abbuchungen ohne Minus
+  /// liefern.
+  final bool umkehren;
+
+  /// Der Betrag steht in zwei Spalten, Soll und Haben.
+  final bool zweiSpalten;
+
+  /// Dieselbe Zuordnung mit einzelnen anderen Werten. Für [empfaenger],
+  /// [zweck], [soll], [haben] und [status] steht `-1` für „keine Spalte“.
+  Spaltenzuordnung mit({
+    int? datum,
+    int? betrag,
+    int? empfaenger,
+    int? zweck,
+    int? soll,
+    int? haben,
+    int? status,
+    bool? umkehren,
+    bool? zweiSpalten,
+  }) {
+    int? wahl(int? neu, int? bisher) => neu == null ? bisher : (neu < 0 ? null : neu);
+    return Spaltenzuordnung(
+      datum: datum ?? this.datum,
+      betrag: betrag ?? this.betrag,
+      empfaenger: wahl(empfaenger, this.empfaenger),
+      zweck: wahl(zweck, this.zweck),
+      soll: wahl(soll, this.soll),
+      haben: wahl(haben, this.haben),
+      status: wahl(status, this.status),
+      umkehren: umkehren ?? this.umkehren,
+      zweiSpalten: zweiSpalten ?? this.zweiSpalten,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is Spaltenzuordnung &&
+      other.datum == datum &&
+      other.betrag == betrag &&
+      other.empfaenger == empfaenger &&
+      other.zweck == zweck &&
+      other.soll == soll &&
+      other.haben == haben &&
+      other.status == status &&
+      other.umkehren == umkehren &&
+      other.zweiSpalten == zweiSpalten;
+
+  @override
+  int get hashCode =>
+      Object.hash(datum, betrag, empfaenger, zweck, soll, haben, status, umkehren, zweiSpalten);
 }
 
 /// Die Umsätze eines Auszugs zu einer Spaltenzuordnung.
-typedef Auszugsumsaetze = ({List<Umsatz> umsaetze, int uebersprungen});
+typedef Auszugsumsaetze = ({List<Umsatz> umsaetze, int uebersprungen, int vorgemerkt});
 
 /// Der Kontoauszug einer Bank als CSV-Datei: Kopfzeile, Datenzeilen und der
 /// Vorschlag, welche Spalte Buchungstag, Betrag, Empfänger und
@@ -173,12 +311,13 @@ class Kontoauszug {
     required this.spalten,
     required this.zeilen,
     required this.vorschlag,
-    this.soll,
-    this.haben,
+    required this.vorspann,
+    required this.kopf,
   });
 
-  /// Die Namen der Spalten, wie sie in der Datei stehen – ohne Kopfzeile
-  /// „Spalte 1“, „Spalte 2“ …
+  /// Die Namen der Spalten, wie sie in der Datei stehen – ohne Kopfzeile die
+  /// Zellen der Zeile darüber, wenn sie wie Namen aussehen, sonst „Spalte 1“,
+  /// „Spalte 2“ …
   final List<String> spalten;
 
   /// Die Zeilen unter der Kopfzeile.
@@ -187,13 +326,18 @@ class Kontoauszug {
   /// Die erkannte Zuordnung der Spalten.
   final Spaltenzuordnung vorschlag;
 
-  /// Getrennte Spalten für Soll und Haben, falls die Bank den Betrag so liefert.
-  final int? soll, haben;
+  /// Die Zeilen vor der Kopfzeile bzw. vor der ersten Datenzeile (Kontoinhaber,
+  /// Zeitraum, Saldo …); leere Zeilen fehlen.
+  final List<List<String>> vorspann;
+
+  /// Mit Kopfzeile gelesen; `false` heißt: Die Spalten sind nur über ihre
+  /// Stelle bekannt.
+  final bool kopf;
 
   static const _trennzeichen = [';', '\t', ','];
 
   /// Liest den Text einer CSV-Datei. Zeilen vor der Kopfzeile (Kontoinhaber,
-  /// Zeitraum, Saldo …) werden übergangen. Wirft [FormatException], wenn
+  /// Zeitraum, Saldo …) stehen in [vorspann]. Wirft [FormatException], wenn
   /// nirgends ein Buchungstag und ein Betrag zu finden sind.
   factory Kontoauszug.lesen(String text) {
     // Mit Kopfzeile: die erste Zeile, die eine Datums- und eine Betragsspalte nennt.
@@ -205,16 +349,22 @@ class Kontoauszug {
       final namen = [for (final s in spalten) s.toLowerCase()];
       final soll = _finde(namen, [RegExp(r'^soll\b')]);
       final haben = _finde(namen, [RegExp(r'^haben\b')]);
+      final betrag = _finde(namen, _betragsspalten, ausser: _keinBetrag);
       return Kontoauszug._(
         spalten: spalten,
         zeilen: alle.sublist(kopf + 1),
-        soll: soll,
-        haben: haben,
+        vorspann: alle.sublist(0, kopf),
+        kopf: true,
         vorschlag: Spaltenzuordnung(
           datum: _finde(namen, _datumsspalten)!,
-          betrag: _finde(namen, _betragsspalten) ?? haben!,
+          // Ohne eigene Betragsspalte nennt die Kopfzeile Soll und Haben.
+          betrag: betrag ?? haben!,
           empfaenger: _finde(namen, _empfaengerspalten, ausser: _keinText),
           zweck: _finde(namen, _zweckspalten, ausser: _keinText),
+          soll: soll,
+          haben: haben,
+          status: _finde(namen, [_statusspalte]),
+          zweiSpalten: betrag == null,
         ),
       );
     }
@@ -234,9 +384,12 @@ class Kontoauszug {
           final istText = datumAusBanktext(z) == null && betragAusBanktext(z) == null;
           if (istText && z.length > (zweck == null ? 0 : zeile[zweck].length)) zweck = i;
         }
+        final vorspann = alle.sublist(0, nr);
         return Kontoauszug._(
-          spalten: [for (var i = 1; i <= zeile.length; i++) 'Spalte $i'],
+          spalten: _rueckfallnamen(vorspann, zeile.length),
           zeilen: alle.sublist(nr),
+          vorspann: vorspann,
+          kopf: false,
           vorschlag: Spaltenzuordnung(datum: datum, betrag: betrag, zweck: zweck),
         );
       }
@@ -245,6 +398,17 @@ class Kontoauszug {
       'In der Datei wurden keine Buchungen gefunden – es fehlen Spalten für Buchungstag und '
       'Betrag.',
     );
+  }
+
+  /// Ohne Kopfzeile nennt manche Bank die Spalten trotzdem in der Zeile über
+  /// den Daten – nur ohne die Wörter, an denen die Kopfzeile erkannt wird.
+  /// Taugt diese Zeile nicht als Namen, heißen die Spalten nach ihrer Stelle.
+  static List<String> _rueckfallnamen(List<List<String>> vorspann, int anzahl) {
+    final darueber = vorspann.isEmpty ? null : vorspann.last;
+    final taugt = darueber != null &&
+        darueber.length == anzahl &&
+        darueber.every((z) => datumAusBanktext(z) == null && betragAusBanktext(z) == null);
+    return taugt ? darueber : [for (var i = 1; i <= anzahl; i++) 'Spalte $i'];
   }
 
   static final _datumsspalten = [
@@ -285,6 +449,14 @@ class Kontoauszug {
   /// Spalten, die zwar passend heißen, aber Kontodaten statt Text enthalten.
   static final _keinText = RegExp('iban|bic|konto|blz|gl(ä|ae)ubiger|mandat|referenz|abweichend');
 
+  /// Die Spalte, in der die Bank „gebucht“ oder „vorgemerkt“ schreibt. Nur
+  /// genau diese Namen – „Umsatzinfo“ enthält anderes.
+  static final _statusspalte = RegExp(r'^(status|info|umsatzstatus|buchungsstatus)$');
+
+  /// Betragsspalten in fremder Währung oder vor einer Umrechnung; der Betrag
+  /// des Kontos steht woanders.
+  static final _keinBetrag = RegExp('fremdw|original|ursprung');
+
   static int? _finde(List<String> namen, List<RegExp> muster, {RegExp? ausser}) {
     for (final m in muster) {
       final i = namen.indexWhere((n) => m.hasMatch(n) && !(ausser?.hasMatch(n) ?? false));
@@ -298,7 +470,7 @@ class Kontoauszug {
   static bool _istKopfzeile(List<String> zeile) {
     if (zeile.length < 2 || zeile.any((z) => datumAusBanktext(z) != null)) return false;
     final namen = [for (final z in zeile) z.toLowerCase()];
-    final betrag = _finde(namen, _betragsspalten) != null ||
+    final betrag = _finde(namen, _betragsspalten, ausser: _keinBetrag) != null ||
         (_finde(namen, [RegExp(r'^soll\b')]) != null &&
             _finde(namen, [RegExp(r'^haben\b')]) != null);
     return betrag && _finde(namen, _datumsspalten) != null;
@@ -308,8 +480,13 @@ class Kontoauszug {
       spalte == null || spalte >= zeile.length ? '' : zeile[spalte];
 
   /// Der Betrag einer Zeile. Ist die Betragsspalte leer und liefert die Bank
-  /// Soll und Haben getrennt, zählt Haben positiv und Soll negativ.
-  double? _betrag(List<String> zeile, int spalte) {
+  /// Soll und Haben getrennt, zählt Haben positiv und Soll negativ. In zwei
+  /// Spalten gilt dieselbe Regel, als wäre Haben die Betragsspalte; fehlt dort
+  /// Soll oder Haben, ist kein Betrag lesbar.
+  double? _betrag(List<String> zeile, Spaltenzuordnung z) {
+    final soll = z.soll, haben = z.haben;
+    if (z.zweiSpalten && (soll == null || haben == null)) return null;
+    final spalte = z.zweiSpalten ? haben! : z.betrag;
     final direkt = betragAusBanktext(_zelle(zeile, spalte));
     if (soll == null || haben == null || (direkt != null && spalte != haben)) return direkt;
     final imHaben = betragAusBanktext(_zelle(zeile, haben));
@@ -318,17 +495,25 @@ class Kontoauszug {
     return imSoll == null ? direkt : -imSoll.abs();
   }
 
+  static final _vorgemerkt = RegExp('vorgemerkt|vormerkung|pending');
+
   /// Die Umsätze der Datei nach der [zuordnung]. Der Text einer Buchung ist
-  /// „Empfänger Verwendungszweck“. Zeilen ohne lesbaren Buchungstag oder
-  /// Betrag – etwa eine Saldozeile am Ende – und Beträge von 0 werden
-  /// übersprungen und gezählt.
+  /// „Empfänger Verwendungszweck“. Vorgemerkte Umsätze laut Status-Spalte
+  /// werden übersprungen und für sich gezählt; Zeilen ohne lesbaren
+  /// Buchungstag oder Betrag – etwa eine Saldozeile am Ende – und Beträge von
+  /// 0 werden übersprungen und gezählt.
   Auszugsumsaetze umsaetze([Spaltenzuordnung? zuordnung]) {
     final z = zuordnung ?? vorschlag;
     final umsaetze = <Umsatz>[];
     var uebersprungen = 0;
+    var vorgemerkt = 0;
     for (final zeile in zeilen) {
+      if (z.status != null && _vorgemerkt.hasMatch(_zelle(zeile, z.status).toLowerCase())) {
+        vorgemerkt++;
+        continue;
+      }
       final tag = datumAusBanktext(_zelle(zeile, z.datum));
-      final betrag = _betrag(zeile, z.betrag);
+      final betrag = _betrag(zeile, z);
       if (tag == null || betrag == null || betrag == 0) {
         uebersprungen++;
         continue;
@@ -341,8 +526,68 @@ class Kontoauszug {
           .where((t) => t.isNotEmpty)
           .join(' ')
           .replaceAll(RegExp(r'\s+'), ' ');
-      umsaetze.add(Umsatz(buchungstag: tag, text: text, betrag: betrag));
+      umsaetze.add(
+        Umsatz(buchungstag: tag, text: text, betrag: z.umkehren ? -betrag : betrag),
+      );
     }
-    return (umsaetze: umsaetze, uebersprungen: uebersprungen);
+    return (umsaetze: umsaetze, uebersprungen: uebersprungen, vorgemerkt: vorgemerkt);
+  }
+
+  /// Der Stand laut Bank, wenn die Datei ihn nennt: die erste Saldozeile im
+  /// Vorspann oder unter den Zeilen ohne Buchungstag. Alte Salden und Vorträge
+  /// zählen nicht. Der Betrag steht rechts vom Wort, der Tag in derselben Zeile
+  /// oder als Ende des Zeitraums im Vorspann.
+  Bankstand? bankstand(Spaltenzuordnung zuordnung) {
+    final kandidaten = [
+      ...vorspann,
+      for (final zeile in zeilen)
+        if (datumAusBanktext(_zelle(zeile, zuordnung.datum)) == null) zeile,
+    ];
+    final zeile = kandidaten.where(_istSaldozeile).firstOrNull;
+    if (zeile == null) return null;
+    final wort = zeile.indexWhere((z) => z.trim().isNotEmpty);
+    // Eine Datumszelle läse betragAusBanktext als große Zahl.
+    final stelle = zeile.indexed.skip(wort + 1).where((e) {
+      final z = e.$2;
+      return datumAusBanktext(z) == null &&
+          RegExp('[.,]').hasMatch(z) &&
+          betragAusBanktext(z) != null;
+    }).firstOrNull?.$1;
+    if (stelle == null) return null;
+    final betrag = betragAusBanktext(zeile[stelle])!;
+
+    DateTime? am;
+    for (final (i, z) in zeile.indexed) {
+      if (i == stelle) continue;
+      am = _tageIn(z).firstOrNull;
+      if (am != null) break;
+    }
+    if (am == null) {
+      final zeitraum = vorspann.where((v) => _ersteZelle(v).startsWith('zeitraum')).firstOrNull;
+      final tage = [for (final z in zeitraum ?? const <String>[]) ..._tageIn(z)];
+      if (tage.length >= 2) am = tage[1];
+    }
+    return (betrag: zuordnung.umkehren ? -betrag : betrag, am: am);
+  }
+
+  static final _saldoanfang = ['neuer saldo', 'endsaldo', 'schlusssaldo', 'kontostand', 'saldo'];
+  static final _keinSchlusssaldo = RegExp('alt|anfang|vortrag');
+  static final _tagesmuster = RegExp(r'\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2}');
+
+  static String _ersteZelle(List<String> zeile) =>
+      zeile.map((z) => z.trim().toLowerCase()).where((z) => z.isNotEmpty).firstOrNull ?? '';
+
+  static bool _istSaldozeile(List<String> zeile) {
+    final erste = _ersteZelle(zeile);
+    return _saldoanfang.any(erste.startsWith) && !_keinSchlusssaldo.hasMatch(erste);
+  }
+
+  /// Die lesbaren Tage einer Zelle: die ganze Zelle oder Teile von ihr.
+  static List<DateTime> _tageIn(String zelle) {
+    final ganz = datumAusBanktext(zelle);
+    if (ganz != null) return [ganz];
+    return [
+      for (final m in _tagesmuster.allMatches(zelle)) ?datumAusBanktext(m[0]!),
+    ];
   }
 }

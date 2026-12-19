@@ -1,4 +1,8 @@
+import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/ui/design/thema.dart';
+import 'package:finanzplanung/ui/widgets/datum_feld.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -132,5 +136,57 @@ void main() {
       expect(find.text('Ende liegt vor dem Beginn'), findsNothing);
       await beendeApp(tester);
     });
+  });
+
+  testWidgets('eine eigene Prüfung des leeren Felds gilt statt der Pflicht; ohne sie wie bisher',
+      (tester) async {
+    final formular = GlobalKey<FormState>();
+    final controller = TextEditingController();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [stichtagProvider.overrideWithValue(DateTime.utc(2026, 11, 20))],
+      child: MaterialApp(
+        theme: appThema(),
+        home: Scaffold(
+          body: Form(
+            key: formular,
+            child: Column(
+              children: [
+                DatumFeld(
+                  controller: controller,
+                  bezeichnung: 'Mit Prüfung',
+                  kalenderStart: DateTime.utc(2026, 11, 20),
+                  pflicht: true,
+                  leerPruefen: () => 'Fehlt – gehört zum anderen Feld.',
+                ),
+                DatumFeld(
+                  controller: TextEditingController(),
+                  bezeichnung: 'Pflicht',
+                  kalenderStart: DateTime.utc(2026, 11, 20),
+                  pflicht: true,
+                ),
+                DatumFeld(
+                  controller: TextEditingController(),
+                  bezeichnung: 'Frei',
+                  kalenderStart: DateTime.utc(2026, 11, 20),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(formular.currentState!.validate(), isFalse);
+    await tester.pump();
+    expect(find.text('Fehlt – gehört zum anderen Feld.'), findsOneWidget);
+    // Nur das Pflichtfeld ohne eigene Prüfung meldet den bisherigen Text.
+    expect(find.text('Bitte ein Datum angeben'), findsOneWidget);
+
+    // Ein gefülltes Feld prüft wie bisher; die eigene Prüfung gilt nur leer.
+    controller.text = '31.02.2026';
+    formular.currentState!.validate();
+    await tester.pump();
+    expect(find.text('Fehlt – gehört zum anderen Feld.'), findsNothing);
+    expect(find.text('Datum als TT.MM.JJJJ'), findsOneWidget);
   });
 }

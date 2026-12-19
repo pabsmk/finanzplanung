@@ -1,12 +1,15 @@
 import 'package:drift/drift.dart';
 
 import '../domain/datenpruefung/datenpruefung.dart';
+import '../domain/konten/konten.dart';
 import '../domain/posten/zusammenfuehren.dart';
 import '../domain/verlauf/verlauf.dart';
 import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
+import 'konten_repository.dart' show KontoZeileKern, bestandskontoIdLesen;
 import 'kredite_repository.dart';
 import 'vertraege_repository.dart';
+import 'zahlungen_repository.dart' show kontobewegungAusZahlung;
 import 'zahlungsziel.dart';
 
 /// Eine Tabelle, deren Zeilen an einem Haupteintrag hängen: [verweis] zeigt
@@ -51,6 +54,28 @@ class DatenNichtLesbar implements Exception {
 
   @override
   String toString() => meldung;
+}
+
+/// Eine Tabelle, deren Zeilen mit [spalte] auf ein Konto zeigen.
+typedef _Kontospalte = ({
+  TableInfo<Table, Object?> tabelle,
+  GeneratedColumn<int> id,
+  GeneratedColumn<int> spalte,
+});
+
+/// Eine Spalte, mit der Zeilen auf ein Konto verweisen; [schreiben] setzt sie
+/// an den Zeilen, auf die die Bedingung zutrifft.
+typedef _Verweisspalte = ({
+  GeneratedColumn<int> id,
+  GeneratedColumn<int> spalte,
+  Future<int> Function(Expression<bool> wo, int? konto) schreiben,
+});
+
+/// Das gewählte Konto gibt es nicht (mehr).
+class KontoFehlt implements Exception {
+  const KontoFehlt();
+  @override
+  String toString() => 'Das gewählte Konto gibt es nicht mehr.';
 }
 
 /// „Daten prüfen“: liest aus der Datenbank, was [pruefeDaten] ansieht, und
@@ -112,11 +137,12 @@ class DatenpruefungRepository {
 
   Future<Datenbestand> _lade(List<String> dateifehler) async {
     final vertraege = await _db.select(_db.vertraege).get();
-    final nachTag = _db.select(_db.zahlungen)
-      ..orderBy([
-        (z) => OrderingTerm(expression: z.datum),
-        (z) => OrderingTerm(expression: z.id),
-      ]);
+    final zahlungen = await (_db.select(_db.zahlungen)
+          ..orderBy([
+            (z) => OrderingTerm(expression: z.datum),
+            (z) => OrderingTerm(expression: z.id),
+          ]))
+        .get();
     final importzeilen = await (_db.select(_db.importzeilen)
           ..orderBy([
             (i) => OrderingTerm(expression: i.buchungstag),
@@ -142,8 +168,10 @@ class DatenpruefungRepository {
     }
     // Einmal gelesen: Dieselben Buchungen sind Träger und Prüfbuchungen. Eine
     // Umbuchung ist keins von beiden – ihre Kategorie muss keine Liste führen.
+    // Für die Konten zählt sie wie jede andere Buchung.
+    final alleBuchungen = await _db.select(_db.buchungen).get();
     final buchungen = [
-      for (final b in await _db.select(_db.buchungen).get())
+      for (final b in alleBuchungen)
         if (buchungswirkung(b.typ) != Buchungswirkung.neutral) b,
     ];
     final stichworte = await (_db.select(_db.stichworte)
@@ -152,6 +180,17 @@ class DatenpruefungRepository {
             (s) => OrderingTerm(expression: s.id),
           ]))
         .get();
+    final kontozeilen = await (_db.select(_db.konten)
+          ..orderBy([
+            (k) => OrderingTerm(expression: k.position),
+            (k) => OrderingTerm(expression: k.id),
+          ]))
+        .get();
+    final bestandId = bestandskontoId([for (final k in kontozeilen) k.kern]);
+    // Das Konto, zu dem eine Zeile mit dieser Kontospalte gehört; ohne Konto
+    // aus der Umstellung bleibt eine leere Spalte ohne Konto.
+    int? eigenesKonto(int? kontoId) => bestandId == null ? kontoId : kontoVon(kontoId, bestandId);
+    bool verweist(int? konto) => konto != null && konto != gegenkontoKeines;
 
     return Datenbestand(
       vertraege: [for (final v in vertraege) v.name],
@@ -159,7 +198,7 @@ class DatenpruefungRepository {
       kategorienEinnahmen: (await _db.listenwerteVon(Listen.kategorienEinnahmen)).toSet(),
       kategorienAusgaben: (await _db.listenwerteVon(Listen.kategorienAusgaben)).toSet(),
       zahlungen: [
-        for (final z in await nachTag.get())
+        for (final z in zahlungen)
           (
             id: z.id,
             datum: z.datum,
@@ -206,6 +245,18 @@ class DatenpruefungRepository {
             kategorie: b.kategorie,
             einnahme: buchungswirkung(b.typ) == Buchungswirkung.einnahme,
           ),
+        // Die Kategorie vor dem Umstellen zur Umbuchung trägt eine Kategorie
+        // wie die Buchung – auch wenn die Buchung jetzt eine Umbuchung ist.
+        for (final b in alleBuchungen)
+          if ((b.vorherKategorie, buchungswirkung(b.vorherTyp ?? ''))
+              case (final kategorie?, final wirkung) when wirkung != Buchungswirkung.neutral)
+            (
+              tabelle: Prueftabelle.buchungenVorher,
+              kennung: '${b.id}',
+              bezeichnung: b.beschreibung,
+              kategorie: kategorie,
+              einnahme: wirkung == Buchungswirkung.einnahme,
+            ),
         for (final b in await _db.select(_db.budgets).get())
           (
             tabelle: Prueftabelle.budgets,
@@ -314,8 +365,118 @@ class DatenpruefungRepository {
             staende: ausgabenstaende[a.id] ?? const [],
           ),
       ],
+      konten: [
+        for (final k in kontozeilen)
+          (
+            id: k.id,
+            name: k.name,
+            art: k.art,
+            bestand: k.bestand,
+            hauptkonto: k.hauptkonto,
+            geschlossenAm: k.geschlossenAm,
+            position: k.position,
+            anfangsstand: k.anfangsstand,
+            anfangsstandAm: k.anfangsstandAm,
+          ),
+      ],
+      kontoverweise: [
+        for (final b in alleBuchungen) ...[
+          if (b.kontoId case final konto?)
+            _kontoverweis(Prueftabelle.buchungen, b.id, konto,
+                eigenes: true,
+                bezeichnung: b.beschreibung,
+                datum: b.datum,
+                betrag: b.betrag,
+                typ: b.typ,
+                wirkung: kontobewegungAusBuchung(b).betrag),
+          if (b.gegenkontoId case final konto? when verweist(konto))
+            _kontoverweis(Prueftabelle.buchungen, b.id, konto,
+                eigenesKonto: eigenesKonto(b.kontoId),
+                bezeichnung: b.beschreibung,
+                datum: b.datum,
+                betrag: b.betrag,
+                typ: b.typ),
+        ],
+        for (final z in zahlungen)
+          if (z.kontoId case final konto?)
+            _kontoverweis(Prueftabelle.zahlungen, z.id, konto,
+                eigenes: true,
+                bezeichnung: z.zuordnung,
+                datum: z.datum,
+                betrag: z.betrag,
+                wirkung: kontobewegungAusZahlung(z).betrag),
+        for (final i in importzeilen) ...[
+          if (i.kontoId case final konto?)
+            _kontoverweis(Prueftabelle.importzeilen, i.id, konto,
+                eigenes: true,
+                bezeichnung: i.verwendungszweck,
+                datum: i.buchungstag,
+                betrag: i.betrag),
+          // Nur ein Wert über 0 meint ein Konto; 0 und darunter heißen „keines“.
+          if (i.gegenkontoManuell case final konto? when konto > gegenkontoKeines)
+            _kontoverweis(Prueftabelle.importzeilen, i.id, konto,
+                eigenesKonto: eigenesKonto(i.kontoId),
+                bezeichnung: i.verwendungszweck,
+                datum: i.buchungstag,
+                betrag: i.betrag),
+        ],
+        for (final a in await _db.select(_db.kontoabgleiche).get())
+          _kontoverweis(Prueftabelle.kontoabgleiche, a.id, a.kontoId,
+              eigenes: true, bezeichnung: a.notiz, datum: a.datum),
+        for (final l in await _db.select(_db.importlaeufe).get())
+          _kontoverweis(Prueftabelle.importlaeufe, l.id, l.kontoId,
+              eigenes: true, bezeichnung: l.dateiname, datum: l.eingelesenAm),
+        for (final v in await _db.select(_db.importverlauf).get())
+          _kontoverweis(Prueftabelle.importverlauf, v.id, v.kontoId,
+              eigenes: true, bezeichnung: v.verwendungszweck, datum: v.buchungstag),
+        for (final s in stichworte)
+          if (s.gegenkontoId case final konto? when verweist(konto))
+            _kontoverweis(Prueftabelle.stichworte, s.id, konto, bezeichnung: s.stichwort),
+        for (final a in ausgaben)
+          if (a.zielkontoId case final konto? when verweist(konto))
+            _kontoverweis(Prueftabelle.ausgaben, a.id, konto, bezeichnung: a.bezeichnung),
+        for (final v in vertraege)
+          if (v.zielkontoId case final konto? when verweist(konto))
+            _kontoverweis(Prueftabelle.vertraege, v.id, konto, bezeichnung: v.name),
+        for (final p in await _db.select(_db.vermoegenspositionen).get())
+          if (p.kontoId case final konto? when verweist(konto))
+            _kontoverweis(Prueftabelle.vermoegenspositionen, p.id, konto,
+                bezeichnung: p.bezeichnung),
+      ],
+      stichwortziele: {for (final s in stichworte) s.id: s.ziel},
+      ohneKontoId: [
+        for (final b in alleBuchungen)
+          if (b.kontoId == null) (datum: b.datum, wirkung: kontobewegungAusBuchung(b).betrag),
+        for (final z in zahlungen)
+          if (z.kontoId == null) (datum: z.datum, wirkung: kontobewegungAusZahlung(z).betrag),
+      ],
     );
   }
+
+  static Pruefkontoverweis _kontoverweis(
+    String tabelle,
+    int id,
+    int konto, {
+    bool eigenes = false,
+    int? eigenesKonto,
+    required String bezeichnung,
+    DateTime? datum,
+    double? betrag,
+    String? typ,
+    double? wirkung,
+  }) =>
+      (
+        tabelle: tabelle,
+        id: id,
+        konto: konto,
+        eigenes: eigenes,
+        eigenesKonto: eigenesKonto,
+        bezeichnung: bezeichnung,
+        datum: datum,
+        betrag: betrag,
+        typ: typ,
+        wirkung: wirkung,
+      );
 
   /// Ein Posten, wie die Prüfung ihn ansieht: Ob eine seiner Betragsänderungen
   /// ruht, rechnet dieselbe Zerlegung wie überall in der App – das
@@ -424,7 +585,9 @@ class DatenpruefungRepository {
   /// Stellt die Buchungen [buchungIds] vom Typ „Einnahme“ mit der Kategorie
   /// [kategorie] auf „Erstattung“ um – nur solange [kategorie] in der Liste der
   /// Ausgaben steht, nicht in der der Einnahmen und weder „Kreditraten“ noch
-  /// „Umbuchung“ heißt. Liefert die Zahl der umgestellten Buchungen.
+  /// „Umbuchung“ heißt. Eine Buchung mit einem anderen Konto als Gegenkonto
+  /// bleibt, wie sie ist; das Gegenkonto selbst ändert sich nie. Liefert die
+  /// Zahl der umgestellten Buchungen.
   Future<int> alsErstattungFuehren(String kategorie, Iterable<int> buchungIds) =>
       _db.transaction(() async {
         // Zwischen Prüfung und Klick können sich die Listen geändert haben.
@@ -436,12 +599,52 @@ class DatenpruefungRepository {
             !ausgaben.contains(kategorie)) {
           return 0;
         }
+        final bestand = await bestandskontoIdLesen(_db);
         return (_db.update(_db.buchungen)
-              ..where((b) =>
-                  b.id.isIn(buchungIds) &
-                  b.kategorie.equals(kategorie) &
-                  b.typ.equals(buchungstypEinnahme)))
+              ..where((b) {
+                // Das Konto der Buchung selbst als Gegenkonto zählt wie keines.
+                var eigenes = b.gegenkontoId.equalsExp(b.kontoId);
+                if (bestand != null) {
+                  eigenes = eigenes | (b.kontoId.isNull() & b.gegenkontoId.equals(bestand));
+                }
+                return b.id.isIn(buchungIds) &
+                    b.kategorie.equals(kategorie) &
+                    b.typ.equals(buchungstypEinnahme) &
+                    // Geld von einem anderen eigenen Konto ist keine Erstattung von außen.
+                    (b.gegenkontoId.isNull() | b.gegenkontoId.equals(gegenkontoKeines) | eigenes);
+              }))
             .write(const BuchungenCompanion(typ: Value(buchungstypErstattung)));
+      });
+
+  /// Macht die Buchung [buchungId] zur Umbuchung auf bzw. von ihrem Gegenkonto:
+  /// eine Ausgabe zur „Umbuchung (Abgang)“, eine Einnahme oder Erstattung zur
+  /// „Umbuchung (Zugang)“, mit der Kategorie „Umbuchung“. Typ und Kategorie
+  /// von vorher merkt sie sich, wenn sie sich noch keine gemerkt hat. Nur
+  /// solange Typ und Gegenkonto noch [typ] und [gegenkontoId] sind – sonst
+  /// ändert sie nichts und liefert `false`. Eine Gegenbuchung legt sie nicht an.
+  Future<bool> zurUmbuchungMachen(int buchungId,
+          {required String typ, required int gegenkontoId}) =>
+      _db.transaction(() async {
+        final neuerTyp = switch (typ) {
+          buchungstypAusgabe => buchungstypUmbuchungAbgang,
+          buchungstypEinnahme || buchungstypErstattung => buchungstypUmbuchungZugang,
+          _ => null,
+        };
+        final b = await (_db.select(_db.buchungen)..where((b) => b.id.equals(buchungId)))
+            .getSingleOrNull();
+        if (neuerTyp == null || b == null || b.typ != typ || b.gegenkontoId != gegenkontoId) {
+          return false;
+        }
+        final vorherMerken = b.vorherTyp == null;
+        await (_db.update(_db.buchungen)..where((x) => x.id.equals(buchungId))).write(
+          BuchungenCompanion(
+            typ: Value(neuerTyp),
+            kategorie: const Value(buchungskategorieUmbuchung),
+            vorherTyp: vorherMerken ? Value(b.typ) : const Value.absent(),
+            vorherKategorie: vorherMerken ? Value(b.kategorie) : const Value.absent(),
+          ),
+        );
+        return true;
       });
 
   /// Verwirft an den Stichwörtern [stichwortIds] den gemerkten Vertrag oder
@@ -464,6 +667,176 @@ class DatenpruefungRepository {
         return (_db.update(_db.stichworte)..where((s) => s.id.isIn(insLeere)))
             .write(const StichworteCompanion(zahlungsart: Value(null), zuordnung: Value(null)));
       });
+
+  /// Die Kennungen aller Konten – für Bedingungen in derselben Anweisung wie
+  /// die Änderung.
+  JoinedSelectStatement<$KontenTable, KontoZeile> get _kontoIds =>
+      _db.selectOnly(_db.konten)..addColumns([_db.konten.id]);
+
+  /// Eine eigene Kontospalte, die auf kein Konto zeigt: nicht NULL und ohne
+  /// Zeile in konten – auch 0.
+  Expression<bool> _eigeneOhneKonto(GeneratedColumn<int> spalte) =>
+      spalte.isNotNull() & spalte.isNotInQuery(_kontoIds);
+
+  /// Wirft [KontoFehlt], wenn es das Konto [kontoId] nicht gibt.
+  Future<void> _pruefeKonto(int kontoId) async {
+    final konto = await (_db.select(_db.konten)..where((k) => k.id.equals(kontoId)))
+        .getSingleOrNull();
+    if (konto == null) throw const KontoFehlt();
+  }
+
+  /// bestandskontoUngueltig: Nur [id] gilt danach als Konto aus der
+  /// Umstellung. Liefert 1, oder 0, wenn es [id] nicht mehr gibt.
+  Future<int> bestandskontoFestlegen(int id) => _db.transaction(() async {
+        final gibtEs = await (_db.select(_db.konten)..where((k) => k.id.equals(id)))
+            .getSingleOrNull();
+        if (gibtEs == null) return 0;
+        await (_db.update(_db.konten)..where((k) => k.id.equals(id).not()))
+            .write(const KontenCompanion(bestand: Value(false)));
+        await (_db.update(_db.konten)..where((k) => k.id.equals(id)))
+            .write(const KontenCompanion(bestand: Value(true)));
+        return 1;
+      });
+
+  /// bestandskontoUngueltig ohne Konto: ruft `AppDatenbank.bestandskontoAnlegen()`.
+  /// `true`, wenn danach genau ein Konto mehr da ist.
+  Future<bool> bestandskontoAnlegen() => _db.transaction(() async {
+        // Die Datenbank legt nur bei leerer Tabelle an und sagt nicht, ob sie
+        // es getan hat – das zeigt erst die Zahl der Konten.
+        Future<int> anzahl() async {
+          final n = _db.konten.id.count();
+          return (await (_db.selectOnly(_db.konten)..addColumns([n])).getSingle()).read(n)!;
+        }
+
+        final vorher = await anzahl();
+        await _db.bestandskontoAnlegen();
+        return await anzahl() == vorher + 1;
+      });
+
+  /// bewegungOhneKonto: setzt `konto_id` = [kontoId] an den Zeilen der
+  /// übergebenen ids, deren `konto_id` noch auf kein Konto zeigt. Liefert die
+  /// Zahl der Zeilen. Wirft [KontoFehlt], wenn es [kontoId] nicht gibt.
+  Future<int> bewegungenZuordnen({
+    required Iterable<int> buchungen,
+    required Iterable<int> zahlungen,
+    required Iterable<int> importzeilen,
+    required int kontoId,
+  }) =>
+      _db.transaction(() async {
+        await _pruefeKonto(kontoId);
+        final konto = Value<int?>(kontoId);
+        final b = await (_db.update(_db.buchungen)
+              ..where((z) => z.id.isIn(buchungen) & _eigeneOhneKonto(z.kontoId)))
+            .write(BuchungenCompanion(kontoId: konto));
+        final z = await (_db.update(_db.zahlungen)
+              ..where((z) => z.id.isIn(zahlungen) & _eigeneOhneKonto(z.kontoId)))
+            .write(ZahlungenCompanion(kontoId: konto));
+        final i = await (_db.update(_db.importzeilen)
+              ..where((z) => z.id.isIn(importzeilen) & _eigeneOhneKonto(z.kontoId)))
+            .write(ImportzeilenCompanion(kontoId: konto));
+        return b + z + i;
+      });
+
+  /// Setzt [spalte] in [tabelle] an den Zeilen, auf die [wo] zutrifft.
+  Future<int> _setze<T extends Table, D>(
+    TableInfo<T, D> tabelle,
+    GeneratedColumn<int> spalte,
+    Expression<bool> wo,
+    int? konto,
+  ) =>
+      (_db.update(tabelle)..where((_) => wo))
+          .write(RawValuesInsertable<D>({spalte.name: Variable<int>(konto)}));
+
+  /// Die Spalte, mit der eine Zeile aus [tabelle] auf ein Konto verweist.
+  /// Wirft [ArgumentError] bei einer Tabelle ohne Kontoverweis.
+  _Verweisspalte _verweisspalte(String tabelle) {
+    _Verweisspalte spalte<T extends Table, D>(
+      TableInfo<T, D> t,
+      GeneratedColumn<int> id,
+      GeneratedColumn<int> verweis,
+    ) =>
+        (id: id, spalte: verweis, schreiben: (wo, konto) => _setze(t, verweis, wo, konto));
+    return switch (tabelle) {
+      Prueftabelle.buchungen =>
+        spalte(_db.buchungen, _db.buchungen.id, _db.buchungen.gegenkontoId),
+      Prueftabelle.stichworte =>
+        spalte(_db.stichworte, _db.stichworte.id, _db.stichworte.gegenkontoId),
+      Prueftabelle.importzeilen =>
+        spalte(_db.importzeilen, _db.importzeilen.id, _db.importzeilen.gegenkontoManuell),
+      Prueftabelle.ausgaben => spalte(_db.ausgaben, _db.ausgaben.id, _db.ausgaben.zielkontoId),
+      Prueftabelle.vertraege =>
+        spalte(_db.vertraege, _db.vertraege.id, _db.vertraege.zielkontoId),
+      Prueftabelle.vermoegenspositionen => spalte(
+          _db.vermoegenspositionen,
+          _db.vermoegenspositionen.id,
+          _db.vermoegenspositionen.kontoId,
+        ),
+      _ => throw ArgumentError.value(tabelle, 'tabelle', 'keine Tabelle mit Kontoverweis'),
+    };
+  }
+
+  /// Ein Verweis der Zeilen [ids], der auf kein Konto zeigt: weder NULL noch
+  /// „keines“ und ohne Zeile in konten. An `gegenkonto_manuell` meint nur ein
+  /// Wert über 0 ein Konto.
+  Expression<bool> _verweisInsLeere(String tabelle, _Verweisspalte s, Iterable<int> ids) =>
+      s.id.isIn(ids) &
+      (tabelle == Prueftabelle.importzeilen
+          ? s.spalte.isBiggerThanValue(gegenkontoKeines)
+          : s.spalte.isNotNull() & s.spalte.equals(gegenkontoKeines).not()) &
+      s.spalte.isNotInQuery(_kontoIds);
+
+  /// kontoverweisUnbekannt: setzt den Verweis in [tabelle] auf [kontoId], nur
+  /// wo er noch auf kein Konto zeigt. Wirft [KontoFehlt].
+  Future<int> kontoverweiseZuordnen(String tabelle, Iterable<int> ids, int kontoId) {
+    final s = _verweisspalte(tabelle);
+    return _db.transaction(() async {
+      await _pruefeKonto(kontoId);
+      return s.schreiben(_verweisInsLeere(tabelle, s, ids), kontoId);
+    });
+  }
+
+  /// „Verweis entfernen“: setzt den Verweis auf NULL, nur wo er noch auf kein
+  /// Konto zeigt.
+  Future<int> kontoverweiseEntfernen(String tabelle, Iterable<int> ids) {
+    final s = _verweisspalte(tabelle);
+    return s.schreiben(_verweisInsLeere(tabelle, s, ids), null);
+  }
+
+  /// kontozeileOhneKonto: löscht die Zeilen, deren `konto_id` noch auf kein Konto zeigt.
+  Future<int> kontozeilenLoeschen(String tabelle, Iterable<int> ids) {
+    final _Kontospalte? s = switch (tabelle) {
+      Prueftabelle.kontoabgleiche => (
+          tabelle: _db.kontoabgleiche,
+          id: _db.kontoabgleiche.id,
+          spalte: _db.kontoabgleiche.kontoId,
+        ),
+      Prueftabelle.importlaeufe => (
+          tabelle: _db.importlaeufe,
+          id: _db.importlaeufe.id,
+          spalte: _db.importlaeufe.kontoId,
+        ),
+      Prueftabelle.importverlauf => (
+          tabelle: _db.importverlauf,
+          id: _db.importverlauf.id,
+          spalte: _db.importverlauf.kontoId,
+        ),
+      _ => null,
+    };
+    if (s == null) {
+      throw ArgumentError.value(tabelle, 'tabelle', 'keine Tabelle mit Zeilen eines Kontos');
+    }
+    return (_db.delete(s.tabelle)..where((_) => s.id.isIn(ids) & _eigeneOhneKonto(s.spalte)))
+        .go();
+  }
+
+  /// anfangsstandEntfernen: setzt Anfangsstand und Anfangsdatum auf NULL, nur
+  /// solange genau eines von beiden gesetzt ist. Liefert 1 oder 0.
+  Future<int> anfangsstandEntfernen(int kontoId) => (_db.update(_db.konten)
+        ..where((k) =>
+            k.id.equals(kontoId) &
+            ((k.anfangsstand.isNull() & k.anfangsstandAm.isNotNull()) |
+                (k.anfangsstand.isNotNull() & k.anfangsstandAm.isNull()))))
+      .write(const KontenCompanion(anfangsstand: Value(null), anfangsstandAm: Value(null)));
 
   /// Die Tabellen, deren Zeilen an einem Haupteintrag hängen (Zähler,
   /// Preisstand, Einnahme, Ausgabe, Vertrag), nach ihrem Namen in der Datenbank.

@@ -37,6 +37,7 @@ class Datentabelle extends StatefulWidget {
     this.mindestbreite = 1040,
     this.spaltenabstand = Mass.abstand16,
     this.leerText = 'Keine Einträge',
+    this.fussText,
     this.rollend = true,
     this.ersteSichtbareZeile = 0,
     this.hervorgehoben,
@@ -67,6 +68,10 @@ class Datentabelle extends StatefulWidget {
 
   /// Text, wenn es keine Zeilen gibt.
   final String leerText;
+
+  /// Text unter der letzten Zeile, im Stil des Leertexts; ohne Zeilen gilt
+  /// nur [leerText].
+  final String? fussText;
 
   /// `true`: Die Tabelle füllt den verfügbaren Platz, die Zeilen rollen in
   /// ihr. `false`: Sie ist so hoch wie ihr Inhalt, für Seiten, die als Ganzes
@@ -123,7 +128,7 @@ class _DatentabelleState extends State<Datentabelle> {
       height: widget.zeilenhoehe,
       decoration: BoxDecoration(
         color: widget.hervorgehoben?.call(i) ?? false ? AppFarben.flaecheAbgesetzt : null,
-        border: i == widget.zeilen - 1
+        border: i == widget.zeilen - 1 && widget.fussText == null
             ? null
             : const Border(bottom: BorderSide(color: AppFarben.rahmenStandard)),
       ),
@@ -138,15 +143,15 @@ class _DatentabelleState extends State<Datentabelle> {
     final text = Theme.of(context).textTheme;
     final kopfstil = text.labelMedium?.copyWith(color: AppFarben.textSekundaer);
 
+    Widget hinweis(String inhalt) => Padding(
+          padding: const EdgeInsets.all(Mass.abstand32),
+          child: Text(inhalt, style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer)),
+        );
+
     final Widget zeilen;
+    final fussText = widget.zeilen == 0 ? null : widget.fussText;
     if (widget.zeilen == 0) {
-      zeilen = Padding(
-        padding: const EdgeInsets.all(Mass.abstand32),
-        child: Text(
-          widget.leerText,
-          style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-        ),
-      );
+      zeilen = hinweis(widget.leerText);
     } else if (widget.rollend) {
       zeilen = Flexible(
         child: ListView.builder(
@@ -211,6 +216,7 @@ class _DatentabelleState extends State<Datentabelle> {
                 ]),
               ),
               zeilen,
+              if (fussText != null) hinweis(fussText),
             ],
           ),
         ),

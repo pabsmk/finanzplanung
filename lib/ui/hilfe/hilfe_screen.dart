@@ -11,6 +11,7 @@ import '../../core/format.dart';
 import '../design/tokens.dart';
 import '../einstellungen/sicherungen_dialog.dart';
 import '../einstellungen/speicherort_dialog.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../shell/modul.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/modulkopf.dart';
@@ -278,7 +279,7 @@ class _Versionskarte extends ConsumerWidget {
 }
 
 /// Karte „Kurzanleitung“: Themen zum Aufklappen, immer eines offen.
-class _Kurzanleitung extends StatelessWidget {
+class _Kurzanleitung extends ConsumerWidget {
   const _Kurzanleitung({required this.offen, required this.onWahl, required this.onModulOeffnen});
 
   final int? offen;
@@ -286,8 +287,9 @@ class _Kurzanleitung extends StatelessWidget {
   final ValueChanged<Modul> onModulOeffnen;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
+    final mehrereKonten = ref.watch(mehrereKontenProvider);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -347,7 +349,7 @@ class _Kurzanleitung extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      thema.text,
+                      hilfetext(thema, mehrereKonten: mehrereKonten),
                       style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
                     ),
                     const SizedBox(height: Mass.abstand8),

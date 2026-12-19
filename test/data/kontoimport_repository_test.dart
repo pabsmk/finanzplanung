@@ -4,11 +4,15 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/konten_repository.dart';
 import 'package:finanzplanung/data/kontoimport_repository.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/seed/stichworte.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/data/zahlungsziel.dart';
+import 'package:finanzplanung/domain/konten/konten.dart';
+import 'package:finanzplanung/domain/kontoimport/kontoimport.dart';
+import 'package:finanzplanung/domain/kontoimport/wiedererkennung.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -280,7 +284,7 @@ void main() {
           notiz: Value(rate.verwendungszweck),
         ),
       ),
-    ]);
+    ], verarbeitetAm: DateTime.utc(2026, 12, 13));
 
     final buchung = await db.select(db.buchungen).getSingle();
     expect(
@@ -331,7 +335,7 @@ void main() {
           buchung: buchung(liste[1]).copyWith(id: const Value(1)),
           zahlung: null,
         ),
-      ]),
+      ], verarbeitetAm: DateTime.utc(2026, 12, 13)),
       throwsA(anything),
     );
 
@@ -390,7 +394,7 @@ void main() {
           buchung,
           zahlung(liste[2], zahlungsartVertrag, 'Strom'),
           verwaist,
-        ]),
+        ], verarbeitetAm: DateTime.utc(2026, 12, 13)),
         throwsA(isA<ZahlungszielFehlt>().having((f) => '$f', 'Text', meldung)),
       );
       // Auch was davor stand und für sich in Ordnung war, ist nicht gebucht.
@@ -404,7 +408,7 @@ void main() {
       buchung,
       zahlung(liste[1], zahlungsartSondertilgung, 'Autokredit'),
       zahlung(liste[2], zahlungsartVertrag, 'Strom'),
-    ]);
+    ], verarbeitetAm: DateTime.utc(2026, 12, 13));
     expect(
       {for (final z in await db.select(db.zahlungen).get()) z.zahlungsart: z.zuordnung},
       {zahlungsartSondertilgung: 'Autokredit', zahlungsartVertrag: 'Strom'},
@@ -426,12 +430,15 @@ void main() {
             betrag: z.betrag.abs(),
           ),
         );
-    await repo.uebernehmen([uebernahme(liste[0])]);
+    await repo.uebernehmen([uebernahme(liste[0])], verarbeitetAm: DateTime.utc(2026, 12, 13));
     expect(await db.select(db.buchungen).get(), hasLength(1));
 
     // Ein zweites Übernehmen derselben Zeile – etwa aus einem veralteten Dialog.
     await expectLater(
-      repo.uebernehmen([uebernahme(liste[1]), uebernahme(liste[0])]),
+      repo.uebernehmen(
+        [uebernahme(liste[1]), uebernahme(liste[0])],
+        verarbeitetAm: DateTime.utc(2026, 12, 13),
+      ),
       throwsA(isA<ImportzeileFehlt>()
           .having((f) => f.importId, 'importId', liste[0].id)
           .having((f) => '$f', 'Text', 'Die Buchung steht nicht mehr in der Importliste.')),
@@ -454,7 +461,7 @@ void main() {
             betrag: 84.37,
           ),
         ),
-      ]),
+      ], verarbeitetAm: DateTime.utc(2026, 12, 13)),
       throwsA(isA<ImportzeileFehlt>()),
     );
     expect(await db.select(db.zahlungen).get(), isEmpty);
@@ -489,5 +496,464 @@ void main() {
     // Die vorhandenen Daten bleiben, die Versicherungen der Version 12 auch.
     expect((await neu.select(neu.buchungen).getSingle()).beschreibung, 'Miete November');
     expect(await neu.select(neu.versicherungen).get(), hasLength(14));
+  });
+
+  group('Einlesevorgänge und Gedächtnis des Imports', () {
+    final heute = DateTime.utc(2026, 12, 13);
+    late int bestand;
+    late int karte;
+
+    setUp(() async {
+      bestand = (await bestandskontoIdLesen(db))!;
+      karte = await db.into(db.konten).insert(
+            KontenCompanion.insert(name: 'Kreditkarte Muster', art: kontoartKreditkarte),
+          );
+    });
+
+    ImportlaeufeCompanion lauf({String dateiname = 'auszug.csv', int kontoId = 0}) =>
+        ImportlaeufeCompanion.insert(
+          kontoId: kontoId,
+          dateiname: Value(dateiname),
+          eingelesenAm: DateTime.utc(2026, 12, 10),
+          von: DateTime.utc(2026, 12, 1),
+          bis: DateTime.utc(2026, 12, 9),
+          gelesen: const Value(7),
+          neu: const Value(2),
+          uebersprungen: const Value(1),
+          vorgemerkt: const Value(1),
+          vorAnfang: const Value(2),
+          nachSchluss: const Value(1),
+          bekannt: const Value(2),
+          bankstand: const Value(-412.5),
+          bankstandAm: Value(DateTime.utc(2026, 12, 9)),
+          importformat: const Value('{"v":1}'),
+        );
+
+    Umsatz umsatz(int tag, String text, double betrag) =>
+        Umsatz(buchungstag: DateTime.utc(2026, 12, tag), text: text, betrag: betrag);
+
+    Future<int> merke({
+      required int kontoId,
+      required String status,
+      int? importlaufId,
+      int? buchungId,
+      int? zahlungId,
+      String text = 'TANKSTELLE 0815',
+    }) =>
+        db.into(db.importverlauf).insert(ImportverlaufCompanion.insert(
+              kontoId: kontoId,
+              importlaufId: Value(importlaufId),
+              buchungstag: DateTime.utc(2026, 12, 3),
+              verwendungszweck: text,
+              betrag: -58.2,
+              status: status,
+              buchungId: Value(buchungId),
+              zahlungId: Value(zahlungId),
+              verarbeitetAm: DateTime.utc(2026, 12, 4),
+            ));
+
+    Future<List<int>> verlaufIds() async =>
+        [for (final v in await repo.beobachteVerlauf().first) v.id];
+
+    Future<int> zeileMit(int tag, String text, double betrag, {int? kontoId, int? laufId}) =>
+        db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+              buchungstag: DateTime.utc(2026, 12, tag),
+              verwendungszweck: text,
+              betrag: betrag,
+              kontoId: Value(kontoId),
+              importlaufId: Value(laufId),
+            ));
+
+    test('dateiEinlesen speichert den Einlesevorgang und die Zeilen in Dateireihenfolge',
+        () async {
+      final id = await repo.dateiEinlesen(
+        kontoId: karte,
+        lauf: lauf(dateiname: 'karte_2026-12.csv', kontoId: bestand),
+        zeilen: [
+          umsatz(8, 'TANKSTELLE 0815', -58.2),
+          umsatz(2, 'BAECKEREI KORN', -6.8),
+          umsatz(5, 'GUTSCHRIFT', 12.5),
+        ],
+        wiederAufgenommen: const [],
+      );
+
+      final gespeichert = await db.select(db.importlaeufe).getSingle();
+      expect(gespeichert.id, id);
+      // Das Konto kommt aus dem Aufruf, alles andere unverändert aus dem Lauf.
+      expect(gespeichert.kontoId, karte);
+      expect(
+        (
+          gespeichert.dateiname,
+          gespeichert.eingelesenAm,
+          gespeichert.von,
+          gespeichert.bis,
+          gespeichert.gelesen,
+          gespeichert.neu,
+          gespeichert.uebersprungen,
+          gespeichert.vorgemerkt,
+          gespeichert.vorAnfang,
+          gespeichert.nachSchluss,
+          gespeichert.bekannt,
+          gespeichert.bankstand,
+          gespeichert.bankstandAm,
+          gespeichert.importformat,
+        ),
+        (
+          'karte_2026-12.csv',
+          DateTime.utc(2026, 12, 10),
+          DateTime.utc(2026, 12, 1),
+          DateTime.utc(2026, 12, 9),
+          7,
+          2,
+          1,
+          1,
+          2,
+          1,
+          2,
+          -412.5,
+          DateTime.utc(2026, 12, 9),
+          '{"v":1}',
+        ),
+      );
+      final zeilen = await (db.select(db.importzeilen)
+            ..orderBy([(z) => OrderingTerm(expression: z.id)]))
+          .get();
+      expect(
+        [for (final z in zeilen) (z.verwendungszweck, z.betrag, z.kontoId, z.importlaufId)],
+        [
+          ('TANKSTELLE 0815', -58.2, karte, id),
+          ('BAECKEREI KORN', -6.8, karte, id),
+          ('GUTSCHRIFT', 12.5, karte, id),
+        ],
+      );
+      expect(zeilen.first.buchungstag, DateTime.utc(2026, 12, 8));
+    });
+
+    test('wieder aufgenommen vergisst nur entfernte Umsätze desselben Kontos', () async {
+      final entfernt = await merke(kontoId: karte, status: verlaufEntfernt);
+      final uebernommen = await merke(kontoId: karte, status: verlaufUebernommen, buchungId: 1);
+      final fremd = await merke(kontoId: bestand, status: verlaufEntfernt);
+
+      await repo.dateiEinlesen(
+        kontoId: karte,
+        lauf: lauf(),
+        zeilen: [umsatz(3, 'TANKSTELLE 0815', -58.2)],
+        wiederAufgenommen: [entfernt, uebernommen, fremd],
+      );
+
+      expect(await verlaufIds(), [uebernommen, fremd]);
+    });
+
+    test('dateiEinlesen ohne Zeilen wirft und schreibt nichts', () async {
+      await expectLater(
+        repo.dateiEinlesen(
+          kontoId: karte,
+          lauf: lauf(),
+          zeilen: const [],
+          wiederAufgenommen: const [],
+        ),
+        throwsArgumentError,
+      );
+      expect(await db.select(db.importlaeufe).get(), isEmpty);
+      expect(await db.select(db.importzeilen).get(), isEmpty);
+    });
+
+    test('scheitert eine Zeile, bleibt vom Einlesen nichts stehen', () async {
+      final entfernt = await merke(kontoId: karte, status: verlaufEntfernt);
+      await db.customStatement('CREATE TRIGGER sperre BEFORE INSERT ON importzeilen '
+          "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END");
+
+      await expectLater(
+        repo.dateiEinlesen(
+          kontoId: karte,
+          lauf: lauf(),
+          zeilen: [umsatz(3, 'TANKSTELLE 0815', -58.2)],
+          wiederAufgenommen: [entfernt],
+        ),
+        throwsA(anything),
+      );
+
+      expect(await db.select(db.importlaeufe).get(), isEmpty);
+      expect(await db.select(db.importzeilen).get(), isEmpty);
+      expect(await verlaufIds(), [entfernt]);
+    });
+
+    test('übernehmen merkt sich jede Zeile als übernommen', () async {
+      await kreditAnlegen('Autokredit');
+      final laufId = await repo.dateiEinlesen(
+        kontoId: karte,
+        lauf: lauf(),
+        zeilen: [umsatz(2, 'REWE SAGT DANKE 4711', -84.37)],
+        wiederAufgenommen: const [],
+      );
+      final rewe = (await repo.beobachteImport().first).single;
+      final gutschrift = await zeileMit(5, 'Musterbank Rate Autokredit', 338.86);
+
+      await repo.uebernehmen([
+        (
+          importId: rewe.id,
+          zahlung: null,
+          buchung: BuchungenCompanion.insert(
+            datum: rewe.buchungstag,
+            beschreibung: rewe.verwendungszweck,
+            kategorie: 'Lebensmittel',
+            typ: buchungstypAusgabe,
+            betrag: 84.37,
+          ),
+        ),
+        (
+          importId: gutschrift,
+          buchung: null,
+          zahlung: ZahlungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 5),
+            zahlungsart: zahlungsartKreditrate,
+            zuordnung: 'Autokredit',
+            betrag: 338.86,
+          ),
+        ),
+      ], verarbeitetAm: heute);
+
+      final buchung = await db.select(db.buchungen).getSingle();
+      final zahlung = await db.select(db.zahlungen).getSingle();
+      final verlauf = await repo.beobachteVerlauf().first;
+      expect(
+        [
+          for (final v in verlauf)
+            (
+              v.kontoId,
+              v.importlaufId,
+              v.buchungstag,
+              v.verwendungszweck,
+              v.betrag,
+              v.status,
+              v.buchungId,
+              v.zahlungId,
+              v.verarbeitetAm,
+            ),
+        ],
+        [
+          (
+            karte,
+            laufId,
+            DateTime.utc(2026, 12, 2),
+            'REWE SAGT DANKE 4711',
+            -84.37,
+            verlaufUebernommen,
+            buchung.id,
+            null,
+            heute,
+          ),
+          // Eine Zeile ohne Konto gehört zum Konto aus der Umstellung.
+          (
+            bestand,
+            null,
+            DateTime.utc(2026, 12, 5),
+            'Musterbank Rate Autokredit',
+            338.86,
+            verlaufUebernommen,
+            null,
+            zahlung.id,
+            heute,
+          ),
+        ],
+      );
+
+      // Scheitert die Übernahme, ist auch nichts gemerkt.
+      final offen = await zeileMit(6, 'ARAL', -61.2, kontoId: karte);
+      await expectLater(
+        repo.uebernehmen([
+          (
+            importId: offen,
+            zahlung: null,
+            buchung: BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 12, 6),
+              beschreibung: 'ARAL',
+              kategorie: 'Mobilität',
+              typ: buchungstypAusgabe,
+              betrag: 61.2,
+            ),
+          ),
+          (
+            importId: rewe.id,
+            zahlung: null,
+            buchung: BuchungenCompanion.insert(
+              datum: rewe.buchungstag,
+              beschreibung: rewe.verwendungszweck,
+              kategorie: 'Lebensmittel',
+              typ: buchungstypAusgabe,
+              betrag: 84.37,
+            ),
+          ),
+        ], verarbeitetAm: heute),
+        throwsA(isA<ImportzeileFehlt>()),
+      );
+      expect(await repo.beobachteVerlauf().first, hasLength(2));
+      expect(await db.select(db.buchungen).get(), hasLength(1));
+      expect([for (final z in await repo.beobachteImport().first) z.id], [offen]);
+    });
+
+    test('entfernen merkt sich die Zeile, löschen nicht', () async {
+      final laufId = await repo.dateiEinlesen(
+        kontoId: karte,
+        lauf: lauf(),
+        zeilen: [umsatz(3, 'TANKSTELLE 0815', -58.2), umsatz(4, 'KIOSK AM ECK', -3.5)],
+        wiederAufgenommen: const [],
+      );
+      final liste = await repo.beobachteImport().first;
+
+      await repo.zeileEntfernen(liste[0].id, verarbeitetAm: heute);
+      final eintrag = (await repo.beobachteVerlauf().first).single;
+      expect(
+        (
+          eintrag.kontoId,
+          eintrag.importlaufId,
+          eintrag.buchungstag,
+          eintrag.verwendungszweck,
+          eintrag.betrag,
+          eintrag.status,
+          eintrag.buchungId,
+          eintrag.zahlungId,
+          eintrag.verarbeitetAm,
+        ),
+        (
+          karte,
+          laufId,
+          DateTime.utc(2026, 12, 3),
+          'TANKSTELLE 0815',
+          -58.2,
+          verlaufEntfernt,
+          null,
+          null,
+          heute,
+        ),
+      );
+      expect([for (final z in await repo.beobachteImport().first) z.id], [liste[1].id]);
+
+      await repo.zeileLoeschen(liste[1].id);
+      expect(await repo.beobachteImport().first, isEmpty);
+      expect(await repo.beobachteVerlauf().first, hasLength(1));
+
+      await expectLater(
+        repo.zeileEntfernen(liste[0].id, verarbeitetAm: heute),
+        throwsA(isA<ImportzeileFehlt>().having((f) => f.importId, 'importId', liste[0].id)),
+      );
+      expect(await repo.beobachteVerlauf().first, hasLength(1));
+    });
+
+    test('Liste leeren je Konto: beim Konto aus der Umstellung auch Zeilen ohne Konto',
+        () async {
+      await zeileMit(1, 'Miete Dezember', -1150);
+      await zeileMit(2, 'LOHN/GEHALT Muster GmbH', 3250, kontoId: bestand);
+      await zeileMit(3, 'TANKSTELLE 0815', -58.2, kontoId: karte);
+      await zeileMit(4, 'KIOSK AM ECK', -3.5, kontoId: karte);
+
+      expect(await repo.listeLeeren(kontoId: bestand), 2);
+      expect([for (final z in await repo.beobachteImport().first) z.kontoId], [karte, karte]);
+
+      // Beim anderen Konto bleiben die Zeilen ohne Konto stehen.
+      await zeileMit(1, 'Miete Dezember', -1150);
+      expect(await repo.listeLeeren(kontoId: karte), 2);
+      expect((await repo.beobachteImport().first).single.kontoId, isNull);
+
+      await zeileMit(3, 'TANKSTELLE 0815', -58.2, kontoId: karte);
+      expect(await repo.listeLeeren(), 2);
+      expect(await repo.beobachteImport().first, isEmpty);
+      expect(await repo.beobachteVerlauf().first, isEmpty);
+    });
+
+    test('als erledigt merken: alles oder nichts', () async {
+      final eins = await zeileMit(3, 'TANKSTELLE 0815', -58.2, kontoId: karte);
+      final zwei = await zeileMit(4, 'BAECKEREI KORN', -6.8);
+
+      await expectLater(
+        repo.alsErledigtMerken([
+          (importId: eins, buchungId: 41, zahlungId: null),
+          (importId: eins + zwei + 100, buchungId: 42, zahlungId: null),
+        ], verarbeitetAm: heute),
+        throwsA(isA<ImportzeileFehlt>()),
+      );
+      expect(await repo.beobachteVerlauf().first, isEmpty);
+      expect(await repo.beobachteImport().first, hasLength(2));
+
+      final anzahl = await repo.alsErledigtMerken([
+        (importId: eins, buchungId: 41, zahlungId: null),
+        (importId: zwei, buchungId: null, zahlungId: 7),
+      ], verarbeitetAm: heute);
+
+      expect(anzahl, 2);
+      expect(await repo.beobachteImport().first, isEmpty);
+      expect(
+        [
+          for (final v in await repo.beobachteVerlauf().first)
+            (v.kontoId, v.verwendungszweck, v.status, v.buchungId, v.zahlungId, v.verarbeitetAm),
+        ],
+        [
+          (karte, 'TANKSTELLE 0815', verlaufErledigt, 41, null, heute),
+          (bestand, 'BAECKEREI KORN', verlaufErledigt, null, 7, heute),
+        ],
+      );
+    });
+
+    test('einen Einlesevorgang zurücknehmen', () async {
+      final laufId = await repo.dateiEinlesen(
+        kontoId: karte,
+        lauf: lauf(dateiname: 'alt.csv'),
+        zeilen: [umsatz(3, 'TANKSTELLE 0815', -58.2), umsatz(4, 'KIOSK AM ECK', -3.5)],
+        wiederAufgenommen: const [],
+      );
+      final spaeter = await repo.dateiEinlesen(
+        kontoId: karte,
+        lauf: lauf(dateiname: 'neu.csv'),
+        zeilen: [umsatz(8, 'BAECKEREI KORN', -6.8)],
+        wiederAufgenommen: const [],
+      );
+      final ohneLauf = await zeileMit(5, 'Miete Dezember', -1150, kontoId: karte);
+      final buchung = await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 2),
+            beschreibung: 'REWE',
+            kategorie: 'Lebensmittel',
+            typ: buchungstypAusgabe,
+            betrag: 84.37,
+            kontoId: Value(karte),
+          ));
+      final uebernommen = await merke(
+          kontoId: karte, status: verlaufUebernommen, importlaufId: laufId, buchungId: buchung);
+      final erledigt =
+          await merke(kontoId: karte, status: verlaufErledigt, importlaufId: laufId, zahlungId: 3);
+      await merke(kontoId: karte, status: verlaufEntfernt, importlaufId: laufId);
+      final entferntSpaeter =
+          await merke(kontoId: karte, status: verlaufEntfernt, importlaufId: spaeter);
+      final entferntOhneLauf = await merke(kontoId: karte, status: verlaufEntfernt);
+
+      expect(await repo.laufZuruecknehmen(laufId), 2);
+
+      expect([for (final l in await db.select(db.importlaeufe).get()) l.id], [spaeter]);
+      expect(
+        {for (final z in await repo.beobachteImport().first) z.verwendungszweck},
+        {'BAECKEREI KORN', 'Miete Dezember'},
+      );
+      expect(
+        (await repo.beobachteImport().first).map((z) => z.id),
+        contains(ohneLauf),
+      );
+      expect(await verlaufIds(), [uebernommen, erledigt, entferntSpaeter, entferntOhneLauf]);
+      expect((await db.select(db.buchungen).getSingle()).id, buchung);
+    });
+
+    test('ein unbekannter Einlesevorgang lässt alles, wie es war', () async {
+      final laufId = await repo.dateiEinlesen(
+        kontoId: karte,
+        lauf: lauf(),
+        zeilen: [umsatz(3, 'TANKSTELLE 0815', -58.2)],
+        wiederAufgenommen: const [],
+      );
+      final entfernt = await merke(kontoId: karte, status: verlaufEntfernt);
+
+      expect(await repo.laufZuruecknehmen(laufId + 1), 0);
+
+      expect(await db.select(db.importlaeufe).get(), hasLength(1));
+      expect(await repo.beobachteImport().first, hasLength(1));
+      expect(await verlaufIds(), [entfernt]);
+    });
   });
 }

@@ -312,6 +312,9 @@ JahreCompanion abschlusszeile(Abschlussvorlage v, Abschlusseingabe e) {
     steuerVorlaeufig: Value(steuer.vorlaeufig),
     nebenkostenSchaetzung: Value(nebenkosten.schaetzung),
     nebenkostenVorlaeufig: Value(nebenkosten.vorlaeufig),
+    // Ein wiederholter Abschluss ersetzt die ganze Zeile; so bleibt kein
+    // alter Wert stehen.
+    kontostandQuelle: const Value(null),
   );
 }
 

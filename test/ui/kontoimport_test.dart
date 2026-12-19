@@ -1,16 +1,23 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show OrderingTerm, Value;
+import 'package:drift/native.dart';
+import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider, stichtagProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/konten_repository.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/domain/kontoimport/kontoimport.dart';
+import 'package:finanzplanung/domain/kontoimport/zuordnung_konten.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/dateiwahl.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/kontoimport_anbieter.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
@@ -18,7 +25,8 @@ import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
-import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -316,6 +324,68 @@ Future<void> _merke(
   expect(n, 1);
 }
 
+
+/// Eine neue Datenbank mit [vorbereiten] in einem Container ohne Oberfläche;
+/// der Stichtag ist der der Widgettests.
+Future<(AppDatenbank, ProviderContainer)> _container(
+  Future<void> Function(AppDatenbank db) vorbereiten, {
+  List<Override> ueberschreiben = const [],
+}) async {
+  final db = AppDatenbank(NativeDatabase.memory());
+  addTearDown(db.close);
+  await vorbereiten(db);
+  final container = ProviderContainer(overrides: [
+    datenbankProvider.overrideWithValue(db),
+    stichtagProvider.overrideWithValue(testStichtag),
+    ...ueberschreiben,
+  ]);
+  addTearDown(container.dispose);
+  return (db, container);
+}
+
+/// Wartet, bis [anbieter] fertig ist (Wert oder Fehler) und [bis] gilt.
+Future<AsyncValue<T>> _fertig<T>(
+  ProviderContainer container,
+  ProviderListenable<AsyncValue<T>> anbieter, {
+  bool Function(AsyncValue<T> wert)? bis,
+}) async {
+  final abo = container.listen(anbieter, (_, _) {});
+  addTearDown(abo.close);
+  bool fertig(AsyncValue<T> w) => !w.isLoading && (w.hasValue || w.hasError);
+  for (var i = 0; i < 200; i++) {
+    final w = container.read(anbieter);
+    if (fertig(w) && (bis == null || bis(w))) return w;
+    await pumpEventQueue();
+  }
+  fail('$anbieter wurde nicht fertig');
+}
+
+/// Ein zweites Konto „Tagesgeld“ mit Anfangsstand am 01.01.2026; gibt seine id.
+Future<int> _tagesgeld(AppDatenbank db) => db.into(db.konten).insert(KontenCompanion.insert(
+      name: 'Tagesgeld',
+      art: kontoartTagesgeld,
+      anfangsstand: const Value(1000),
+      anfangsstandAm: Value(DateTime.utc(2026, 1, 1)),
+      position: const Value(2),
+    ));
+
+/// Was eine Zeile der Importliste ohne Übertrag zeigt und rechnet.
+List<Object?> _felder(ImportierteBuchung z) => [
+      z.zeile.id,
+      z.regel.status,
+      z.regel.typ,
+      z.regel.kategorie,
+      z.regel.ziel,
+      z.regel.grund,
+      z.stichwort?.id,
+      z.zuordnung,
+      z.herkunft,
+      z.mangel,
+      z.zwillinge.length,
+      z.uebernehmbar,
+      z.zurueckgehalten,
+    ];
+
 void main() {
   final mappe = Finanzmappe.laden();
   final soll = mappe.bereich('kontoimport') as Map<String, dynamic>;
@@ -559,6 +629,7 @@ void main() {
     // „Entfernen“ nimmt die Zeile aus der Importliste.
     await _oeffneZeile(tester, _import, 'EDEKA Center');
     await _tippe(tester, find.text('Entfernen'));
+    await _tippe(tester, find.text('Entfernen').last);
     expect(_zusammenfassung(tester, _import), startsWith('10 Buchungen'));
     await beendeApp(tester);
   });
@@ -1202,7 +1273,7 @@ void main() {
     // Dieselbe Datei noch einmal: Es kommt nichts doppelt hinein.
     await _tippe(tester, find.text('CSV-Datei wählen'));
     expect(
-      find.text('Eine Zeile ohne Datum oder Betrag wird übersprungen. 3 Umsätze stehen schon in '
+      find.text('Eine Zeile ohne Datum oder Betrag wird übersprungen.\n3 Umsätze stehen schon in '
           'der Importliste und kommen nicht doppelt hinein.'),
       findsOneWidget,
     );
@@ -2147,10 +2218,12 @@ void main() {
     await _oeffneZeile(tester, _import, 'EDEKA Center');
     await _sperre(tester, db, 'BEFORE DELETE ON importzeilen');
     await _tippe(tester, find.text('Entfernen'));
+    await _tippe(tester, find.text('Entfernen').last);
     expect(
       find.textContaining('Die Buchung konnte nicht aus der Importliste entfernt werden. ('),
       findsOneWidget,
     );
+    expect(await tester.runAsync(() => db.select(db.importverlauf).get()), isEmpty);
     expect(find.text('Importierte Buchung'), findsOneWidget);
     expect(_frei(tester, 'Entfernen'), isTrue);
     await _entsperre(tester, db);
@@ -2444,5 +2517,558 @@ void main() {
     expect(await _gemerkt(tester, db, 'Stadtwerke'),
         ('Energie', 'Zahlungen', zahlungsartVertrag, 'Strom'));
     await beendeApp(tester);
+  });
+
+  testWidgets('„Kontoauszug einlesen“ schreibt die neuen Zeilen beim Konto aus der Umstellung',
+      (tester) async {
+    final db = await starteApp(
+      tester,
+      vorbereiten: (db) async {
+        // Ein zweites Konto als Hauptkonto, damit die Zeilen weder zufällig beim
+        // einzigen noch beim Hauptkonto landen.
+        await db.customStatement('UPDATE konten SET hauptkonto = 0');
+        await db.into(db.konten).insert(KontenCompanion.insert(
+              name: 'Tagesgeld',
+              art: kontoartTagesgeld,
+              hauptkonto: const Value(true),
+            ));
+      },
+      ueberschreiben: [_datei((name: 'umsaetze.csv', bytes: _auszug))],
+    );
+    await _oeffne(tester);
+
+    await _tippe(tester, find.text('CSV-Datei wählen').first);
+    // Die Datei hat keine IBAN: Bei zwei Konten wählt man das Konto selbst.
+    await _waehle<int>(tester, 'Konto der Datei', bestandskontoName);
+    await _tippe(tester, find.text('3 Umsätze einlesen'));
+    expect(find.text('3 Umsätze eingelesen.'), findsOneWidget);
+
+    final bestand = await tester.runAsync(() => bestandskontoIdLesen(db));
+    expect(bestand, isNotNull);
+    final zeilen = (await tester.runAsync(() => db.select(db.importzeilen).get()))!;
+    expect([for (final z in zeilen) z.kontoId], [bestand, bestand, bestand]);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Sammelknopf und „Trotzdem übernehmen“ buchen die Zahlung beim Konto der Zeile, '
+      'mit dessen Inhaber und als Eingang', (tester) async {
+    late int konto;
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      konto = await db.into(db.konten).insert(KontenCompanion.insert(
+            name: 'Konto Person 2',
+            art: kontoartGirokonto,
+            inhaber: const Value(gezahltVonPerson2),
+          ));
+      await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+            name: 'Strom',
+            kategorie: 'Energie',
+            betrag: 95,
+            intervall: 'monatlich',
+          ));
+      // Dieselbe Gutschrift steht schon bei den Zahlungen desselben Kontos.
+      await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 9),
+            zahlungsart: zahlungsartVertrag,
+            zuordnung: 'Strom',
+            betrag: 40,
+            kontoId: Value(konto),
+          ));
+      for (final (text, betrag, tag) in [
+        ('Stadtwerke Gutschrift', 40.0, 9),
+        ('Stadtwerke Bonus', 25.0, 10),
+      ]) {
+        await db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+              buchungstag: DateTime.utc(2026, 12, tag),
+              verwendungszweck: text,
+              betrag: betrag,
+              kategorieManuell: const Value('Energie'),
+              zielManuell: const Value('Zahlungen'),
+              zahlungsart: const Value(zahlungsartVertrag),
+              zuordnung: const Value('Strom'),
+              kontoId: Value(konto),
+            ));
+      }
+    });
+    await _oeffne(tester);
+
+    await _tippe(tester, find.text('1 übernehmen'));
+    expect(find.text('1 Zahlung gebucht.'), findsOneWidget);
+    await _oeffneZeile(tester, _import, 'Stadtwerke Gutschrift');
+    await _tippe(tester, find.text('Trotzdem übernehmen'));
+    expect(find.text('Importierte Buchung'), findsNothing);
+
+    final zahlungen = (await tester.runAsync(() => (db.select(db.zahlungen)
+          ..orderBy([(z) => OrderingTerm(expression: z.id)]))
+        .get()))!;
+    expect(
+      [for (final z in zahlungen.skip(1)) (z.notiz, z.betrag, z.kontoId, z.gezahltVon, z.zufluss)],
+      [
+        ('Stadtwerke Bonus', 25.0, konto, gezahltVonPerson2, true),
+        ('Stadtwerke Gutschrift', 40.0, konto, gezahltVonPerson2, true),
+      ],
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine eingelesene Zeile weiß, ob sie als bereits erfasst gilt, und kennt ihr Konto',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _mitErfassten(db);
+      // Das Hauptkonto ist ein anderes als das Konto aus der Umstellung.
+      await db.customStatement('UPDATE konten SET hauptkonto = 0');
+      await db.into(db.konten).insert(KontenCompanion.insert(
+            name: 'Tagesgeld',
+            art: kontoartTagesgeld,
+            hauptkonto: const Value(true),
+          ));
+    });
+    await _oeffne(tester);
+
+    final container = ProviderScope.containerOf(tester.element(find.byType(Seitenleiste)));
+    final zeilen = container.read(kontoimportProvider).requireValue.zeilen;
+    ImportierteBuchung zeile(String text) =>
+        zeilen.firstWhere((z) => z.zeile.verwendungszweck == text);
+
+    expect(zeile('Musterbank Rate Autokredit').bereitsErfasst, isTrue);
+    expect(zeile('PayPal *Spielwaren Online').bereitsErfasst, isFalse);
+    for (final z in zeilen) {
+      expect(z.bereitsErfasst, z.regel.status == Importstatus.bereitsErfasst);
+      expect(z.konto?.id, 1);
+    }
+    await beendeApp(tester);
+  });
+
+  test('die Anbieter des Importverlaufs ergeben ohne Importverlauf eine leere Liste', () async {
+    final db = AppDatenbank(NativeDatabase.memory());
+    addTearDown(db.close);
+    final container = ProviderContainer(overrides: [datenbankProvider.overrideWithValue(db)]);
+    addTearDown(container.dispose);
+
+    for (final anbieter in [buchungenImVerlaufProvider, zahlungenImVerlaufProvider]) {
+      final abo = container.listen(anbieter, (_, _) {});
+      addTearDown(abo.close);
+      for (var i = 0;
+          i < 100 && !(container.read(anbieter).hasValue && !container.read(anbieter).isLoading);
+          i++) {
+        await pumpEventQueue();
+      }
+      final wert = container.read(anbieter);
+      expect(wert.hasValue && !wert.isLoading, isTrue);
+      expect(wert.value, isEmpty);
+    }
+  });
+
+  test('der Filter der Ansicht beginnt mit jeder neu geöffneten Datenbank bei „Alle Konten“',
+      () async {
+    // Nach dem Wiederherstellen oder dem Wechsel des Datenordners kann
+    // dieselbe id ein ganz anderes Konto sein.
+    final erste = AppDatenbank(NativeDatabase.memory());
+    final zweite = AppDatenbank(NativeDatabase.memory());
+    addTearDown(erste.close);
+    addTearDown(zweite.close);
+    var geoeffnet = erste;
+    final container = ProviderContainer(overrides: [
+      datenbankProvider.overrideWith((ref) => geoeffnet),
+    ]);
+    addTearDown(container.dispose);
+    final abo = container.listen(kontoimportFilterProvider, (_, _) {});
+    addTearDown(abo.close);
+
+    container.read(kontoimportFilterProvider.notifier).waehle(2);
+    expect(container.read(kontoimportFilterProvider), 2);
+    // Ohne neue Datenbank bleibt die Wahl.
+    expect(container.read(datenbankProvider), same(erste));
+    expect(container.read(kontoimportFilterProvider), 2);
+
+    geoeffnet = zweite;
+    container.invalidate(datenbankProvider);
+    expect(container.read(kontoimportFilterProvider), isNull);
+    expect(container.read(datenbankProvider), same(zweite));
+
+    container.read(kontoimportFilterProvider.notifier).waehle(3);
+    expect(container.read(kontoimportFilterProvider), 3);
+  });
+
+  testWidgets('„Entfernen“ fragt nach und merkt sich die Zeile als entfernt', (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester);
+    final vorher = await _anzahl(tester, () => db.select(db.importzeilen).get());
+
+    await _oeffneZeile(tester, _import, 'EDEKA Center');
+    await _tippe(tester, find.text('Entfernen'));
+    expect(find.text('Aus der Importliste entfernen?'), findsOneWidget);
+    expect(
+      find.text('„EDEKA Center“ wird aus der Importliste genommen und beim nächsten Einlesen '
+          'übersprungen. Im Dialog „Kontoauszug einlesen“ kannst du früher entfernte Umsätze '
+          'wieder aufnehmen.'),
+      findsOneWidget,
+    );
+    // Der Knopf der Rückfrage ist nicht rot: Erneutes Einlesen holt die Zeile zurück.
+    final bestaetigen =
+        tester.widget<TextButton>(find.widgetWithText(TextButton, 'Entfernen').last);
+    expect(bestaetigen.style?.foregroundColor, isNull);
+
+    // „Abbrechen“ in der Rückfrage lässt Zeile und Dialog stehen.
+    await _tippe(tester, find.text('Abbrechen').last);
+    expect(find.text('Aus der Importliste entfernen?'), findsNothing);
+    expect(find.text('Importierte Buchung'), findsOneWidget);
+    expect(await _anzahl(tester, () => db.select(db.importzeilen).get()), vorher);
+    expect(await tester.runAsync(() => db.select(db.importverlauf).get()), isEmpty);
+
+    await _tippe(tester, find.text('Entfernen'));
+    await _tippe(tester, find.text('Entfernen').last);
+    expect(find.text('Importierte Buchung'), findsNothing);
+    final zeilen = (await tester.runAsync(() => db.select(db.importzeilen).get()))!;
+    expect(zeilen, hasLength(vorher - 1));
+    expect(zeilen.where((z) => z.verwendungszweck == 'EDEKA Center'), isEmpty);
+    final verlauf = (await tester.runAsync(() => db.select(db.importverlauf).get()))!;
+    expect(
+      [for (final v in verlauf) (v.status, v.verwendungszweck, v.kontoId, v.verarbeitetAm)],
+      [('entfernt', 'EDEKA Center', 1, testStichtag)],
+    );
+    expect((verlauf.single.buchungId, verlauf.single.zahlungId), (null, null));
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Liste leeren“ nennt die Zahl und sagt, dass die Buchungen wiederkommen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester);
+
+    await _tippe(tester, find.text('Liste leeren'));
+    expect(
+      find.text('Alle 11 eingelesenen Buchungen werden aus der Importliste entfernt. '
+          'Haushaltsbuch und Zahlungen bleiben unverändert. Liest du die Datei noch einmal ein, '
+          'kommen sie wieder.'),
+      findsOneWidget,
+    );
+    final leeren = find.widgetWithText(TextButton, 'Leeren');
+    expect(tester.widget<TextButton>(leeren).style?.foregroundColor, isNotNull);
+    await _tippe(tester, find.text('Abbrechen'));
+
+    final erste = (await tester.runAsync(() => db.select(db.importzeilen).get()))!.first.id;
+    await tester.runAsync(
+      () => (db.delete(db.importzeilen)..where((z) => z.id.isNotValue(erste))).go(),
+    );
+    await tester.pumpAndSettle();
+    expect(_tabelle(tester, _import), hasLength(1));
+
+    await _tippe(tester, find.text('Liste leeren'));
+    expect(
+      find.text('Die eingelesene Buchung wird aus der Importliste entfernt. Haushaltsbuch und '
+          'Zahlungen bleiben unverändert. Liest du die Datei noch einmal ein, kommt sie wieder.'),
+      findsOneWidget,
+    );
+    await _tippe(tester, find.text('Leeren'));
+    expect(find.text('Noch nichts eingelesen'), findsOneWidget);
+    expect(await tester.runAsync(() => db.select(db.importzeilen).get()), isEmpty);
+    await beendeApp(tester);
+  });
+
+  testWidgets('mit einem Konto und ohne Einlesevorgang: kein Filter, keine Einlesevorgänge, '
+      'einzeilige Zellen; der Knopf zum Merken nur mit bereits erfassten Zeilen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mitErfassten);
+    await _oeffne(tester);
+
+    expect(find.textContaining('Konto: '), findsNothing);
+    expect(find.text('Einlesevorgänge'), findsNothing);
+    expect(find.text('Zurücknehmen'), findsNothing);
+    expect({for (final z in _tabelle(tester, _import)) z[1].length}, {1});
+    expect(_kennzahlen(tester).last.$3, 'gleicher Tag und gleicher Betrag');
+    expect(find.text('Bereits erfasste als erledigt merken'), findsOneWidget);
+
+    await tester.runAsync(
+      () => (db.delete(db.buchungen)..where((b) => b.beschreibung.equals('Wocheneinkauf'))).go(),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => (db.delete(db.zahlungen)..where((z) => z.betrag.equals(338.86))).go(),
+    );
+    await tester.pumpAndSettle();
+    expect(_kennzahlen(tester).last.$2, '0');
+    expect(find.text('Bereits erfasste als erledigt merken'), findsNothing);
+    expect(find.text('Liste leeren'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  group('Überträge zwischen eigenen Konten', () {
+    testWidgets('ein Konto: Importliste wie 1.6.0', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        // Ein Stichwort nennt das einzige Konto als Gegenkonto.
+        await db.customStatement(
+            "UPDATE stichworte SET gegenkonto_id = (SELECT MIN(id) FROM konten) "
+            "WHERE stichwort = 'Gehalt'");
+      });
+      await _oeffne(tester);
+      final container = ProviderScope.containerOf(tester.element(find.byType(Seitenleiste)));
+      expect(container.read(mehrereKontenProvider), isFalse);
+
+      expect(_kennzahlen(tester), [
+        ('Neue Buchungen', '${soll['neu']}', '8 ins Haushaltsbuch · 2 zu den Zahlungen'),
+        ('Ohne Kategorie', '${soll['ohneKategorie']}', 'Zeile anklicken und Kategorie wählen'),
+        ('Bereits erfasst', '${soll['bereitsErfasst']}', 'gleicher Tag und gleicher Betrag'),
+      ]);
+      expect(_beschriftung(_uebernehmen(tester)), '10 übernehmen');
+      final zeilen = _tabelle(tester, _import);
+      expect(zeilen, hasLength(sollZeilen.length));
+      for (final (i, z) in sollZeilen.indexed) {
+        final ohneKategorie = z['Kategorie'] == '⚠ zuordnen';
+        expect(
+          (zeilen[i][1].single, zeilen[i][2].first, zeilen[i][5].single),
+          (
+            z['Verwendungszweck / Empfänger'],
+            ohneKategorie ? 'zuordnen' : z['Kategorie'],
+            ohneKategorie ? 'Kategorie fehlt' : 'neu',
+          ),
+        );
+      }
+      expect(
+        _zeile(tester, 'LOHN/GEHALT Muster GmbH Dezember'),
+        (
+          kategorie: 'Gehalt',
+          woher: 'Stichwort „Gehalt“',
+          ziel: 'Haushaltsbuch',
+          zielUnten: 'Einnahme',
+          status: 'neu',
+        ),
+      );
+      final u = container.read(kontoimportProvider).requireValue;
+      expect(u.zeilen.where((z) => z.uebertrag != null), isEmpty);
+      expect(u.uebernehmbar, hasLength(10));
+      expect(u.uebernehmbar.where((z) => z.uebernahme.buchung?.gegenkontoId.value != null),
+          isEmpty);
+      expect(container.read(einordnungProvider).requireValue, isEmpty);
+      await beendeApp(tester);
+    });
+
+    test('Wartepunkte', () async {
+      final fehler = StateError('nicht lesbar');
+      final ueberschreiben = [
+        importlaeufeProvider.overrideWith((ref) => Stream.error(fehler)),
+        archivjahreProvider.overrideWith((ref) => Stream.error(fehler)),
+      ];
+      final (_, ohneFehler) = await _container(ladeMappe);
+      final vorher = (await _fertig(ohneFehler, kontoimportProvider)).requireValue;
+
+      final (db, container) = await _container(ladeMappe, ueberschreiben: ueberschreiben);
+      final mitFehler = await _fertig(container, kontoimportProvider);
+      expect(mitFehler.hasError, isFalse);
+      expect([for (final z in mitFehler.requireValue.zeilen) _felder(z)],
+          [for (final z in vorher.zeilen) _felder(z)]);
+      expect((mitFehler.requireValue.neu, mitFehler.requireValue.ohneKategorie),
+          (vorher.neu, vorher.ohneKategorie));
+
+      await _tagesgeld(db);
+      final zweiKonten =
+          await _fertig(container, kontoimportProvider, bis: (w) => w.hasError);
+      expect(zweiKonten.error, same(fehler));
+      expect((await _fertig(container, einordnungProvider)).error, same(fehler));
+    });
+
+    test('Zeile ohne Konto', () async {
+      final (db, container) = await _container((db) async {
+        await ladeMappe(db);
+        await db.customStatement('UPDATE konten SET bestand = 0');
+        await db.into(db.importzeilen).insert(_neueZeile('REWE SAGT DANKE 0815', -23.10));
+      });
+      final einKonto = (await _fertig(container, kontoimportProvider)).requireValue;
+      final kontoId = await _tagesgeld(db);
+      final zwei = (await _fertig(container, kontoimportProvider,
+              bis: (w) => w.hasValue && container.read(mehrereKontenProvider)))
+          .requireValue;
+      expect(kontoId, isPositive);
+      expect(zwei.zeilen, hasLength(einKonto.zeilen.length));
+      for (final z in zwei.zeilen) {
+        expect(z.zeile.kontoId, isNull);
+        expect(z.konto, isNull);
+        expect(z.uebertrag, isNull);
+      }
+      expect([for (final z in zwei.zeilen) _felder(z)],
+          [for (final z in einKonto.zeilen) _felder(z)]);
+      expect(zwei.zeilen.last.regel.kategorie, 'Lebensmittel');
+      expect((await _fertig(container, einordnungProvider)).requireValue, isEmpty);
+    });
+
+    test('Zeile, deren Konto es nicht gibt', () async {
+      late int unbekannt;
+      final (_, container) = await _container((db) async {
+        await ladeMappe(db);
+        await _tagesgeld(db);
+        final hoechste = await db.select(db.konten).get();
+        unbekannt = hoechste.map((k) => k.id).reduce((a, b) => a > b ? a : b) + 1;
+        await db.into(db.importzeilen).insert(_neueZeile('REWE SAGT DANKE 0815', -23.10)
+            .copyWith(kontoId: Value(unbekannt)));
+      });
+      final u = (await _fertig(container, kontoimportProvider,
+              bis: (w) => w.hasValue && container.read(mehrereKontenProvider)))
+          .requireValue;
+      final zeile = u.zeilen.singleWhere((z) => z.zeile.kontoId == unbekannt);
+      expect(zeile.konto, isNull);
+      expect(zeile.uebertrag, isNull);
+      expect(zeile.regel.kategorie, 'Lebensmittel');
+      // Die anderen Zeilen werden über alle Konten eingeordnet, diese nicht.
+      expect(u.zeilen.where((z) => z.uebertrag != null), isNotEmpty);
+      final einordnung = (await _fertig(container, einordnungProvider)).requireValue;
+      expect(einordnung.containsKey(zeile.zeile.id), isFalse);
+    });
+
+    test('Zurückhalten und Kennzahlen', () async {
+      late int giro, tagesgeld;
+      late int umbuchungGiro, zwilling;
+      final tag = DateTime.utc;
+      final (_, container) = await _container((db) async {
+        await db.delete(db.stichworte).go();
+        giro = (await db.select(db.konten).getSingle()).id;
+        await (db.update(db.konten)..where((k) => k.id.equals(giro))).write(KontenCompanion(
+          anfangsstand: const Value(2000),
+          anfangsstandAm: Value(tag(2026, 1, 1)),
+        ));
+        tagesgeld = await _tagesgeld(db);
+        for (final (i, (wort, kategorie)) in [
+          ('Sparplan', 'Sparen & Vorsorge'),
+          ('Kiosk', 'Lebensmittel'),
+        ].indexed) {
+          await db.into(db.stichworte).insert(
+              StichworteCompanion.insert(position: i + 1, stichwort: wort, kategorie: kategorie));
+        }
+        // Eine Umbuchung vom Giro, deren Gutschrift auf dem Tagesgeld offen ist.
+        umbuchungGiro = await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: tag(2026, 11, 10),
+              beschreibung: 'Uebertrag Tagesgeld',
+              kategorie: buchungskategorieUmbuchung,
+              typ: buchungstypUmbuchungAbgang,
+              betrag: 500,
+              kontoId: Value(giro),
+              gegenkontoId: Value(tagesgeld),
+            ));
+        // Derselbe Umsatz wie der Kiosk, von Hand auf dem Tagesgeld erfasst.
+        await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: tag(2026, 11, 20),
+              beschreibung: 'Einkauf',
+              kategorie: 'Lebensmittel',
+              typ: buchungstypAusgabe,
+              betrag: 77,
+              kontoId: Value(tagesgeld),
+            ));
+        // Eine Umbuchung auf dem Tagesgeld zwei Tage vor ihrer Zeile.
+        zwilling = await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: tag(2026, 11, 23),
+              beschreibung: 'Umbuchung auf Giro',
+              kategorie: buchungskategorieUmbuchung,
+              typ: buchungstypUmbuchungAbgang,
+              betrag: 250,
+              kontoId: Value(tagesgeld),
+              gegenkontoId: Value(giro),
+            ));
+        for (final (text, betrag, datum, konto) in [
+          ('Dauerauftrag Sparplan', -300.0, tag(2026, 11, 3), giro),
+          ('Gutschrift', 300.0, tag(2026, 11, 4), tagesgeld),
+          ('Kiosk am Markt', -77.0, tag(2026, 11, 20), giro),
+          ('Eingang vom Giro', 500.0, tag(2026, 11, 11), tagesgeld),
+          ('Auszahlung', -250.0, tag(2026, 11, 25), tagesgeld),
+        ]) {
+          await db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+                buchungstag: datum,
+                verwendungszweck: text,
+                betrag: betrag,
+                kontoId: Value(konto),
+              ));
+        }
+      });
+      final u = (await _fertig(container, kontoimportProvider)).requireValue;
+      ImportierteBuchung zeile(String text) =>
+          u.zeilen.firstWhere((z) => z.zeile.verwendungszweck == text);
+      final sparplan = zeile('Dauerauftrag Sparplan'), gutschrift = zeile('Gutschrift');
+      final kiosk = zeile('Kiosk am Markt'), eingang = zeile('Eingang vom Giro');
+      final auszahlung = zeile('Auszahlung');
+
+      expect((sparplan.uebertrag!.halt, gutschrift.uebertrag!.halt),
+          (Halt.moeglich, Halt.moeglich));
+      expect((sparplan.regel.status, gutschrift.regel.status),
+          (Importstatus.neuHaushaltsbuch, Importstatus.kategorieFehlt));
+      expect((sparplan.zurueckgehalten, gutschrift.zurueckgehalten), (true, true));
+      expect(kiosk.uebertrag!.halt, Halt.gleicherUmsatz);
+      expect((kiosk.zurueckgehalten, kiosk.regel.status), (false, Importstatus.neuHaushaltsbuch));
+
+      // Zurückgehalten zählt weder bei den neuen noch bei denen ohne Kategorie;
+      // der gleiche Umsatz zählt wie bisher. Die Umbuchung zählt ebenfalls.
+      expect((u.neu, u.ohneKategorie, u.insHaushaltsbuch, u.zuZahlungen, u.ohneZuordnung),
+          (2, 0, 2, 0, 0));
+      expect(u.uebernehmbar.map((z) => z.zeile.verwendungszweck), ['Eingang vom Giro']);
+      for (final z in [sparplan, gutschrift, kiosk]) {
+        expect(z.uebernehmbar, isFalse, reason: z.zeile.verwendungszweck);
+      }
+      final bis = tag(2026, 12, 31);
+      expect(offeneImportzeilen(u, kontoId: giro, ab: null, bis: bis), 2);
+      expect(offeneImportzeilen(u, kontoId: tagesgeld, ab: null, bis: bis), 2);
+
+      // Die Gutschrift der Umbuchung wird mit dem Giro als Gegenkonto gebucht.
+      expect(eingang.uebertrag!.halt, Halt.keiner);
+      expect(eingang.regel.typ, buchungstypUmbuchungZugang);
+      expect(eingang.uebernahme.buchung!.gegenkontoId, Value(giro));
+      expect(eingang.uebertrag!.gegenkontoId, giro);
+      expect(umbuchungGiro, isPositive);
+
+      // Die Auszahlung bildet schon die Buchung zwei Tage davor ab.
+      expect(auszahlung.uebertrag!.fensterZwilling, (art: Knotenart.buchung, id: zwilling));
+      expect(auszahlung.bereitsErfasst, isTrue);
+      expect([for (final z in auszahlung.zwillinge) (z.buchung?.id, z.zahlung)],
+          [(zwilling, null)]);
+      expect(erledigungen(u.zeilen), [
+        (importId: auszahlung.zeile.id, buchungId: zwilling, zahlungId: null),
+      ]);
+
+      final einordnung = (await _fertig(container, einordnungProvider)).requireValue;
+      expect(einordnung.keys.toSet(), {for (final z in u.zeilen) z.zeile.id});
+      expect(einordnung[kiosk.zeile.id], same(kiosk.uebertrag));
+    });
+
+    test('Handwahl „Zahlungen“ mit Vertrag: der Vertrag gilt nur am Abgang', () async {
+      late int giro, tagesgeld;
+      final tag = DateTime.utc;
+      final (_, container) = await _container((db) async {
+        await db.delete(db.stichworte).go();
+        giro = (await db.select(db.konten).getSingle()).id;
+        await (db.update(db.konten)..where((k) => k.id.equals(giro))).write(KontenCompanion(
+          anfangsstand: const Value(2000),
+          anfangsstandAm: Value(tag(2026, 1, 1)),
+        ));
+        tagesgeld = await _tagesgeld(db);
+        await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+              name: 'Sparplan',
+              kategorie: 'Sparen & Vorsorge',
+              betrag: 300,
+              intervall: 'monatlich',
+              zielkontoId: Value(tagesgeld),
+            ));
+        // Beide Zeilen ohne Stichwort, das Ziel „Zahlungen“ und der Vertrag
+        // von Hand gewählt; der Eingang liegt an keinem Tag der Abbuchung.
+        for (final (text, betrag, datum, konto) in [
+          ('Dauerauftrag 4711', -300.0, tag(2026, 11, 3), giro),
+          ('Rueckzahlung 4711', 120.0, tag(2026, 11, 20), tagesgeld),
+        ]) {
+          await db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+                buchungstag: datum,
+                verwendungszweck: text,
+                betrag: betrag,
+                kontoId: Value(konto),
+                zielManuell: Value(Importziel.zahlungen.bezeichnung),
+                zahlungsart: const Value(zahlungsartVertrag),
+                zuordnung: const Value('Sparplan'),
+              ));
+        }
+      });
+      final u = (await _fertig(container, kontoimportProvider)).requireValue;
+      ImportierteBuchung zeile(String text) =>
+          u.zeilen.firstWhere((z) => z.zeile.verwendungszweck == text);
+      final abgang = zeile('Dauerauftrag 4711'), zugang = zeile('Rueckzahlung 4711');
+      final einordnung = (await _fertig(container, einordnungProvider)).requireValue;
+
+      final ab = einordnung[abgang.zeile.id]!, zu = einordnung[zugang.zeile.id]!;
+      expect((ab.ziel, ab.vertrag), (Importziel.zahlungen, 'Sparplan'));
+      expect((zu.ziel, zu.vertrag), (Importziel.zahlungen, null));
+      expect((ab.halt, zu.halt), (Halt.keiner, Halt.keiner));
+    });
   });
 }

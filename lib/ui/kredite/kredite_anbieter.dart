@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderBase;
 
 import '../../app/anbieter.dart';
 import '../../core/excel/datum.dart';
@@ -66,18 +67,39 @@ final kreditzahlungszeilenProvider =
 final kreditdatenLadenProvider = Provider<bool>((ref) =>
     ref.watch(_kreditzeilenProvider).isLoading | ref.watch(_kreditzahlungenProvider).isLoading);
 
+/// Die Datenbank-Ströme, aus denen [kredituebersichtProvider] Kredite und
+/// ihre Zahlungen liest. Wer nach einem Schreiben den neuen Stand der Kredite
+/// braucht, lädt diese neu und wartet, bis jeder wieder einen Wert hat: Die
+/// Übersicht allein neu zu laden rechnete nur mit dem alten Stand der Ströme.
+/// Beim Neuladen behalten die Ströme ihren Wert, die Übersicht fällt also
+/// nicht in einen Ladezustand.
+final List<ProviderBase<AsyncValue<Object?>>> kreditquellen = [
+  _kreditzeilenProvider,
+  _kreditzahlungenProvider,
+];
+
 /// Alle Kredite mit Stand und Aufteilung zum Stichtag.
 final kredituebersichtProvider = Provider<AsyncValue<List<KreditMitStand>>>((ref) {
   final kredite = ref.watch(_kreditzeilenProvider);
   final zahlungen = ref.watch(_kreditzahlungenProvider);
   final planjahr = ref.watch(planjahrProvider);
+  final einstellungen = ref.watch(einstellungenProvider);
   final stichtag = ref.watch(stichtagProvider);
 
   for (final quelle in <AsyncValue<Object?>>[kredite, zahlungen]) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
-  if (planjahr == null) return const AsyncLoading();
+  if (planjahr == null) {
+    // Nur solange die Einstellungen noch nie geladen haben, wird gewartet;
+    // sonst endete die Übersicht in einem Ladekreis, der nie aufhört.
+    if (einstellungen.hasError) return AsyncError(einstellungen.error!, einstellungen.stackTrace!);
+    if (!einstellungen.hasValue) return const AsyncLoading();
+    return AsyncError(
+      PlanjahrUnlesbar(einstellungen.requireValue[Einstellung.planjahr.schluessel]),
+      StackTrace.current,
+    );
+  }
 
   return AsyncData([
     for (final z in kredite.requireValue)

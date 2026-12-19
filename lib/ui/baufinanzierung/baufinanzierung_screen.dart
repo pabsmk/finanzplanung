@@ -250,7 +250,9 @@ class _Anschlusstabelle extends StatelessWidget {
     return Datentabelle(
       rollend: false,
       zeilenhoehe: 44,
-      mindestbreite: 1000,
+      // Die festen Spalten brauchen samt Abständen fast 1000; darunter bliebe
+      // für die freie Spalte kein Platz, und die Zeile liefe über.
+      mindestbreite: 1100,
       kopf: Tabellenkopf(
         'Anschlussrate je Zinssatz',
         'Restschuld ${euro(b.restschuldEnde)} · $restlaufzeit Restlaufzeit',
@@ -377,7 +379,9 @@ class _Verlaufstabelle extends StatelessWidget {
     return Datentabelle(
       rollend: false,
       zeilenhoehe: 44,
-      mindestbreite: 1000,
+      // Die festen Spalten brauchen samt Abständen fast 1000; darunter bliebe
+      // für die freie Spalte kein Platz, und die Zeile liefe über.
+      mindestbreite: 1100,
       kopf: Tabellenkopf(
         'Tilgungsverlauf je Darlehensjahr',
         [

@@ -424,6 +424,30 @@ void main() {
     test('ein leeres Stichwort passt nie', () {
       expect(passendesStichwort('REWE', [_stichwort(_hb, 'Lebensmittel', stichwort: '')]), isNull);
     });
+
+    StichwortZeile nurText(String stichwort) => StichwortZeile(
+          id: 2,
+          position: 2,
+          stichwort: stichwort,
+          kategorie: 'Sonstiges',
+          ziel: _hb.bezeichnung,
+          nurText: true,
+        );
+
+    test('ein Stichwort für genau einen Banktext passt bis auf wechselnde Angaben', () {
+      final liste = [nurText('Dauerauftrag Sparplan 4')];
+      expect(passendesStichwort('Dauerauftrag Sparplan 11', liste)?.stichwort,
+          'Dauerauftrag Sparplan 4');
+    });
+
+    test('ein Stichwort für genau einen Banktext passt nicht auf längere Texte', () {
+      final liste = [nurText('Dauerauftrag Sparplan 4')];
+      expect(passendesStichwort('Dauerauftrag Sparplan Bonus', liste), isNull);
+    });
+
+    test('„*“ ist bei einem Stichwort für genau einen Banktext kein Platzhalter', () {
+      expect(passendesStichwort('x', [nurText('*')]), isNull);
+    });
   });
 
   group('zahlungszuordnung', () {

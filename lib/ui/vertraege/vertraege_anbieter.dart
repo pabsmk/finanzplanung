@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderBase;
 
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
@@ -75,6 +76,18 @@ final beitragsaenderungenProvider = StreamProvider<List<BeitragsaenderungZeile>>
   (ref) => ref.watch(vertraegeRepositoryProvider).beobachteBeitragsaenderungen(),
 );
 
+/// Die Datenbank-Ströme, aus denen [vertragsuebersichtProvider] Verträge,
+/// Zahlungen und Beitragsänderungen liest. Wer nach einem Schreiben den neuen
+/// Stand der Verträge braucht, lädt diese neu und wartet, bis jeder wieder
+/// einen Wert hat: Die Übersicht allein neu zu laden rechnete nur mit dem
+/// alten Stand der Ströme. Beim Neuladen behalten die Ströme ihren Wert, die
+/// Übersicht fällt also nicht in einen Ladezustand.
+final List<ProviderBase<AsyncValue<Object?>>> vertragsquellen = [
+  _vertragszeilenProvider,
+  _vertragszahlungenProvider,
+  beitragsaenderungenProvider,
+];
+
 /// Alle Verträge mit Beitragsverlauf, Kündigungsfristen und Zahlungscheck zum
 /// Stichtag.
 final vertragsuebersichtProvider = Provider<AsyncValue<List<VertragMitStand>>>((ref) {
@@ -99,7 +112,11 @@ final vertragsuebersichtProvider = Provider<AsyncValue<List<VertragMitStand>>>((
   int einstellung(Einstellung e) => int.parse(einstellungen.requireValue[e.schluessel]!);
   final warnfrist = einstellung(Einstellung.warnfristTage);
   final toleranz = einstellung(Einstellung.toleranzZahlungTage);
-  final planjahr = einstellung(Einstellung.planjahr);
+  // Ohne lesbares Planjahr lässt sich keine Frist rechnen; die Seite sagt dann,
+  // was in den Einstellungen steht, statt an einer Ausnahme zu scheitern.
+  final planjahrText = einstellungen.requireValue[Einstellung.planjahr.schluessel];
+  final planjahr = planjahrText == null ? null : int.tryParse(planjahrText);
+  if (planjahr == null) return AsyncError(PlanjahrUnlesbar(planjahrText), StackTrace.current);
 
   final liste = <VertragMitStand>[];
   for (final v in vertraege.requireValue) {

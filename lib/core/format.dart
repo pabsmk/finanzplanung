@@ -97,6 +97,9 @@ String zahlEineStelle(double wert) => _eineStelle.format(wert);
 /// Zahl mit bis zu sechs Nachkommastellen, z. B. für Steuerparameter: `14,6`.
 String zahlGenau(double wert) => _zahlGenau.format(wert);
 
+/// Eine Anzahl mit Punkt als Tausendertrenner, z. B. „1.874“.
+String ganzzahlText(int n) => _ganz.format(n);
+
 final _preis = NumberFormat('#,##0.00##', 'de_DE');
 
 /// Preis je Einheit mit zwei bis vier Nachkommastellen, in Cent oder Euro:

@@ -282,4 +282,293 @@ void main() {
       expect(() => Kontoauszug.lesen('Name;Ort\nMuster;Musterstadt'), throwsFormatException);
     });
   });
+
+  // Dieselben Dateien wie oben, für Vorspann, Stand laut Bank und Erkennung.
+  const ing = 'Umsatzanzeige;Datei erstellt am: 08.12.2026 10:15\n'
+      '\n'
+      'IBAN;DE00 0000 0000 0000 0000 00\n'
+      'Kontoname;Girokonto\n'
+      'Zeitraum;01.12.2026 - 08.12.2026\n'
+      'Saldo;1.234,56;EUR\n'
+      '\n'
+      'Buchung;Valuta;Auftraggeber/Empfänger;Buchungstext;Verwendungszweck;Saldo;Währung;'
+      'Betrag;Währung\n'
+      '04.12.2026;04.12.2026;EDEKA Center;Lastschrift;Einkauf;1.234,56;EUR;-112,45;EUR\n'
+      '05.12.2026;05.12.2026;Familienkasse;Gutschrift;Kindergeld;1.347,01;EUR;259,00;EUR\n';
+  const dkb = '"Girokonto";"DE00"\n'
+      '"Kontostand vom 08.12.2026:";"1.234,56 €"\n'
+      '""\n'
+      '"Buchungsdatum";"Wertstellung";"Status";"Zahlungspflichtige*r";"Zahlungsempfänger*in";'
+      '"Verwendungszweck";"Umsatztyp";"IBAN";"Betrag (€)";"Gläubiger-ID";"Mandatsreferenz";'
+      '"Kundenreferenz"\n'
+      '"06.12.26";"06.12.26";"Gebucht";"Ich";"dm-drogerie markt";"Einkauf";"Ausgang";"DE33";'
+      '"-23,8";"";"";""\n';
+  const sollHaben = 'Buchungstag;Wert;Umsatzart;Begünstigter / Auftraggeber;Verwendungszweck;IBAN;'
+      'Betrag;Soll;Haben;Währung\n'
+      '02.12.2026;02.12.2026;Kartenzahlung;REWE;SAGT DANKE 4711;;;-84,37;;EUR\n'
+      '01.12.2026;01.12.2026;Gutschrift;Muster GmbH;Gehalt;;;;3.250,00;EUR\n'
+      'Kontostand;08.12.2026;;;;;1.234,56;;;EUR\n';
+  const nurSollHaben = 'Datum;Text;Soll;Haben\n'
+      '02.12.2026;Einkauf;84,37;\n'
+      '03.12.2026;Gehalt;;1.850,00\n';
+
+  group('Vorspann, Status, Betrag, Stand laut Bank und Konto der Datei', () {
+    test('Vorspann: die Zeilen vor der Kopfzeile bzw. vor der ersten Datenzeile', () {
+      final mitKopf = Kontoauszug.lesen(ing);
+      expect(mitKopf.kopf, isTrue);
+      // Die zwei leeren Zeilen fehlen.
+      expect(mitKopf.vorspann, hasLength(5));
+      expect(mitKopf.vorspann.first.first, 'Umsatzanzeige');
+      expect(mitKopf.vorspann.last, ['Saldo', '1.234,56', 'EUR']);
+
+      final kopfOben = Kontoauszug.lesen(nurSollHaben);
+      expect(kopfOben.kopf, isTrue);
+      expect(kopfOben.vorspann, isEmpty);
+
+      final ohneKopf = Kontoauszug.lesen(
+        'Musterbank\n'
+        'Umsätze Dezember\n'
+        '01.12.2026;Miete Dezember;-1.150,00\n',
+      );
+      expect(ohneKopf.kopf, isFalse);
+      expect(ohneKopf.vorspann, [
+        ['Musterbank'],
+        ['Umsätze Dezember'],
+      ]);
+    });
+
+    test('ohne Kopfzeile nennt die Zeile über den Daten die Spalten', () {
+      const daten = '01.11.2026;Miete November;-1.150,00\n'
+          '02.11.2026;REWE SAGT DANKE;-84,37\n';
+      final auszug = Kontoauszug.lesen('Tag;Beschreibung;Wert in EUR\n$daten');
+      expect(auszug.kopf, isFalse);
+      expect(auszug.spalten, ['Tag', 'Beschreibung', 'Wert in EUR']);
+      expect(auszug.vorspann.single, ['Tag', 'Beschreibung', 'Wert in EUR']);
+      expect(auszug.umsaetze().umsaetze.map(_kern), [
+        (tag(1, 11), 'Miete November', -1150.0),
+        (tag(2, 11), 'REWE SAGT DANKE', -84.37),
+      ]);
+
+      // Eine Zelle mehr oder eine Zahl: die Spalten heißen nach ihrer Stelle.
+      const nachStelle = ['Spalte 1', 'Spalte 2', 'Spalte 3'];
+      expect(Kontoauszug.lesen('Tag;Beschreibung;Wert;Notiz\n$daten').spalten, nachStelle);
+      expect(Kontoauszug.lesen('Tag;Beschreibung;2026\n$daten').spalten, nachStelle);
+      expect(Kontoauszug.lesen('Tag;;Wert in EUR\n$daten').spalten, ['Tag', '', 'Wert in EUR']);
+      expect(
+        Kontoauszug.lesen('Tag;Beschreibung;Wert in EUR\n\n$daten').spalten,
+        ['Tag', 'Beschreibung', 'Wert in EUR'],
+      );
+    });
+
+    test('vorgemerkte Umsätze laut Status-Spalte werden übersprungen und gezählt', () {
+      const csv = 'Buchungstag;Verwendungszweck;Betrag;Umsatzstatus\n'
+          '01.12.2026;Gehalt;3.250,00;Gebucht\n'
+          '02.12.2026;Kartenzahlung;-12,00;vorgemerkt\n'
+          '03.12.2026;Tankstelle;-58,20;VORMERKUNG\n'
+          '04.12.2026;Online-Kauf;-19,99;Pending\n'
+          '05.12.2026;Einkauf;-20,00;\n';
+      final auszug = Kontoauszug.lesen(csv);
+      expect(auszug.spalten[auszug.vorschlag.status!], 'Umsatzstatus');
+      final ergebnis = auszug.umsaetze();
+      expect([for (final u in ergebnis.umsaetze) u.text], ['Gehalt', 'Einkauf']);
+      expect((ergebnis.vorgemerkt, ergebnis.uebersprungen), (3, 0));
+
+      final ohneStatus = auszug.umsaetze(auszug.vorschlag.mit(status: -1));
+      expect(ohneStatus.umsaetze, hasLength(5));
+      expect(ohneStatus.vorgemerkt, 0);
+
+      // „Umsatzinfo“ ist keine Status-Spalte.
+      final info = Kontoauszug.lesen(csv.replaceFirst('Umsatzstatus', 'Umsatzinfo'));
+      expect(info.vorschlag.status, isNull);
+      expect(info.umsaetze().vorgemerkt, 0);
+
+      // Eine Vormerkung ohne Datum zählt als vorgemerkt, nicht als übersprungen.
+      final ohneDatum = Kontoauszug.lesen('${csv}vorgemerkt;Kartenzahlung;-12,00;Vormerkung\n')
+          .umsaetze();
+      expect((ohneDatum.vorgemerkt, ohneDatum.uebersprungen), (4, 0));
+    });
+
+    test('Vorzeichen umkehren', () {
+      const csv = 'Buchungstag;Text;Betrag\n'
+          '01.12.2026;Gutschrift;12,50\n'
+          '02.12.2026;Einkauf;-84,20\n'
+          'Summe;;\n';
+      final auszug = Kontoauszug.lesen(csv);
+      final gedreht = auszug.umsaetze(auszug.vorschlag.mit(umkehren: true));
+      expect([for (final u in gedreht.umsaetze) u.betrag], [-12.5, 84.2]);
+      expect(gedreht.uebersprungen, auszug.umsaetze().uebersprungen);
+      expect(gedreht.uebersprungen, 1);
+    });
+
+    test('eine Betragsspalte in fremder Währung wird nicht vorgeschlagen', () {
+      const zweiBetraege = 'Buchungstag;Betrag (Fremdwährung);Betrag;Währung\n'
+          '01.12.2026;-20,00;-18,40;EUR\n';
+      expect(Kontoauszug.lesen(zweiBetraege).vorschlag.betrag, 2);
+
+      // Nur eine Spalte in fremder Währung: keine Kopfzeile, sondern der Rückfall.
+      final nurFremd = Kontoauszug.lesen(
+        'Buchungstag;Betrag (Fremdwährung)\n'
+        '01.12.2026;-20,00\n'
+        '02.12.2026;-5,00\n',
+      );
+      expect(nurFremd.kopf, isFalse);
+      expect(nurFremd.umsaetze().umsaetze, hasLength(2));
+    });
+
+    test('Betrag in einer oder in zwei Spalten', () {
+      final mitBetrag = Kontoauszug.lesen(sollHaben);
+      final v = mitBetrag.vorschlag;
+      expect(v.zweiSpalten, isFalse);
+      expect(mitBetrag.spalten[v.betrag], 'Betrag');
+      expect((mitBetrag.spalten[v.soll!], mitBetrag.spalten[v.haben!]), ('Soll', 'Haben'));
+      final zwei = mitBetrag.umsaetze(v.mit(zweiSpalten: true, betrag: 8));
+      expect(zwei.umsaetze.map(_kern), mitBetrag.umsaetze().umsaetze.map(_kern));
+      expect(zwei.umsaetze, hasLength(2));
+
+      final nurSoll = Kontoauszug.lesen(nurSollHaben);
+      final w = nurSoll.vorschlag;
+      expect(w.zweiSpalten, isTrue);
+      expect(w.betrag, w.haben);
+      final ohneHaben = nurSoll.umsaetze(w.mit(haben: -1));
+      expect(ohneHaben.umsaetze, isEmpty);
+      expect(ohneHaben.uebersprungen, 2);
+      final eine = nurSoll.umsaetze(w.mit(zweiSpalten: false, soll: -1, haben: -1));
+      expect([for (final u in eine.umsaetze) u.text], ['Gehalt']);
+      expect(eine.uebersprungen, 1);
+    });
+
+    test('Stand laut Bank', () {
+      Bankstand? stand(String csv, {bool umkehren = false}) {
+        final auszug = Kontoauszug.lesen(csv);
+        return auszug.bankstand(auszug.vorschlag.mit(umkehren: umkehren));
+      }
+
+      const daten = 'Buchungstag;Text;Betrag\n01.12.2026;Einkauf;-20,00\n';
+      expect(stand(ing), (betrag: 1234.56, am: tag(8)));
+      expect(stand(dkb), (betrag: 1234.56, am: tag(8)));
+      expect(stand(sollHaben), (betrag: 1234.56, am: tag(8)));
+      expect(stand(sollHaben, umkehren: true), (betrag: -1234.56, am: tag(8)));
+      expect(stand('Neuer Saldo;980,00\n$daten'), (betrag: 980.0, am: null));
+
+      // Alte Salden, fehlende Beträge und andere Wörter zählen nicht.
+      for (final vorspann in [
+        'Alter Saldo;100,00',
+        'Saldovortrag;100,00',
+        'Saldo;08.12.2026;EUR',
+        'Neuer Kontostand;1.234,56',
+        'Kontostand: 1.234,56 EUR',
+        'Saldo;1234',
+      ]) {
+        expect(stand('$vorspann\n$daten'), isNull, reason: vorspann);
+      }
+      expect(stand(daten), isNull);
+    });
+
+    test('Konto der Datei über die Kennung', () {
+      final ingMitKennung = Kontoauszug.lesen(ing.replaceFirst(
+        'IBAN;DE00 0000 0000 0000 0000 00',
+        'IBAN;DE00 0000 0000 0000 0047 11',
+      ));
+      expect(kontoAusDatei(ingMitKennung, [(id: 1, kennung: '0047 11'), (id: 2, kennung: '')]), 1);
+      expect(
+        kontoAusDatei(ingMitKennung, [(id: 1, kennung: '4711'), (id: 2, kennung: '47 11')]),
+        isNull,
+      );
+      expect(kontoAusDatei(ingMitKennung, [(id: 1, kennung: '711')]), isNull);
+
+      // Die IBAN des Gegenübers zählt nie, „DE00“ allein ist keine IBAN.
+      final gegenueber = Kontoauszug.lesen(
+        '"Auftragskonto";"Buchungstag";"Verwendungszweck";"Kontonummer/IBAN";"Betrag"\n'
+        '"DE00";"03.12.26";"Abschlag Strom";"DE00 1111 2222 3333 4444 71";"-95,00"\n',
+      );
+      expect(
+        kontoAusDatei(gegenueber, [(id: 1, kennung: '4471'), (id: 2, kennung: 'DE00')]),
+        isNull,
+      );
+
+      final auftragskonto = Kontoauszug.lesen(
+        '"Auftragskonto";"Buchungstag";"Verwendungszweck";"Betrag"\n'
+        '"DE00 1234 5678 0000 0044 71";"03.12.26";"Abschlag Strom";"-95,00"\n',
+      );
+      expect(
+        kontoAusDatei(auftragskonto, [(id: 1, kennung: '4471'), (id: 2, kennung: '0047 11')]),
+        1,
+      );
+
+      final mitText = Kontoauszug.lesen(
+        'Konto DE00 1234 5678 0000 0044 71 Girokonto\n'
+        'Buchungstag;Text;Betrag\n'
+        '01.12.2026;Einkauf;-20,00\n',
+      );
+      expect(kontoAusDatei(mitText, [(id: 1, kennung: '4471')]), 1);
+      expect(kennungNormal(' de00 1234\t56 '), 'DE00123456');
+    });
+
+    test('Konto der Datei nur bei genau einer IBAN des eigenen Kontos', () {
+      const daten = 'Buchungstag;Text;Betrag\n'
+          '07.11.2026;Online-Shop;-189,99\n';
+      const konten = [(id: 1, kennung: '4471'), (id: 2, kennung: '4930 **** 1234')];
+
+      // Die Datei der Karte nennt das Konto, von dem ihre Abrechnung abgeht.
+      for (final zeile in [
+        'Abrechnungskonto;DE00 1234 5678 0000 0044 71',
+        'Referenzkonto;DE00 1234 5678 0000 0044 71',
+        'VERRECHNUNGSKONTO;DE00 1234 5678 0000 0044 71',
+        'Gegenkonto IBAN;DE00 1234 5678 0000 0044 71',
+      ]) {
+        final karte = Kontoauszug.lesen('Kreditkarte;4930 **** 1234\n$zeile\n$daten');
+        expect(kontoAusDatei(karte, konten), isNull, reason: zeile);
+      }
+
+      // Zwei verschiedene IBANs: Welche das eigene Konto ist, bleibt offen.
+      final zwei = Kontoauszug.lesen(
+        'IBAN;DE00 1234 5678 0000 0044 71\n'
+        'Kontoinhaber;DE00 9999 8888 7777 6666 55\n'
+        '$daten',
+      );
+      expect(kontoAusDatei(zwei, konten), isNull);
+      final zweiMitSpalte = Kontoauszug.lesen(
+        'IBAN;DE00 1234 5678 0000 0044 71\n'
+        'Auftragskonto;Buchungstag;Text;Betrag\n'
+        'DE00 9999 8888 7777 6666 55;07.11.2026;Online-Shop;-189,99\n',
+      );
+      expect(kontoAusDatei(zweiMitSpalte, konten), isNull);
+
+      // Dieselbe IBAN mehrfach zählt einmal – auch mit Text dahinter.
+      final dieselbe = Kontoauszug.lesen(
+        'IBAN;DE00 1234 5678 0000 0044 71\n'
+        'Konto DE00 1234 5678 0000 0044 71 Girokonto\n'
+        'Auftragskonto;Buchungstag;Text;Betrag\n'
+        'DE00 1234 5678 0000 0044 71;07.11.2026;Online-Shop;-189,99\n'
+        'DE00 1234 5678 0000 0044 71;08.11.2026;Bahn;-49,90\n',
+      );
+      expect(kontoAusDatei(dieselbe, konten), 1);
+      // Eine andere IBAN mit derselben Kennung am Ende bleibt eine andere,
+      // auch mit Text dahinter.
+      final andereMitKennung = Kontoauszug.lesen(
+        'IBAN;DE00 1234 5678 0000 0044 71\n'
+        'Konto;DE00 9999 8888 7777 6644 71 EUR\n'
+        '$daten',
+      );
+      expect(kontoAusDatei(andereMitKennung, konten), isNull);
+      // Zwei IBANs mit demselben Anfang, der schon mit der Kennung endet.
+      final kennungInnen = Kontoauszug.lesen(
+        'IBAN;DE00 1234 5678 4471 0044 71\n'
+        'Konto;DE00 1234 5678 4471 0099 99\n'
+        '$daten',
+      );
+      expect(kontoAusDatei(kennungInnen, konten), isNull);
+
+      // Neben der ausgenommenen Zeile die eigene IBAN: Sie gilt.
+      final mitEigener = Kontoauszug.lesen(
+        'IBAN;DE00 5555 6666 7777 8888 99\n'
+        'Abrechnungskonto;DE00 1234 5678 0000 0044 71\n'
+        '$daten',
+      );
+      expect(
+        kontoAusDatei(mitEigener, [...konten, (id: 3, kennung: '8899')]),
+        3,
+      );
+    });
+  });
 }

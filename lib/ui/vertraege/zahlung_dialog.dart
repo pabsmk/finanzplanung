@@ -7,7 +7,12 @@ import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
 import '../../data/zahlungen_repository.dart';
 import '../../data/zahlungsziel.dart';
+import '../../domain/konten/konten.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/buchung_dialog.dart' show kontoanfang, kontofeld, kontoname;
+import '../haushaltsbuch/buchungshinweise.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
+import '../haushaltsbuch/kontoimport_anbieter.dart' show zahlungenImVerlaufProvider;
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -17,6 +22,39 @@ import '../widgets/status_chip.dart';
 import '../zahlungen/zahlungen_anbieter.dart';
 import '../zahlungen/zahlungshinweise.dart';
 import 'vertraege_anbieter.dart';
+
+/// Text und Untertitel des Kästchens „Eingang aufs Konto“.
+const eingangTitel = 'Eingang aufs Konto (z. B. Erstattung)';
+const eingangUntertitel = 'Nur für den Kontostand: Die Zahlung zählt auf dem Konto als Eingang. '
+    'Restschuld und Ausgaben rechnen wie bisher.';
+
+/// Das Kästchen „Eingang aufs Konto“ der Zahlungsdialoge.
+Widget eingangskaestchen(
+  BuildContext context, {
+  required bool wert,
+  required ValueChanged<bool> onChanged,
+}) =>
+    Padding(
+      padding: const EdgeInsets.only(bottom: Mass.abstand16),
+      child: CheckboxListTile(
+        value: wert,
+        onChanged: (w) => onChanged(w ?? false),
+        title: const Text(eingangTitel),
+        subtitle: Text(
+          eingangUntertitel,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+        ),
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+      ),
+    );
+
+/// Ob die Zahlungsdialoge das Kästchen „Eingang aufs Konto“ zeigen: wenn ein
+/// Konto einen Anfangsstand hat oder die Zahlung schon als Eingang zählt.
+bool eingangAnbieten(List<KontoZeile> konten, ZahlungZeile? bisher) =>
+    bisher?.zufluss == true ||
+    konten.any((k) => k.anfangsstand != null && k.anfangsstandAm != null);
 
 /// Dialog zum Erfassen einer Zahlung auf einen Vertrag
 /// (Figma: „Dialog · Zahlung erfassen“) und, mit [bisher], zum Bearbeiten
@@ -69,10 +107,29 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
   late final _notiz = TextEditingController(text: widget.bisher?.notiz ?? '');
   bool _speichert = false;
 
+  /// Feld „Konto“ (ab zwei Konten); gesetzt, sobald die Konten geladen sind.
+  int? _konto;
+  bool _kontoGesetzt = false;
+  bool _kontoGewaehlt = false;
+  int _kontoFassung = 0;
+
+  /// Kästchen „Eingang aufs Konto“.
+  late bool _eingang = widget.bisher?.zufluss == true;
+
+  /// Ob der letzte Aufbau das Kästchen gezeigt hat.
+  bool _eingangGezeigt = false;
+
   bool get _bearbeiten => widget.bisher != null;
 
   VertragMitStand? get _vertrag =>
       widget.vertraege.where((v) => v.vertrag.id == _vertragId).firstOrNull;
+
+  /// Das gespeicherte Konto der bearbeiteten Zahlung.
+  int? _bisherKonto(int? bestand) {
+    final bisher = widget.bisher;
+    if (bisher == null) return null;
+    return bestand == null ? bisher.kontoId : kontoVon(bisher.kontoId, bestand);
+  }
 
   /// Der Tag im Feld „Datum“; ist er unlesbar, der Stichtag.
   DateTime get _zahlungstag => _datum.datum(ref) ?? ref.read(stichtagProvider);
@@ -86,7 +143,7 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
     super.initState();
     // „Vereinbart“ und die Hinweise folgen jeder Eingabe sofort.
     _datum.addListener(_datumGeaendert);
-    if (_bearbeiten) _betrag.addListener(_neuZeichnen);
+    _betrag.addListener(_neuZeichnen);
   }
 
   void _neuZeichnen() => setState(() {});
@@ -120,6 +177,7 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
     if (!_formular.currentState!.validate()) return;
     final bisher = widget.bisher;
     final vertrag = _vertrag!;
+    final kontoId = ref.read(mehrereKontenProvider) ? _konto : null;
     setState(() => _speichert = true);
     final melder = ScaffoldMessenger.of(context);
     try {
@@ -129,6 +187,8 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
               datum: _datum.datum(ref)!,
               betrag: zahlAusText(_betrag.text)!,
               notiz: _notiz.text.trim(),
+              kontoId: kontoId,
+              eingang: _eingangGezeigt && _eingang,
             );
       } else {
         await ref.read(zahlungenRepositoryProvider).aendern(
@@ -139,6 +199,8 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
               datum: _datum.datum(ref)!,
               betrag: zahlAusText(_betrag.text)!,
               notiz: _notiz.text.trim(),
+              kontoId: kontoId,
+              eingang: _eingangGezeigt ? _eingang : null,
             );
       }
       if (mounted) Navigator.of(context).pop();
@@ -158,6 +220,21 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
 
   Future<void> _loeschen() async {
     final bisher = widget.bisher!;
+    final staende = ref.read(kontostaendeProvider);
+    final konto = _bisherKonto(ref.read(bestandskontoProvider).value?.id);
+    final abgleich = staende.hasError || staende.value == null || konto == null
+        ? null
+        : abgleichtext(
+            vorher: [
+              (
+                kontoId: konto,
+                datum: bisher.datum,
+                betrag: kontobewegungAusZahlung(bisher).betrag,
+              ),
+            ],
+            nachher: const [],
+            staende: staende.value!,
+          );
     // Löschen betrifft immer eine Rechnung; das Band sagt, was dabei
     // festgehalten bleibt.
     final bestaetigt = await loeschenBestaetigen(
@@ -170,6 +247,9 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
         festgehalten: ref.read(festgehaltenProvider),
       ),
       hinweisTyp: StatusTyp.warnung,
+      hinweise: [
+        if (abgleich != null) Rueckfragehinweis(StatusTyp.warnung, abgleich),
+      ],
     );
     if (!bestaetigt || !mounted) return;
     final melder = ScaffoldMessenger.of(context);
@@ -201,6 +281,10 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
         ),
         festgehalten: ref.watch(festgehaltenProvider),
         stichtag: ref.watch(stichtagProvider),
+        imVerlauf: switch (ref.watch(zahlungenImVerlaufProvider)) {
+          AsyncData(:final value) => value.containsKey(bisher.id),
+          _ => false,
+        },
       );
 
   @override
@@ -211,13 +295,107 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
     final vertrag = _vertrag;
     final baender = bisher == null ? const <Zahlungsband>[] : _baender(bisher);
     final tag = _datum.datum(ref) ?? stichtag;
+    final kontenWert = ref.watch(kontenProvider);
+    final konten = kontenWert.value ?? const <KontoZeile>[];
+    final hauptkonto = ref.watch(hauptkontoProvider);
+    final bestand = ref.watch(bestandskontoProvider).value?.id;
+    final mehrere = ref.watch(mehrereKontenProvider);
+    final laden = ref.watch(kontostaendeLadenProvider);
+    final staendeWert = ref.watch(kontostaendeProvider);
+    final verlaufWert = ref.watch(zahlungenImVerlaufProvider);
+    if (!_kontoGesetzt && !_kontoGewaehlt && !kontenWert.isLoading && !kontenWert.hasError) {
+      if (bisher != null) {
+        _konto = _bisherKonto(bestand);
+        _kontoGesetzt = true;
+      } else if (hauptkonto case AsyncData(:final value)) {
+        _konto = value?.id;
+        _kontoGesetzt = true;
+      }
+      if (_kontoGesetzt) _kontoFassung++;
+    }
+    final eingangGezeigt = eingangAnbieten(konten, bisher);
+    _eingangGezeigt = eingangGezeigt;
+    final vorzeichen = zahlungsvorzeichen(eingangGezeigt && _eingang ? true : null);
+    final datum = _datum.datum(ref);
+    final betrag = zahlAusText(_betrag.text);
+
+    // Kontowechsel beim Bearbeiten.
+    final bisherKonto = _bisherKonto(bestand);
+    String? wechseltext;
+    if (mehrere && bisher != null && bisherKonto != null && _konto != null &&
+        _konto != bisherKonto) {
+      final verlauf = switch (verlaufWert) {
+        AsyncData(:final value) => value,
+        _ => const <int, DateTime?>{},
+      };
+      KontoZeile? mitId(int id) => konten.where((k) => k.id == id).firstOrNull;
+      wechseltext = kontowechseltext(
+        alt: kontoname(bisherKonto, konten),
+        altAnfang: kontoanfang(mitId(bisherKonto)),
+        neu: kontoname(_konto!, konten),
+        neuAnfang: kontoanfang(mitId(_konto!)),
+        datum: datum ?? bisher.datum,
+        betrag: betrag ?? bisher.betrag,
+        vorzeichen: vorzeichen,
+        zahlung: true,
+        ausAuszug: verlauf.containsKey(bisher.id),
+        eingelesenAm: verlauf[bisher.id],
+      );
+    }
+
+    // Abgleich je Konto; unlesbare Felder zählen beim Bearbeiten mit den
+    // gespeicherten Werten.
+    final staende = staendeWert.hasError ? null : staendeWert.value;
+    final ziel = mehrere ? _konto : (bisher == null ? bestand : bisherKonto);
+    final zahltag = datum ?? bisher?.datum;
+    final summe = betrag ?? bisher?.betrag;
+    final abgleiche = staende == null
+        ? const <String>[]
+        : abgleichsaetze(
+            konten: konten,
+            staende: staende,
+            vorher: [
+              if (bisher != null && bisherKonto != null)
+                (
+                  kontoId: bisherKonto,
+                  datum: bisher.datum,
+                  betrag: kontobewegungAusZahlung(bisher).betrag,
+                ),
+            ],
+            nachher: [
+              if (ziel != null && zahltag != null && summe != null)
+                (kontoId: ziel, datum: zahltag, betrag: summe * vorzeichen),
+            ],
+          );
+    final alleBaender = [
+      if (wechseltext != null) (typ: StatusTyp.info, text: wechseltext),
+      for (final satz in abgleiche) (typ: StatusTyp.warnung, text: satz),
+      ...baender,
+    ];
 
     return Dialograhmen(
       titel: bisher == null ? 'Zahlung erfassen' : 'Zahlung bearbeiten',
       formular: _formular,
-      onSpeichern: _speichert ? null : _speichern,
+      // Solange die Kontostände laden, stimmten die Bänder nicht.
+      onSpeichern: _speichert || laden ? null : _speichern,
       onLoeschen: bisher == null || _speichert ? null : _loeschen,
       kinder: [
+        if (mehrere)
+          Formularzeile(felder: [
+            kontofeld(
+              key: ValueKey(('konto', _kontoFassung)),
+              konten: konten,
+              wert: _konto,
+              datum: () => _datum.datum(ref),
+              onChanged: (id) {
+                if (id == null) return;
+                setState(() {
+                  _konto = id;
+                  _kontoGewaehlt = true;
+                });
+              },
+            ),
+          ]),
         Formularzeile(felder: [
           DropdownButtonFormField<int>(
             isExpanded: true,
@@ -257,17 +435,23 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
             },
           ),
         ]),
+        if (eingangGezeigt)
+          eingangskaestchen(
+            context,
+            wert: _eingang,
+            onChanged: (wert) => setState(() => _eingang = wert),
+          ),
         Formularzeile(felder: [
           TextFormField(
             controller: _notiz,
             decoration: const InputDecoration(labelText: 'Notiz'),
           ),
         ]),
-        for (final (i, band) in baender.indexed) ...[
+        for (final (i, band) in alleBaender.indexed) ...[
           if (i > 0) const SizedBox(height: Mass.abstand12),
           Hinweisband(typ: band.typ, text: band.text),
         ],
-        if (baender.isNotEmpty) const SizedBox(height: Mass.abstand20),
+        if (alleBaender.isNotEmpty) const SizedBox(height: Mass.abstand20),
         if (vertrag != null) ...[
           Text(
             'Vereinbart: ${euro(vertrag.lauf.betragAm(tag))} '

@@ -75,6 +75,10 @@ class Umstellungspruefung {
     'listenwerte': 'Auswahllisten',
     'einstellungen': 'Einstellungen',
     'parameterwerte': 'Steuerparameter',
+    'konten': 'Konten',
+    'kontoabgleiche': 'Kontoabgleiche',
+    'importlaeufe': 'Einlesevorgänge des Kontoimports',
+    'importverlauf': 'Importverlauf des Kontoimports',
   };
 
   /// Befund, wenn SQLite an der Datei etwas auszusetzen hat.

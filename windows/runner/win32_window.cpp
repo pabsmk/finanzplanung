@@ -3,6 +3,8 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include <algorithm>
+
 #include "resource.h"
 
 namespace {
@@ -17,6 +19,11 @@ namespace {
 #endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+
+// Kleinste Client-Fläche in logischen Pixeln; darunter passen die Seiten
+// der App nicht mehr.
+constexpr int kMindestbreite = 1100;
+constexpr int kMindesthoehe = 700;
 
 /// Registry key for app theme preference.
 ///
@@ -134,10 +141,22 @@ bool Win32Window::Create(const std::wstring& title,
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
+  // Auf einem kleinen Bildschirm passt das Fenster sonst nicht hinein.
+  const int x = Scale(origin.x, scale_factor);
+  const int y = Scale(origin.y, scale_factor);
+  int width = Scale(size.width, scale_factor);
+  int height = Scale(size.height, scale_factor);
+  MONITORINFO monitor_info = {};
+  monitor_info.cbSize = sizeof(MONITORINFO);
+  if (GetMonitorInfo(monitor, &monitor_info)) {
+    width = std::min(width, static_cast<int>(monitor_info.rcWork.right) - x);
+    height = std::min(height, static_cast<int>(monitor_info.rcWork.bottom) - y);
+  }
+  startgroesse_ = {static_cast<LONG>(width / scale_factor),
+                   static_cast<LONG>(height / scale_factor)};
+
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW, x, y, width, height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -179,6 +198,31 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_GETMINMAXINFO: {
+      // Die Grenze gilt für die Client-Fläche und wächst mit der Skalierung
+      // des Bildschirms; größer als Arbeitsfläche und Startgröße wird sie nie.
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      const UINT dpi = GetDpiForWindow(hwnd);
+      RECT rahmen = {0, 0, MulDiv(kMindestbreite, dpi, 96), MulDiv(kMindesthoehe, dpi, 96)};
+      AdjustWindowRectExForDpi(&rahmen, static_cast<DWORD>(GetWindowLong(hwnd, GWL_STYLE)),
+                               FALSE, static_cast<DWORD>(GetWindowLong(hwnd, GWL_EXSTYLE)),
+                               dpi);
+      LONG breite = rahmen.right - rahmen.left;
+      LONG hoehe = rahmen.bottom - rahmen.top;
+      MONITORINFO monitor_info = {};
+      monitor_info.cbSize = sizeof(MONITORINFO);
+      if (GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor_info)) {
+        breite = std::min(breite, monitor_info.rcWork.right - monitor_info.rcWork.left);
+        hoehe = std::min(hoehe, monitor_info.rcWork.bottom - monitor_info.rcWork.top);
+      }
+      if (startgroesse_.cx > 0 && startgroesse_.cy > 0) {
+        breite = std::min(breite, static_cast<LONG>(MulDiv(startgroesse_.cx, dpi, 96)));
+        hoehe = std::min(hoehe, static_cast<LONG>(MulDiv(startgroesse_.cy, dpi, 96)));
+      }
+      info->ptMinTrackSize.x = breite;
+      info->ptMinTrackSize.y = hoehe;
+      return 0;
+    }
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

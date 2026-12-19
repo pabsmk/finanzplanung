@@ -100,6 +100,7 @@ class Betragsfeld extends StatelessWidget {
     this.unlesbarText = 'Bitte eine Zahl angeben',
     this.negativText = 'Der Wert darf nicht negativ sein',
     this.pruefen,
+    this.leerPruefen,
     this.einheit = '€',
     this.bezeichnungOben = false,
     this.hilfeZeilen,
@@ -124,6 +125,11 @@ class Betragsfeld extends StatelessWidget {
   /// Weitere Prüfung eines lesbaren Werts; liefert den Fehlertext oder `null`.
   final String? Function(double wert)? pruefen;
 
+  /// Prüfung des leeren Felds, die statt [leerErlaubt] und [unlesbarText]
+  /// gilt – etwa wenn das Feld nur zusammen mit einem anderen gefüllt sein
+  /// muss; liefert den Fehlertext oder `null`.
+  final String? Function()? leerPruefen;
+
   final String einheit;
 
   /// Die Bezeichnung steht immer über dem Feld, auch wenn es leer ist. Mit
@@ -142,7 +148,11 @@ class Betragsfeld extends StatelessWidget {
   // Geprüft wird der eingegebene Text, also in der Einheit der Eingabe.
   String? _pruefe(String? text) {
     final t = (text ?? '').trim();
-    if (t.isEmpty) return leerErlaubt ? null : unlesbarText;
+    if (t.isEmpty) {
+      final leer = leerPruefen;
+      if (leer != null) return leer();
+      return leerErlaubt ? null : unlesbarText;
+    }
     final wert = zahlAusText(t);
     if (wert == null) return unlesbarText;
     if (wert < 0 && negativText != null) return negativText;

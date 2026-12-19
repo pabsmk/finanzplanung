@@ -485,4 +485,46 @@ void main() {
       expect(zurueck.endetAm, tag(2027, 5, 31));
     });
   });
+
+  group('Zahlung erfassen mit Konto', () {
+    Future<ZahlungZeile> einzige() async => (await db.select(db.zahlungen).get()).single;
+
+    setUp(() => repo.speichern(vertrag('Strom')));
+
+    test('mit eingang steht zufluss true, ohne bleibt die Spalte leer', () async {
+      await repo.zahlungErfassen(
+          vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 12.49, eingang: true);
+      expect((await einzige()).zufluss, isTrue);
+      await db.delete(db.zahlungen).go();
+
+      await repo.zahlungErfassen(vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 95);
+      expect((await einzige()).zufluss, isNull);
+    });
+
+    test('gezahlt hat der Inhaber des geschriebenen Kontos', () async {
+      final karte = await db.into(db.konten).insert(KontenCompanion.insert(
+            name: 'Kreditkarte Muster',
+            art: 'Kreditkarte',
+            inhaber: const Value('Person 1'),
+            position: const Value(2),
+          ));
+      await repo.zahlungErfassen(
+          vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 95, kontoId: karte);
+      expect(((await einzige()).kontoId, (await einzige()).gezahltVon), (karte, 'Person 1'));
+      await db.delete(db.zahlungen).go();
+
+      // Ohne kontoId das Konto aus der Umstellung mit seinem Inhaber.
+      await (db.update(db.konten)..where((k) => k.id.equals(1)))
+          .write(const KontenCompanion(inhaber: Value('Person 2')));
+      await repo.zahlungErfassen(vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 95);
+      expect(((await einzige()).kontoId, (await einzige()).gezahltVon), (1, 'Person 2'));
+    });
+
+    test('ohne Konto und ohne Konto aus der Umstellung zahlt „Gemeinsam“', () async {
+      await (db.update(db.konten)..where((k) => k.id.equals(1)))
+          .write(const KontenCompanion(bestand: Value(false), inhaber: Value('Person 1')));
+      await repo.zahlungErfassen(vertrag: 'Strom', datum: DateTime.utc(2026, 11, 2), betrag: 95);
+      expect(((await einzige()).kontoId, (await einzige()).gezahltVon), (null, 'Gemeinsam'));
+    });
+  });
 }

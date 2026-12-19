@@ -1,6 +1,7 @@
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/seed/listen.dart' as listen;
+import 'package:finanzplanung/data/zahlungen_repository.dart' show kontobewegungAusZahlung;
 import 'package:finanzplanung/domain/haushaltsbuch/istsummen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -124,6 +125,57 @@ void main() {
       expect(summe.einnahmen, closeTo(4105.00, 0.001));
       expect(summe.ausgaben, closeTo(1315.25, 0.001));
       expect(summe.saldo, closeTo(2789.75, 0.001));
+    });
+  });
+
+  group('Bewegung auf dem Konto', () {
+    test('Einnahme, Erstattung und Zugang kommen aufs Konto, alles andere geht ab', () {
+      expect(kontovorzeichen(buchungstypEinnahme), 1);
+      expect(kontovorzeichen(buchungstypErstattung), 1);
+      expect(kontovorzeichen(buchungstypUmbuchungZugang), 1);
+      expect(kontovorzeichen(buchungstypAusgabe), -1);
+      expect(kontovorzeichen(buchungstypUmbuchungAbgang), -1);
+    });
+
+    test('verglichen wird genau: ein abweichender Typtext geht ab', () {
+      expect(kontovorzeichen('einnahme'), -1);
+      expect(kontovorzeichen('Ausgabe '), -1);
+      expect(kontovorzeichen('Bonus'), -1);
+      expect(kontovorzeichen(''), -1);
+    });
+
+    test('eine Buchung als Bewegung trägt ihren Betrag mit dem Vorzeichen ihres Typs', () {
+      expect(
+        kontobewegungAusBuchung(zeile(buchungstypEinnahme, 255, id: 3)),
+        (id: 3, zahlung: false, datum: tag, betrag: 255.0),
+      );
+      expect(
+        kontobewegungAusBuchung(zeile(buchungstypUmbuchungAbgang, 500, id: 4)),
+        (id: 4, zahlung: false, datum: tag, betrag: -500.0),
+      );
+      expect(kontobewegungAusBuchung(zeile('Bonus', 15, id: 5)).betrag, closeTo(-15, 0.001));
+    });
+
+    test('eine Zahlung geht ab, außer sie ist ein Eingang', () {
+      ZahlungZeile zahlung(int id, double betrag, bool? zufluss) => ZahlungZeile(
+            id: id,
+            datum: tag,
+            zahlungsart: 'Vertragszahlung',
+            zuordnung: 'Strom',
+            betrag: betrag,
+            notiz: '',
+            gezahltVon: 'Gemeinsam',
+            zufluss: zufluss,
+          );
+      expect(
+        kontobewegungAusZahlung(zahlung(7, 82.5, null)),
+        (id: 7, zahlung: true, datum: tag, betrag: -82.5),
+      );
+      expect(
+        kontobewegungAusZahlung(zahlung(8, 40, true)),
+        (id: 8, zahlung: true, datum: tag, betrag: 40.0),
+      );
+      expect(kontobewegungAusZahlung(zahlung(9, 40, false)).betrag, closeTo(-40, 0.001));
     });
   });
 }

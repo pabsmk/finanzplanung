@@ -2,6 +2,7 @@ import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/kontotexte.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:flutter/services.dart';
@@ -536,6 +537,35 @@ void main() {
     await tester.tap(find.text('Neue Buchung').first);
     await tester.pumpAndSettle();
     expect(_datumImDialog(tester), '01.01.2027');
+    await beendeApp(tester);
+  });
+
+  testWidgets('der Knopf „Konten“ öffnet die Kontenliste, „Haushaltsbuch“ führt zurück',
+      (tester) async {
+    await starteApp(tester);
+    await _oeffneHaushaltsbuch(tester);
+
+    // Auch im Leerzustand und mit einem Konto steht „Konten“ vor „Kontoimport“.
+    expect(find.text('Noch keine Buchungen'), findsOneWidget);
+    final konten = find.widgetWithText(OutlinedButton, 'Konten');
+    expect(konten, findsOneWidget);
+    expect(
+      tester.getTopLeft(konten).dx,
+      lessThan(tester.getTopLeft(find.widgetWithText(OutlinedButton, 'Kontoimport')).dx),
+    );
+    final icon = tester.widget<Icon>(find.descendant(of: konten, matching: find.byType(Icon)));
+    expect((icon.icon, icon.size), (Icons.account_balance_outlined, 20));
+
+    await tester.tap(konten);
+    await tester.pumpAndSettle();
+    expect(find.text('Girokonto · Gemeinsam · Hauptkonto'), findsOneWidget);
+    expect(find.text(umstellungskontoText('Girokonto')), findsOneWidget);
+    expect(find.text('Noch keine Buchungen'), findsNothing);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Haushaltsbuch'));
+    await tester.pumpAndSettle();
+    expect(find.text('Noch keine Buchungen'), findsOneWidget);
+    expect(konten, findsOneWidget);
     await beendeApp(tester);
   });
 }

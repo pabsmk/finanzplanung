@@ -15,6 +15,8 @@ import '../baufinanzierung/baufinanzierung_texte.dart';
 import '../design/tokens.dart';
 import '../einstellungen/sicherungen_dialog.dart';
 import '../haushaltsbuch/buchung_dialog.dart';
+import '../haushaltsbuch/gegenbuchung_anbieter.dart';
+import '../haushaltsbuch/gegenbuchungstexte.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
@@ -117,6 +119,8 @@ class DashboardScreen extends ConsumerWidget {
               zweitordner: ref.watch(zweitordnerstandProvider),
               beschaedigt: ref.watch(sicherungslaufProvider.select((s) => s.beschaedigt)),
               jahresendstand: ref.watch(jahresendstandProvider),
+              // Beim Laden und bei einem Fehler fehlt die Zeile.
+              uebertraegeOffen: ref.watch(offeneUebertraegeProvider).value?.eintraege,
             ),
             onTap: (h) {
               if (h.sicherungen) {
@@ -261,6 +265,7 @@ class DashboardScreen extends ConsumerWidget {
     required Zweitordnerstand? zweitordner,
     required bool beschaedigt,
     required Jahresendstand jahresendstand,
+    int? uebertraegeOffen,
   }) {
     final h = daten.hinweise;
     final ausgleich = daten.kreditAusgleich;
@@ -434,6 +439,16 @@ class DashboardScreen extends ConsumerWidget {
               ? 'keine'
               : _anzahl(versicherungen, 'Versicherung', 'Versicherungen'),
           modul: Modul.versicherungscheck,
+        ),
+      // Offene Überträge zwischen den eigenen Konten; ohne zwei Konten mit
+      // Anfangsstand ist keiner offen.
+      if (uebertraegeOffen != null && uebertraegeOffen >= 1)
+        _Hinweis(
+          text: 'Kontoimport: Überträge zwischen Konten offen',
+          typ: StatusTyp.warnung,
+          status: uebertraegeChip(uebertraegeOffen),
+          modul: Modul.haushaltsbuch,
+          kontoimport: true,
         ),
       // Eingelesene Buchungen ohne Kategorie (Dashboard!G87).
       if (importOffen != null)

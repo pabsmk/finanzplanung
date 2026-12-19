@@ -40,6 +40,7 @@ class DatumFeld extends ConsumerStatefulWidget {
     required this.kalenderStart,
     this.pflicht = false,
     this.pruefen,
+    this.leerPruefen,
     this.hilfe,
     this.hilfeZeilen,
   });
@@ -55,6 +56,11 @@ class DatumFeld extends ConsumerStatefulWidget {
   /// Zusätzliche Prüfung eines gültigen Datums; liefert den Fehlertext oder
   /// `null`.
   final String? Function(DateTime datum)? pruefen;
+
+  /// Prüfung des leeren Felds, die statt [pflicht] gilt – etwa wenn das Feld
+  /// nur zusammen mit einem anderen gefüllt sein muss; liefert den
+  /// Fehlertext oder `null`.
+  final String? Function()? leerPruefen;
 
   /// Erklärung unter dem Feld.
   final String? hilfe;
@@ -134,7 +140,11 @@ class _DatumFeldState extends ConsumerState<DatumFeld> {
       ),
       validator: (text) {
         final t = (text ?? '').trim();
-        if (t.isEmpty) return widget.pflicht ? 'Bitte ein Datum angeben' : null;
+        if (t.isEmpty) {
+          final leer = widget.leerPruefen;
+          if (leer != null) return leer();
+          return widget.pflicht ? 'Bitte ein Datum angeben' : null;
+        }
         final datum = _lesen(t, stichtag);
         if (datum == null) return 'Datum als TT.MM.JJJJ';
         return widget.pruefen?.call(datum);

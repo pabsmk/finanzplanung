@@ -11,6 +11,7 @@ import '../../app/system.dart';
 import '../../app/version.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../domain/konten/konten.dart' show bestandskontoName;
 import '../../domain/sicherung/sicherungshinweis.dart';
 import '../design/tokens.dart';
 import '../widgets/hinweisband.dart';
@@ -72,6 +73,25 @@ String sicherungsbeschreibung(Sicherung s) {
     dateigroesse(s.groesse),
     if (!lesbar) 'nicht lesbar',
   ].join(' · ');
+}
+
+/// Text des Info-Bands für eine ältere Sicherung mit dem Stand [stand];
+/// null, wenn die Sicherung nicht älter ist. Eine Sicherung aus der Zeit vor
+/// den Konten nennt das Konto, das die Umstellung anlegt, bei dem Namen, den
+/// sie ihm gibt – nicht beim heutigen Namen dieses Kontos.
+@visibleForTesting
+String? umstellungsband(int stand, {int schema = AppDatenbank.schema}) {
+  if (stand <= 0 || stand >= schema) return null;
+  if (stand < ersterStandMitKonten) {
+    return 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine Konten. Nach '
+        'dem Wiederherstellen stellt die App sie auf den heutigen Stand um: Alle Buchungen '
+        'und Zahlungen stehen dann bei einem einzigen Konto „$bestandskontoName“. Deine '
+        'Konten, Anfangsstände, Abgleiche, gemerkten Spalten und der Importverlauf sind '
+        'nicht mehr da – schon Übernommenes erscheint beim nächsten Einlesen wieder als '
+        '„bereits erfasst“.';
+  }
+  return 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
+      'Wiederherstellen stellt die App sie auf den heutigen Stand um.';
 }
 
 String _gross(String text) => text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
@@ -601,12 +621,10 @@ class _WiederherstellenDialogState extends ConsumerState<WiederherstellenDialog>
           typ: StatusTyp.warnung,
           text: 'Alles, was du $seit eingetragen hast, steht danach nicht mehr in der App.',
         ),
+      // Bei einer älteren Sicherung ist der Stand nie leer und liegt unter dem
+      // heutigen, also gibt es immer einen Text.
       if (eignung == Eignung.aelter)
-        const Hinweisband(
-          typ: StatusTyp.info,
-          text: 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
-              'Wiederherstellen stellt die App sie auf den heutigen Stand um.',
-        ),
+        Hinweisband(typ: StatusTyp.info, text: umstellungsband(s.stand!)!),
       if (_fehler != null) Hinweisband(typ: StatusTyp.kritisch, text: _fehler!),
     ];
     return PopScope(

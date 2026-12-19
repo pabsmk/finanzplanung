@@ -10,6 +10,9 @@ import '../../core/format.dart';
 import '../../domain/budget/budget.dart';
 import '../../domain/verlauf/verlauf.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/gegenbuchung_anbieter.dart';
+import '../haushaltsbuch/gegenbuchungstexte.dart';
+import '../haushaltsbuch/uebertraege_dialog.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/fortschrittsbalken.dart';
 import '../widgets/hinweisband.dart';
@@ -150,6 +153,7 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
             onChip: _zumJahr,
           ),
           const SizedBox(height: Mass.abstand24),
+          ..._uebertraegeBand(),
           _Vergleichstabelle(
             vergleich: vergleich,
             monat: _monat,
@@ -205,6 +209,7 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
             onChip: () => setState(() => _ganzesJahr = false),
           ),
           const SizedBox(height: Mass.abstand24),
+          ..._uebertraegeBand(),
           if (hinweis != null) ...[
             Hinweisband(typ: StatusTyp.info, text: hinweis),
             const SizedBox(height: Mass.abstand24),
@@ -225,6 +230,22 @@ class _BudgetScreenState extends ConsumerState<BudgetScreen> {
         ],
       ),
     );
+  }
+
+  /// Das Band zu offenen Überträgen zwischen den Konten samt Abstand darunter;
+  /// ohne offene Überträge, beim Laden und bei einem Fehler nichts.
+  List<Widget> _uebertraegeBand() {
+    final offen = ref.watch(offeneUebertraegeProvider).value?.eintraege ?? 0;
+    if (offen < 1) return const [];
+    return [
+      Hinweisband(
+        typ: StatusTyp.warnung,
+        text: uebertraegeOffenBand(offen),
+        aktion: 'Überträge prüfen',
+        onAktion: () => zeigeUebertraegePruefen(context),
+      ),
+      const SizedBox(height: Mass.abstand24),
+    ];
   }
 
   /// Ladekreis, solange eine der [quellen] lädt, und der Fehler, wenn eine

@@ -9,7 +9,7 @@ import 'package:finanzplanung/app/sicherungslauf.dart';
 import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart'
-    show buchungstypEinnahme, buchungstypErstattung;
+    show buchungstypAusgabe, buchungstypEinnahme, buchungstypErstattung;
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
@@ -17,8 +17,12 @@ import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
+import 'package:finanzplanung/domain/konten/konten.dart'
+    show kontoartGirokonto, kontoartTagesgeld;
 import 'package:finanzplanung/ui/einstellungen/datenpruefung_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/datenpruefung_dialog.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart'
+    show Kontostandinfo, kontostaendeLadenProvider, kontostaendeProvider;
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/startpruefung.dart';
 import 'package:finanzplanung/ui/shell/umstellung_dialog.dart';
@@ -170,6 +174,15 @@ Befund _einnahmeUnterAusgaben() => Befund(
       abhilfen: const {Abhilfe.alsErstattung},
     );
 
+const _eigenesKontoTitel = 'Buchungen mit eigenem Konto als Gegenkonto';
+const _eigenesKontoErklaerung = 'Diese Buchungen nennen ein eigenes Konto als Gegenkonto – '
+    'als Einnahme, als Erstattung oder als Ausgabe an ein Konto, das kein Sparkonto ist. Geld '
+    'zwischen deinen Konten ist eine Umbuchung.';
+
+/// Der Satz in „Als Erstattung führen?“ zu Geld von einem eigenen Konto.
+const _eigenesKontoSatz = 'Kommt das Geld von einem eigenen Konto, ist es eine Umbuchung – '
+    'lies dessen Auszug ein, die App bietet das Umstellen dann an.';
+
 const _erstattungTitel = 'Einnahmen unter Ausgaben-Kategorien';
 const _erstattungErklaerung = 'Diese Buchungen sind als Einnahme unter einer Kategorie '
     'gebucht, die nur in der Liste der Ausgaben steht – oft Erstattungen aus dem Kontoimport. '
@@ -248,6 +261,14 @@ class _WartendeAbhilfe extends DatenpruefungRepository {
     if (scheitert) throw const _Panne('Datenbank gesperrt');
     return super.handwahlVerwerfen(importIds);
   }
+}
+
+/// Das Lesen des Bestands scheitert; die Prüfung selbst läuft.
+class _ScheiterndesLaden extends DatenpruefungRepository {
+  _ScheiterndesLaden(super.db);
+
+  @override
+  Future<Datenbestand> ladeBestand() async => throw const _Panne('Datenbank gesperrt');
 }
 
 /// Ein Sicherungslauf, dem das Zurückholen gelingt: Wie der echte öffnet er
@@ -1619,7 +1640,8 @@ void main() {
       expect(
         find.text('Die 2 Buchungen vom Typ „Einnahme“ unter „Lebensmittel“ über zusammen '
             '${euro(20)} werden Erstattungen. Sie zählen dann nicht mehr als Einnahmen, sondern '
-            'mindern die Ausgaben von „Lebensmittel“.\n\nVorher legt die App eine Sicherung an.'),
+            'mindern die Ausgaben von „Lebensmittel“.\n\n$_eigenesKontoSatz\n\n'
+            'Vorher legt die App eine Sicherung an.'),
         findsOneWidget,
       );
       // Ohne archiviertes Jahr kein Band.
@@ -1671,7 +1693,8 @@ void main() {
       expect(
         find.text('Die Buchung vom Typ „Einnahme“ unter „Lebensmittel“ über ${euro(12.5)} wird '
             'eine Erstattung. Sie zählt dann nicht mehr als Einnahme, sondern mindert die '
-            'Ausgaben von „Lebensmittel“.\n\nVorher legt die App eine Sicherung an.'),
+            'Ausgaben von „Lebensmittel“.\n\n$_eigenesKontoSatz\n\n'
+            'Vorher legt die App eine Sicherung an.'),
         findsOneWidget,
       );
       final band = tester.widget<Hinweisband>(find.byType(Hinweisband));
@@ -2704,4 +2727,1329 @@ void main() {
       await beendeApp(tester);
     });
   });
+
+  group('Konten', () {
+    final blumen = Befundzeile(
+      tabelle: Prueftabelle.buchungen,
+      kennung: '1',
+      bezeichnung: 'Blumen Wochenmarkt',
+      datum: _tag(9, 22),
+      betrag: 27.5,
+    );
+
+    Befund bestandsbefund(List<Befundzeile> zeilen) => Befund(
+          art: Befundart.bestandskontoUngueltig,
+          bezug: '',
+          zeilen: zeilen,
+          abhilfen: const {Abhilfe.festlegen},
+        );
+
+    test('die Texte der Kontobefunde, in Einzahl und Mehrzahl', () {
+      final texte = <({String titel, String erklaerung})>[];
+      ({String titel, String erklaerung}) text(
+        Befundart art,
+        List<Befundzeile> zeilen, {
+        String bezug = '',
+        String? buchungstyp,
+      }) {
+        final t = befundText(Befund(
+          art: art,
+          bezug: bezug,
+          zeilen: zeilen,
+          abhilfen: const {},
+          buchungstyp: buchungstyp,
+        ));
+        texte.add(t);
+        return t;
+      }
+
+      List<Befundzeile> zeilen(String tabelle, int n, {int ab = 1}) => [
+            for (var i = ab; i < ab + n; i++)
+              Befundzeile(tabelle: tabelle, kennung: '$i', bezeichnung: 'Zeile $i'),
+          ];
+
+      expect(
+        text(Befundart.bestandskontoUngueltig, [
+          _kontozeile(1, 'Girokonto'),
+          _kontozeile(4, 'Giro Alltag'),
+        ]),
+        (
+          titel: '2 Konten gelten als Konto aus der Umstellung',
+          erklaerung: 'Nur ein Konto kann das sein, bei dem die Buchungen aus der Zeit vor den '
+              'Konten stehen: „Girokonto“ und „Giro Alltag“.',
+        ),
+      );
+      expect(text(Befundart.bestandskontoUngueltig, const []), (
+        titel: 'Kein Konto ist Konto aus der Umstellung',
+        erklaerung: 'Es gibt kein oder mehr als ein Konto mit den Buchungen aus der Zeit vor den '
+            'Konten.',
+      ));
+
+      const vorgabe = 'Neue Buchungen und Zahlungen brauchen ein Hauptkonto als Vorgabe.';
+      expect(
+        text(Befundart.hauptkontoUngueltig, [
+          _kontozeile(1, 'Girokonto'),
+          _kontozeile(2, 'Giro Alltag'),
+        ]),
+        (titel: 'Mehrere offene Konten sind Hauptkonto', erklaerung: vorgabe),
+      );
+      expect(
+        text(Befundart.hauptkontoUngueltig, [_kontozeile(3, 'Karte alt', datum: _tag(6, 30))]),
+        (titel: 'Das Hauptkonto „Karte alt“ ist geschlossen', erklaerung: vorgabe),
+      );
+      expect(
+        text(Befundart.hauptkontoUngueltig, const []),
+        (titel: 'Kein offenes Konto ist Hauptkonto', erklaerung: vorgabe),
+      );
+
+      expect(text(Befundart.bewegungOhneKonto, zeilen(Prueftabelle.buchungen, 1), bezug: '7'), (
+        titel: '1 Buchung gehört zu einem Konto, das es nicht gibt',
+        erklaerung: 'Sie verweist auf ein Konto, das es nicht mehr gibt.',
+      ));
+      expect(
+        text(
+          Befundart.bewegungOhneKonto,
+          [...zeilen(Prueftabelle.buchungen, 3), ...zeilen(Prueftabelle.zahlungen, 1)],
+          bezug: '7',
+        ),
+        (
+          titel: '3 Buchungen und 1 Zahlung gehören zu einem Konto, das es nicht gibt',
+          erklaerung: 'Diese Buchungen, Zahlungen und Importzeilen verweisen auf ein Konto, das '
+              'es nicht mehr gibt.',
+        ),
+      );
+      expect(
+        text(Befundart.bewegungOhneKonto, zeilen(Prueftabelle.buchungen, 1874), bezug: '0').titel,
+        '1.874 Buchungen gehören zu einem Konto, das es nicht gibt',
+      );
+      expect(
+        text(
+          Befundart.bewegungOhneKonto,
+          [...zeilen(Prueftabelle.zahlungen, 2), ...zeilen(Prueftabelle.importzeilen, 1)],
+          bezug: '7',
+        ).titel,
+        '2 Zahlungen und 1 Importzeile gehören zu einem Konto, das es nicht gibt',
+      );
+
+      expect(
+        text(
+          Befundart.kontoverweisUnbekannt,
+          [
+            const Befundzeile(
+              tabelle: Prueftabelle.stichworte,
+              kennung: '1',
+              bezeichnung: 'Sparplan',
+            ),
+          ],
+          bezug: '9',
+        ),
+        (
+          titel: '1 Stichwort nennt ein Gegenkonto, das es nicht gibt',
+          erklaerung: 'Stichwort „Sparplan“. Solange der Verweis besteht, schlägt der '
+              'Kontoimport dafür kein Gegenkonto vor.',
+        ),
+      );
+      expect(
+        text(
+          Befundart.kontoverweisUnbekannt,
+          [
+            const Befundzeile(
+              tabelle: Prueftabelle.stichworte,
+              kennung: '1',
+              bezeichnung: 'Sparplan',
+            ),
+            const Befundzeile(tabelle: Prueftabelle.stichworte, kennung: '2', bezeichnung: 'Depot'),
+          ],
+          bezug: '9',
+        ),
+        (
+          titel: '2 Stichwörter nennen ein Gegenkonto, das es nicht gibt',
+          erklaerung: 'Stichwörter „Sparplan“ und „Depot“. Solange die Verweise bestehen, '
+              'schlägt der Kontoimport dafür kein Gegenkonto vor.',
+        ),
+      );
+      const insLeere = 'Hier ist ein Gegenkonto, ein Zielkonto oder ein verknüpftes Konto '
+          'eingetragen, das es nicht mehr gibt.';
+      for (final (tabelle, n, titel) in [
+        (Prueftabelle.buchungen, 1, '1 Buchung nennt ein Konto, das es nicht gibt'),
+        (Prueftabelle.buchungen, 2, '2 Buchungen nennen ein Konto, das es nicht gibt'),
+        (Prueftabelle.importzeilen, 1, '1 offene Importzeile nennt ein Konto, das es nicht gibt'),
+        (
+          Prueftabelle.importzeilen,
+          3,
+          '3 offene Importzeilen nennen ein Konto, das es nicht gibt',
+        ),
+        (Prueftabelle.ausgaben, 1, '1 Ausgabe nennt ein Konto, das es nicht gibt'),
+        (Prueftabelle.ausgaben, 2, '2 Ausgaben nennen ein Konto, das es nicht gibt'),
+        (Prueftabelle.vertraege, 1, '1 Vertrag nennt ein Konto, das es nicht gibt'),
+        (Prueftabelle.vertraege, 2, '2 Verträge nennen ein Konto, das es nicht gibt'),
+        (
+          Prueftabelle.vermoegenspositionen,
+          1,
+          '1 Vermögensposition nennt ein Konto, das es nicht gibt',
+        ),
+        (
+          Prueftabelle.vermoegenspositionen,
+          2,
+          '2 Vermögenspositionen nennen ein Konto, das es nicht gibt',
+        ),
+      ]) {
+        expect(
+          text(Befundart.kontoverweisUnbekannt, zeilen(tabelle, n), bezug: '9'),
+          (titel: titel, erklaerung: insLeere),
+          reason: '$tabelle $n',
+        );
+      }
+
+      const ohneKonto = 'Abgleiche, Einlesevorgänge oder Einträge im Importverlauf gehören zu '
+          'keinem Konto mehr.';
+      for (final (tabelle, n, titel) in [
+        (Prueftabelle.kontoabgleiche, 1, '1 Abgleich gehört zu keinem Konto'),
+        (Prueftabelle.kontoabgleiche, 2, '2 Abgleiche gehören zu keinem Konto'),
+        (Prueftabelle.importlaeufe, 1, '1 Einlesevorgang gehört zu keinem Konto'),
+        (Prueftabelle.importlaeufe, 3, '3 Einlesevorgänge gehören zu keinem Konto'),
+        (Prueftabelle.importverlauf, 1, '1 Eintrag im Importverlauf gehört zu keinem Konto'),
+        (Prueftabelle.importverlauf, 2, '2 Einträge im Importverlauf gehören zu keinem Konto'),
+      ]) {
+        expect(
+          text(Befundart.kontozeileOhneKonto, zeilen(tabelle, n), bezug: tabelle),
+          (titel: titel, erklaerung: ohneKonto),
+          reason: '$tabelle $n',
+        );
+      }
+
+      expect(
+        text(
+          Befundart.anfangsstandHalb,
+          [_kontozeile(5, 'Depot neu', datum: _tag(10, 1))],
+          bezug: 'Depot neu',
+        ),
+        (
+          titel: 'Anfangsstand von „Depot neu“ nur halb eingetragen',
+          erklaerung: 'Eingetragen ist das Anfangsdatum 01.10.2026, aber kein Betrag. Erst mit '
+              'Betrag und Datum rechnet das Konto einen Stand.',
+        ),
+      );
+      expect(
+        text(
+          Befundart.anfangsstandHalb,
+          [_kontozeile(6, 'Sparbuch', betrag: 250)],
+          bezug: 'Sparbuch',
+        ),
+        (
+          titel: 'Anfangsstand von „Sparbuch“ nur halb eingetragen',
+          erklaerung: 'Eingetragen ist der Anfangsstand ${euro(250)}, aber kein Anfangsdatum. '
+              'Erst mit Betrag und Datum rechnet das Konto einen Stand.',
+        ),
+      );
+
+      expect(
+        text(
+          Befundart.bewegungAnEigenesKonto,
+          [blumen],
+          bezug: 'Giro Alltag',
+          buchungstyp: buchungstypAusgabe,
+        ),
+        (
+          titel: '1 Ausgabe mit dem Gegenkonto „Giro Alltag“',
+          erklaerung: '${euro(27.5)} am 22.09.2026 · Blumen Wochenmarkt.',
+        ),
+      );
+      expect(
+        text(
+          Befundart.bewegungAnEigenesKonto,
+          [
+            _zeile(Prueftabelle.buchungen, datum: _tag(9, 28), betrag: 400),
+            _zeile(Prueftabelle.buchungen, kennung: '2', datum: _tag(10, 28), betrag: 400),
+          ],
+          bezug: 'Giro Alltag',
+          buchungstyp: buchungstypEinnahme,
+        ),
+        (
+          titel: '2 Einnahmen mit dem Gegenkonto „Giro Alltag“',
+          erklaerung: 'Zusammen ${euro(800)}, 28.09.2026 bis 28.10.2026.',
+        ),
+      );
+      expect(
+        text(
+          Befundart.bewegungAnEigenesKonto,
+          [blumen],
+          bezug: 'Tagesgeld Beispielbank',
+          buchungstyp: buchungstypErstattung,
+        ).titel,
+        '1 Erstattung mit dem Gegenkonto „Tagesgeld Beispielbank“',
+      );
+
+      for (final t in texte) {
+        expect('${t.titel} ${t.erklaerung}', isNot(contains('Kennzeichen')));
+      }
+    });
+
+    testWidgets('nach einem Update öffnen nur fehlende Konten den Dialog von selbst',
+        (tester) async {
+      for (final vorbereiten in <Future<void> Function(AppDatenbank)>[
+        // Ein Gegenkonto, das es nicht gibt.
+        (db) => _bewegung(db, _tag(3, 10), gegenkontoId: 99),
+        // Ein Abgleich ohne Konto.
+        (db) => _abgleich(db, 99, _tag(6, 30), 100),
+        // Nur das Anfangsdatum.
+        (db) => _konto(db, 'Depot neu', art: kontoartTagesgeld, anfangsstandAm: _tag(10, 1)),
+        // Eine Ausgabe an das eigene Girokonto.
+        (db) => _bewegung(db, _tag(9, 22), gegenkontoId: 1, beschreibung: 'Blumen Wochenmarkt'),
+      ]) {
+        final db = await starteApp(tester, vorbereiten: vorbereiten, datenpruefung: true);
+
+        expect(find.byType(Dialog), findsNothing);
+        expect(
+          await tester.runAsync(() => db.einstellung(Einstellung.datenGeprueftStand)),
+          '${AppDatenbank.schema}',
+        );
+        await beendeApp(tester);
+      }
+
+      await starteApp(
+        tester,
+        vorbereiten: (db) => _bewegung(db, _tag(3, 10), kontoId: 99),
+        datenpruefung: true,
+      );
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.text(_einleitungNachUpdate), findsOneWidget);
+      expect(find.text('1 Buchung gehört zu einem Konto, das es nicht gibt'), findsOneWidget);
+      // Auch ohne „Erneut prüfen“ steht das Zuordnen bereit.
+      expect(_kartenknoepfe(tester), ['Zuordnen …']);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Buchungen mit eigenem Konto als Gegenkonto: eigener Abschnitt ohne Knopf',
+        (tester) async {
+      await starteApp(tester);
+      final eigenes = Befund(
+        art: Befundart.bewegungAnEigenesKonto,
+        bezug: 'Girokonto',
+        buchungstyp: buchungstypAusgabe,
+        zeilen: [blumen],
+        abhilfen: const {},
+      );
+      const kartentitel = '1 Ausgabe mit dem Gegenkonto „Girokonto“';
+
+      await _oeffne(tester, befunde: [_doppelt('Strom'), eigenes, _einnahmeUnterAusgaben()]);
+
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      expect(find.text('${euro(27.5)} am 22.09.2026 · Blumen Wochenmarkt.'), findsOneWidget);
+      double oben(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(oben('Zwei Verträge heißen „Strom“'), lessThan(oben(_eigenesKontoTitel)));
+      expect(oben(_eigenesKontoTitel), lessThan(oben(_eigenesKontoErklaerung)));
+      expect(oben(_eigenesKontoErklaerung), lessThan(oben(kartentitel)));
+      expect(oben(kartentitel), lessThan(oben(_erstattungTitel)));
+      // Der folgende Abschnitt klebt nicht an der Karte.
+      final karte = find.ancestor(of: find.text(kartentitel), matching: find.byType(DecoratedBox));
+      expect(oben(_erstattungTitel) - tester.getBottomLeft(karte.first).dy, 20);
+      final ueberschrift = tester.widget<Text>(find.text(_eigenesKontoTitel));
+      final theme = Theme.of(tester.element(find.text(_eigenesKontoTitel)));
+      expect(ueberschrift.style?.fontSize, theme.textTheme.titleSmall?.fontSize);
+      // Nur die Einnahme hat einen Knopf.
+      expect(_kartenknoepfe(tester), ['Als Erstattung führen …']);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Allein ist der Abschnitt keine Auffälligkeit.
+      await _oeffne(tester, befunde: [eigenes]);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.text('Nichts zeigt ins Leere.'), findsOneWidget);
+      expect(find.textContaining('Auffälligkeit'), findsNothing);
+      expect(find.text(_eigenesKontoTitel), findsOneWidget);
+      expect(oben('Alles in Ordnung'), lessThan(oben(_eigenesKontoTitel)));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    /// „Girokonto“ (id 1) und „Giro Alltag“ gelten beide als Konto aus der
+    /// Umstellung; „Giro Alltag“ hat Anfangsstand und einen stimmenden Abgleich,
+    /// vor dem eine Buchung ohne Konto liegt. Dazu das geschlossene „Karte alt“
+    /// mit dem Merkmal und das Tagesgeld ohne.
+    Future<void> zweiAusDerUmstellung(AppDatenbank db) async {
+      final giro = await _konto(
+        db,
+        'Giro Alltag',
+        bestand: true,
+        anfangsstand: 1000,
+        anfangsstandAm: _tag(1, 1),
+      );
+      await _abgleich(db, giro, _tag(6, 30), 1000);
+      await _konto(db, 'Karte alt', position: 3, bestand: true, geschlossenAm: _tag(6, 30));
+      await _konto(db, 'Tagesgeld Beispielbank', art: kontoartTagesgeld, position: 4);
+      await _bewegung(db, _tag(3, 10));
+    }
+
+    testWidgets('„Festlegen …“ wählt das Konto aus der Umstellung; das Band warnt vor dem '
+        'Abgleich', (tester) async {
+      final db = await starteApp(tester, vorbereiten: zweiAusDerUmstellung);
+
+      await _oeffne(tester);
+      expect(find.text('3 Konten gelten als Konto aus der Umstellung'), findsOneWidget);
+      await _tippe(tester, _knopf('Festlegen …'));
+
+      expect(find.text('Konto für die Buchungen aus der Zeit vor den Konten'), findsOneWidget);
+      expect(
+        find.text('Bisher rechnet die App mit „Girokonto“ (dem ältesten). Die anderen gelten '
+            'danach nicht mehr als Konto aus der Umstellung; ihre eigenen Buchungen bleiben bei '
+            'ihnen.'),
+        findsOneWidget,
+      );
+      expect(_auswahl(tester), [
+        'Girokonto',
+        'Giro Alltag',
+        'Karte alt (geschlossen am 30.06.2026)',
+      ]);
+      expect(_gewaehlt(tester), 1);
+      expect(find.byType(Hinweisband), findsNothing);
+      expect(tester.widget<FilledButton>(_gefuellt('Festlegen')).onPressed, isNotNull);
+
+      await _tippe(tester, find.text('Giro Alltag'));
+      final band = tester.widget<Hinweisband>(find.byType(Hinweisband));
+      expect(band.typ, StatusTyp.warnung);
+      // Die Ausgabe ohne Konto wandert mit ihrem Vorzeichen zu „Giro Alltag“.
+      expect(
+        band.text,
+        'Das Konto „Giro Alltag“ ist bis 30.06.2026 abgestimmt. Diese Änderung verschiebt '
+        'seinen Stand ab dem 10.03.2026 um ${euroMitVorzeichen(-80)}; die Abgleiche danach '
+        'weichen dann ab.',
+      );
+      // Zurück beim bisherigen Konto verschiebt sich nichts.
+      await _tippe(tester, find.text('Girokonto'));
+      expect(find.byType(Hinweisband), findsNothing);
+
+      await _tippe(tester, find.text('Giro Alltag'));
+      await _tippe(tester, _gefuellt('Festlegen'));
+
+      expect(
+        find.text('„Giro Alltag“ ist jetzt das Konto für die Buchungen aus der Zeit vor den '
+            'Konten.'),
+        findsOneWidget,
+      );
+      final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+      expect([
+        for (final k in konten)
+          if (k.bestand) k.name,
+      ], ['Giro Alltag']);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ist auch das bisherige Konto abgestimmt, nennt das Band beide Konten',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          // Das „Girokonto“ stimmt am 30.06. nur mit der Ausgabe ohne Konto.
+          await (db.update(db.konten)..where((k) => k.name.equals('Girokonto'))).write(
+            KontenCompanion(anfangsstand: const Value(1000), anfangsstandAm: Value(_tag(1, 1))),
+          );
+          final girokonto = (await db.select(db.konten).getSingle()).id;
+          await _abgleich(db, girokonto, _tag(6, 30), 920);
+          final giro = await _konto(
+            db,
+            'Giro Alltag',
+            bestand: true,
+            anfangsstand: 1000,
+            anfangsstandAm: _tag(1, 1),
+          );
+          await _abgleich(db, giro, _tag(6, 30), 1000);
+          await _bewegung(db, _tag(3, 10));
+        },
+      );
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Festlegen …'));
+      await _tippe(tester, find.text('Giro Alltag'));
+
+      // Was beim bisherigen Konto wegfällt, kommt beim gewählten dazu.
+      expect(
+        tester.widget<Hinweisband>(find.byType(Hinweisband)).text,
+        'Das Konto „Girokonto“ ist bis 30.06.2026 abgestimmt. Diese Änderung verschiebt seinen '
+        'Stand ab dem 10.03.2026 um ${euroMitVorzeichen(80)}; die Abgleiche danach weichen dann '
+        'ab. Das Konto „Giro Alltag“ ist bis 30.06.2026 abgestimmt. Diese Änderung verschiebt '
+        'seinen Stand ab dem 10.03.2026 um ${euroMitVorzeichen(-80)}; die Abgleiche danach '
+        'weichen dann ab.',
+      );
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne frische Kontostände kein Band; solange sie laden, sind „Festlegen“ und '
+        '„Zuordnen“ gesperrt', (tester) async {
+      for (final (ueberschreiben, gesperrt) in <(List<Override>, bool)>[
+        (
+          [
+            kontostaendeProvider.overrideWithValue(
+              AsyncError<Map<int, Kontostandinfo>>(const _Panne('kaputt'), StackTrace.empty),
+            ),
+          ],
+          false,
+        ),
+        ([kontostaendeLadenProvider.overrideWithValue(true)], true),
+      ]) {
+        await starteApp(
+          tester,
+          vorbereiten: (db) async {
+            await zweiAusDerUmstellung(db);
+            await _bewegung(db, _tag(3, 12), kontoId: 99);
+          },
+          ueberschreiben: ueberschreiben,
+        );
+        final sperre = gesperrt ? isNull : isNotNull;
+        await _oeffne(tester);
+
+        await _tippe(tester, _knopf('Festlegen …'));
+        await _tippe(tester, find.text('Giro Alltag'));
+        expect(find.byType(Hinweisband), findsNothing);
+        expect(tester.widget<FilledButton>(_gefuellt('Festlegen')).onPressed, sperre);
+        await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+
+        await _tippe(tester, _knopf('Zuordnen …'));
+        await _waehle(tester, 'Giro Alltag');
+        expect(find.byType(Hinweisband), findsNothing);
+        expect(tester.widget<FilledButton>(_gefuellt('Zuordnen')).onPressed, sperre);
+        await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+
+        await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('ohne jedes Konto legt „Konto anlegen“ das Konto aus der Umstellung an',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) => db.delete(db.konten).go());
+
+      await _oeffne(tester);
+      expect(find.text('Kein Konto ist Konto aus der Umstellung'), findsOneWidget);
+      expect(find.text('Kein offenes Konto ist Hauptkonto'), findsNothing);
+      expect(_kartenknoepfe(tester), ['Konto anlegen']);
+
+      await _tippe(tester, _knopf('Konto anlegen'));
+      // Ohne Unterdialog.
+      expect(find.byType(RadioListTile<int>), findsNothing);
+      expect(find.text('Konto „Girokonto“ angelegt.'), findsOneWidget);
+      final konto = (await tester.runAsync(() => db.select(db.konten).getSingle()))!;
+      expect(konto.name, 'Girokonto');
+      expect(konto.bestand, isTrue);
+      expect(konto.hauptkonto, isTrue);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit mitgegebenen Befunden liest der Dialog den Bestand selbst', (tester) async {
+      await starteApp(tester, vorbereiten: zweiAusDerUmstellung);
+
+      await _oeffne(
+        tester,
+        nachUpdate: true,
+        befunde: [
+          bestandsbefund([_kontozeile(1, 'Girokonto'), _kontozeile(2, 'Giro Alltag')]),
+        ],
+      );
+      expect(find.text('2 Konten gelten als Konto aus der Umstellung'), findsOneWidget);
+      // Ohne dass „Erneut prüfen“ gedrückt wurde.
+      await _tippe(tester, _knopf('Festlegen …'));
+      expect(_auswahl(tester), ['Girokonto', 'Giro Alltag']);
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Ohne Zeilen stehen alle Konten zur Wahl.
+      await _oeffne(tester, befunde: [bestandsbefund(const [])]);
+      expect(find.text('Kein Konto ist Konto aus der Umstellung'), findsOneWidget);
+      await _tippe(tester, _knopf('Festlegen …'));
+      expect(
+        find.text('Die Buchungen aus der Zeit vor den Konten stehen danach bei dem Konto, das du '
+            'hier festlegst.'),
+        findsOneWidget,
+      );
+      expect(_auswahl(tester), [
+        'Girokonto',
+        'Giro Alltag',
+        'Karte alt (geschlossen am 30.06.2026)',
+        'Tagesgeld Beispielbank',
+      ]);
+      expect(_gewaehlt(tester), 1);
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert das Lesen des Bestands, fehlen nur die Knöpfe, die ihn brauchen',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _konto(db, 'Giro Alltag', bestand: true);
+          await _bewegung(db, _tag(3, 10), kontoId: 99);
+        },
+        ueberschreiben: [
+          datenpruefungRepositoryProvider.overrideWith(
+            (ref) => _ScheiterndesLaden(ref.watch(datenbankProvider)),
+          ),
+        ],
+      );
+
+      await _oeffne(tester);
+      expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(find.text('1 Buchung gehört zu einem Konto, das es nicht gibt'), findsOneWidget);
+      expect(find.text('2 Konten gelten als Konto aus der Umstellung'), findsOneWidget);
+      expect(_kartenknoepfe(tester), isEmpty);
+      expect(find.text('Das hat nicht geklappt'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Mit mitgegebenen Befunden ebenso.
+      await _oeffne(
+        tester,
+        nachUpdate: true,
+        befunde: [
+          bestandsbefund([_kontozeile(1, 'Girokonto'), _kontozeile(2, 'Giro Alltag')]),
+        ],
+      );
+      expect(find.text('2 Konten gelten als Konto aus der Umstellung'), findsOneWidget);
+      expect(_knopf('Festlegen …'), findsNothing);
+      expect(find.text('Das hat nicht geklappt'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    /// „Girokonto“ (id 1) und „Giro Alltag“ sind beide Hauptkonto; „Karte alt“
+    /// ist geschlossen.
+    Future<void> zweiHauptkonten(AppDatenbank db) async {
+      await _konto(db, 'Giro Alltag', hauptkonto: true);
+      await _konto(db, 'Karte alt', position: 3, geschlossenAm: _tag(6, 30));
+    }
+
+    testWidgets('„Festlegen …“ beim Hauptkonto: nur offene Konten, Vorwahl und Wechsel',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: zweiHauptkonten);
+
+      await _oeffne(tester);
+      expect(find.text('Mehrere offene Konten sind Hauptkonto'), findsOneWidget);
+      await _tippe(tester, _knopf('Festlegen …'));
+
+      expect(find.text('Hauptkonto festlegen'), findsOneWidget);
+      expect(
+        find.text('Das Hauptkonto ist die Vorgabe in neuen Buchungen und Zahlungen.'),
+        findsOneWidget,
+      );
+      expect(_auswahl(tester), ['Girokonto', 'Giro Alltag']);
+      expect(_gewaehlt(tester), 1);
+
+      await _tippe(tester, find.text('Giro Alltag'));
+      expect(find.byType(Hinweisband), findsNothing);
+      await _tippe(tester, _gefuellt('Festlegen'));
+
+      expect(find.text('„Giro Alltag“ ist jetzt das Hauptkonto.'), findsOneWidget);
+      final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+      expect([
+        for (final k in konten)
+          if (k.hauptkonto) k.name,
+      ], ['Giro Alltag']);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('wird das gewählte Hauptkonto vor dem Festlegen geschlossen, ändert sich nichts',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: zweiHauptkonten);
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Festlegen …'));
+      await _tippe(tester, find.text('Giro Alltag'));
+      await tester.runAsync(
+        () => (db.update(db.konten)..where((k) => k.name.equals('Giro Alltag')))
+            .write(KontenCompanion(geschlossenAm: Value(_tag(11, 30)))),
+      );
+      await tester.pumpAndSettle();
+      await _tippe(tester, _gefuellt('Festlegen'));
+
+      expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+      expect(
+        find.text('Das Konto ist geschlossen oder gelöscht – es wurde nichts geändert.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Bad state'), findsNothing);
+      expect(find.textContaining('ist jetzt das Hauptkonto'), findsNothing);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne offenes Konto zeigt „Hauptkonto festlegen“ nur einen Satz und „OK“',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) =>
+            db.update(db.konten).write(KontenCompanion(geschlossenAm: Value(_tag(6, 30)))),
+      );
+
+      await _oeffne(tester);
+      expect(find.text('Das Hauptkonto „Girokonto“ ist geschlossen'), findsOneWidget);
+      await _tippe(tester, _knopf('Festlegen …'));
+
+      final dialog = find.byType(AlertDialog);
+      expect(
+        find.descendant(of: dialog, matching: find.text('Hauptkonto festlegen')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: dialog,
+          matching: find.text('Es gibt kein offenes Konto. Öffne zuerst ein Konto wieder.'),
+        ),
+        findsOneWidget,
+      );
+      expect(_knopftexte(tester, dialog), ['OK']);
+      expect(find.descendant(of: dialog, matching: find.byType(FilledButton)), findsNothing);
+      expect(find.byType(RadioListTile<int>), findsNothing);
+
+      await _tippe(tester, find.descendant(of: dialog, matching: _knopf('OK')));
+      expect(dialog, findsNothing);
+      expect(find.text('Das hat nicht geklappt'), findsNothing);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    /// Zwei Buchungen zeigen auf das fehlende Konto 99 und liegen vor dem
+    /// stimmenden Abgleich von „Giro Alltag“; „Karte alt“ war da schon zu.
+    Future<void> fehlendesKonto(AppDatenbank db) async {
+      final giro = await _konto(db, 'Giro Alltag', anfangsstand: 1000, anfangsstandAm: _tag(1, 1));
+      await _abgleich(db, giro, _tag(6, 30), 1000);
+      await _konto(db, 'Karte alt', position: 3, geschlossenAm: _tag(1, 31));
+      await _bewegung(db, _tag(3, 10), kontoId: 99);
+      await _bewegung(db, _tag(3, 12), kontoId: 99, betrag: 20);
+    }
+
+    testWidgets('„Zuordnen …“ gibt den Buchungen eines fehlenden Kontos ein vorhandenes',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: fehlendesKonto);
+      const titel = '2 Buchungen gehören zu einem Konto, das es nicht gibt';
+
+      await _oeffne(tester);
+      expect(find.text(titel), findsOneWidget);
+      await _tippe(tester, _knopf('Zuordnen …'));
+
+      expect(find.text('Konto zuordnen'), findsOneWidget);
+      expect(find.text('$titel.'), findsOneWidget);
+      expect(find.text('Alle 2 Einträge wandern zu dem gewählten Konto.'), findsOneWidget);
+      // „Karte alt“ war schon geschlossen, als die Buchungen kamen.
+      expect(_kontenZurWahl(tester), ['Girokonto', 'Giro Alltag']);
+      await _tippe(tester, _gefuellt('Zuordnen'));
+      expect(find.text('Pflichtfeld'), findsOneWidget);
+      expect(find.byType(Hinweisband), findsNothing);
+
+      await _waehle(tester, 'Giro Alltag');
+      final band = tester.widget<Hinweisband>(find.byType(Hinweisband));
+      expect(band.typ, StatusTyp.warnung);
+      // Beide Ausgaben zählen mit ihrem Vorzeichen, ab der früheren.
+      expect(
+        band.text,
+        'Das Konto „Giro Alltag“ ist bis 30.06.2026 abgestimmt. Diese Änderung verschiebt '
+        'seinen Stand ab dem 10.03.2026 um ${euroMitVorzeichen(-100)}; die Abgleiche danach '
+        'weichen dann ab.',
+      );
+      await _tippe(tester, _gefuellt('Zuordnen'));
+
+      expect(find.text('2 Einträge dem Konto „Giro Alltag“ zugeordnet.'), findsOneWidget);
+      final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+      final giro = konten.singleWhere((k) => k.name == 'Giro Alltag').id;
+      final buchungen = (await tester.runAsync(() => db.select(db.buchungen).get()))!;
+      expect([for (final b in buchungen) b.kontoId], [giro, giro]);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Eine einzelne Zahlung: der Satz in der Einzahl.
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.bewegungOhneKonto,
+          bezug: '99',
+          zeilen: [_zeile(Prueftabelle.zahlungen, datum: _tag(3, 10), betrag: 49)],
+          abhilfen: const {Abhilfe.zuordnen},
+        ),
+      ]);
+      await _tippe(tester, _knopf('Zuordnen …'));
+      expect(find.text('1 Zahlung gehört zu einem Konto, das es nicht gibt.'), findsOneWidget);
+      expect(find.text('Der Eintrag wandert zu dem gewählten Konto.'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ist das gewählte Konto vor dem Zuordnen fort, steht das im Dialog',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _konto(db, 'Giro Alltag');
+          await _bewegung(db, _tag(3, 10), kontoId: 99);
+        },
+      );
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Zuordnen …'));
+      await _waehle(tester, 'Giro Alltag');
+      await tester.runAsync(
+        () => (db.delete(db.konten)..where((k) => k.name.equals('Giro Alltag'))).go(),
+      );
+      await tester.pumpAndSettle();
+      await _tippe(tester, _gefuellt('Zuordnen'));
+
+      expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+      expect(
+        find.text('Das gewählte Konto gibt es nicht mehr. Es wurde nichts zugeordnet.'),
+        findsOneWidget,
+      );
+      expect(
+        (await tester.runAsync(() => db.select(db.buchungen).getSingle()))!.kontoId,
+        99,
+      );
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Verweise ins Leere lassen sich zuordnen oder ohne Rückfrage entfernen',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _konto(db, 'Tagesgeld Beispielbank', art: kontoartTagesgeld);
+          await db.into(db.stichworte).insert(StichworteCompanion.insert(
+                position: 100,
+                stichwort: 'Sparplan',
+                kategorie: 'Lebensmittel',
+                gegenkontoId: const Value(77),
+              ));
+          // Als Gegenkonto einer Einnahme kommt kein eigenes Konto in Frage.
+          await _bewegung(
+            db,
+            _tag(5, 2),
+            typ: buchungstypEinnahme,
+            gegenkontoId: 9,
+            beschreibung: 'Rückzahlung',
+          );
+        },
+      );
+
+      await _oeffne(tester);
+      expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(find.text('1 Buchung nennt ein Konto, das es nicht gibt'), findsOneWidget);
+      expect(find.text('1 Stichwort nennt ein Gegenkonto, das es nicht gibt'), findsOneWidget);
+      expect(_kartenknoepfe(tester), ['Verweis entfernen', 'Zuordnen …', 'Verweis entfernen']);
+
+      await _tippe(tester, _knopf('Verweis entfernen').first);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('1 Verweis entfernt.'), findsOneWidget);
+      expect(
+        (await tester.runAsync(() => db.select(db.buchungen).getSingle()))!.gegenkontoId,
+        isNull,
+      );
+
+      await _tippe(tester, _knopf('Zuordnen …'));
+      expect(find.text('Der Verweis zeigt danach auf das gewählte Konto.'), findsOneWidget);
+      expect(_kontenZurWahl(tester), ['Tagesgeld Beispielbank']);
+      await _waehle(tester, 'Tagesgeld Beispielbank');
+      expect(find.byType(Hinweisband), findsNothing);
+      await _tippe(tester, _gefuellt('Zuordnen'));
+
+      expect(find.text('1 Verweis auf „Tagesgeld Beispielbank“ gesetzt.'), findsOneWidget);
+      final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+      final stichwort = (await tester.runAsync(() => db.select(db.stichworte).get()))!
+          .singleWhere((s) => s.stichwort == 'Sparplan');
+      expect(
+        stichwort.gegenkontoId,
+        konten.singleWhere((k) => k.name == 'Tagesgeld Beispielbank').id,
+      );
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Mehrere Verweise: der Satz in der Mehrzahl. Die Stichwörter 6 und 7 der
+      // Grunddaten tragen eine Ausgabenkategorie – nur dann bietet „Zuordnen …“
+      // ein Konto an, hier das Sparkonto.
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.kontoverweisUnbekannt,
+          bezug: '77',
+          zeilen: [
+            _zeile(Prueftabelle.stichworte, kennung: '6'),
+            _zeile(Prueftabelle.stichworte, kennung: '7'),
+          ],
+          abhilfen: const {Abhilfe.zuordnen, Abhilfe.loeschen},
+        ),
+      ]);
+      await _tippe(tester, _knopf('Zuordnen …'));
+      expect(find.text('Alle 2 Verweise zeigen danach auf das gewählte Konto.'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Abgleiche, Einlesevorgänge und Einträge im Importverlauf ohne Konto lassen sich '
+        'nach Rückfrage löschen', (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _abgleich(db, 99, _tag(6, 30), 100);
+          await _abgleich(db, 99, _tag(7, 31), 120);
+          await db.into(db.importlaeufe).insert(ImportlaeufeCompanion.insert(
+                kontoId: 0,
+                eingelesenAm: _tag(8, 1),
+                von: _tag(7, 1),
+                bis: _tag(7, 31),
+              ));
+          await db.into(db.importverlauf).insert(ImportverlaufCompanion.insert(
+                kontoId: 99,
+                buchungstag: _tag(7, 3),
+                verwendungszweck: 'Wocheneinkauf',
+                betrag: -80,
+                status: 'übernommen',
+                verarbeitetAm: _tag(8, 1),
+              ));
+        },
+      );
+
+      await _oeffne(tester);
+      expect(find.text('2 Abgleiche gehören zu keinem Konto'), findsOneWidget);
+      expect(find.text('1 Einlesevorgang gehört zu keinem Konto'), findsOneWidget);
+      expect(find.text('1 Eintrag im Importverlauf gehört zu keinem Konto'), findsOneWidget);
+      expect(_kartenknoepfe(tester), ['Löschen', 'Löschen', 'Löschen']);
+
+      for (final (titel, text, meldung) in [
+        (
+          'Abgleiche löschen?',
+          '2 Abgleiche ohne Konto werden gelöscht. Das lässt sich nicht rückgängig machen.',
+          '2 Abgleiche gelöscht.',
+        ),
+        (
+          'Einlesevorgang löschen?',
+          '1 Einlesevorgang ohne Konto wird gelöscht. Das lässt sich nicht rückgängig machen.',
+          '1 Einlesevorgang gelöscht.',
+        ),
+        (
+          'Eintrag löschen?',
+          '1 Eintrag im Importverlauf ohne Konto wird gelöscht. Das lässt sich nicht '
+              'rückgängig machen.',
+          '1 Eintrag im Importverlauf gelöscht.',
+        ),
+      ]) {
+        await _tippe(tester, _knopf('Löschen').first);
+        final dialog = find.byType(AlertDialog);
+        expect(find.descendant(of: dialog, matching: find.text(titel)), findsOneWidget);
+        expect(find.descendant(of: dialog, matching: find.text(text)), findsOneWidget);
+        await _tippe(tester, find.descendant(of: dialog, matching: _knopf('Löschen')));
+        expect(find.text(meldung), findsOneWidget);
+      }
+
+      expect((await tester.runAsync(() => db.select(db.kontoabgleiche).get()))!, isEmpty);
+      expect((await tester.runAsync(() => db.select(db.importlaeufe).get()))!, isEmpty);
+      expect((await tester.runAsync(() => db.select(db.importverlauf).get()))!, isEmpty);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein halber Anfangsstand lässt sich nach Rückfrage entfernen; die Abgleiche '
+        'bleiben', (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          final depot =
+              await _konto(db, 'Depot neu', art: kontoartTagesgeld, anfangsstandAm: _tag(10, 1));
+          await _abgleich(db, depot, _tag(10, 31), 500);
+          await _konto(
+            db,
+            'Tagesgeld Beispielbank',
+            art: kontoartTagesgeld,
+            position: 3,
+            anfangsstand: 250,
+          );
+        },
+      );
+
+      await _oeffne(tester);
+      expect(find.text('Anfangsstand von „Depot neu“ nur halb eingetragen'), findsOneWidget);
+      expect(_kartenknoepfe(tester), ['Anfangsstand entfernen', 'Anfangsstand entfernen']);
+
+      for (final (text, name) in [
+        (
+          'Beim Konto „Depot neu“ wird das Anfangsdatum 01.10.2026 entfernt. Trag danach im '
+              'Konto Anfangsstand und Anfangsdatum zusammen ein.',
+          'Depot neu',
+        ),
+        (
+          'Beim Konto „Tagesgeld Beispielbank“ wird der Anfangsstand ${euro(250)} entfernt. '
+              'Trag danach im Konto Anfangsstand und Anfangsdatum zusammen ein.',
+          'Tagesgeld Beispielbank',
+        ),
+      ]) {
+        await _tippe(tester, _knopf('Anfangsstand entfernen').first);
+        final dialog = find.byType(AlertDialog);
+        expect(
+          find.descendant(of: dialog, matching: find.text('Anfangsstand entfernen?')),
+          findsOneWidget,
+        );
+        expect(find.descendant(of: dialog, matching: find.text(text)), findsOneWidget);
+        expect(_knopftexte(tester, dialog), ['Abbrechen', 'Anfangsstand entfernen']);
+        await _tippe(
+          tester,
+          find.descendant(of: dialog, matching: _knopf('Anfangsstand entfernen')),
+        );
+        expect(find.text('Anfangsstand bei „$name“ entfernt.'), findsOneWidget);
+      }
+
+      final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+      for (final k in konten) {
+        expect(k.anfangsstand, isNull, reason: k.name);
+        expect(k.anfangsstandAm, isNull, reason: k.name);
+      }
+      expect((await tester.runAsync(() => db.select(db.kontoabgleiche).get()))!, hasLength(1));
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Verweise und Abgleiche: Meldungen in Einzahl und Mehrzahl, und „Nichts …“, '
+        'wenn die Karte veraltet ist', (tester) async {
+      late int giro, abgang1, abgang2;
+      Future<int> umbuchung(AppDatenbank db, int tag) =>
+          db.into(db.buchungen).insert(BuchungenCompanion.insert(
+                datum: _tag(4, tag),
+                beschreibung: 'Übertrag $tag',
+                kategorie: 'Umbuchung',
+                typ: 'Umbuchung (Abgang)',
+                betrag: 100,
+                gegenkontoId: const Value(77),
+              ));
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          giro = await _konto(db, 'Giro Alltag');
+          abgang1 = await umbuchung(db, 2);
+          abgang2 = await umbuchung(db, 3);
+          await _abgleich(db, 99, _tag(6, 30), 100);
+        },
+      );
+      Future<List<int?>> gegenkonten() async => [
+            for (final b in (await tester.runAsync(() => db.select(db.buchungen).get()))!)
+              b.gegenkontoId,
+          ];
+      Future<void> schliessen() =>
+          _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      final veraltet = Befund(
+        art: Befundart.kontoverweisUnbekannt,
+        bezug: '77',
+        zeilen: [
+          _zeile(Prueftabelle.buchungen, kennung: '$abgang1'),
+          _zeile(Prueftabelle.buchungen, kennung: '$abgang2'),
+        ],
+        abhilfen: const {Abhilfe.zuordnen, Abhilfe.loeschen},
+      );
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Löschen'));
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(AlertDialog), matching: _knopf('Löschen')),
+      );
+      expect(find.text('1 Abgleich gelöscht.'), findsOneWidget);
+
+      await _tippe(tester, _knopf('Zuordnen …'));
+      await _waehle(tester, 'Giro Alltag');
+      await _tippe(tester, _gefuellt('Zuordnen'));
+      expect(find.text('2 Verweise auf „Giro Alltag“ gesetzt.'), findsOneWidget);
+      expect(await gegenkonten(), [giro, giro]);
+      await schliessen();
+
+      // Die Verweise zeigen schon auf ein Konto: Beide Knöpfe ändern nichts.
+      await _oeffne(tester, befunde: [veraltet]);
+      await _tippe(tester, _knopf('Zuordnen …'));
+      await _waehle(tester, 'Giro Alltag');
+      await _tippe(tester, _gefuellt('Zuordnen'));
+      expect(
+        find.text('Nichts geändert – die Verweise zeigen nicht mehr ins Leere.'),
+        findsOneWidget,
+      );
+      await schliessen();
+      await _oeffne(tester, befunde: [veraltet]);
+      await _tippe(tester, _knopf('Verweis entfernen'));
+      expect(
+        find.text('Nichts geändert – die Verweise zeigen nicht mehr ins Leere.'),
+        findsOneWidget,
+      );
+      expect(await gegenkonten(), [giro, giro]);
+      await schliessen();
+
+      await tester.runAsync(
+        () => db.update(db.buchungen).write(const BuchungenCompanion(gegenkontoId: Value(77))),
+      );
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Verweis entfernen'));
+      expect(find.text('2 Verweise entfernt.'), findsOneWidget);
+      expect(await gegenkonten(), [null, null]);
+      await schliessen();
+
+      // Der Abgleich gehört schon zu einem Konto: Es wird nichts gelöscht.
+      final abgleich = (await tester.runAsync(() => _abgleich(db, giro, _tag(7, 31), 200)))!;
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.kontozeileOhneKonto,
+          bezug: Prueftabelle.kontoabgleiche,
+          zeilen: [_zeile(Prueftabelle.kontoabgleiche, kennung: '$abgleich')],
+          abhilfen: const {Abhilfe.loeschen},
+        ),
+      ]);
+      await _tippe(tester, _knopf('Löschen'));
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(AlertDialog), matching: _knopf('Löschen')),
+      );
+      expect(
+        find.text('Nichts gelöscht – die Einträge gehören wieder zu einem Konto.'),
+        findsOneWidget,
+      );
+      expect(
+        [for (final a in (await tester.runAsync(() => db.select(db.kontoabgleiche).get()))!) a.id],
+        [abgleich],
+      );
+      await schliessen();
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Zuordnen …“ und „Anfangsstand entfernen“ melden „Nichts …“, wenn die Karte '
+        'veraltet ist', (tester) async {
+      late int giro, einkauf, depot;
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          giro = await _konto(db, 'Giro Alltag');
+          einkauf = await _bewegung(db, _tag(3, 10), kontoId: giro);
+          depot = await _konto(
+            db,
+            'Depot neu',
+            art: kontoartTagesgeld,
+            position: 3,
+            anfangsstand: 500,
+            anfangsstandAm: _tag(10, 1),
+          );
+        },
+      );
+
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.bewegungOhneKonto,
+          bezug: '99',
+          zeilen: [
+            _zeile(Prueftabelle.buchungen, kennung: '$einkauf', datum: _tag(3, 10), betrag: 80),
+          ],
+          abhilfen: const {Abhilfe.zuordnen},
+        ),
+      ]);
+      await _tippe(tester, _knopf('Zuordnen …'));
+      await _waehle(tester, 'Girokonto');
+      await _tippe(tester, _gefuellt('Zuordnen'));
+      expect(
+        find.text('Nichts zugeordnet – die Einträge gehören wieder zu einem Konto.'),
+        findsOneWidget,
+      );
+      expect((await tester.runAsync(() => db.select(db.buchungen).getSingle()))!.kontoId, giro);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.anfangsstandHalb,
+          bezug: 'Depot neu',
+          zeilen: [_kontozeile(depot, 'Depot neu', datum: _tag(10, 1))],
+          abhilfen: const {Abhilfe.loeschen},
+        ),
+      ]);
+      await _tippe(tester, _knopf('Anfangsstand entfernen'));
+      await _tippe(
+        tester,
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: _knopf('Anfangsstand entfernen'),
+        ),
+      );
+      expect(
+        find.text('Nichts entfernt – der Anfangsstand ist inzwischen vollständig oder leer.'),
+        findsOneWidget,
+      );
+      final konto = (await tester.runAsync(
+        () => (db.select(db.konten)..where((k) => k.id.equals(depot))).getSingle(),
+      ))!;
+      expect((konto.anfangsstand, konto.anfangsstandAm), (500.0, _tag(10, 1)));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ist das gewählte Konto vor dem Festlegen fort, wird nichts festgelegt',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) => _konto(db, 'Giro Alltag', bestand: true),
+      );
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Festlegen …'));
+      await _tippe(tester, find.text('Giro Alltag'));
+      await tester.runAsync(
+        () => (db.delete(db.konten)..where((k) => k.name.equals('Giro Alltag'))).go(),
+      );
+      await tester.pumpAndSettle();
+      await _tippe(tester, _gefuellt('Festlegen'));
+
+      expect(find.text('Nichts festgelegt – das Konto gibt es nicht mehr.'), findsOneWidget);
+      final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+      expect([for (final k in konten) (k.name, k.bestand)], [('Girokonto', true)]);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('gibt es vor „Konto anlegen“ schon ein Konto, wird keines angelegt',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) => db.delete(db.konten).go());
+
+      await _oeffne(tester);
+      await tester.runAsync(
+        () => _konto(db, 'Giro Alltag', position: 1, bestand: true, hauptkonto: true),
+      );
+      await tester.pumpAndSettle();
+      await _tippe(tester, _knopf('Konto anlegen'));
+
+      expect(find.text('Nichts angelegt – es gibt inzwischen ein Konto.'), findsOneWidget);
+      final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+      expect([for (final k in konten) k.name], ['Giro Alltag']);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Kategorie einer Buchung vor dem Umstellen trägt mit', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) => db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: _tag(4, 2),
+              beschreibung: 'Blumen Wochenmarkt',
+              kategorie: 'Umbuchung',
+              typ: 'Umbuchung (Abgang)',
+              betrag: 27.5,
+              vorherTyp: const Value('Ausgabe'),
+              vorherKategorie: const Value('Blumen'),
+            )),
+      );
+
+      await _oeffne(tester);
+      expect(
+        find.text('Kategorie „Blumen“ steht nicht in der Liste der Ausgaben'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Verwendet von 1 Buchung vor dem Umstellen. Der Eintrag behält den Namen, '
+            'auswählen lässt er sich nicht mehr.'),
+        findsOneWidget,
+      );
+      expect(_kartenknoepfe(tester), ['Wieder anlegen', 'Ersetzen …']);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+  });
 }
+
+Befundzeile _kontozeile(int id, String name, {DateTime? datum, double? betrag}) => Befundzeile(
+      tabelle: Prueftabelle.konten,
+      kennung: '$id',
+      bezeichnung: name,
+      datum: datum,
+      betrag: betrag,
+    );
+
+/// Ein weiteres Konto hinter dem Konto aus der Umstellung „Girokonto“, das
+/// eine neue Datenbank an Position 1 mitbringt.
+Future<int> _konto(
+  AppDatenbank db,
+  String name, {
+  String art = kontoartGirokonto,
+  int position = 2,
+  bool bestand = false,
+  bool hauptkonto = false,
+  DateTime? geschlossenAm,
+  double? anfangsstand,
+  DateTime? anfangsstandAm,
+}) =>
+    db.into(db.konten).insert(KontenCompanion.insert(
+          name: name,
+          art: art,
+          position: Value(position),
+          bestand: Value(bestand),
+          hauptkonto: Value(hauptkonto),
+          geschlossenAm: Value(geschlossenAm),
+          anfangsstand: Value(anfangsstand),
+          anfangsstandAm: Value(anfangsstandAm),
+        ));
+
+/// Eine Buchung, ohne Angabe eine Ausgabe über 80,00 € ohne Konto.
+Future<int> _bewegung(
+  AppDatenbank db,
+  DateTime datum, {
+  int? kontoId,
+  int? gegenkontoId,
+  String typ = 'Ausgabe',
+  String beschreibung = 'Wocheneinkauf',
+  double betrag = 80,
+}) =>
+    db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: datum,
+          beschreibung: beschreibung,
+          kategorie: 'Lebensmittel',
+          typ: typ,
+          betrag: betrag,
+          kontoId: Value(kontoId),
+          gegenkontoId: Value(gegenkontoId),
+        ));
+
+Future<int> _abgleich(AppDatenbank db, int kontoId, DateTime datum, double kontostand) =>
+    db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+          kontoId: kontoId,
+          datum: datum,
+          kontostand: kontostand,
+        ));
+
+Finder _gefuellt(String text) => find.widgetWithText(FilledButton, text);
+
+/// Die Texte der Textknöpfe unter [wo].
+List<String?> _knopftexte(WidgetTester tester, Finder wo) => [
+      for (final k in tester.widgetList<TextButton>(
+        find.descendant(of: wo, matching: find.byType(TextButton)),
+      ))
+        (k.child! as Text).data,
+    ];
+
+/// Die Knöpfe auf den Karten des Dialogs „Daten prüfen“.
+List<String?> _kartenknoepfe(WidgetTester tester) => _knopftexte(
+      tester,
+      find.descendant(
+        of: find.byType(DatenpruefungDialog),
+        matching: find.byType(SingleChildScrollView),
+      ),
+    );
+
+/// Die Konten im Unterdialog „Festlegen“, wie sie zur Wahl stehen.
+List<String?> _auswahl(WidgetTester tester) => [
+      for (final r in tester.widgetList<RadioListTile<int>>(find.byType(RadioListTile<int>)))
+        (r.title! as Text).data,
+    ];
+
+/// Das Konto, das im Unterdialog „Festlegen“ gewählt ist.
+int? _gewaehlt(WidgetTester tester) =>
+    tester.widget<RadioGroup<int>>(find.byType(RadioGroup<int>)).groupValue;
+
+/// Die Konten im Unterdialog „Konto zuordnen“, wie sie zur Wahl stehen.
+List<String?> _kontenZurWahl(WidgetTester tester) => [
+      for (final i in tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>)).items!)
+        (i.child as Text).data,
+    ];

@@ -598,6 +598,83 @@ void main() {
         expect(await budgets(), {'Hobby': 80});
         expect(await db.listenwerteVon(Listen.kategorienAusgaben), contains('Hobby'));
       });
+
+      /// Zwei zur Umbuchung umgestellte Buchungen, die vorher „Hobby“ trugen:
+      /// eine Ausgabe und eine Einnahme, beide auf dem Konto 1.
+      Future<void> umgestellteAnlegen() async {
+        for (final (beschreibung, vorherTyp) in [
+          ('Sparrate Bastelkasse', buchungstypAusgabe),
+          ('Rückzahlung Bastelkasse', buchungstypEinnahme),
+        ]) {
+          await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+                datum: DateTime.utc(2026, 11, 7),
+                beschreibung: beschreibung,
+                kategorie: buchungskategorieUmbuchung,
+                typ: buchungstypUmbuchungAbgang,
+                betrag: 50,
+                kontoId: const Value(1),
+                gegenkontoId: const Value(2),
+                vorherTyp: Value(vorherTyp),
+                vorherKategorie: const Value('Hobby'),
+              ));
+        }
+      }
+
+      /// Je Buchung: Kategorie, Kategorie vor dem Umstellen und Konto.
+      Future<Map<String, (String, String?, int?)>> buchungsstand() async => {
+            for (final b in await db.select(db.buchungen).get())
+              b.beschreibung: (b.kategorie, b.vorherKategorie, b.kontoId),
+          };
+
+      test('die Kategorie vor dem Umstellen zieht nach derselben Regel mit wie die Kategorie',
+          () async {
+        await hobbyAnlegen();
+        await umgestellteAnlegen();
+        await (db.delete(db.listenwerte)..where((l) => l.wert.equals('Hobby'))).go();
+
+        await repo.kategorieErsetzen(Listen.kategorienAusgaben, 'Hobby', 'Freizeit & Urlaub');
+
+        // Die Einnahme vor dem Umstellen bleibt wie die Einnahme-Buchung
+        // „Flohmarkt“; Kategorie und Konto der Umbuchungen bleiben.
+        expect(await buchungsstand(), {
+          'Bastelladen': ('Freizeit & Urlaub', null, null),
+          'Flohmarkt': ('Hobby', null, null),
+          'Sparrate Bastelkasse': ('Umbuchung', 'Freizeit & Urlaub', 1),
+          'Rückzahlung Bastelkasse': ('Umbuchung', 'Hobby', 1),
+        });
+      });
+
+      test('Umbenennen schreibt die Kategorie vor dem Umstellen ebenso um', () async {
+        await hobbyAnlegen();
+        await umgestellteAnlegen();
+
+        await repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Hobby', 'Basteln');
+
+        // Nur die Ausgaben führen „Hobby“: Eine Einnahme darunter ist eine
+        // Erstattung und zieht mit – vor dem Umstellen genauso wie danach.
+        expect(await buchungsstand(), {
+          'Bastelladen': ('Basteln', null, null),
+          'Flohmarkt': ('Basteln', null, null),
+          'Sparrate Bastelkasse': ('Umbuchung', 'Basteln', 1),
+          'Rückzahlung Bastelkasse': ('Umbuchung', 'Basteln', 1),
+        });
+      });
+
+      test('führen auch die Einnahmen den Namen, bleibt die Einnahme vor dem Umstellen',
+          () async {
+        await hobbyAnlegen();
+        await umgestellteAnlegen();
+        await repo.listenwertAnlegen(Listen.kategorienEinnahmen, 'Hobby');
+
+        await repo.listenwertUmbenennen(Listen.kategorienAusgaben, 'Hobby', 'Basteln');
+
+        expect(await buchungsstand(), {
+          'Bastelladen': ('Basteln', null, null),
+          'Flohmarkt': ('Hobby', null, null),
+          'Sparrate Bastelkasse': ('Umbuchung', 'Basteln', 1),
+          'Rückzahlung Bastelkasse': ('Umbuchung', 'Hobby', 1),
+        });
+      });
     });
 
     group('Umbenennen einer Einnahmen-Kategorie und das Budget', () {

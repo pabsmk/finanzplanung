@@ -10,6 +10,8 @@ import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/data/zahlungsziel.dart';
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
+import 'package:finanzplanung/domain/konten/konten.dart'
+    show bestandskontoName, gegenkontoKeines, kontoartGirokonto, kontoartTagesgeld;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../ui/mappe_daten.dart';
@@ -1363,6 +1365,610 @@ void main() {
       await stichwort('Sparkonto', position: 102, kategorie: buchungskategorieUmbuchung);
 
       expect(await repo.pruefe(), isEmpty);
+    });
+  });
+
+  group('Konten', () {
+    /// Das Konto aus der Umstellung einer neuen Datenbank.
+    Future<int> girokonto() async => (await db.select(db.konten).getSingle()).id;
+
+    Future<int> konto(
+      String name, {
+      String art = kontoartGirokonto,
+      int position = 2,
+      bool bestand = false,
+      bool hauptkonto = false,
+      double? anfangsstand,
+      DateTime? anfangsstandAm,
+    }) =>
+        db.into(db.konten).insert(KontenCompanion.insert(
+              name: name,
+              art: art,
+              position: Value(position),
+              bestand: Value(bestand),
+              hauptkonto: Value(hauptkonto),
+              anfangsstand: Value(anfangsstand),
+              anfangsstandAm: Value(anfangsstandAm),
+            ));
+
+    Future<int> buchung(
+      String typ, {
+      int? kontoId,
+      int? gegenkontoId,
+      double betrag = 20,
+      int tagImOktober = 5,
+      String kategorie = 'Lebensmittel',
+      String? vorherTyp,
+      String? vorherKategorie,
+    }) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: tag(10, tagImOktober),
+              beschreibung: '$typ $tagImOktober',
+              kategorie: kategorie,
+              typ: typ,
+              betrag: betrag,
+              kontoId: Value(kontoId),
+              gegenkontoId: Value(gegenkontoId),
+              vorherTyp: Value(vorherTyp),
+              vorherKategorie: Value(vorherKategorie),
+            ));
+
+    Future<int> zahlungAuf(int? kontoId, {double betrag = 49, bool? zufluss}) =>
+        db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+              datum: tag(10, 7),
+              zahlungsart: zahlungsartVertrag,
+              zuordnung: 'Strom',
+              betrag: betrag,
+              kontoId: Value(kontoId),
+              zufluss: Value(zufluss),
+            ));
+
+    Future<int> importzeile({int? kontoId, int? gegenkonto}) =>
+        db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+              buchungstag: tag(12, 1),
+              verwendungszweck: 'Umsatz Beispiel',
+              betrag: -10,
+              kontoId: Value(kontoId),
+              gegenkontoManuell: Value(gegenkonto),
+            ));
+
+    Future<int> abgleich(int kontoId, int tagImOktober) =>
+        db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+              kontoId: kontoId,
+              datum: tag(10, tagImOktober),
+              kontostand: 100,
+            ));
+
+    Future<int> einlesevorgang(int kontoId) =>
+        db.into(db.importlaeufe).insert(ImportlaeufeCompanion.insert(
+              kontoId: kontoId,
+              dateiname: const Value('auszug.csv'),
+              eingelesenAm: tag(12, 1),
+              von: tag(11, 1),
+              bis: tag(11, 30),
+            ));
+
+    Future<int> verlaufseintrag(int kontoId) =>
+        db.into(db.importverlauf).insert(ImportverlaufCompanion.insert(
+              kontoId: kontoId,
+              buchungstag: tag(11, 3),
+              verwendungszweck: 'Umsatz Beispiel',
+              betrag: -10,
+              status: 'übernommen',
+              verarbeitetAm: tag(12, 1),
+            ));
+
+    Future<int> stichwortMit(int? gegenkonto) =>
+        db.into(db.stichworte).insert(StichworteCompanion.insert(
+              position: 200,
+              stichwort: 'Sparplan',
+              kategorie: 'Umbuchung',
+              gegenkontoId: Value(gegenkonto),
+            ));
+
+    Future<int> ausgabeMit(int? zielkonto) =>
+        db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+              bezeichnung: 'Sparrate',
+              kategorie: 'Sonstiges',
+              art: 'Fix',
+              betrag: 100,
+              intervall: 'monatlich',
+              zielkontoId: Value(zielkonto),
+            ));
+
+    Future<int> vertragMit(int? zielkonto) =>
+        db.into(db.vertraege).insert(VertraegeCompanion.insert(
+              name: 'Bausparen ${zielkonto ?? 'ohne'}',
+              kategorie: 'Sonstiges',
+              betrag: 50,
+              intervall: 'monatlich',
+              zielkontoId: Value(zielkonto),
+            ));
+
+    Future<int> positionMit(int? konto) =>
+        db.into(db.vermoegenspositionen).insert(VermoegenspositionenCompanion.insert(
+              bezeichnung: 'Tagesgeld',
+              art: 'Tagesgeld',
+              stand: 1000,
+              kontoId: Value(konto),
+            ));
+
+    test('die neuen Tabellen der Prüfung heißen wie in der Datenbank', () {
+      expect(<String, TableInfo<Table, Object?>>{
+        Prueftabelle.konten: db.konten,
+        Prueftabelle.kontoabgleiche: db.kontoabgleiche,
+        Prueftabelle.importlaeufe: db.importlaeufe,
+        Prueftabelle.importverlauf: db.importverlauf,
+        Prueftabelle.vermoegenspositionen: db.vermoegenspositionen,
+      }.entries.where((e) => e.key != e.value.actualTableName), isEmpty);
+    });
+
+    test('der Bestand liest Konten, jede Kontospalte und die Bewegungen ohne Konto', () async {
+      final giro = await girokonto();
+      final tagesgeld = await konto(
+        'Tagesgeld Beispielbank',
+        art: kontoartTagesgeld,
+        anfangsstand: 1200,
+        anfangsstandAm: tag(1, 1),
+      );
+      await buchung(buchungstypAusgabe, betrag: 20);
+      final umbuchung = await buchung(buchungstypUmbuchungAbgang,
+          betrag: 100, gegenkontoId: tagesgeld, kategorie: buchungskategorieUmbuchung);
+      final mitNull = await buchung(buchungstypEinnahme, kontoId: 0, gegenkontoId: 0, betrag: 50);
+      final aufTagesgeld = await buchung(buchungstypErstattung, kontoId: tagesgeld, betrag: 5);
+      await zahlungAuf(null, betrag: 49);
+      final zahlungTagesgeld = await zahlungAuf(tagesgeld, betrag: 30, zufluss: true);
+      await importzeile(gegenkonto: gegenkontoKeines);
+      await importzeile(gegenkonto: -1);
+      final handwahl = await importzeile(gegenkonto: 7);
+      final abgleichId = await abgleich(tagesgeld, 31);
+      final laufId = await einlesevorgang(0);
+      final verlaufId = await verlaufseintrag(tagesgeld);
+      await stichwortMit(gegenkontoKeines);
+      final stichwortId = await stichwortMit(tagesgeld);
+      final ausgabeId = await ausgabeMit(tagesgeld);
+      await ausgabeMit(null);
+      final vertragId = await vertragMit(8);
+      final positionId = await positionMit(tagesgeld);
+      await positionMit(gegenkontoKeines);
+
+      var bestand = await repo.ladeBestand();
+      expect(
+        bestand.konten.map((k) => (k.id, k.name, k.art, k.bestand, k.hauptkonto, k.position)),
+        [
+          (giro, 'Girokonto', kontoartGirokonto, true, true, 1),
+          (tagesgeld, 'Tagesgeld Beispielbank', kontoartTagesgeld, false, false, 2),
+        ],
+      );
+      expect(
+        bestand.konten.map((k) => (k.anfangsstand, k.anfangsstandAm, k.geschlossenAm)),
+        [(null, null, null), (1200.0, tag(1, 1), null)],
+      );
+      expect(
+        {
+          for (final v in bestand.kontoverweise)
+            '${v.tabelle} ${v.id} ${v.eigenes ? 'eigen' : 'Verweis'}':
+                (v.konto, v.eigenesKonto, v.typ),
+        },
+        {
+          // Die Umbuchung nennt ihr Gegenkonto; NULL und 0 als Verweis fehlen.
+          'buchungen $umbuchung Verweis': (tagesgeld, giro, buchungstypUmbuchungAbgang),
+          // 0 an der eigenen Spalte steht da.
+          'buchungen $mitNull eigen': (0, null, buchungstypEinnahme),
+          'buchungen $aufTagesgeld eigen': (tagesgeld, null, buchungstypErstattung),
+          'zahlungen $zahlungTagesgeld eigen': (tagesgeld, null, null),
+          'importzeilen $handwahl Verweis': (7, giro, null),
+          'kontoabgleiche $abgleichId eigen': (tagesgeld, null, null),
+          'importlaeufe $laufId eigen': (0, null, null),
+          'importverlauf $verlaufId eigen': (tagesgeld, null, null),
+          'stichworte $stichwortId Verweis': (tagesgeld, null, null),
+          'ausgaben $ausgabeId Verweis': (tagesgeld, null, null),
+          'vertraege $vertragId Verweis': (8, null, null),
+          'vermoegenspositionen $positionId Verweis': (tagesgeld, null, null),
+        },
+      );
+      Pruefkontoverweis verweis(String tabelle, int id, {required bool eigenes}) => bestand
+          .kontoverweise
+          .singleWhere((v) => v.tabelle == tabelle && v.id == id && v.eigenes == eigenes);
+      // Die Wirkung auf den Kontostand: mit Vorzeichen, nur an eigenen Zeilen.
+      expect(verweis('buchungen', aufTagesgeld, eigenes: true).wirkung, closeTo(5, 0.001));
+      expect(verweis('buchungen', mitNull, eigenes: true).wirkung, closeTo(50, 0.001));
+      expect(verweis('zahlungen', zahlungTagesgeld, eigenes: true).wirkung, closeTo(30, 0.001));
+      expect(verweis('buchungen', umbuchung, eigenes: false).wirkung, isNull);
+      final zeile = verweis('buchungen', umbuchung, eigenes: false);
+      expect(
+        (zeile.bezeichnung, zeile.datum, zeile.betrag),
+        ('$buchungstypUmbuchungAbgang 5', tag(10, 5), 100.0),
+      );
+      final lauf = verweis('importlaeufe', laufId, eigenes: true);
+      expect((lauf.bezeichnung, lauf.datum), ('auszug.csv', tag(12, 1)));
+      // Alle Buchungen und Zahlungen ohne Konto, auch die Umbuchung.
+      expect(bestand.ohneKontoId.map((b) => b.datum), [tag(10, 5), tag(10, 5), tag(10, 7)]);
+      expect(bestand.ohneKontoId.map((b) => b.wirkung), [
+        closeTo(-20, 0.001),
+        closeTo(-100, 0.001),
+        closeTo(-49, 0.001),
+      ]);
+
+      // Ohne Konto aus der Umstellung gehört eine leere Spalte zu keinem Konto.
+      await db.customStatement('UPDATE konten SET bestand = 0');
+      bestand = await repo.ladeBestand();
+      expect(verweis('buchungen', umbuchung, eigenes: false).eigenesKonto, isNull);
+      expect(verweis('importzeilen', handwahl, eigenes: false).eigenesKonto, isNull);
+    });
+
+    test('die Kategorie vor dem Umstellen ist ein Träger, nur bei wirksamem Typ davor', () async {
+      final umgestellt = await buchung(buchungstypUmbuchungZugang,
+          kategorie: buchungskategorieUmbuchung,
+          vorherTyp: buchungstypAusgabe,
+          vorherKategorie: 'Blumen');
+      await buchung(buchungstypUmbuchungZugang,
+          kategorie: buchungskategorieUmbuchung,
+          vorherTyp: buchungstypUmbuchungAbgang,
+          vorherKategorie: 'Gibt es nicht');
+      final einnahme = await buchung(buchungstypEinnahme,
+          kategorie: 'Gehalt', vorherTyp: buchungstypEinnahme, vorherKategorie: 'Gehalt');
+
+      final bestand = await repo.ladeBestand();
+      expect(
+        [
+          for (final t in bestand.traeger)
+            if (t.tabelle == Prueftabelle.buchungenVorher)
+              (t.kennung, t.bezeichnung, t.kategorie, t.einnahme),
+        ],
+        [
+          ('$umgestellt', '$buchungstypUmbuchungZugang 5', 'Blumen', false),
+          ('$einnahme', '$buchungstypEinnahme 5', 'Gehalt', true),
+        ],
+      );
+
+      final befund = (await repo.pruefe()).single;
+      expect(
+        (befund.art, befund.bezug, befund.einnahmen),
+        (Befundart.kategorieFehlt, 'Blumen', false),
+      );
+      expect(
+        befund.zeilen.map((z) => (z.tabelle, z.kennung)),
+        [(Prueftabelle.buchungenVorher, '$umgestellt')],
+      );
+    });
+
+    test('Konto aus der Umstellung festlegen lässt genau eines stehen', () async {
+      final giro = await girokonto();
+      final alltag = await konto('Giro Alltag', bestand: true);
+      final befund = (await repo.pruefe()).single;
+      expect(befund.art, Befundart.bestandskontoUngueltig);
+      expect(ids(befund), [giro, alltag]);
+
+      expect(await repo.bestandskontoFestlegen(alltag), 1);
+      expect(
+        {for (final k in await db.select(db.konten).get()) k.id: (k.bestand, k.hauptkonto)},
+        {giro: (false, true), alltag: (true, false)},
+      );
+      expect(await repo.pruefe(), isEmpty);
+
+      // Ein Konto, das es nicht mehr gibt, ändert nichts.
+      expect(await repo.bestandskontoFestlegen(alltag + 100), 0);
+      expect(
+        {for (final k in await db.select(db.konten).get()) k.id: k.bestand},
+        {giro: false, alltag: true},
+      );
+    });
+
+    test('ohne jedes Konto legt die Abhilfe das Girokonto wieder an', () async {
+      final ohneKonto = await buchung(buchungstypAusgabe);
+      await db.delete(db.konten).go();
+      final befund = (await repo.pruefe()).single;
+      expect(befund.art, Befundart.bestandskontoUngueltig);
+      expect(befund.zeilen, isEmpty);
+
+      expect(await repo.bestandskontoAnlegen(), isTrue);
+      final neu = await db.select(db.konten).getSingle();
+      expect(
+        (neu.name, neu.art, neu.bestand, neu.hauptkonto, neu.position),
+        (bestandskontoName, kontoartGirokonto, true, true, 1),
+      );
+      // Die Buchung ohne Konto gehört sofort zum neuen Konto.
+      expect(
+        (await (db.select(db.buchungen)..where((b) => b.id.equals(ohneKonto))).getSingle())
+            .kontoId,
+        isNull,
+      );
+      expect(await repo.pruefe(), isEmpty);
+
+      // Gibt es inzwischen ein Konto, legt sie keines an.
+      expect(await repo.bestandskontoAnlegen(), isFalse);
+      expect(await db.select(db.konten).get(), hasLength(1));
+    });
+
+    test('Bewegungen zuordnen schreibt nur, wo das Konto noch fehlt', () async {
+      final giro = await girokonto();
+      final tagesgeld = await konto('Tagesgeld Beispielbank', art: kontoartTagesgeld);
+      await vertrag('Strom');
+      final neun = await buchung(buchungstypAusgabe, kontoId: 9, gegenkontoId: tagesgeld);
+      final null0 = await buchung(buchungstypAusgabe, kontoId: 0);
+      final aufGiro = await buchung(buchungstypAusgabe, kontoId: giro);
+      final ohne = await buchung(buchungstypAusgabe);
+      final zahlung9 = await zahlungAuf(9);
+      final zahlungGiro = await zahlungAuf(giro);
+      final zeile9 = await importzeile(kontoId: 9);
+
+      expect((await repo.pruefe()).map((b) => (b.art, b.bezug)), [
+        (Befundart.bewegungOhneKonto, '0'),
+        (Befundart.bewegungOhneKonto, '9'),
+      ]);
+      final vorher =
+          await (db.select(db.buchungen)..where((b) => b.id.equals(neun))).getSingle();
+
+      // Ein Konto, das es nicht gibt, ändert nichts.
+      await expectLater(
+        repo.bewegungenZuordnen(
+          buchungen: [neun],
+          zahlungen: const [],
+          importzeilen: const [],
+          kontoId: tagesgeld + 100,
+        ),
+        throwsA(isA<KontoFehlt>()),
+      );
+
+      expect(
+        await repo.bewegungenZuordnen(
+          buchungen: [neun, null0, aufGiro, ohne],
+          zahlungen: [zahlung9, zahlungGiro],
+          importzeilen: [zeile9],
+          kontoId: tagesgeld,
+        ),
+        4,
+      );
+      expect(
+        {for (final b in await db.select(db.buchungen).get()) b.id: b.kontoId},
+        {neun: tagesgeld, null0: tagesgeld, aufGiro: giro, ohne: null},
+      );
+      expect(
+        {for (final z in await db.select(db.zahlungen).get()) z.id: z.kontoId},
+        {zahlung9: tagesgeld, zahlungGiro: giro},
+      );
+      expect((await db.select(db.importzeilen).getSingle()).kontoId, tagesgeld);
+      // Keine andere Spalte ändert sich.
+      final nachher =
+          await (db.select(db.buchungen)..where((b) => b.id.equals(neun))).getSingle();
+      expect(nachher.copyWith(kontoId: const Value(9)), vorher);
+      expect(await repo.pruefe(), isEmpty);
+
+      expect(
+        await repo.bewegungenZuordnen(
+          buchungen: [neun, null0],
+          zahlungen: [zahlung9],
+          importzeilen: [zeile9],
+          kontoId: giro,
+        ),
+        0,
+      );
+    });
+
+    group('Kontoverweise zuordnen und entfernen', () {
+      // Je Tabelle: eine Zeile mit diesem Verweis anlegen und ihn lesen.
+      final tabellen = <String, (Future<int> Function(int?), Future<int?> Function(int))>{
+        Prueftabelle.buchungen: (
+          (v) => buchung(buchungstypUmbuchungAbgang, kontoId: 1, gegenkontoId: v),
+          (id) async =>
+              (await (db.select(db.buchungen)..where((b) => b.id.equals(id))).getSingle())
+                  .gegenkontoId,
+        ),
+        Prueftabelle.stichworte: (
+          stichwortMit,
+          (id) async =>
+              (await (db.select(db.stichworte)..where((s) => s.id.equals(id))).getSingle())
+                  .gegenkontoId,
+        ),
+        Prueftabelle.importzeilen: (
+          (v) => importzeile(kontoId: 1, gegenkonto: v),
+          (id) async =>
+              (await (db.select(db.importzeilen)..where((i) => i.id.equals(id))).getSingle())
+                  .gegenkontoManuell,
+        ),
+        Prueftabelle.ausgaben: (
+          ausgabeMit,
+          (id) async =>
+              (await (db.select(db.ausgaben)..where((a) => a.id.equals(id))).getSingle())
+                  .zielkontoId,
+        ),
+        Prueftabelle.vertraege: (
+          vertragMit,
+          (id) async =>
+              (await (db.select(db.vertraege)..where((v) => v.id.equals(id))).getSingle())
+                  .zielkontoId,
+        ),
+        Prueftabelle.vermoegenspositionen: (
+          positionMit,
+          (id) async => (await (db.select(db.vermoegenspositionen)
+                    ..where((p) => p.id.equals(id)))
+                  .getSingle())
+              .kontoId,
+        ),
+      };
+
+      for (final MapEntry(key: tabelle, value: (anlegen, lesen)) in tabellen.entries) {
+        test(tabelle, () async {
+          final giro = await girokonto();
+          final tagesgeld = await konto('Tagesgeld Beispielbank', art: kontoartTagesgeld);
+          final insLeere = await anlegen(9);
+          final nochEine = await anlegen(9);
+          final gueltig = await anlegen(giro);
+          final ohne = await anlegen(null);
+          final alle = [insLeere, nochEine, gueltig, ohne];
+
+          await expectLater(
+            repo.kontoverweiseZuordnen(tabelle, [insLeere], tagesgeld + 100),
+            throwsA(isA<KontoFehlt>()),
+          );
+          expect(await lesen(insLeere), 9);
+
+          expect(await repo.kontoverweiseZuordnen(tabelle, [insLeere, gueltig, ohne], tagesgeld),
+              1);
+          expect(await repo.kontoverweiseZuordnen(tabelle, [insLeere], giro), 0);
+          expect(await repo.kontoverweiseEntfernen(tabelle, alle), 1);
+          expect(await repo.kontoverweiseEntfernen(tabelle, alle), 0);
+          expect(
+            [for (final id in alle) await lesen(id)],
+            [tagesgeld, null, giro, null],
+          );
+          // Die eigene Kontospalte bleibt.
+          if (tabelle == Prueftabelle.buchungen) {
+            expect(
+              {for (final b in await db.select(db.buchungen).get()) b.kontoId},
+              {1},
+            );
+          }
+          if (tabelle == Prueftabelle.importzeilen) {
+            expect(
+              {for (final i in await db.select(db.importzeilen).get()) i.kontoId},
+              {1},
+            );
+          }
+        });
+      }
+
+      test('an der Handwahl gelten 0 und negative Werte als „keines“', () async {
+        final keines = await importzeile(gegenkonto: gegenkontoKeines);
+        final negativ = await importzeile(gegenkonto: -1);
+        expect(await repo.kontoverweiseEntfernen(Prueftabelle.importzeilen, [keines, negativ]), 0);
+        expect(
+          {for (final i in await db.select(db.importzeilen).get()) i.id: i.gegenkontoManuell},
+          {keines: gegenkontoKeines, negativ: -1},
+        );
+      });
+
+      test('eine Tabelle ohne Kontoverweis', () {
+        for (final tabelle in [Prueftabelle.zahlungen, Prueftabelle.konten, 'gibt_es_nicht']) {
+          expect(() => repo.kontoverweiseZuordnen(tabelle, [1], 1), throwsArgumentError);
+          expect(() => repo.kontoverweiseEntfernen(tabelle, [1]), throwsArgumentError);
+        }
+      });
+    });
+
+    test('Zeilen ohne Konto löschen – nur in der genannten Tabelle', () async {
+      final giro = await girokonto();
+      final abgleiche = [await abgleich(9, 1), await abgleich(0, 2), await abgleich(giro, 3)];
+      final laeufe = [await einlesevorgang(9), await einlesevorgang(0), await einlesevorgang(giro)];
+      final verlauf = [
+        await verlaufseintrag(9),
+        await verlaufseintrag(0),
+        await verlaufseintrag(giro),
+      ];
+      expect((await repo.pruefe()).map((b) => (b.art, b.bezug, ids(b).length)), [
+        (Befundart.kontozeileOhneKonto, Prueftabelle.kontoabgleiche, 2),
+        (Befundart.kontozeileOhneKonto, Prueftabelle.importlaeufe, 2),
+        (Befundart.kontozeileOhneKonto, Prueftabelle.importverlauf, 2),
+      ]);
+
+      // Dieselben Kennungen in einer anderen Tabelle bleiben stehen.
+      expect(await repo.kontozeilenLoeschen(Prueftabelle.importlaeufe, laeufe), 2);
+      expect(await repo.kontozeilenLoeschen(Prueftabelle.importlaeufe, laeufe), 0);
+      expect([for (final a in await db.select(db.kontoabgleiche).get()) a.id], abgleiche);
+      expect([for (final v in await db.select(db.importverlauf).get()) v.id], verlauf);
+      expect([for (final l in await db.select(db.importlaeufe).get()) l.id], [laeufe.last]);
+
+      expect(await repo.kontozeilenLoeschen(Prueftabelle.kontoabgleiche, abgleiche), 2);
+      expect(await repo.kontozeilenLoeschen(Prueftabelle.importverlauf, verlauf), 2);
+      expect([for (final a in await db.select(db.kontoabgleiche).get()) a.id], [abgleiche.last]);
+      expect([for (final v in await db.select(db.importverlauf).get()) v.id], [verlauf.last]);
+      expect(await repo.pruefe(), isEmpty);
+
+      for (final tabelle in [Prueftabelle.buchungen, Prueftabelle.konten, 'gibt_es_nicht']) {
+        expect(() => repo.kontozeilenLoeschen(tabelle, [1]), throwsArgumentError);
+      }
+    });
+
+    test('Anfangsstand entfernen nur, solange er halb ist', () async {
+      final giro = await girokonto();
+      final nurDatum = await konto('Depot neu', anfangsstandAm: tag(10, 1));
+      final nurBetrag = await konto('Sparplan', position: 3, anfangsstand: 250);
+      final ganz =
+          await konto('Giro Alltag', position: 4, anfangsstand: 0, anfangsstandAm: tag(1, 1));
+      final leer = await konto('Tagesgeld Beispielbank', position: 5);
+      final abgleichId = await abgleich(nurDatum, 31);
+      expect((await repo.pruefe()).map((b) => (b.art, b.bezug)), [
+        (Befundart.anfangsstandHalb, 'Depot neu'),
+        (Befundart.anfangsstandHalb, 'Sparplan'),
+      ]);
+
+      expect(await repo.anfangsstandEntfernen(nurDatum), 1);
+      expect(await repo.anfangsstandEntfernen(nurDatum), 0);
+      expect(await repo.anfangsstandEntfernen(nurBetrag), 1);
+      expect(await repo.anfangsstandEntfernen(ganz), 0);
+      expect(await repo.anfangsstandEntfernen(leer), 0);
+      expect(
+        {
+          for (final k in await db.select(db.konten).get())
+            k.id: (k.anfangsstand, k.anfangsstandAm),
+        },
+        {
+          giro: (null, null),
+          nurDatum: (null, null),
+          nurBetrag: (null, null),
+          ganz: (0.0, tag(1, 1)),
+          leer: (null, null),
+        },
+      );
+      // Abgleiche bleiben.
+      expect((await db.select(db.kontoabgleiche).getSingle()).id, abgleichId);
+      expect(await repo.pruefe(), isEmpty);
+    });
+
+    test('als Erstattung führen lässt Buchungen mit Gegenkonto stehen', () async {
+      final tagesgeld = await konto('Tagesgeld Beispielbank', art: kontoartTagesgeld);
+      final mitKonto = await buchung(buchungstypEinnahme, gegenkontoId: tagesgeld);
+      final mitNull = await buchung(buchungstypEinnahme, gegenkontoId: gegenkontoKeines);
+      final ohne = await buchung(buchungstypEinnahme);
+
+      expect(await repo.alsErstattungFuehren('Lebensmittel', [mitKonto, mitNull, ohne]), 2);
+      expect(
+        {for (final b in await db.select(db.buchungen).get()) b.id: (b.typ, b.kontoId)},
+        {
+          mitKonto: (buchungstypEinnahme, null),
+          mitNull: (buchungstypErstattung, null),
+          ohne: (buchungstypErstattung, null),
+        },
+      );
+    });
+
+    test('als Erstattung führen nimmt das eigene Konto als Gegenkonto mit', () async {
+      final giro = await girokonto();
+      final tagesgeld = await konto('Tagesgeld Beispielbank', art: kontoartTagesgeld);
+      // Leere Kontospalte: das eigene Konto ist das aus der Umstellung.
+      final ohneKonto = await buchung(buchungstypEinnahme, gegenkontoId: giro);
+      final mitKonto = await buchung(buchungstypEinnahme,
+          kontoId: tagesgeld, gegenkontoId: tagesgeld, tagImOktober: 6);
+      // Gegenprobe: fremdes und unbekanntes Gegenkonto bleiben stehen.
+      final fremd = await buchung(buchungstypEinnahme, gegenkontoId: tagesgeld, tagImOktober: 7);
+      final fremdMitKonto = await buchung(buchungstypEinnahme,
+          kontoId: tagesgeld, gegenkontoId: giro, tagImOktober: 8);
+      final unbekannt = await buchung(buchungstypEinnahme, gegenkontoId: 99, tagImOktober: 9);
+
+      final angebot = (await repo.pruefe())
+          .where((b) => b.art == Befundart.einnahmeUnterAusgaben)
+          .map((b) => (b.bezug, b.zeilen.map((z) => z.kennung).join(', ')));
+      expect(angebot, [('Lebensmittel', '$ohneKonto, $mitKonto')]);
+
+      expect(
+        await repo.alsErstattungFuehren(
+            'Lebensmittel', [ohneKonto, mitKonto, fremd, fremdMitKonto, unbekannt]),
+        2,
+      );
+      expect(
+        {
+          for (final b in await db.select(db.buchungen).get())
+            b.id: (b.typ, b.kontoId, b.gegenkontoId),
+        },
+        {
+          ohneKonto: (buchungstypErstattung, null, giro),
+          mitKonto: (buchungstypErstattung, tagesgeld, tagesgeld),
+          fremd: (buchungstypEinnahme, null, tagesgeld),
+          fremdMitKonto: (buchungstypEinnahme, tagesgeld, giro),
+          unbekannt: (buchungstypEinnahme, null, 99),
+        },
+      );
     });
   });
 }
