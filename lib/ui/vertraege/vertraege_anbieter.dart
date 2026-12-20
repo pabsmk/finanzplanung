@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/misc.dart' show ProviderBase;
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
+import '../../domain/posten/monatswert.dart' show rhythmusMonate;
+import '../../domain/termine/zahltermine.dart';
 import '../../domain/verlauf/verlauf.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../../domain/vertraege/vertragslauf.dart';
@@ -18,6 +20,7 @@ class VertragMitStand {
     required this.lauf,
     required this.fristen,
     required this.zahlungen,
+    this.beitragstermin,
   });
 
   final VertragZeile vertrag;
@@ -30,6 +33,17 @@ class VertragMitStand {
   final Vertragslauf lauf;
   final Vertragsfristen fristen;
   final Zahlungsstand zahlungen;
+
+  /// Nächster Zahltag eines vierteljährlich, halbjährlich oder jährlich
+  /// zahlenden Vertrags, an dem ein Beitrag über 0 gilt; `null`, wenn keiner
+  /// ansteht.
+  final Beitragstermin? beitragstermin;
+
+  /// Tag unter dem Intervall in der Liste: die Fälligkeit des Zahlungschecks,
+  /// ohne Zahlung der Beitragstermin; nur bei Rhythmus.
+  DateTime? get naechsterBeitragstag => rhythmusMonate(lauf.zahlungenProJahr) == null
+      ? null
+      : zahlungen.naechsteFaelligkeit ?? beitragstermin?.datum;
 
   /// Ob der Status „Aktiv“ ist – nur der Status, nicht ob der Vertrag zählt.
   bool get statusAktiv => vertrag.status == _statusAktiv;
@@ -139,6 +153,32 @@ final vertragsuebersichtProvider = Provider<AsyncValue<List<VertragMitStand>>>((
       planjahr: planjahr,
       toleranzTage: toleranz,
     );
+    final stand = berechneZahlungsstand(
+      betrag: v.betrag,
+      zahlungenProJahr: intervalle.requireValue[v.intervall],
+      aktiv: lauf.zaehlt,
+      zahlungen: [
+        for (final z in zahlungen.requireValue)
+          if (z.zuordnung == v.name) (datum: z.datum, betrag: z.betrag),
+      ],
+      stichtag: stichtag,
+      planjahr: planjahr,
+      toleranzTage: toleranz,
+      ende: v.endetAm,
+      abweichungFuerZahlung: lauf.abweichungFuerZahlung,
+      betragstoleranz: v.betragstoleranz,
+    );
+    // Ohne erfasste Zahlung nennt „Vertragsjahr beginnt am“ den Zahltag, erst
+    // ohne beides der Beginn. An einem Tag ohne Beitrag ist nichts zu zahlen.
+    final termin = naechsterBeitragstermin(
+      zahlungenProJahr: lauf.zahlungenProJahr,
+      laeuft: lauf.laeuftAmStichtag,
+      beginn: v.beginn,
+      vertragsjahrAb: v.laufzeitAb,
+      endetAm: v.endetAm,
+      letzteZahlung: stand.letzteZahlung,
+      stichtag: stichtag,
+    );
     liste.add(VertragMitStand(
       vertrag: v,
       beitraege: beitraegeDesVertrags,
@@ -157,21 +197,9 @@ final vertragsuebersichtProvider = Provider<AsyncValue<List<VertragMitStand>>>((
         kuendigungsfristTage: v.kuendigungsfristTage,
         laufzeitAb: v.laufzeitAb,
       ),
-      zahlungen: berechneZahlungsstand(
-        betrag: v.betrag,
-        zahlungenProJahr: intervalle.requireValue[v.intervall],
-        aktiv: lauf.zaehlt,
-        zahlungen: [
-          for (final z in zahlungen.requireValue)
-            if (z.zuordnung == v.name) (datum: z.datum, betrag: z.betrag),
-        ],
-        stichtag: stichtag,
-        planjahr: planjahr,
-        toleranzTage: toleranz,
-        ende: v.endetAm,
-        abweichungFuerZahlung: lauf.abweichungFuerZahlung,
-        betragstoleranz: v.betragstoleranz,
-      ),
+      zahlungen: stand,
+      beitragstermin:
+          termin == null || lauf.betragAm(termin.datum) <= 0.005 ? null : termin,
     ));
   }
   return AsyncData(liste);

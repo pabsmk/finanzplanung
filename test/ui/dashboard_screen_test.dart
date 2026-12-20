@@ -2,6 +2,8 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/erledigte_termine_repository.dart';
+import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -116,7 +118,8 @@ void main() {
       // Strom: Betrag weicht ab. Fernseher: eine Rate fehlt.
       '1 Vertrag',
       '1 Kredit',
-      '${soll['termineDringend']} Termine',
+      // Die App nennt zusätzlich den fälligen Beitrag der Kfz-Versicherung am 02.01.2027.
+      '${(soll['termineDringend'] as int) + 1} Termine',
       // Gehälter und Kindergeld sind im Haushaltsbuch wie geplant eingegangen.
       'keine',
       // Miete, Deutschlandticket, Kita und ETF-Sparplan sind wie geplant abgebucht.
@@ -193,6 +196,34 @@ void main() {
     await _tippe(tester, find.text('Haushaltsbuch'));
     expect(find.text('Importierte Buchungen'), findsNothing);
     expect(find.text('Neue Buchung'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein abgehakter Termin zählt nicht mehr zu den dringenden', (tester) async {
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
+    const zeile = 'Termine: überfällig oder in den nächsten 30 Tagen';
+    String chip() => tester
+        .widget<StatusChip>(find.descendant(
+          of: find.ancestor(of: find.text(zeile), matching: find.byType(InkWell)).first,
+          matching: find.byType(StatusChip),
+        ))
+        .text;
+    final vorher = int.parse(chip().split(' ').first);
+
+    // Ein eigener Termin am 31.12.2026, in 28 Tagen.
+    await tester.runAsync(() async {
+      const name = 'Freistellungsauftrag & Sparer-Pauschbetrag prüfen';
+      final termin =
+          await (db.select(db.termine)..where((t) => t.termin.equals(name))).getSingle();
+      await ErledigteTermineRepository(db).abhaken(
+        schluessel: (art: Terminart.eigener, kennung: '${termin.id}', anlass: '2026-12-31'),
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: name,
+        bereich: termin.bereich,
+      );
+    });
+    await tester.pumpAndSettle();
+    expect(chip(), '${vorher - 1} Termine');
     await beendeApp(tester);
   });
 

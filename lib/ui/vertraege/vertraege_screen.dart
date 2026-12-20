@@ -75,20 +75,7 @@ class _VertraegeScreenState extends ConsumerState<VertraegeScreen> {
   }
 
   void _vertragOeffnen(List<VertragMitStand> alle, [VertragMitStand? vertrag]) {
-    showDialog<void>(
-      context: context,
-      builder: (_) => VertragDialog(
-        bisher: vertrag?.vertrag,
-        vergebeneNamen: {
-          for (final v in alle)
-            if (v.vertrag.id != vertrag?.vertrag.id) v.vertrag.name,
-        },
-        gekuendigteNamen: {
-          for (final v in alle)
-            if (v.vertrag.id != vertrag?.vertrag.id && !v.statusAktiv) v.vertrag.name,
-        },
-      ),
-    );
+    zeigeVertragDialog(context, alle, vertrag);
   }
 
   void _zahlungErfassen(List<VertragMitStand> alle, [VertragMitStand? vertrag]) {
@@ -296,6 +283,7 @@ class _Vertragstabelle extends StatelessWidget {
         // Ein Datum steht nur da, solange noch eine Kündigungsfrist offen ist –
         // dieselbe Frage, nach der sich auch die Termine richten.
         final kuendigenBis = vertrag.fristen.fristOffen ? vertrag.fristen.kuendigenBis : null;
+        final beitragstag = vertrag.naechsterBeitragstag;
         return [
           Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -317,7 +305,21 @@ class _Vertragstabelle extends StatelessWidget {
           else
             // Auch ein großer nächster Beitrag bleibt ganz zu lesen.
             Zweizeilig(betrag, naechsteAenderungText(naechste), rechts: true, ganz: true),
-          Text(v.intervall, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
+          if (beitragstag == null)
+            Text(v.intervall, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer)
+          else
+            // Wer nicht monatlich zahlt, sieht hier, wann der nächste Beitrag
+            // fällig ist; der Betrag steht im Tooltip.
+            Tooltip(
+              message: 'Nächste Fälligkeit: ${datumText(beitragstag)} · '
+                  '${euro(vertrag.lauf.betragAm(beitragstag))}',
+              child: Zweizeilig(
+                v.intervall,
+                datumText(beitragstag),
+                obenNormal: true,
+                obenFarbe: AppFarben.textSekundaer,
+              ),
+            ),
           Text(
             kuendigenBis == null ? '–' : datumText(kuendigenBis),
             style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),

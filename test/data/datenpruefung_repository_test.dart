@@ -138,6 +138,26 @@ void main() {
     });
   });
 
+  test('ein erledigter Termin ohne Quelle ist kein Befund', () async {
+    // Der Verlauf bleibt stehen, auch wenn Vertrag oder eigener Termin gelöscht
+    // sind – das ist gewollt und keine Lücke in den Daten.
+    for (final (art, kennung, anlass) in [
+      ('kuendigungsfrist', '999', '2027-05-31'),
+      ('eigener', '999', '2026-03-01'),
+    ]) {
+      await db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+            art: art,
+            kennung: Value(kennung),
+            anlass: Value(anlass),
+            erledigtAm: tag(12, 3),
+            bezeichnung: 'Gelöscht',
+            bereich: 'Sonstiges',
+          ));
+    }
+
+    expect(await repo.pruefe(), isEmpty);
+  });
+
   test('eine Zahlung ohne Vertrag wird gefunden und lässt sich zuordnen', () async {
     await vertrag('Strom 2027');
     await zahlung(zahlungsartVertrag, 'Strom 2027', tag(4, 15), 52);

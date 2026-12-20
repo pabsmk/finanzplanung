@@ -171,6 +171,10 @@ const _sicherungVorKonten = 'Eine Sicherung aus einer Version vor 1.7.0 kennt ke
     'stehen alle Buchungen und Zahlungen wieder bei einem Konto, und Konten, Anfangsstände, '
     'Abgleiche, gemerkte Spalten und der Importverlauf sind nicht mehr da.';
 
+const _sicherungVorTerminen = 'Eine Sicherung aus einer Version vor 1.8.0 kennt keine erledigten '
+    'Termine: Danach sind Haken an Terminen, Wiederholungen und Notizen eigener Termine nicht mehr '
+    'da, und die Erinnerungen gelten wieder für alle Gruppen gleich.';
+
 const _verknuepfungen = 'Seit 1.7.1 meldet es auch ein Konto, das mit mehreren '
     'Vermögenspositionen verknüpft ist; „Verknüpfung entfernen“ lässt es an der ersten. Auch '
     'dafür öffnet es sich nicht von selbst.';
@@ -181,7 +185,9 @@ const _wegZurueck = 'Zurück zu einer älteren Version: Hat das Update die Daten
     'umgestellt – so von 1.7.0 auf 1.7.1 –, öffnet die ältere Version deine Daten, wie sie sind; '
     'an der Datei ist nichts zu tun. Führ in 1.7.0 dann unter „Daten prüfen“ keine geteilten '
     'Ausgaben zusammen: Es beachtet ihre Zielkonten nicht, sie gingen verloren. Hat das Update '
-    'umgestellt, geht es nur von Hand: Schließ die App, benenne finanzplanung.sqlite im '
+    'umgestellt – so von 1.7.0 oder 1.7.1 auf 1.8.0 –, öffnet die ältere Version die Datei nicht, '
+    'sondern meldet, dass die Datenbank aus einer neueren Version stammt. Zurück geht es dann nur '
+    'von Hand: Schließ die App, benenne finanzplanung.sqlite im '
     'Datenordner um und gib der Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…) den '
     'Namen finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. Eine ältere '
     'Kopie gehört zu einem früheren Update und enthält dessen Stand.';
@@ -598,11 +604,125 @@ void main() {
         'Frist geprüft – läuft weiter',
         'Vertrag endet',
         'Sonderkündigung prüfen',
+        'Beitrag fällig',
         '01.04.',
         'Versicherungsbeiträge im Jahr',
       ]) {
         expect(text, contains(begriff));
       }
+    });
+
+    test('das Thema zu Terminen: Liste, Glocke, Gruppen, Abhaken, Wiederholung, Zahltag', () {
+      final termine =
+          hilfethemen.singleWhere((t) => t.titel == 'Termine und Benachrichtigungen');
+      expect(termine.module, [Modul.termine]);
+      final absaetze = termine.text.split('\n\n');
+      expect(absaetze, hasLength(4));
+      // Die Sätze stehen in dieser Reihenfolge: was die Liste sammelt, die Glocke, die
+      // Gruppen, das Abhaken, die Wiederholung, der Zahltag.
+      final folge = [
+        'fällige Beiträge („Beitrag fällig“), fällige und endende Einnahmen und Ausgaben,',
+        'ein Klick auf einen Termin öffnet das Modul, aus dem er kommt.',
+        'Windows erinnert dann am Tag selbst und – wählbar – bis 60 Tage vorher, auch wenn die '
+            'App geschlossen ist.',
+        'einen eigenen Vorlauf oder „Nicht erinnern“; ohne eigene Wahl gilt „Vorab erinnern“ '
+            'für alle.',
+        '„Nicht erinnern“ betrifft nur Windows: Der Termin bleibt in der Liste und auf dem '
+            'Dashboard.',
+        'Erledigte Termine bekommen keine Erinnerung mehr.',
+        'Bei wiederkehrenden Terminen erinnert Windows an jedes Vorkommen in der Vorschau der '
+            'Liste, auch wenn die Liste nur das nächste zeigt.',
+        'Vorgemerkt wird bis zum Ende der Vorschau, höchstens ein Jahr im Voraus; öffnest du die '
+            'App länger nicht, erinnert Windows an spätere Termine nicht.',
+        'erinnert Windows nur noch am Tag selbst.',
+        'bleibt in seiner Benachrichtigungsliste stehen, bis du es dort schließt',
+        'hakst du mit dem Häkchen rechts in der Zeile ab – mit Datum und, wenn du magst, einer '
+            'Notiz.',
+        'Der Termin verschwindet dann aus der Liste, aus der Zahl „Dringend“ und aus den '
+            'Erinnerungen;',
+        'unter „Erledigt“ findest du ihn wieder',
+        'wählst du „Läuft weiter“, wenn sich der Vertrag verlängert – dasselbe wie „Frist '
+            'geprüft – läuft weiter“ am Vertrag –, sonst „Erledigt“.',
+        'Nach „Erledigt“ steht am Vertrag „Frist geprüft“.',
+        'trägst du mit „Gekündigt“ das Enddatum ein.',
+        'Ablesungen, Vorräte und „Beitrag fällig“ erledigen sich durch deine Eingaben von '
+            'selbst;',
+        'letzte Raten, Sparziele und Abrechnungen verschwinden 30 Tage nach ihrem Datum, '
+            '„Vertrag endet“ sowie fällige und endende Einnahmen und Ausgaben am Tag danach.',
+        'Diese Termine haben kein Häkchen.',
+        'Das Abhaken der Steuererklärung blättert das Steuerjahr nicht weiter.',
+        'monatlich, vierteljährlich, halbjährlich, jährlich, alle 2 Jahre oder alle … Monate',
+        'gilt der Monatsletzte (aus dem 31.01. wird der 28.02., danach wieder der 31.03.)',
+        'Die Liste zeigt je Reihe den nächsten Termin; verstrichene Termine der letzten 30 Tage '
+            'bleiben als überfällig daneben stehen, bis du sie abhakst.',
+        'Legst du eine Reihe mit einem Datum in der Vergangenheit an, nennt der Dialog solche '
+            'überfälligen Termine gleich mit.',
+        'Unter „Eigene Termine“ steht jede Reihe einmal mit ihrem nächsten Termin.',
+        'Ändern und Löschen gelten immer für die ganze Reihe; erledigte Termine bleiben dabei im '
+            'Verlauf.',
+        'Eine Notiz zum Termin steht in der Liste klein unter dem Namen.',
+        'als „Beitrag fällig“, „Einnahme fällig“ oder „Ausgabe fällig“; „Einnahme endet“ und '
+            '„Ausgabe endet“',
+        'kein künftiges Datum.',
+        'Ein Tag im laufenden Jahr nimmt die Monate davor aus dem Plan; liegt die erste Zahlung '
+            'nicht vor, nimm einen Zahltag aus einem früheren Jahr.',
+        'Bei Verträgen geht die letzte erfasste Zahlung vor, danach „Vertragsjahr beginnt am“, '
+            'wenn gesetzt.',
+        'Ohne Beginn bleibt ein Posten übers Jahr verteilt und bekommt keinen Termin; ein '
+            'Vertrag bekommt keinen, wenn ihm dazu Zahlung und „Vertragsjahr beginnt am“ fehlen.',
+      ];
+      var ab = 0;
+      for (final teil in folge) {
+        final stelle = termine.text.indexOf(teil, ab);
+        expect(stelle, greaterThanOrEqualTo(0), reason: teil);
+        ab = stelle + teil.length;
+      }
+      expect(absaetze[0], startsWith('„Termine & Fristen“ sammelt'));
+      expect(absaetze[1], startsWith('Was erledigt ist, hakst du'));
+      expect(absaetze[2], startsWith('Eigene Termine können sich wiederholen'));
+      expect(absaetze[3], startsWith('Vierteljährliche, halbjährliche und jährliche Beträge'));
+      expect(termine.text, isNot(contains('einige Tage vorher')));
+      expect(termine.text, isNot(contains('Info-Center')));
+      // Mit Verlängerung steht am Vertrag „Verlängert bis …“, nicht „Frist geprüft“.
+      expect(termine.text, isNot(contains('„Erledigt“; am Vertrag steht danach')));
+      // Ein Vertrag bekommt seinen Termin auch ohne Beginn aus Zahlung oder Vertragsjahr.
+      expect(termine.text, isNot(contains('Ohne Beginn bleibt ein Betrag')));
+      // Hinter dem Häkchen steht bei Terminen aus einem Modul noch der Pfeil.
+      expect(termine.text, isNot(contains('am Ende der Zeile')));
+      // „Vertrag endet“ verschwindet am Folgetag, ohne dass du etwas einträgst.
+      expect(termine.text, isNot(contains('„Vertrag endet“ und „Beitrag fällig“ erledigen')));
+      // Eine monatliche Reihe kann zwei verstrichene Termine in der Rückschau haben.
+      expect(termine.text, isNot(contains('ein verstrichener bleibt')));
+      // Erinnert wird nur, was in der Vorschau liegt – nicht an jedes Vorkommen ohne Grenze.
+      expect(termine.text, isNot(contains('an jedes Vorkommen, auch wenn')));
+    });
+
+    test('Planen nennt den Zahltag aus dem Vertragsjahr und „Frist geprüft“ ohne Verlängerung',
+        () {
+      final planen = hilfethemen
+          .singleWhere((t) => t.titel == 'Planen: Einnahmen, Ausgaben, Verträge und Kredite')
+          .text;
+      expect(planen, contains('Bei vierteljährlichen, halbjährlichen und jährlichen Verträgen '
+          'nennt „Vertragsjahr beginnt am“ ohne erfasste Zahlung auch den Zahltag.'));
+      expect(planen, contains('bei einem Vertrag ohne Verlängerung heißt der Knopf „Frist '
+          'geprüft“, und die Frist mahnt danach nicht mehr – auch nicht nach ihrem Ablauf.'));
+      // Die Umstellung trägt eine schon vorhandene Prüfung nicht in den Verlauf ein.
+      expect(planen, contains('Beides steht ab dann als erledigter Termin unter „Termine & '
+          'Fristen“ (eine Prüfung aus einer älteren Version steht nur am Vertrag), und „Prüfung '
+          'zurücknehmen“ nimmt es zurück.'));
+      // Maßgeblich ist das kündbare Ende; der Beginn zählt nur ohne „Vertragsjahr beginnt am“.
+      expect(planen, contains('Rückt das kündbare Ende danach auf einen anderen Tag – etwa weil du '
+          'die Laufzeit, „Vertragsjahr beginnt am“ oder, wenn das leer ist, den Beginn änderst –, '
+          'gilt die Prüfung nicht mehr.'));
+      expect(planen, isNot(contains('Änderst du danach Beginn oder Laufzeit')));
+    });
+
+    test('die Eingabetaste macht in der Notiz eines eigenen Termins eine neue Zeile, '
+        'beim Abhaken nicht', () {
+      final tastatur = hilfethemen.last.text.replaceAll('\n', ' ');
+      expect(tastatur, contains('in der Notiz eines Vertrags beginnt sie eine neue Zeile, ebenso '
+          'in der Notiz eines eigenen Termins, nicht aber in der Notiz beim Abhaken; in '
+          'Rückfragen bestätigt sie nichts.'));
     });
 
     test('die Kurzanleitung beschreibt Betragsverlauf, Umschalter und Zahlungen', () {
@@ -621,6 +741,8 @@ void main() {
         'der vor dem Buchungstag geendet hat',
         'in der Detailansicht eines Vertrags oder Kredits eine Zahlung,',
         'in der Notiz eines Vertrags beginnt sie eine neue Zeile',
+        'ebenso in der Notiz eines eigenen Termins',
+        'Ändern und Löschen gelten immer für die ganze Reihe',
       ]) {
         expect(text, contains(teil));
       }
@@ -731,7 +853,7 @@ void main() {
         contains('oder löschst sie. $_gezahltVon Die Vertragsliste'),
       );
       final daten = thema('Daten, Sicherung und Updates').text;
-      expect(daten, contains('liegen. $_sicherungVorKonten\n\n'));
+      expect(daten, contains('liegen. $_sicherungVorKonten $_sicherungVorTerminen\n\n'));
       // Die Meldung zu verknüpften Konten steht seitdem zwischen den Meldungen
       // und dem Weg zurück zu einer älteren Version.
       expect(daten, contains('nicht von selbst. $_neueMeldungen $_verknuepfungen Zurück zu einer'));
@@ -744,7 +866,9 @@ void main() {
       expect(daten, contains('Zurück zu einer älteren Version: Hat das Update die Datenbank nicht '
           'umgestellt'));
       expect(daten, contains('an der Datei ist nichts zu tun.'));
-      expect(daten, contains('Hat das Update umgestellt, geht es nur von Hand:'));
+      expect(daten, contains('Hat das Update umgestellt – so von 1.7.0 oder 1.7.1 auf 1.8.0 –, '
+          'öffnet die ältere Version die Datei nicht'));
+      expect(daten, contains('Zurück geht es dann nur von Hand:'));
       expect(daten, contains('Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…)'));
       expect(daten, contains(' Eine ältere Kopie gehört zu einem früheren Update und enthält '
           'dessen Stand. Ein zweiter Start'));
@@ -753,6 +877,7 @@ void main() {
       // Der bisherige Satz ohne Bedingung ist fort.
       expect(daten, isNot(contains('Zurück zu einer älteren Version geht nur von Hand')));
       expect(daten, isNot(contains('Kopie vom Stand vor dem Update')));
+      expect(daten, isNot(contains('Hat das Update umgestellt, geht es nur von Hand')));
     });
 
     test('Überträge: still gebucht wird nur ohne Gegenstück, Konten ohne Auszüge von Hand', () {
@@ -805,9 +930,12 @@ void main() {
       // Weg zurück zu einer älteren Version.
       final alle = [...hilfethemen.map((t) => t.text), hilfeUebertraege, hilfeKontenImPlan,
           hilfeKontenImAbschluss].join('\n\n');
-      expect('1.7.1'.allMatches(alle), hasLength(2));
+      expect('1.7.1'.allMatches(alle), hasLength(3));
       expect(alle, contains('Seit 1.7.1 meldet es auch'));
       expect(alle, contains('so von 1.7.0 auf 1.7.1 –,'));
+      expect('1.8.0'.allMatches(alle), hasLength(2));
+      expect(alle, contains('Sicherung aus einer Version vor 1.8.0 kennt'));
+      expect(alle, contains('so von 1.7.0 oder 1.7.1 auf 1.8.0 –,'));
     });
 
     test('mit Anfangsstand kommen zu Auswerten und Jahreswechsel je ein Absatz', () {

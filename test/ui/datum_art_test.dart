@@ -374,6 +374,52 @@ void main() {
       ]);
       await beendeApp(tester);
     });
+
+    Future<void> monatlichWaehlen(WidgetTester tester) async {
+      await _tippe(tester, find.byType(DropdownButtonFormField<int?>));
+      await _tippe(tester, find.text('monatlich').last);
+    }
+
+    testWidgets('auch „Bis“ einer Wiederholung liegt künftig', (tester) async {
+      final db = await starteApp(tester, uhr: _dezember);
+      await _tippe(tester, find.text('Termine & Fristen').first);
+      await _tippe(tester, find.text('Neuer Termin').first);
+      await tester.enterText(_feld('Termin'), 'Kfz-Steuer');
+      await tester.enterText(_feld('Datum'), '5.12.');
+      await monatlichWaehlen(tester);
+      await tester.enterText(_feld('Bis'), '15.1.');
+      await _tippe(tester, _feld('Termin'));
+      expect(_inhalt(tester, 'Datum'), '05.12.2026');
+      expect(_inhalt(tester, 'Bis'), '15.01.2027');
+      await _tippe(tester, find.text('Speichern'));
+
+      expect(find.byType(Dialog), findsNothing);
+      final t = (await tester.runAsync(() => db.select(db.termine).get()))!.single;
+      expect(
+        (datumText(t.datum), t.wiederholenMonate, datumText(t.wiederholenBis!)),
+        ('05.12.2026', 1, '15.01.2027'),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Bis“ prüft gegen das künftige Datum', (tester) async {
+      final db = await starteApp(tester, uhr: _dezember);
+      await _tippe(tester, find.text('Termine & Fristen').first);
+      await _tippe(tester, find.text('Neuer Termin').first);
+      await tester.enterText(_feld('Termin'), 'Kfz-Steuer');
+      await monatlichWaehlen(tester);
+      await tester.enterText(_feld('Bis'), '1.1.27');
+      // Gespeichert mit Enter, solange „15.1.“ noch nicht ausgeschrieben ist:
+      // Frei gelesen wäre das der 15.01.2026, und „Bis“ ginge durch.
+      await tester.enterText(_feld('Datum'), '15.1.');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.text('„Bis“ liegt vor dem Datum'), findsOneWidget);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(await termine(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
   });
 
   group('Frei: „31.12.“ am 02.01.2027 bleibt im Jahr des Stichtags', () {

@@ -221,6 +221,44 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('die Hilfe unter „Beginn (optional)“ folgt dem Intervall', (tester) async {
+    const hilfe = 'Ein Tag, an dem schon gezahlt wurde, am besten die erste Zahlung – kein '
+        'künftiger. Leer: übers Jahr verteilt.';
+    await starteApp(tester);
+    await _oeffnePosten(tester);
+    await tester.tap(find.text('Ausgaben · 0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Neue Ausgabe').first);
+    await tester.pumpAndSettle();
+    final intervall = find.widgetWithText(DropdownButtonFormField<String>, 'Intervall');
+
+    Future<void> waehle(String wert) async {
+      await tester.tap(intervall);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(wert).last);
+      await tester.pumpAndSettle();
+    }
+
+    // Monatlich ist vorgewählt: kein Zahltag aus dem Beginn, keine Hilfe.
+    expect(find.text(hilfe), findsNothing);
+    await waehle('jährlich');
+    expect(find.descendant(of: _feld('Beginn (optional)'), matching: find.text(hilfe)),
+        findsOneWidget);
+    // Im halb breiten Feld ganz zu lesen.
+    expect(tester.renderObject<RenderParagraph>(find.text(hilfe)).didExceedMaxLines, isFalse);
+    // Unter „Ende (optional)“ steht nichts.
+    expect(find.descendant(of: _feld('Ende (optional)'), matching: find.text(hilfe)),
+        findsNothing);
+
+    await waehle('monatlich');
+    expect(find.text(hilfe), findsNothing);
+    for (final wert in ['vierteljährlich', 'halbjährlich']) {
+      await waehle(wert);
+      expect(find.text(hilfe), findsOneWidget, reason: wert);
+    }
+    await beendeApp(tester);
+  });
+
   testWidgets('ein Posten lässt sich ändern und löschen', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffnePosten(tester);

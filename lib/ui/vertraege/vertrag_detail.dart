@@ -1,20 +1,26 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart' show stichtagProvider;
 import '../../core/excel/runden.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
 import '../../domain/konten/konten.dart';
+import '../../domain/termine/termine.dart';
+import '../../domain/termine/zahltermine.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../../domain/vertraege/zahlungscheck.dart';
 import '../design/tokens.dart';
 import '../einstellungen/einstellung_dialoge.dart' show anzahlText;
 import '../haushaltsbuch/konten_anbieter.dart';
 import '../shell/modulkuerzel.dart';
+import '../termine/erledigt_dialog.dart' show hakenMitNotiz;
+import '../termine/termine_anbieter.dart' show erledigteTermineRepositoryProvider;
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/tabellenkopf.dart';
 import '../widgets/verlaufskarte.dart';
@@ -148,7 +154,8 @@ class VertragDetail extends ConsumerWidget {
 }
 
 /// Die drei Kennzahlen: letzte Zahlung, Gezahltes im Planjahr gegen das
-/// Soll und die nächste Fälligkeit – Bezeichnung, Wert und Zusatz.
+/// Soll und die nächste Fälligkeit, ohne Zahlung der Beitragstermin mit seiner
+/// Herkunft – Bezeichnung, Wert und Zusatz.
 List<(String, String, String)> _kennzahlen(VertragMitStand v) {
   final z = v.zahlungen;
   final lauf = v.lauf;
@@ -188,16 +195,49 @@ List<(String, String, String)> _kennzahlen(VertragMitStand v) {
   }
 
   final faellig = z.naechsteFaelligkeit;
+  // Ohne Fälligkeit aus den Zahlungen steht der Beitragstermin da; der Zusatz
+  // sagt, woraus er gerechnet ist.
+  final termin = faellig == null ? v.beitragstermin : null;
+  final String faelligWert;
+  final String faelligZusatz;
+  if (faellig != null) {
+    faelligWert = datumText(faellig);
+    faelligZusatz = v.vertrag.intervall;
+  } else if (termin != null) {
+    faelligWert = datumText(termin.datum);
+    faelligZusatz = '${v.vertrag.intervall} · ${_herkunft(termin.herkunft)}';
+  } else {
+    faelligWert = '–';
+    faelligZusatz = 'keine Fälligkeit berechnet';
+  }
   return [
     ('Letzte Zahlung', letzteWert, letzteZusatz),
     ('Gezahlt ${lauf.planjahr}', euro(z.gezahltImPlanjahr), gezahltZusatz),
-    (
-      'Nächste Fälligkeit',
-      faellig == null ? '–' : datumText(faellig),
-      faellig == null ? 'keine Fälligkeit berechnet' : v.vertrag.intervall,
-    ),
+    ('Nächste Fälligkeit', faelligWert, faelligZusatz),
   ];
 }
+
+/// Woraus ein Beitragstermin gerechnet ist, als Zusatz der Kennzahl – kurz,
+/// damit auch „vierteljährlich“ davor im kleinsten Fenster ganz in die Karte
+/// passt. Mit einer Zahlung nennt schon der Zahlungscheck die Fälligkeit; der
+/// letzte Fall steht nur, damit keiner fehlt.
+String _herkunft(Beitragsherkunft herkunft) => switch (herkunft) {
+      Beitragsherkunft.vertragsjahr => 'aus Vertragsjahr',
+      Beitragsherkunft.beginn => 'aus Beginn',
+      Beitragsherkunft.letzteZahlung => 'aus letzter Zahlung',
+    };
+
+/// Rückfrage vor „Prüfung zurücknehmen“, wenn der Haken im Verlauf eine Notiz
+/// trägt. Es geht nichts verloren, was sich nicht neu eintragen ließe: Der
+/// Knopf „Zurücknehmen“ ist gefüllt in der Hauptfarbe, nicht rot.
+Future<bool> _pruefungZuruecknehmenFragen(BuildContext context, String fristname) => rueckfrage(
+      context,
+      titel: 'Prüfung zurücknehmen?',
+      text: '„$fristname“ gilt danach wieder als offen. Der Haken unter „Termine & Fristen“ '
+          'samt Datum und Notiz geht verloren.',
+      bestaetigen: 'Zurücknehmen',
+      gefuellt: true,
+    );
 
 /// Chips der Liste, „Kündigen bis“, die Kündigungsfrist als Text und die
 /// Knöpfe, mit denen sich eine verstrichene Frist als geprüft festhalten
@@ -206,6 +246,68 @@ class _Statuszeile extends ConsumerWidget {
   const _Statuszeile({required this.vertrag});
 
   final VertragMitStand vertrag;
+
+  /// So heißt die Kündigungsfrist dieses Vertrags in der Terminliste und im
+  /// Verlauf.
+  String get _fristname => Termineintrag.kuendigungsfrist(
+        vertrag: vertrag.vertrag.name,
+        aktiv: true,
+        kuendigenBis: null,
+      ).bezeichnung;
+
+  /// Hält die Frist zum nächsten kündbaren Ende als geprüft fest und trägt
+  /// sie als erledigt in den Verlauf ein – beides in einem Zug.
+  Future<void> _fristGeprueft(BuildContext context, WidgetRef ref) async {
+    final ende = vertrag.fristen.naechstesKuendbaresEnde;
+    if (ende == null) return;
+    final repo = ref.read(erledigteTermineRepositoryProvider);
+    final stichtag = ref.read(stichtagProvider);
+    final melder = ScaffoldMessenger.of(context);
+    try {
+      await repo.fristGeprueftAbhaken(
+        vertragId: vertrag.vertrag.id,
+        kuendbaresEnde: ende,
+        erledigtAm: stichtag,
+        bezeichnung: _fristname,
+      );
+    } on StateError {
+      // Der Vertrag wurde unterdessen gelöscht – wie beim Beitragsverlauf.
+      melder.showSnackBar(SnackBar(
+        content: Text('Den Vertrag „${vertrag.vertrag.name}“ gibt es nicht mehr.'),
+      ));
+    } catch (fehler) {
+      melder.showSnackBar(SnackBar(
+        content: Text('Der Haken ließ sich nicht speichern. (${fehlerKurz(fehler)})'),
+      ));
+    }
+  }
+
+  /// Nimmt die Prüfung samt Eintrag im Verlauf zurück. Eine Prüfung aus der
+  /// Zeit vor dem Verlauf hat dort keinen Eintrag; sie geht ebenso zurück.
+  Future<void> _pruefungZuruecknehmen(BuildContext context, WidgetRef ref) async {
+    final repo = ref.read(erledigteTermineRepositoryProvider);
+    final melder = ScaffoldMessenger.of(context);
+    final geprueftBis = vertrag.vertrag.fristGeprueftBis;
+    final name = _fristname;
+    try {
+      final eintrag = geprueftBis == null
+          ? null
+          : await repo.finde((
+              art: Terminart.kuendigungsfrist,
+              kennung: '${vertrag.vertrag.id}',
+              anlass: anlassText(geprueftBis),
+            ));
+      if (eintrag != null && hakenMitNotiz(eintrag)) {
+        if (!context.mounted) return;
+        if (!await _pruefungZuruecknehmenFragen(context, name)) return;
+      }
+      await repo.pruefungZuruecknehmen(vertrag.vertrag.id);
+    } catch (fehler) {
+      melder.showSnackBar(SnackBar(
+        content: Text('Der Haken ließ sich nicht zurücknehmen. (${fehlerKurz(fehler)})'),
+      ));
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -218,7 +320,6 @@ class _Statuszeile extends ConsumerWidget {
     final (fristTyp, fristText) = fristChip(v);
     final (zahlungTyp, zahlungText) = zahlungChip(v.zahlungen.check);
     final kuendigenBis = fristen.kuendigenBis;
-    final repo = ref.read(vertraegeRepositoryProvider);
 
     return Wrap(
       spacing: Mass.abstand12,
@@ -235,16 +336,18 @@ class _Statuszeile extends ConsumerWidget {
               : kuendigungsfristText(v.vertrag),
           style: stil,
         ),
-        // Ohne Rückfrage: Die Zeile folgt danach dem gespeicherten Stand.
+        // Eine Rückfrage nur, wenn im Verlauf eine Notiz verloren ginge; die
+        // Zeile folgt danach dem gespeicherten Stand.
         if (fristPruefbar(v))
           TextButton(
-            onPressed: () =>
-                repo.fristGeprueftSetzen(v.vertrag.id, fristen.naechstesKuendbaresEnde),
-            child: const Text('Frist geprüft – läuft weiter'),
+            onPressed: () => _fristGeprueft(context, ref),
+            child: Text(v.vertrag.verlaengerungMonate > 0
+                ? 'Frist geprüft – läuft weiter'
+                : 'Frist geprüft'),
           ),
         if (pruefungRuecknehmbar(v))
           TextButton(
-            onPressed: () => repo.fristGeprueftSetzen(v.vertrag.id, null),
+            onPressed: () => _pruefungZuruecknehmen(context, ref),
             child: const Text('Prüfung zurücknehmen'),
           ),
       ],

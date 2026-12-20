@@ -1,10 +1,20 @@
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/app/benachrichtigungsdienst.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/einstellungen_repository.dart';
+import 'package:finanzplanung/data/termine_repository.dart';
 import 'package:finanzplanung/domain/termine/erinnerungen.dart';
+import 'package:finanzplanung/domain/termine/termine.dart';
+import 'package:finanzplanung/domain/termine/termingruppen.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
+import 'package:finanzplanung/ui/termine/benachrichtigungen_anbieter.dart';
+import 'package:finanzplanung/ui/termine/benachrichtigungen_dialog.dart';
 import 'package:finanzplanung/ui/termine/benachrichtigungswaechter.dart';
+import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
+import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +50,19 @@ class _Protokoll implements Benachrichtigungsdienst {
   @override
   Future<void> zeigen({required String titel, required String text}) async =>
       gezeigt.add((titel, text));
+}
+
+/// Ein Speicher, dessen Schreiben scheitert, solange [klemmt] gilt.
+class _KlemmendeEinstellungen extends EinstellungenRepository {
+  _KlemmendeEinstellungen(super.db);
+
+  bool klemmt = true;
+
+  @override
+  Future<void> setzeMehrere(Map<Einstellung, String> werte) async {
+    if (klemmt) throw StateError('Platte voll');
+    return super.setzeMehrere(werte);
+  }
 }
 
 void main() {
@@ -301,6 +324,49 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('scheitert das Schreiben, nennt der Dialog den Fehler und lässt erneut speichern',
+      (tester) async {
+    final dienst = _Protokoll();
+    late _KlemmendeEinstellungen repo;
+    final db = await starteApp(
+      tester,
+      vorbereiten: ladeMappe,
+      ueberschreiben: [
+        benachrichtigungsdienstProvider.overrideWithValue(dienst),
+        einstellungenRepositoryProvider.overrideWith(
+          (ref) => repo = _KlemmendeEinstellungen(ref.watch(datenbankProvider)),
+        ),
+      ],
+    );
+    await abgleichen(tester);
+    final plaene = dienst.plaene.length;
+
+    await oeffneDialog(tester);
+    await waehle<int>(tester, 'Uhrzeit', '19:00 Uhr');
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text('Die Einstellungen ließen sich nicht speichern. (Bad state: Platte voll)'),
+      findsOneWidget,
+    );
+    expect(find.byType(BenachrichtigungenDialog), findsOneWidget);
+    expect(tester.widget<Dialograhmen>(find.byType(Dialograhmen)).onSpeichern, isNotNull);
+    expect(dienst.plaene, hasLength(plaene));
+    expect(await einstellung(tester, db, Einstellung.benachrichtigungStunde), '9');
+
+    repo.klemmt = false;
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BenachrichtigungenDialog), findsNothing);
+    expect(find.textContaining('ließen sich nicht speichern'), findsNothing);
+    expect(await einstellung(tester, db, Einstellung.benachrichtigungStunde), '19');
+
+    await beendeApp(tester);
+  });
+
   testWidgets('ausgeschaltet bleibt nichts vorgemerkt', (tester) async {
     final dienst = _Protokoll();
     final db = await starte(tester, dienst, vorbereiten: ladeMappe);
@@ -408,5 +474,422 @@ void main() {
     expect(find.text('7 Tage vorher · 09:00 Uhr'), findsNothing);
 
     await beendeApp(tester);
+  });
+
+  group('Erinnerungen je Gruppe', () {
+    /// Zeitpunkt, Titel und Text jeder Erinnerung – zum Vergleich ganzer Pläne.
+    List<(DateTime, String, String)> inhalt(List<Erinnerung> plan) =>
+        [for (final e in plan) (e.zeitpunkt, e.titel, e.text)];
+
+    /// Ob [plan] an einen Termin mit der Bezeichnung [termin] erinnert.
+    bool erinnertAn(List<Erinnerung> plan, String termin) =>
+        plan.any((e) => e.posten.any((p) => p.termin.eintrag.bezeichnung == termin));
+
+    /// Die Zahl im Satz „Damit sind n Erinnerungen vorgemerkt …“.
+    int vorgemerkt(WidgetTester tester) {
+      final satz = tester.widget<Text>(find.textContaining('Damit sind ')).data!;
+      return int.parse(RegExp(r'Damit sind (\d+) Erinnerungen').firstMatch(satz)!.group(1)!);
+    }
+
+    ProviderContainer behaelter(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(AppShell)));
+
+    Future<void> tuev(AppDatenbank db) => db.into(db.termine).insert(TermineCompanion.insert(
+          datum: DateTime.utc(2026, 12, 20),
+          termin: 'Hauptuntersuchung (TÜV) Auto',
+          bereich: const Value('Mobilität'),
+        ));
+
+    testWidgets('eine Gruppe auf „Nicht erinnern“ nimmt nur ihre Erinnerungen weg',
+        (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(tester, dienst, vorbereiten: (db) async {
+        await ladeMappe(db);
+        await tuev(db);
+      });
+      await abgleichen(tester);
+      expect(erinnertAn(dienst.plaene.single, 'Hauptuntersuchung (TÜV) Auto'), isTrue);
+
+      await oeffneDialog(tester);
+      await waehle<Gruppenwahl?>(tester, 'Eigene Termine', 'Nicht erinnern');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      // Sofort vorgemerkt: ohne den eigenen Termin, die Kündigungsfristen bleiben.
+      expect(dienst.plaene, hasLength(2));
+      final plan = dienst.plaene.last;
+      expect(erinnertAn(plan, 'Hauptuntersuchung (TÜV) Auto'), isFalse);
+      expect(erinnertAn(plan, 'Kündigungsfrist: Internet & Festnetz'), isTrue);
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe), 'eigene=aus');
+      // Nur Windows schweigt: Die Terminliste zeigt den Termin weiter – neben
+      // dem gleichnamigen der Mappe im März.
+      expect(find.text('Hauptuntersuchung (TÜV) Auto'), findsWidgets);
+      expect(
+        [
+          for (final t in behaelter(tester).read(terminlisteProvider).requireValue.termine)
+            if (t.eintrag.bezeichnung == 'Hauptuntersuchung (TÜV) Auto') t.datum,
+        ],
+        [DateTime.utc(2026, 12, 20), DateTime.utc(2027, 3, 15)],
+      );
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('der Stand rechnet die Wahl je Gruppe sofort mit', (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(tester, dienst, vorbereiten: ladeMappe);
+      await abgleichen(tester);
+
+      await oeffneDialog(tester);
+      final vorher = vorgemerkt(tester);
+      expect(vorher, dienst.plaene.single.length);
+
+      await waehle<Gruppenwahl?>(tester, 'Kündigungen', 'Nicht erinnern');
+      final ohneKuendigungen = vorgemerkt(tester);
+      expect(ohneKuendigungen, lessThan(vorher));
+      await waehle<Gruppenwahl?>(tester, 'Kündigungen', 'Wie oben');
+      expect(vorgemerkt(tester), vorher);
+
+      // Ungespeichert bleibt alles beim Alten.
+      await tester.tap(find.text('Abbrechen'));
+      await tester.pumpAndSettle();
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe), '');
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein kaputter Wert gilt als ohne eigene Wahl', (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(tester, dienst, vorbereiten: (db) async {
+        await ladeMappe(db);
+        await db.setzeEinstellung(
+          Einstellung.benachrichtigungJeGruppe,
+          'murks;=;kuendigungen=;eigene=zehn;steuer=0x1e',
+        );
+      });
+      await abgleichen(tester);
+      final kaputt = dienst.plaene.single;
+      expect(kaputt, isNotEmpty);
+
+      await oeffneDialog(tester);
+      expect(find.text('Wie oben'), findsNWidgets(8));
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe), '');
+      // Der Plan ohne Wert ist derselbe wie mit dem kaputten.
+      expect(inhalt(dienst.plaene.last), inhalt(kaputt));
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein erledigter Termin bekommt keine Erinnerung', (tester) async {
+      final dienst = _Protokoll();
+      await starte(tester, dienst, vorbereiten: tuev);
+      await abgleichen(tester);
+      expect(
+        [for (final e in dienst.plaene.last) e.zeitpunkt],
+        [DateTime(2026, 12, 13, 9), DateTime(2026, 12, 20, 9)],
+      );
+
+      final app = behaelter(tester);
+      final eintrag = app
+          .read(erinnerungstermineProvider)
+          .requireValue
+          .termine
+          .singleWhere((t) => t.eintrag.bezeichnung == 'Hauptuntersuchung (TÜV) Auto')
+          .eintrag;
+      final repo = app.read(erledigteTermineRepositoryProvider);
+      await tester.runAsync(() => repo.abhaken(
+            schluessel: eintrag.schluessel!,
+            erledigtAm: testStichtag,
+            bezeichnung: eintrag.bezeichnung,
+            bereich: eintrag.bereich,
+          ));
+      await tester.pumpAndSettle();
+      await abgleichen(tester);
+      expect(dienst.plaene, hasLength(2));
+      expect(erinnertAn(dienst.plaene.last, 'Hauptuntersuchung (TÜV) Auto'), isFalse);
+
+      await tester.runAsync(() => repo.zuruecknehmenSchluessel(eintrag.schluessel!));
+      await tester.pumpAndSettle();
+      await abgleichen(tester);
+      expect(dienst.plaene, hasLength(3));
+      expect(
+        [for (final e in dienst.plaene.last) e.zeitpunkt],
+        [DateTime(2026, 12, 13, 9), DateTime(2026, 12, 20, 9)],
+      );
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein abgehakter künftiger Termin fehlt im Plan, der Dialog nennt dieselbe Zahl',
+        (tester) async {
+      const termin = 'Freistellungsauftrag & Sparer-Pauschbetrag prüfen';
+      final dienst = _Protokoll();
+      await starte(tester, dienst, vorbereiten: ladeMappe);
+      await abgleichen(tester);
+      expect(erinnertAn(dienst.plaene.single, termin), isTrue);
+
+      final app = behaelter(tester);
+      final eintrag = app
+          .read(erinnerungstermineProvider)
+          .requireValue
+          .termine
+          .singleWhere((t) => t.eintrag.bezeichnung == termin)
+          .eintrag;
+      await tester.runAsync(() => app.read(erledigteTermineRepositoryProvider).abhaken(
+            schluessel: eintrag.schluessel!,
+            erledigtAm: testStichtag,
+            bezeichnung: eintrag.bezeichnung,
+            bereich: eintrag.bereich,
+          ));
+      await tester.pumpAndSettle();
+      await abgleichen(tester);
+
+      expect(dienst.plaene, hasLength(2));
+      final plan = dienst.plaene.last;
+      expect(erinnertAn(plan, termin), isFalse);
+      expect(erinnertAn(plan, 'Kündigungsfrist: Internet & Festnetz'), isTrue);
+
+      await oeffneDialog(tester);
+      expect(vorgemerkt(tester), plan.length);
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Reihe wird an jedem künftigen Vorkommen erinnert', (tester) async {
+      final dienst = _Protokoll();
+      await starte(
+        tester,
+        dienst,
+        vorbereiten: (db) => TermineRepository(db).speichern(TermineRepository.eintrag(
+          datum: DateTime.utc(2026, 12, 20),
+          termin: 'Tabletten holen',
+          bereich: 'Gesundheit',
+          wiederholenMonate: 1,
+        )),
+      );
+      await abgleichen(tester);
+
+      // Jeden Monat sieben Tage vorher und am Tag selbst, so weit die App vorausplant.
+      expect(
+        [for (final e in dienst.plaene.single) e.zeitpunkt],
+        [
+          for (var m = 0; m < 12; m++) ...[
+            DateTime(2026, 12 + m, 13, 9),
+            DateTime(2026, 12 + m, 20, 9),
+          ],
+        ],
+      );
+      expect(dienst.plaene.single.every((e) => e.titel == 'Tabletten holen'), isTrue);
+      // Die Liste zeigt nur das nächste Vorkommen, erinnert wird an jedes.
+      List<DateTime> tage(Provider<AsyncValue<Terminliste>> schicht) => [
+            for (final t in behaelter(tester).read(schicht).requireValue.termine)
+              if (t.eintrag.bezeichnung == 'Tabletten holen') t.datum,
+          ];
+      expect(tage(terminlisteProvider), [DateTime.utc(2026, 12, 20)]);
+      expect(tage(erinnerungstermineProvider), hasLength(24));
+
+      // Auch der Dialog rechnet mit jedem Vorkommen, nicht nur mit dem der Liste.
+      await oeffneDialog(tester);
+      expect(
+        find.text('Damit sind 24 Erinnerungen vorgemerkt, die nächste am 13.12.2026 um 09:00 Uhr.'),
+        findsOneWidget,
+      );
+      await waehle<Gruppenwahl?>(tester, 'Steuer und Nebenkosten', '14 Tage vorher');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(dienst.plaene, hasLength(2));
+      expect(inhalt(dienst.plaene.last), inhalt(dienst.plaene.first));
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Vorlauf außerhalb der Auswahl bleibt nach einem Wechsel wählbar',
+        (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(
+        tester,
+        dienst,
+        vorbereiten: (db) => db.setzeEinstellung(Einstellung.benachrichtigungJeGruppe, 'steuer=45'),
+      );
+      await oeffneDialog(tester);
+      await waehle<Gruppenwahl?>(tester, 'Steuer und Nebenkosten', '30 Tage vorher');
+      expect(find.text('45 Tage vorher'), findsNothing);
+
+      await waehle<Gruppenwahl?>(tester, 'Steuer und Nebenkosten', '45 Tage vorher');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe), 'steuer=45');
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('solange die Einstellungen laden, bleibt die Wahl je Gruppe gespeichert',
+        (tester) async {
+      final dienst = _Protokoll();
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.setzeEinstellung(Einstellung.benachrichtigungJeGruppe, 'eigene=aus');
+        },
+        ueberschreiben: [
+          benachrichtigungsdienstProvider.overrideWithValue(dienst),
+          erinnerungseinstellungenProvider.overrideWithValue(null),
+        ],
+      );
+      await oeffneDialog(tester);
+      // Ohne geladene Wahl lässt sich keine Gruppe ändern.
+      expect(
+        tester
+            .widgetList<DropdownButton<Gruppenwahl?>>(find.byType(DropdownButton<Gruppenwahl?>))
+            .map((f) => f.onChanged),
+        everyElement(isNull),
+      );
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe), 'eigene=aus');
+      // Ein Plan ohne die gespeicherte Wahl geht nicht an Windows.
+      expect(dienst.plaene, isEmpty);
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Einstellungen nennen abweichende Gruppen', (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(tester, dienst);
+      await tester.tap(find.text('Einstellungen'));
+      await tester.pumpAndSettle();
+      final zeile = find.text('Benachrichtigungen');
+      await tester.ensureVisible(zeile);
+      await tester.pumpAndSettle();
+      expect(find.text('Windows erinnert an Termine und Fristen'), findsOneWidget);
+
+      await tester.tap(zeile);
+      await tester.pumpAndSettle();
+      await waehle<Gruppenwahl?>(tester, 'Kündigungen', '60 Tage vorher');
+      await waehle<Gruppenwahl?>(tester, 'Ablesungen und Vorräte', 'Nicht erinnern');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(
+        await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe),
+        'kuendigungen=60;ablesungen=aus',
+      );
+      expect(find.text('1 Gruppe mit eigenem Vorlauf, 1 ohne Erinnerung'), findsOneWidget);
+      expect(find.text('Windows erinnert an Termine und Fristen'), findsNothing);
+      expect(find.text('7 Tage vorher · 09:00 Uhr'), findsOneWidget);
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Aus“ sperrt die Gruppen und behält ihre Wahl', (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(
+        tester,
+        dienst,
+        vorbereiten: (db) => db.setzeEinstellung(
+          Einstellung.benachrichtigungJeGruppe,
+          'kuendigungen=45;eigene=aus',
+        ),
+      );
+      await oeffneDialog(tester);
+      final gruppenfelder = find.byType(DropdownButton<Gruppenwahl?>);
+      expect(gruppenfelder, findsNWidgets(8));
+      expect(
+        tester.widgetList<DropdownButton<Gruppenwahl?>>(gruppenfelder).map((f) => f.onChanged),
+        everyElement(isNotNull),
+      );
+
+      await waehle<bool>(tester, 'Benachrichtigungen', 'Aus');
+      expect(
+        tester.widgetList<DropdownButton<Gruppenwahl?>>(gruppenfelder).map((f) => f.onChanged),
+        everyElement(isNull),
+      );
+      // Gesperrt zeigen die Felder ihre Wahl weiter – auch einen Vorlauf außerhalb der Auswahl.
+      expect(find.text('45 Tage vorher'), findsOneWidget);
+      expect(find.text('Nicht erinnern'), findsOneWidget);
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungen), 'nein');
+      expect(
+        await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe),
+        'kuendigungen=45;eigene=aus',
+      );
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('stehen alle Gruppen auf „Nicht erinnern“, sagt es der Stand', (tester) async {
+      final dienst = _Protokoll();
+      await starte(
+        tester,
+        dienst,
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.setzeEinstellung(
+            Einstellung.benachrichtigungJeGruppe,
+            [for (final g in Termingruppe.values) '${g.schluessel}=aus'].join(';'),
+          );
+        },
+      );
+      await abgleichen(tester);
+      expect(dienst.plaene.single, isEmpty);
+
+      await oeffneDialog(tester);
+      expect(
+        find.text(
+          'Alle Gruppen stehen auf „Nicht erinnern“ – Windows zeigt keine Erinnerungen '
+          'der Finanzplanung.',
+        ),
+        findsOneWidget,
+      );
+      await waehle<Gruppenwahl?>(tester, 'Eigene Termine', 'Wie oben');
+      expect(find.textContaining('Alle Gruppen stehen auf'), findsNothing);
+      expect(vorgemerkt(tester), greaterThan(0));
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('steht nur eine Gruppe auf „Nicht erinnern“, nennt der leere Stand keine Gruppe',
+        (tester) async {
+      final dienst = _Protokoll();
+      await starte(
+        tester,
+        dienst,
+        vorbereiten: (db) =>
+            db.setzeEinstellung(Einstellung.benachrichtigungJeGruppe, 'eigene=aus'),
+      );
+      await oeffneDialog(tester);
+      expect(
+        find.text('Derzeit steht kein Termin an, an den zu erinnern wäre.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Alle Gruppen stehen auf'), findsNothing);
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei 1100 × 700 rollt der Dialog bis „Speichern“', (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(tester, dienst, vorbereiten: ladeMappe);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await oeffneDialog(tester);
+      expect(tester.takeException(), isNull);
+
+      await waehle<Gruppenwahl?>(tester, 'Steuer und Nebenkosten', '14 Tage vorher');
+      await tester.ensureVisible(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe), 'steuer=14');
+
+      await beendeApp(tester);
+    });
   });
 }

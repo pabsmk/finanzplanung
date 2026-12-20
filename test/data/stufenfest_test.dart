@@ -422,6 +422,7 @@ void main() {
           'kontoabgleiche': 0,
           'importlaeufe': 0,
           'importverlauf': 0,
+          'erledigte_termine': 0,
         },
       );
       for (final tabelle

@@ -1,7 +1,7 @@
 /// Name und Version der App. Die Version muss zu `version:` in `pubspec.yaml`
 /// passen – ein Test achtet darauf.
 const appName = 'Finanzplanung';
-const appVersion = '1.7.1';
+const appVersion = '1.8.0';
 
 /// Rechteinhaber und Lizenz, wie sie „Über die App“ nennt.
 const appRechte = '© 2026 pabsmk · GNU General Public License, Version 3 oder später';

@@ -4,11 +4,15 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/app/benachrichtigungsdienst.dart' show uhrProvider;
+import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/domain/termine/erinnerungen.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
+import 'package:finanzplanung/domain/termine/zahltermine.dart';
 import 'package:finanzplanung/ui/termine/benachrichtigungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
+import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
@@ -103,9 +107,9 @@ void main() {
 
     final stichtag = tag(2026, 12, 3);
 
-    void anbieter() => container = ProviderContainer(overrides: [
+    void anbieter({DateTime? am}) => container = ProviderContainer(overrides: [
           datenbankProvider.overrideWithValue(db),
-          stichtagProvider.overrideWithValue(stichtag),
+          stichtagProvider.overrideWithValue(am ?? stichtag),
           // Vor der Erinnerungsstunde, damit auch Erinnerungen am Stichtag zählen.
           uhrProvider.overrideWithValue(() => DateTime(2026, 12, 3, 8)),
         ]);
@@ -121,8 +125,8 @@ void main() {
     }
 
     /// Die Termine der Verträge als (Bezeichnung, Tag), in der Reihenfolge der Liste.
-    Future<List<(String, DateTime)>> vertragstermine() async {
-      anbieter();
+    Future<List<(String, DateTime)>> vertragstermine({DateTime? am}) async {
+      anbieter(am: am);
       final liste = await wert(terminlisteProvider);
       return [
         for (final t in liste.termine)
@@ -159,8 +163,13 @@ void main() {
       final termine = await vertragstermine();
       expect(termine, contains(('Kündigungsfrist: Internet & Festnetz', tag(2026, 12, 31))));
       expect(termine, contains(('Kündigungsfrist: Strom', tag(2027, 4, 30))));
-      expect(termine.map((t) => t.$1), everyElement(startsWith('Kündigungsfrist: ')));
-      expect(termine, hasLength(8));
+      expect(termine.where((t) => t.$1.startsWith('Kündigungsfrist: ')), hasLength(8));
+      expect(termine.where((t) => t.$1.startsWith('Beitrag fällig: ')), [
+        ('Beitrag fällig: Kfz-Versicherung (${euro(540)})', tag(2027, 1, 2)),
+        ('Beitrag fällig: Hausratversicherung (${euro(98)})', tag(2027, 7, 1)),
+        ('Beitrag fällig: Privathaftpflicht (${euro(65)})', tag(2027, 7, 1)),
+      ]);
+      expect(termine, hasLength(11));
       expect(termine.map((t) => t.$1), isNot(contains('Kündigungsfrist: Zeitschriften-Abo')));
       expect(await erinnert(), contains('Kündigungsfrist: Internet & Festnetz'));
     });
@@ -177,11 +186,28 @@ void main() {
       final termine = (await vertragstermine()).map((t) => t.$1);
       expect(termine, isNot(contains('Kündigungsfrist: Streaming-Abo')));
       expect(termine, isNot(contains('Kündigungsfrist: Strom')));
-      expect(termine, hasLength(6));
+      expect(termine, hasLength(9));
       final erinnerungen = await erinnert();
       expect(erinnerungen, isNot(contains('Kündigungsfrist: Streaming-Abo')));
       expect(erinnerungen, isNot(contains('Kündigungsfrist: Strom')));
       expect(erinnerungen, contains('Kündigungsfrist: Internet & Festnetz'));
+    });
+
+    test('eine geprüfte Frist ohne Verlängerung: keine Kündigungsfrist und keine Erinnerung',
+        () async {
+      // Ohne Verlängerung ist der 31.01.2027 das letzte kündbare Ende.
+      await aendere(
+          'Internet & Festnetz', const VertraegeCompanion(verlaengerungMonate: Value(0)));
+      final vorher = await vertragstermine();
+      expect(vorher, contains(('Kündigungsfrist: Internet & Festnetz', tag(2026, 12, 31))));
+      container!.dispose();
+
+      await aendere(
+          'Internet & Festnetz', VertraegeCompanion(fristGeprueftBis: Value(tag(2027, 1, 31))));
+      final termine = (await vertragstermine()).map((t) => t.$1);
+      expect(termine, isNot(contains('Kündigungsfrist: Internet & Festnetz')));
+      expect(termine, hasLength(vorher.length - 1));
+      expect(await erinnert(), isNot(contains('Kündigungsfrist: Internet & Festnetz')));
     });
 
     test('ein Vertrag mit Ende hat statt der Kündigungsfrist den Termin „Vertrag endet“',
@@ -216,6 +242,32 @@ void main() {
       expect(await erinnert(), contains('Sonderkündigung prüfen: Internet & Festnetz'));
     });
 
+    test('eine abgehakte Sonderkündigung bleibt weg, auch umbenannt und am Vortag', () async {
+      await beitrag('Internet & Festnetz', tag(2027, 3, 1), 44.99);
+      final id = await idVon('Internet & Festnetz');
+      // Am 02.02.2027 ist der Termin vom Monat vorher auf den Vortag gerückt.
+      final vorher = await vertragstermine(am: tag(2027, 2, 2));
+      expect(vorher, contains(('Sonderkündigung prüfen: Internet & Festnetz', tag(2027, 2, 28))));
+      container!.dispose();
+
+      // Abgehakt noch am Monat vorher, danach umbenannt.
+      await ErledigteTermineRepository(db).abhaken(
+        schluessel: (art: Terminart.sonderkuendigungVertrag, kennung: '$id', anlass: '2027-03-01'),
+        erledigtAm: tag(2027, 2, 1),
+        bezeichnung: 'Sonderkündigung prüfen: Internet & Festnetz',
+        bereich: 'Verträge',
+      );
+      await aendere('Internet & Festnetz', const VertraegeCompanion(name: Value('Internet')));
+
+      final termine = await vertragstermine(am: tag(2027, 2, 2));
+      expect(termine.where((t) => t.$1.startsWith('Sonderkündigung')), isEmpty);
+      expect(termine, hasLength(vorher.length - 1));
+      expect(
+        (await erinnert()).where((n) => n.startsWith('Sonderkündigung')),
+        isEmpty,
+      );
+    });
+
     test('am selben Tag: Kündigungsfrist, dann Vertragsende, dann Sonderkündigung', () async {
       await aendere(
           'Zeitschriften-Abo', VertraegeCompanion(endetAm: Value(tag(2026, 12, 31))));
@@ -235,6 +287,145 @@ void main() {
           'Sonderkündigung prüfen: Strom',
         ],
       );
+    });
+
+    /// Die Termine „Beitrag fällig“ eines Vertrags als (Bezeichnung, Tag).
+    Future<List<(String, DateTime)>> beitragstermine(String name, {DateTime? am}) async => [
+          for (final t in await vertragstermine(am: am))
+            if (t.$1.startsWith('Beitrag fällig: $name ')) t,
+        ];
+
+    test('ein gekündigter Jahresvertrag ohne Ende hat keinen fälligen Beitrag', () async {
+      await aendere('Kfz-Versicherung', const VertraegeCompanion(status: Value('Gekündigt')));
+      expect(await beitragstermine('Kfz-Versicherung'), isEmpty);
+    });
+
+    test('ein gekündigter Jahresvertrag zahlt bis einschließlich seines letzten Tags', () async {
+      await aendere(
+        'Kfz-Versicherung',
+        VertraegeCompanion(status: const Value('Gekündigt'), endetAm: Value(tag(2027, 1, 2))),
+      );
+      expect(await beitragstermine('Kfz-Versicherung'), [
+        ('Beitrag fällig: Kfz-Versicherung (${euro(540)})', tag(2027, 1, 2)),
+      ]);
+      container!.dispose();
+
+      await aendere('Kfz-Versicherung', VertraegeCompanion(endetAm: Value(tag(2027, 1, 1))));
+      expect(await beitragstermine('Kfz-Versicherung'), isEmpty);
+    });
+
+    test('am selben Tag steht der fällige Beitrag hinter dem Vertragsende', () async {
+      await aendere('Kfz-Versicherung', VertraegeCompanion(endetAm: Value(tag(2027, 1, 2))));
+      final termine = await vertragstermine();
+      expect(
+        [
+          for (final t in termine)
+            if (t.$2 == tag(2027, 1, 2)) t.$1,
+        ],
+        ['Vertrag endet: Kfz-Versicherung', 'Beitrag fällig: Kfz-Versicherung (${euro(540)})'],
+      );
+    });
+
+    test('der Beitrag ist der, der am Zahltag gilt', () async {
+      await beitrag('Kfz-Versicherung', tag(2027, 1, 1), 560, erhoehung: false);
+      expect(await beitragstermine('Kfz-Versicherung'), [
+        ('Beitrag fällig: Kfz-Versicherung (${euro(560)})', tag(2027, 1, 2)),
+      ]);
+    });
+
+    test('eine neu erfasste Zahlung schiebt den fälligen Beitrag ein Jahr weiter', () async {
+      await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+            datum: tag(2027, 1, 2),
+            zahlungsart: 'Vertragszahlung',
+            zuordnung: 'Kfz-Versicherung',
+            betrag: 540,
+          ));
+      expect(await beitragstermine('Kfz-Versicherung', am: tag(2027, 1, 3)), [
+        ('Beitrag fällig: Kfz-Versicherung (${euro(540)})', tag(2028, 1, 2)),
+      ]);
+    });
+
+    test('ein Beitrag von 0 am Zahltag ergibt keinen Termin', () async {
+      await beitrag('Kfz-Versicherung', tag(2027, 1, 1), 0, erhoehung: false);
+      expect(await beitragstermine('Kfz-Versicherung'), isEmpty);
+      final kfz = (await wert(vertragsuebersichtProvider))
+          .singleWhere((v) => v.vertrag.name == 'Kfz-Versicherung');
+      expect(kfz.beitragstermin, isNull);
+    });
+
+    test('ohne erfasste Zahlung zählt erst das Vertragsjahr, dann der Beginn', () async {
+      Future<VertragMitStand> kfz() async {
+        anbieter();
+        return (await wert(vertragsuebersichtProvider))
+            .singleWhere((v) => v.vertrag.name == 'Kfz-Versicherung');
+      }
+
+      // Mit Zahlung gibt der Zahlungscheck den Tag unter dem Intervall vor.
+      final mitZahlung = await kfz();
+      expect(mitZahlung.beitragstermin,
+          (datum: tag(2027, 1, 2), herkunft: Beitragsherkunft.letzteZahlung));
+      expect(mitZahlung.naechsterBeitragstag, mitZahlung.zahlungen.naechsteFaelligkeit);
+      container!.dispose();
+
+      await (db.delete(db.zahlungen)..where((z) => z.zuordnung.equals('Kfz-Versicherung'))).go();
+      await aendere(
+        'Kfz-Versicherung',
+        VertraegeCompanion(beginn: Value(tag(2024, 3, 15)), laufzeitAb: Value(tag(2025, 1, 1))),
+      );
+      final ausVertragsjahr = await kfz();
+      expect(ausVertragsjahr.beitragstermin,
+          (datum: tag(2027, 1, 1), herkunft: Beitragsherkunft.vertragsjahr));
+      expect(ausVertragsjahr.naechsterBeitragstag, tag(2027, 1, 1));
+      container!.dispose();
+      expect(await beitragstermine('Kfz-Versicherung'), [
+        ('Beitrag fällig: Kfz-Versicherung (${euro(540)})', tag(2027, 1, 1)),
+      ]);
+      container!.dispose();
+
+      await aendere('Kfz-Versicherung', const VertraegeCompanion(laufzeitAb: Value(null)));
+      final ausBeginn = await kfz();
+      expect(ausBeginn.beitragstermin,
+          (datum: tag(2027, 3, 15), herkunft: Beitragsherkunft.beginn));
+      expect(ausBeginn.naechsterBeitragstag, tag(2027, 3, 15));
+    });
+
+    test('unter dem Intervall steht die Fälligkeit des Zahlungschecks vor dem Beitragstermin',
+        () async {
+      // Die letzte Zahlung liegt über 30 Tage zurück: Der Zahlungscheck nennt
+      // die versäumte Fälligkeit, der Beitragstermin schon den nächsten Zahltag.
+      anbieter(am: tag(2027, 2, 15));
+      final kfz = (await wert(vertragsuebersichtProvider))
+          .singleWhere((v) => v.vertrag.name == 'Kfz-Versicherung');
+      expect(kfz.zahlungen.naechsteFaelligkeit, tag(2027, 1, 2));
+      expect(kfz.beitragstermin,
+          (datum: tag(2028, 1, 2), herkunft: Beitragsherkunft.letzteZahlung));
+      expect(kfz.naechsterBeitragstag, tag(2027, 1, 2));
+    });
+
+    test('ein monatlicher Vertrag hat weder Beitragstermin noch Tag unter dem Intervall',
+        () async {
+      anbieter();
+      final strom = (await wert(vertragsuebersichtProvider))
+          .singleWhere((v) => v.vertrag.name == 'Strom');
+      expect(strom.beitragstermin, isNull);
+      expect(strom.zahlungen.naechsteFaelligkeit, isNotNull);
+      expect(strom.naechsterBeitragstag, isNull);
+    });
+
+    test('der fällige Beitrag hat Nummer und Zahltag als Kennung und lässt sich nicht abhaken',
+        () async {
+      anbieter();
+      final liste = await wert(terminlisteProvider);
+      final beitrag = liste.termine
+          .singleWhere((t) => t.eintrag.bezeichnung.startsWith('Beitrag fällig: Kfz'))
+          .eintrag;
+      expect(beitrag.schluessel, (
+        art: Terminart.beitragFaellig,
+        kennung: '${await idVon('Kfz-Versicherung')}',
+        anlass: '2027-01-02',
+      ));
+      expect(beitrag.art!.abhakbar, isFalse);
+      expect(beitrag.bereich, 'Verträge');
     });
   });
 }

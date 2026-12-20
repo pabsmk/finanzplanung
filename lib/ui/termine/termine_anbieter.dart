@@ -1,15 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
+import '../../core/excel/datum.dart';
 import '../../data/db/datenbank.dart';
+import '../../data/erledigte_termine_repository.dart';
+import '../../data/posten_repository.dart';
 import '../../data/termine_repository.dart';
 import '../../domain/kredite/kreditrechner.dart';
+import '../../domain/posten/monatswert.dart';
 import '../../domain/termine/termine.dart';
+import '../../domain/termine/wiederholung.dart';
+import '../../domain/termine/zahltermine.dart';
 import '../../domain/verlauf/verlauf.dart';
 import '../../domain/zaehler/preise.dart';
 import '../baufinanzierung/baufinanzierung_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
+import '../posten/posten_anbieter.dart';
 import '../steuer/steuer_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
@@ -33,12 +40,27 @@ final terminVorschauProvider = Provider<int?>((ref) {
   return int.tryParse(einstellungen[e.schluessel] ?? '') ?? int.parse(e.vorgabe!);
 });
 
-/// Alle Termine und Fristen der Vorschau: offene Kündigungsfristen,
-/// Vertragsenden und Sonderkündigungen nach einer Erhöhung durch den
-/// Anbieter, Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten,
-/// letzte Kreditraten, Sparziele, Abrechnungen, Zinsbindung, Steuererklärung
-/// und eigene Termine.
-final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
+final erledigteTermineRepositoryProvider = Provider<ErledigteTermineRepository>(
+  (ref) => ErledigteTermineRepository(ref.watch(datenbankProvider)),
+);
+
+/// Der Verlauf der abgehakten Termine, der zuletzt erledigte zuerst.
+final erledigteTermineProvider = StreamProvider<List<ErledigterTerminZeile>>(
+  (ref) => ref.watch(erledigteTermineRepositoryProvider).beobachte(),
+);
+
+/// Alle Termine im Fenster der Liste, ohne Rücksicht auf Haken; bei Reihen
+/// jedes Vorkommen. Darin stehen offene Kündigungsfristen, Vertragsenden und
+/// Sonderkündigungen nach einer Erhöhung durch den Anbieter, fällige Beiträge,
+/// Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten, letzte
+/// Kreditraten, Sparziele, Abrechnungen, die Einwendungsfrist, fällige und
+/// endende Einnahmen und Ausgaben, Zinsbindung, Steuererklärung und eigene
+/// Termine. Jeder Eintrag trägt Art, Nummer der Quelle und Anlass, damit ein
+/// Haken ihn wiederfindet.
+///
+/// Gelesen wird diese Liste nur von [erinnerungstermineProvider]; alles
+/// andere liest die Schichten darüber.
+final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final vertraege = ref.watch(vertragsuebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
   final abrechnungen = ref.watch(abrechnungenProvider);
@@ -47,12 +69,15 @@ final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final zaehler = ref.watch(zaehleruebersichtProvider);
   final nebenkosten = ref.watch(nebenkostenProvider);
   final baufinanzierung = ref.watch(baufinanzierungProvider);
+  final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
+  final ausgaben = ref.watch(postenuebersichtProvider(Postenart.ausgabe));
   final vorschau = ref.watch(terminVorschauProvider);
   // Die Steuerschätzung hält die Liste nicht auf; ohne Lohn und Renten gibt es keine Frist.
   final steuer = ref.watch(steueruebersichtProvider).value;
 
   for (final quelle in <AsyncValue<Object?>>[
     vertraege, kredite, abrechnungen, eigene, sparziele, zaehler, nebenkosten, baufinanzierung,
+    einnahmen, ausgaben,
   ]) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
@@ -60,24 +85,30 @@ final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
   if (vorschau == null) return const AsyncLoading();
   final bau = baufinanzierung.requireValue;
   final stichtag = ref.watch(stichtagProvider);
+  final einnahmeglieder = _glieder(einnahmen.requireValue);
+  final ausgabeglieder = _glieder(ausgaben.requireValue);
 
   return AsyncData(berechneTermine(
     stichtag: stichtag,
     horizontMonate: vorschau,
     eintraege: [
       // Erst alle Kündigungsfristen, dann alle Vertragsenden, dann die
-      // Sonderkündigungen: Am selben Tag bleibt diese Reihenfolge stehen.
+      // Sonderkündigungen, dann die fälligen Beiträge: Am selben Tag bleibt
+      // diese Reihenfolge stehen.
       for (final v in vertraege.requireValue)
         Termineintrag.kuendigungsfrist(
           vertrag: v.vertrag.name,
           aktiv: v.fristen.fristOffen,
           kuendigenBis: v.fristen.kuendigenBis,
+          vertragId: v.vertrag.id,
+          kuendbaresEnde: v.fristen.naechstesKuendbaresEnde,
         ),
       for (final v in vertraege.requireValue)
         if (v.vertrag.endetAm != null)
           Termineintrag.vertragsende(
             vertrag: v.vertrag.name,
             datum: vertragsendetag(endetAm: v.vertrag.endetAm, stichtag: stichtag),
+            vertragId: v.vertrag.id,
           ),
       for (final v in vertraege.requireValue)
         if (v.lauf.zaehlt)
@@ -88,47 +119,89 @@ final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
               Termineintrag.sonderkuendigungVertrag(
                 vertrag: v.vertrag.name,
                 datum: sonderkuendigungstag(gueltigAb: b.gueltigAb, stichtag: stichtag),
+                vertragId: v.vertrag.id,
+                erhoehungAb: b.gueltigAb,
               ),
+      // Je Vertrag nur der nächste Zahltag; gerechnet hat ihn die Übersicht.
+      for (final v in vertraege.requireValue)
+        if (v.beitragstermin case final t?)
+          Termineintrag.beitragFaellig(
+            vertragId: v.vertrag.id,
+            vertrag: v.vertrag.name,
+            betrag: v.lauf.betragAm(t.datum),
+            datum: t.datum,
+          ),
       for (final z in zaehler.requireValue) ...[
         if (z.zeile.istVorrat)
           Termineintrag.bestandsablesung(
             vorrat: z.zeile.name,
             naechste: z.stand.naechsteAblesung,
+            zaehlerId: z.zeile.id,
           )
         else
           Termineintrag.zaehlerablesung(
             zaehler: z.zeile.name,
             naechste: z.stand.naechsteAblesung,
+            zaehlerId: z.zeile.id,
           ),
         for (final t in z.preistermine)
           switch (t.art) {
-            Preisterminart.ablesungZumPreiswechsel =>
-              Termineintrag.ablesungZumPreiswechsel(zaehler: z.zeile.name, datum: t.datum),
-            Preisterminart.sonderkuendigung =>
-              Termineintrag.sonderkuendigung(zaehler: z.zeile.name, datum: t.datum),
-            Preisterminart.preisgarantie =>
-              Termineintrag.preisgarantie(zaehler: z.zeile.name, datum: t.datum),
+            Preisterminart.ablesungZumPreiswechsel => Termineintrag.ablesungZumPreiswechsel(
+                zaehler: z.zeile.name,
+                datum: t.datum,
+                zaehlerId: z.zeile.id,
+              ),
+            Preisterminart.sonderkuendigung => Termineintrag.sonderkuendigung(
+                zaehler: z.zeile.name,
+                datum: t.datum,
+                zaehlerId: z.zeile.id,
+              ),
+            Preisterminart.preisgarantie => Termineintrag.preisgarantie(
+                zaehler: z.zeile.name,
+                datum: t.datum,
+                zaehlerId: z.zeile.id,
+              ),
           },
         if (z.stand.vorrat case final lage?)
           z.zeile.meldebestand == null
-              ? Termineintrag.vorratAufgebraucht(vorrat: z.zeile.name, datum: lage.reichtBis)
-              : Termineintrag.nachbestellen(vorrat: z.zeile.name, datum: lage.nachbestellenAm),
+              ? Termineintrag.vorratAufgebraucht(
+                  vorrat: z.zeile.name,
+                  datum: lage.reichtBis,
+                  zaehlerId: z.zeile.id,
+                )
+              : Termineintrag.nachbestellen(
+                  vorrat: z.zeile.name,
+                  datum: lage.nachbestellenAm,
+                  zaehlerId: z.zeile.id,
+                ),
       ],
       for (final k in kredite.requireValue)
         Termineintrag.letzteRate(
           kredit: k.zeile.name,
           laeuft: k.stand.status == KreditStatus.laeuft,
           voraussichtlichesEnde: k.stand.voraussichtlichesEnde,
+          kreditId: k.zeile.id,
         ),
       for (final z in sparziele.requireValue.ziele)
-        Termineintrag.sparziel(name: z.ziel.name, zieldatum: z.ziel.zieldatum),
+        Termineintrag.sparziel(
+          name: z.ziel.name,
+          zieldatum: z.ziel.zieldatum,
+          sparzielId: z.ziel.id,
+        ),
       for (final a in abrechnungen.requireValue)
         Termineintrag.abrechnung(
           name: a.name,
           beruecksichtigen: a.beruecksichtigen,
           faelligAm: a.faelligAm,
+          abrechnungId: a.id,
         ),
       Termineintrag.einwendungsfrist(nebenkosten.requireValue.ergebnis.einwendungenBis),
+      // Erst die fälligen, dann die endenden Posten, jeweils Einnahmen vor
+      // Ausgaben: Am selben Tag bleibt diese Reihenfolge stehen.
+      ..._faellig(einnahmeglieder, ausgabe: false, stichtag: stichtag),
+      ..._faellig(ausgabeglieder, ausgabe: true, stichtag: stichtag),
+      ..._endet(einnahmeglieder, ausgabe: false, stichtag: stichtag),
+      ..._endet(ausgabeglieder, ausgabe: true, stichtag: stichtag),
       if (steuer != null && steuer.hatEinkuenfte)
         Termineintrag.steuererklaerung(
           steuerjahr: steuer.steuerjahr,
@@ -140,12 +213,124 @@ final terminlisteProvider = Provider<AsyncValue<Terminliste>>((ref) {
         Termineintrag.forwardDarlehen(
           aktiv: bau.darlehen.aktiv,
           vergleichAb: bau.forwardVergleichAb,
+          endeZinsbindung: bau.endeZinsbindung,
         ),
       ],
+      // Von einer Reihe jedes Vorkommen im Fenster der Liste, aufsteigend.
       for (final t in eigene.requireValue)
-        Termineintrag.eigener(id: t.id, datum: t.datum, termin: t.termin, bereich: t.bereich),
+        for (final d in vorkommenImFenster(
+          erstes: t.datum,
+          monate: t.wiederholenMonate,
+          wiederholenBis: t.wiederholenBis,
+          fensterVon: plusTage(stichtag, -rueckschauTage),
+          fensterBis: edate(stichtag, vorschau),
+        ))
+          Termineintrag.eigener(id: t.id, datum: d, termin: t.termin, bereich: t.bereich),
     ],
   ));
+});
+
+/// Ein Abschnitt im Betragsverlauf eines Postens als Glied einer Kette.
+typedef _Glied = ({Posten posten, Zahlungsposten glied});
+
+/// Je Posten je Abschnitt seines Betragsverlaufs ein Glied, in der
+/// Reihenfolge der Posten: Die Abschnitte eines Postens bilden so eine Kette,
+/// ebenso früher geteilte Einträge. Posten ohne Nummer bleiben außen vor.
+List<_Glied> _glieder(List<PostenMitStand> posten) => [
+      for (final p in posten)
+        if (p.posten.id != null)
+          for (final a in p.abschnitte)
+            (
+              posten: p.posten,
+              glied: (
+                bezeichnung: p.posten.bezeichnung,
+                intervall: p.posten.intervall,
+                zahlungenProJahr: p.verlauf.zahlungenProJahr,
+                betrag: a.betrag,
+                beginn: a.beginn,
+                ende: a.ende,
+              ),
+            ),
+    ];
+
+/// Der nächste Zahltag jeder Kette mit dem Betrag des Glieds, das dann zahlt.
+List<Termineintrag> _faellig(
+  List<_Glied> glieder, {
+  required bool ausgabe,
+  required DateTime stichtag,
+}) =>
+    [
+      for (final z in postenZahltermine([for (final g in glieder) g.glied], stichtag: stichtag))
+        Termineintrag.postenFaellig(
+          ausgabe: ausgabe,
+          postenId: glieder[z.glied].posten.id!,
+          bezeichnung: glieder[z.glied].posten.bezeichnung,
+          betrag: glieder[z.glied].glied.betrag,
+          datum: z.datum,
+        ),
+    ];
+
+/// Das Ende jedes Glieds, auf das nichts folgt, bis einschließlich des
+/// Endtags.
+List<Termineintrag> _endet(
+  List<_Glied> glieder, {
+  required bool ausgabe,
+  required DateTime stichtag,
+}) =>
+    [
+      for (final i in postenOhneNachfolger([for (final g in glieder) g.glied]))
+        if (vertragsendetag(endetAm: glieder[i].glied.ende, stichtag: stichtag) case final ende?)
+          Termineintrag.postenEndet(
+            ausgabe: ausgabe,
+            postenId: glieder[i].posten.id!,
+            bezeichnung: glieder[i].posten.bezeichnung,
+            datum: ende,
+          ),
+    ];
+
+/// Die Termine ohne die abgehakten; Reihen behalten jedes offene Vorkommen im
+/// Fenster. Daraus entstehen die Windows-Erinnerungen: Was abgehakt ist, mahnt
+/// nicht mehr.
+///
+/// Solange der Verlauf lädt oder nicht zu lesen ist, gibt es keine Liste –
+/// sonst stünde Erledigtes für einen Augenblick wieder als offen da. Ein Haken
+/// einer unbekannten Art, etwa aus einer neueren Version, passt auf nichts.
+final erinnerungstermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
+  final roh = ref.watch(rohtermineProvider);
+  final erledigt = ref.watch(erledigteTermineProvider);
+  for (final quelle in <AsyncValue<Object?>>[roh, erledigt]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (quelle.isLoading || !quelle.hasValue) return const AsyncLoading();
+  }
+  return AsyncData(ohneErledigte(roh.requireValue, {
+    for (final e in erledigt.requireValue)
+      ?schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass),
+  }));
+});
+
+/// Was die Terminliste zeigt und zählt – Tabelle, Kacheln und Untertitel –
+/// und woraus das Dashboard die dringenden Termine zählt: die Termine ohne die
+/// abgehakten. Von einem wiederkehrenden eigenen Termin stehen die offenen
+/// Vorkommen der Rückschau und das nächste offene in der Liste.
+final terminlisteProvider = Provider<AsyncValue<Terminliste>>(
+  (ref) => ref.watch(erinnerungstermineProvider).whenData(naechsteJeReihe),
+);
+
+/// Je Nummer eines eigenen Termins die Tage der abgehakten Vorkommen – für
+/// den Filter „Eigene Termine“ und den Termindialog. Solange der Verlauf
+/// keinen Wert hat, rechnen beide wie ohne Haken.
+final eigeneErledigtProvider = Provider<Map<int, Set<DateTime>>>((ref) {
+  final erledigt = ref.watch(erledigteTermineProvider).value ?? const <ErledigterTerminZeile>[];
+  final tage = <int, Set<DateTime>>{};
+  for (final e in erledigt) {
+    if (e.art != Terminart.eigener.name) continue;
+    final id = int.tryParse(e.kennung);
+    final tag = anlassTag(e.anlass);
+    // Nur die Schreibweise, die auch der Schlüssel eines Termins trägt.
+    if (id == null || '$id' != e.kennung || tag == null) continue;
+    (tage[id] ??= {}).add(tag);
+  }
+  return tage;
 });
 
 /// Vorschläge für den Bereich eines eigenen Termins: die Bereiche der Module,

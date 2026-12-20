@@ -187,7 +187,7 @@ void main() {
     for (final t in _neueTabellen.skip(1)) {
       expect(await _roh(db, 'SELECT * FROM $t'), isEmpty, reason: t);
     }
-    expect(_stand(datei), 20);
+    expect(_stand(datei), AppDatenbank.schema);
   });
 
   group('die neuen Spalten stehen hinten, nullable, ohne Vorgabe, ohne Fremdschlüssel', () {
@@ -345,7 +345,7 @@ void main() {
     expect(await _roh(erste, 'SELECT id FROM konten'), hasLength(1));
     await erste.customStatement('DELETE FROM konten');
     await erste.close();
-    expect(_stand(datei), 20);
+    expect(_stand(datei), AppDatenbank.schema);
 
     final db = AppDatenbank(NativeDatabase(datei));
     addTearDown(db.close);
@@ -384,7 +384,7 @@ void main() {
     }
     expect(konten, hasLength(1));
     _erwarteBestandskonto(konten.single, id: 1);
-    expect(_stand(datei), 20);
+    expect(_stand(datei), AppDatenbank.schema);
   });
 
   test('die Umstellungsprüfung nennt die Einlesevorgänge beim Namen', () {
@@ -422,7 +422,7 @@ void main() {
       for (final t in _neueTabellen.skip(1)) {
         expect(await _roh(db, 'SELECT * FROM $t'), isEmpty, reason: t);
       }
-      expect(_stand(File((await db.dateipfad())!)), 20);
+      expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
     });
   }
 }

@@ -1287,6 +1287,37 @@ void main() {
       expect(await einstellungIn(gesichert.pfad, Einstellung.planjahr), '2030');
     });
 
+    test('eine Sicherung im heutigen Stand bringt erledigte Termine und die Erinnerungen je '
+        'Gruppe mit', () async {
+      final c = container();
+      final alt = c.read(datenbankProvider);
+      await alt.into(alt.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+            art: 'steuererklaerung',
+            kennung: const Value('2025'),
+            erledigtAm: DateTime.utc(2026, 7, 20),
+            notiz: const Value('abgegeben'),
+            bezeichnung: 'Steuererklärung 2025 (Pflichtabgabe)',
+            bereich: 'Steuer',
+          ));
+      const wahl = 'kuendigungen=30;ablesungen=aus;eigene=0';
+      await alt.setzeEinstellung(Einstellung.benachrichtigungJeGruppe, wahl);
+      final gesichert = (await lauf(c).jetzt())!;
+      expect(gesichert.eignung, Eignung.passend);
+      await alt.delete(alt.erledigteTermine).go();
+      await alt.setzeEinstellung(Einstellung.benachrichtigungJeGruppe, '');
+
+      await lauf(c).stelleWiederHer(gesichert);
+
+      final db = c.read(datenbankProvider);
+      final haken = await db.select(db.erledigteTermine).get();
+      expect(
+        [for (final h in haken) (h.art, h.kennung, h.anlass, h.erledigtAm, h.notiz)],
+        [('steuererklaerung', '2025', '', DateTime.utc(2026, 7, 20), 'abgegeben')],
+      );
+      expect(await db.einstellung(Einstellung.benachrichtigungJeGruppe), wahl);
+      expect(c.read(datenbankstartProvider).requireValue.bericht, isNull);
+    });
+
     test('ist ein zweiter Ordner gewählt, bleiben er und die Zahl die von heute', () async {
       final c = container();
       final gesichert = (await lauf(c).jetzt())!;
@@ -1386,6 +1417,8 @@ void main() {
           'jahre': ['kontostand_quelle'],
           'stichworte': ['gegenkonto_id', 'nur_text', 'kein_uebertrag'],
           'importzeilen': ['konto_id', 'gegenkonto_manuell', 'importlauf_id'],
+          'termine': ['wiederholen_monate', 'wiederholen_bis', 'notiz'],
+          'abrechnungen': ['bezahlt_am', 'ist_betrag'],
         };
         for (final MapEntry(key: tabelle, value: spalten) in neueSpalten.entries) {
           for (final spalte in spalten) {
@@ -1395,7 +1428,12 @@ void main() {
             expect(gesetzt.read<int>('n'), 0, reason: '$tabelle.$spalte');
           }
         }
-        for (final tabelle in ['kontoabgleiche', 'importlaeufe', 'importverlauf']) {
+        for (final tabelle in [
+          'kontoabgleiche',
+          'importlaeufe',
+          'importverlauf',
+          'erledigte_termine',
+        ]) {
           final zeilen =
               await db.customSelect('SELECT COUNT(*) AS n FROM $tabelle').getSingle();
           expect(zeilen.read<int>('n'), 0, reason: tabelle);

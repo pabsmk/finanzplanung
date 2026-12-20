@@ -318,7 +318,9 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
       zeile(_Vorgabe.inflation),
       Detailzeile(
         titel: 'Benachrichtigungen',
-        beschreibung: 'Windows erinnert an Termine und Fristen aus der Liste',
+        // Abweichende Gruppen nennen; bei „Aus“ steht immer der allgemeine Satz.
+        beschreibung: (erinnern == null ? null : gruppenzusammenfassung(erinnern)) ??
+            'Windows erinnert an Termine und Fristen',
         wert: switch (erinnern) {
           null => '',
           Erinnerungseinstellungen(aktiv: false) => 'Aus',

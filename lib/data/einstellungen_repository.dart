@@ -75,6 +75,14 @@ class EinstellungenRepository {
   Future<void> setze(Einstellung einstellung, String wert) =>
       _db.setzeEinstellung(einstellung, wert);
 
+  /// Schreibt mehrere Einstellungen in einem Zug: alle oder keine. Für Werte,
+  /// die nur zusammen stimmen – etwa die eines Dialogs.
+  Future<void> setzeMehrere(Map<Einstellung, String> werte) => _db.transaction(() async {
+        for (final MapEntry(key: einstellung, value: wert) in werte.entries) {
+          await _db.setzeEinstellung(einstellung, wert);
+        }
+      });
+
   Future<void> speicherePerson(int id, PersonenCompanion daten) =>
       (_db.update(_db.personen)..where((p) => p.id.equals(id))).write(daten);
 

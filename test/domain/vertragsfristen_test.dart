@@ -319,6 +319,155 @@ void main() {
       expect(f.fristOffen, isTrue);
       expect(f.verlaengertBis, isNull);
     });
+
+    test('Ende einer Verlängerung: am Monatsende, um einen und um zwölf Monate', () {
+      expect(verlaengerungsende(tag(2027, 5, 31), 12), tag(2028, 5, 31));
+      expect(verlaengerungsende(tag(2027, 5, 31), 1), tag(2027, 6, 30));
+      expect(verlaengerungsende(tag(2027, 1, 31), 1), tag(2027, 2, 28));
+      expect(verlaengerungsende(tag(2028, 1, 31), 1), tag(2028, 2, 29));
+      expect(verlaengerungsende(tag(2027, 2, 28), 1), tag(2027, 3, 31));
+      expect(verlaengerungsende(tag(2027, 2, 28), 12), tag(2028, 2, 29));
+      expect(verlaengerungsende(tag(2027, 12, 14), 1), tag(2028, 1, 14));
+      expect(verlaengerungsende(tag(2027, 12, 14), 24), tag(2029, 12, 14));
+
+      // Die Vertragsansicht nennt nach der Prüfung genau dieses Ende.
+      for (final (am, monate, ende, bis) in [
+        (stichtag, 12, tag(2027, 5, 31), tag(2028, 5, 31)),
+        (stichtag, 1, tag(2027, 1, 31), tag(2027, 2, 28)),
+        (tag(2027, 1, 15), 1, tag(2027, 2, 28), tag(2027, 3, 31)),
+      ]) {
+        final f = strom(am: am, verlaengerung: monate, fristGeprueftBis: ende);
+        expect(f.naechstesKuendbaresEnde, ende, reason: '$am $monate');
+        expect(f.hinweis, VertragsHinweis.verlaengert, reason: '$am $monate');
+        expect(f.verlaengertBis, bis, reason: '$am $monate');
+        expect(verlaengerungsende(ende, monate), bis, reason: '$am $monate');
+      }
+    });
+  });
+
+  group('Frist geprüft ohne Verlängerung', () {
+    /// Beginn 01.01.2025, 24 Monate Mindestlaufzeit ohne Verlängerung, ein
+    /// Monat Frist: kündbar zum 31.12.2026, kündigen bis 30.11.2026.
+    Vertragsfristen festlaufzeit({
+      DateTime? am,
+      int mindestlaufzeit = 24,
+      bool aktiv = true,
+      DateTime? endetAm,
+      bool jederzeitKuendbar = false,
+      DateTime? fristGeprueftBis,
+    }) =>
+        fristen(
+          beginn: tag(2025, 1, 1),
+          mindestlaufzeit: mindestlaufzeit,
+          verlaengerung: 0,
+          am: am,
+          aktiv: aktiv,
+          endetAm: endetAm,
+          jederzeitKuendbar: jederzeitKuendbar,
+          fristGeprueftBis: fristGeprueftBis,
+        );
+
+    test('die geprüfte Frist hält vor und nach „Kündigen bis“ und nach der Mindestlaufzeit', () {
+      for (final (am, ohnePruefung) in [
+        (tag(2026, 10, 1), VertragsHinweis.ok),
+        (tag(2026, 11, 30), VertragsHinweis.fristLaeuftBaldAb),
+        (tag(2026, 12, 1), VertragsHinweis.abgelaufen),
+        (stichtag, VertragsHinweis.abgelaufen),
+        (tag(2027, 3, 1), VertragsHinweis.abgelaufen),
+      ]) {
+        final offen = festlaufzeit(am: am);
+        expect(offen.hinweis, ohnePruefung, reason: '$am');
+        expect(offen.fristOffen, isTrue);
+
+        final f = festlaufzeit(am: am, fristGeprueftBis: tag(2026, 12, 31));
+        expect(f.hinweis, VertragsHinweis.fristGeprueft, reason: '$am');
+        expect(f.fristOffen, isFalse);
+        expect(f.verlaengertBis, isNull);
+        // Die Daten bleiben, wie sie ohne Prüfung wären.
+        expect(f.endeMindestlaufzeit, offen.endeMindestlaufzeit);
+        expect(f.naechstesKuendbaresEnde, tag(2026, 12, 31));
+        expect(f.kuendigenBis, tag(2026, 11, 30));
+        expect(f.tageBisFrist, offen.tageBisFrist);
+      }
+    });
+
+    test('auf ein anderes Ende gilt die Prüfung nicht', () {
+      final anderesEnde = festlaufzeit(fristGeprueftBis: tag(2027, 12, 31));
+      expect(anderesEnde.hinweis, VertragsHinweis.abgelaufen);
+      expect(anderesEnde.fristOffen, isTrue);
+
+      // Eine kürzere Laufzeit rückt das Ende auf den 31.12.2025 vor.
+      final korrigiert = festlaufzeit(mindestlaufzeit: 12, fristGeprueftBis: tag(2026, 12, 31));
+      expect(korrigiert.naechstesKuendbaresEnde, tag(2025, 12, 31));
+      expect(korrigiert.hinweis, VertragsHinweis.abgelaufen);
+      expect(korrigiert.fristOffen, isTrue);
+      expect(korrigiert.verlaengertBis, isNull);
+    });
+
+    test('mit Verlängerung bleibt es bei „verlängert“ und danach bei der Warnung', () {
+      expect(strom(fristGeprueftBis: tag(2027, 5, 31)).hinweis, VertragsHinweis.verlaengert);
+      final danach = strom(fristGeprueftBis: tag(2027, 5, 31), am: tag(2027, 5, 1));
+      expect(danach.hinweis, VertragsHinweis.ok);
+      expect(danach.fristOffen, isTrue);
+    });
+
+    test('„jederzeit kündbar“ geht vor', () {
+      // Am 01.02.2027 endet der Vertrag frühestens am 01.03.2027.
+      for (final geprueft in [tag(2026, 12, 31), tag(2027, 3, 1)]) {
+        final f = festlaufzeit(
+          am: tag(2027, 2, 1),
+          jederzeitKuendbar: true,
+          fristGeprueftBis: geprueft,
+        );
+        expect(f.hinweis, VertragsHinweis.jederzeitKuendbar);
+        expect(f.naechstesKuendbaresEnde, tag(2027, 3, 1));
+        expect(f.fristOffen, isFalse);
+      }
+    });
+
+    test('solange „jederzeit kündbar“ noch nicht greift, gilt die Prüfung', () {
+      final f = festlaufzeit(
+        am: tag(2026, 10, 1),
+        jederzeitKuendbar: true,
+        fristGeprueftBis: tag(2026, 12, 31),
+      );
+      expect(f.hinweis, VertragsHinweis.fristGeprueft);
+      expect(f.naechstesKuendbaresEnde, tag(2026, 12, 31));
+      expect(f.fristOffen, isFalse);
+    });
+
+    test('mit einer Frist in Tagen bleiben „Kündigen bis“ und die Tage wie ohne Prüfung', () {
+      Vertragsfristen mitTagen({DateTime? fristGeprueftBis}) => fristen(
+            beginn: tag(2025, 1, 1),
+            mindestlaufzeit: 24,
+            verlaengerung: 0,
+            fristTage: 14,
+            am: tag(2026, 12, 20),
+            fristGeprueftBis: fristGeprueftBis,
+          );
+
+      final offen = mitTagen();
+      expect(offen.hinweis, VertragsHinweis.abgelaufen);
+      expect(offen.tageBisFrist, -3);
+
+      final f = mitTagen(fristGeprueftBis: tag(2026, 12, 31));
+      expect(f.hinweis, VertragsHinweis.fristGeprueft);
+      expect(f.fristOffen, isFalse);
+      expect(f.kuendigenBis, tag(2026, 12, 17));
+      expect(f.tageBisFrist, -3);
+    });
+
+    test('gekündigt oder mit Enddatum geht vor', () {
+      final geprueft = tag(2026, 12, 31);
+      final gekuendigt = festlaufzeit(aktiv: false, fristGeprueftBis: geprueft);
+      expect(gekuendigt.hinweis, VertragsHinweis.gekuendigt);
+      final endet = festlaufzeit(endetAm: tag(2026, 12, 31), fristGeprueftBis: geprueft);
+      expect(endet.hinweis, VertragsHinweis.endet);
+      for (final f in [gekuendigt, endet]) {
+        expect(f.fristOffen, isFalse);
+        expect(f.verlaengertBis, isNull);
+      }
+    });
   });
 
   group('Kombinationen der Fristangaben', () {

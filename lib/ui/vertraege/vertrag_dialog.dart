@@ -7,6 +7,7 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
+import '../../domain/posten/monatswert.dart' show rhythmusMonate;
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../design/tokens.dart';
 import '../haushaltsbuch/konten_anbieter.dart';
@@ -35,6 +36,29 @@ enum _Fristeinheit {
   const _Fristeinheit(this.bezeichnung);
   final String bezeichnung;
 }
+
+/// Öffnet „Neuer Vertrag“ oder, mit [vertrag], „Vertrag bearbeiten“. Aus
+/// [alle] kommen die Namen, die schon vergeben sind, und die der gekündigten
+/// Verträge – der bearbeitete Vertrag zählt dabei nicht mit.
+Future<void> zeigeVertragDialog(
+  BuildContext context,
+  List<VertragMitStand> alle, [
+  VertragMitStand? vertrag,
+]) =>
+    showDialog<void>(
+      context: context,
+      builder: (_) => VertragDialog(
+        bisher: vertrag?.vertrag,
+        vergebeneNamen: {
+          for (final v in alle)
+            if (v.vertrag.id != vertrag?.vertrag.id) v.vertrag.name,
+        },
+        gekuendigteNamen: {
+          for (final v in alle)
+            if (v.vertrag.id != vertrag?.vertrag.id && !v.statusAktiv) v.vertrag.name,
+        },
+      ),
+    );
 
 /// Dialog zum Anlegen und Bearbeiten eines Vertrags
 /// (Figma: „Dialog · Vertrag bearbeiten“).
@@ -428,7 +452,8 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     final text = Theme.of(context).textTheme;
     final kategorien = ref.watch(listenwerteProvider(Listen.kategorienAusgaben)).value;
     final statuswerte = ref.watch(listenwerteProvider(Listen.vertragsstatus)).value;
-    final intervalle = ref.watch(intervalleProvider).value?.keys.toList();
+    final zahlungenProJahr = ref.watch(intervalleProvider).value;
+    final intervalle = zahlungenProJahr?.keys.toList();
     final stichtag = ref.watch(stichtagProvider);
     // Ein neuer Vertrag hat nichts in der Übersicht und wartet nicht auf sie.
     final uebersicht = widget.bisher == null ? null : ref.watch(vertragsuebersichtProvider);
@@ -460,6 +485,10 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     );
     _zielkontofeld = zielkontofeld != null;
     final mitBeitraegen = eintrag != null && eintrag.beitraege.isNotEmpty;
+    // Nur ein Intervall mit Rhythmus rechnet ohne erfasste Zahlung den Zahltag
+    // aus dem Vertragsjahr oder dem Beginn; dann sagen die Hilfen, welcher Tag
+    // dorthin gehört.
+    final rhythmus = rhythmusMonate(zahlungenProJahr![_intervall]) != null;
     final hilfestil = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
 
     // Ein gespeicherter Wert bleibt wählbar, auch wenn er nicht mehr in der Liste steht.
@@ -526,8 +555,9 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
             decoration: const InputDecoration(labelText: 'Intervall'),
             items: auswahl(intervalle, _intervall),
             // Die Beitragsänderungen rechnen mit dem Intervall; es bleibt
-            // deshalb fest, solange es sie gibt.
-            onChanged: mitBeitraegen ? null : (w) => _intervall = w,
+            // deshalb fest, solange es sie gibt. Die Hilfe unter „Beginn“
+            // folgt der Wahl sofort.
+            onChanged: mitBeitraegen ? null : (w) => setState(() => _intervall = w),
             validator: (w) => w == null ? 'Pflichtfeld' : null,
           ),
           Betragsfeld(
@@ -554,7 +584,17 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
             child: Text(_beitragshinweis(eintrag), style: hilfestil),
           ),
         Formularzeile(felder: [
-          DatumFeld(controller: _beginn, bezeichnung: 'Beginn', kalenderStart: stichtag),
+          DatumFeld(
+            controller: _beginn,
+            bezeichnung: 'Beginn',
+            kalenderStart: stichtag,
+            hilfe: rhythmus
+                ? 'Ein Tag, an dem schon gezahlt wurde, kein künftiger. Erfasste Zahlungen '
+                    'gehen vor.'
+                : null,
+            // Im drittelbreiten Feld braucht der Satz vier Zeilen.
+            hilfeZeilen: 4,
+          ),
           DropdownButtonFormField<String>(
             isExpanded: true,
             icon: const Icon(Icons.keyboard_arrow_down, size: 20),
@@ -649,8 +689,11 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
             controller: _laufzeitAb,
             bezeichnung: 'Vertragsjahr beginnt am',
             kalenderStart: stichtag,
-            hilfe: 'Nur wenn das Vertragsjahr nicht am Beginn startet, z. B. immer am 01.01.',
-            hilfeZeilen: 2,
+            // Ohne Rhythmus gibt es keinen Zahltag aus dem Vertragsjahr; dann
+            // bleibt es beim ersten Satz.
+            hilfe: 'Nur wenn das Vertragsjahr nicht am Beginn startet, z. B. immer am 01.01.'
+                '${rhythmus ? ' Ohne erfasste Zahlung auch der Zahltag.' : ''}',
+            hilfeZeilen: 3,
           ),
           CheckboxListTile(
             value: _jederzeit,

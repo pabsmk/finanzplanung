@@ -281,7 +281,7 @@ void main() {
       for (final (modul, hinweis) in [
         ('Verträge', 'Vertrag, Nummer oder Notiz suchen'),
         ('Haushaltsbuch', 'Buchung oder Kategorie suchen'),
-        ('Termine & Fristen', 'Termin oder Bereich suchen'),
+        ('Termine & Fristen', 'Termin, Bereich oder Notiz suchen'),
       ]) {
         await _oeffne(tester, modul);
         await _strg(tester, LogicalKeyboardKey.keyF);

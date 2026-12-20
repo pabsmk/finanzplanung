@@ -3,7 +3,7 @@
 // unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
 // Aufruf aus dem Projektordner:
 //
-//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v20.sqlite"
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v21.sqlite"
 //   flutter test tool\altstand_test.dart
 import 'dart:io';
 
@@ -26,6 +26,7 @@ import 'package:finanzplanung/data/zahlungen_repository.dart' show kontobewegung
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/konten/konten.dart'
     show kontoVon, kontoartKreditkarte, kontoartTagesgeld;
+import 'package:finanzplanung/domain/termine/termine.dart' show Terminart;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../test/ui/mappe_daten.dart';
@@ -606,4 +607,54 @@ Future<void> _ergaenze(AppDatenbank db) async {
     zeile2026.kontostandIst,
     closeTo(abgleiche.fold(kartenstand, (summe, a) => summe + a.kontostand), 0.005),
   );
+
+  // Termine: eine Reihe ohne Ende mit Notiz, eine mit Ende, ein abgehaktes
+  // Vorkommen, ein Haken ohne Anlass und ein einmaliger Posten mit „bezahlt
+  // am“ und tatsächlichem Betrag – je neue Spalte und Tabelle ein Wert.
+  final tuev = await (db.select(db.termine)
+        ..where((t) => t.termin.equals('Hauptuntersuchung (TÜV) Auto')))
+      .getSingle();
+  await (db.update(db.termine)..where((t) => t.id.equals(tuev.id))).write(
+        const TermineCompanion(
+          wiederholenMonate: Value(24),
+          notiz: Value('Prüfstelle am Gewerbegebiet, ohne Termin'),
+        ),
+      );
+  final rauchmelder = await db.into(db.termine).insert(TermineCompanion.insert(
+        datum: tag(2026, 3, 1),
+        termin: 'Rauchmelder prüfen',
+        bereich: const Value('Wohnen'),
+        wiederholenMonate: const Value(12),
+        wiederholenBis: Value(tag(2030, 12, 31)),
+        notiz: const Value('Ersatzbatterien im Flurschrank'),
+      ));
+  await db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+        art: Terminart.eigener.name,
+        kennung: Value('$rauchmelder'),
+        anlass: const Value('2026-03-01'),
+        erledigtAm: tag(2026, 3, 2),
+        notiz: const Value('alle vier geprüft'),
+        bezeichnung: 'Rauchmelder prüfen',
+        bereich: 'Wohnen',
+      ));
+  await db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+        art: Terminart.steuererklaerung.name,
+        kennung: const Value('2025'),
+        erledigtAm: tag(2026, 7, 20),
+        bezeichnung: 'Steuererklärung 2025 (Pflichtabgabe)',
+        bereich: 'Steuer',
+      ));
+  final nebenkosten = await (db.select(db.abrechnungen)
+        ..where((a) => a.name.equals('Nebenkostenabrechnung')))
+      .getSingle();
+  await (db.update(db.abrechnungen)..where((a) => a.id.equals(nebenkosten.id))).write(
+        AbrechnungenCompanion(
+          bezahltAm: Value(tag(2026, 11, 20)),
+          istBetrag: const Value(-238.9),
+        ),
+      );
+  // Kündigungen 30 Tage vorher, Ablesungen gar nicht, eigene Termine nur am
+  // Tag selbst.
+  await db.setzeEinstellung(
+      Einstellung.benachrichtigungJeGruppe, 'kuendigungen=30;ablesungen=aus;eigene=0');
 }

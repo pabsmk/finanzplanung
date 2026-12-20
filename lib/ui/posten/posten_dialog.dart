@@ -450,6 +450,13 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
             controller: _beginn,
             bezeichnung: 'Beginn (optional)',
             kalenderStart: stichtag,
+            // Bei einem Intervall mit Rhythmus ist der Beginn auch der Zahltag;
+            // die Hilfe folgt der Wahl des Intervalls sofort.
+            hilfe: rhythmusMonate(intervalle[_intervall]) != null
+                ? 'Ein Tag, an dem schon gezahlt wurde, am besten die erste Zahlung – kein '
+                    'künftiger. Leer: übers Jahr verteilt.'
+                : null,
+            hilfeZeilen: 3,
           ),
           DatumFeld(
             controller: _ende,

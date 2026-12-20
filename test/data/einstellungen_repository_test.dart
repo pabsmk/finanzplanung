@@ -1417,6 +1417,29 @@ void main() {
     expect(personen.firstWhere((p) => p.id != person1.id).name, 'Person 2');
   });
 
+  test('mehrere Vorgaben werden zusammen geschrieben – oder keine', () async {
+    await repo.setzeMehrere({
+      Einstellung.benachrichtigungVorlaufTage: '14',
+      Einstellung.benachrichtigungStunde: '18',
+    });
+    expect(await db.einstellung(Einstellung.benachrichtigungVorlaufTage), '14');
+    expect(await db.einstellung(Einstellung.benachrichtigungStunde), '18');
+
+    // Scheitert der zweite Wert, bleibt auch der erste, wie er war.
+    await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON einstellungen '
+        "WHEN NEW.schluessel = '${Einstellung.benachrichtigungStunde.schluessel}' "
+        "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+    await expectLater(
+      repo.setzeMehrere({
+        Einstellung.benachrichtigungVorlaufTage: '30',
+        Einstellung.benachrichtigungStunde: '7',
+      }),
+      throwsA(anything),
+    );
+    expect(await db.einstellung(Einstellung.benachrichtigungVorlaufTage), '14');
+    expect(await db.einstellung(Einstellung.benachrichtigungStunde), '18');
+  });
+
   test('eine Vorgabe lässt sich setzen', () async {
     await repo.setze(Einstellung.warnfristTage, '45');
     expect(await db.einstellung(Einstellung.warnfristTage), '45');

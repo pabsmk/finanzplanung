@@ -101,7 +101,8 @@ class Vertraege extends Table {
   /// Nach der Mindestlaufzeit jederzeit kündbar.
   BoolColumn get jederzeitKuendbar => boolean().nullable()();
 
-  /// Kündbares Ende, für das entschieden ist: Der Vertrag läuft weiter.
+  /// Kündbares Ende, für das die Kündigungsfrist geprüft ist: Der Vertrag läuft
+  /// darüber hinaus weiter oder endet dort, weil er sich nicht verlängert.
   TextColumn get fristGeprueftBis => text().map(const DatumConverter()).nullable()();
 
   /// Kündigungsfrist in Tagen (Wochen werden als Tage × 7 gespeichert). Ist
@@ -257,6 +258,20 @@ class Termine extends Table {
   TextColumn get datum => text().map(const DatumConverter())();
   TextColumn get termin => text()();
   TextColumn get bereich => text().withDefault(const Constant('Sonstiges'))();
+
+  // Die Spalten ab hier kamen mit Stand 21 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Abstand der Wiederholung in ganzen Monaten, gerechnet vom [datum] aus;
+  /// `NULL` heißt „einmalig“.
+  IntColumn get wiederholenMonate => integer().nullable()();
+
+  /// Letzter Tag, an dem die Reihe noch ein Vorkommen haben kann; `NULL` heißt
+  /// „ohne Ende“. Ohne [wiederholenMonate] immer `NULL`.
+  TextColumn get wiederholenBis => text().map(const DatumConverter()).nullable()();
+
+  /// Freitext zum Termin; `NULL` heißt „keine Notiz“.
+  TextColumn get notiz => text().nullable()();
 }
 
 /// tblAbrechnungen – einmalige Guthaben (+) und Nachzahlungen (–) im Jahresplan.
@@ -268,6 +283,17 @@ class Abrechnungen extends Table {
   RealColumn get betrag => real()();
   TextColumn get quelle => text().withDefault(const Constant(''))();
   BoolColumn get beruecksichtigen => boolean().withDefault(const Constant(true))();
+
+  // Die Spalten ab hier kamen mit Stand 21 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Tag, an dem tatsächlich gezahlt wurde oder das Geld einging; `NULL` heißt
+  /// „nicht festgehalten“.
+  TextColumn get bezahltAm => text().map(const DatumConverter()).nullable()();
+
+  /// Tatsächlicher Betrag, Vorzeichen wie [betrag]; `NULL` heißt „nicht
+  /// festgehalten“.
+  RealColumn get istBetrag => real().nullable()();
 }
 
 /// Monatsbudget je Ausgabenkategorie (Blatt Budget, Spalte „Budget“).
@@ -1146,6 +1172,42 @@ class Importverlauf extends Table {
   TextColumn get verarbeitetAm => text().map(const DatumConverter())();
 }
 
+/// Der Verlauf der abgehakten Termine. Ein Termin ist an (Art, Kennung,
+/// Anlass) zu erkennen; je Schlüssel gibt es höchstens einen Eintrag.
+/// Bezeichnung und Bereich sind Abschriften vom Abhaken: Der Eintrag bleibt
+/// lesbar, auch wenn Vertrag, Zähler oder eigener Termin später gelöscht
+/// werden. Ohne `references`, weil die Kennung auf verschiedene Tabellen
+/// zeigt.
+@DataClassName('ErledigterTerminZeile')
+class ErledigteTermine extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Name des Werts von `Terminart`; ein gespeicherter Name wird nie
+  /// umbenannt.
+  TextColumn get art => text()();
+
+  /// Nummer der Quelle als Text, bei der Steuer das Steuerjahr; '' heißt
+  /// „keine“. Nie `NULL`: Im eindeutigen Schlüssel wären zwei `NULL` nie
+  /// gleich.
+  TextColumn get kennung => text().withDefault(const Constant(''))();
+
+  /// Fester Bezug des Termins als Tag `JJJJ-MM-TT`; '' heißt „keiner“.
+  TextColumn get anlass => text().withDefault(const Constant(''))();
+
+  /// Tag, an dem der Termin erledigt wurde.
+  TextColumn get erledigtAm => text().map(const DatumConverter())();
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  /// Bezeichnung und Bereich des Termins beim Abhaken.
+  TextColumn get bezeichnung => text()();
+  TextColumn get bereich => text()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {art, kennung, anlass},
+      ];
+}
+
 /// Namen der Auswahllisten in [Listenwerte].
 abstract final class Listen {
   static const kategorienEinnahmen = 'kategorien_einnahmen';
@@ -1233,7 +1295,12 @@ enum Einstellung {
   parameterLieferung('parameter_lieferung', '1'),
 
   /// Höchste Parameterlieferung, deren Übersicht der Nutzer gesehen hat.
-  parameterLieferungGemeldet('parameter_lieferung_gemeldet', '1');
+  parameterLieferungGemeldet('parameter_lieferung_gemeldet', '1'),
+
+  /// Wahl der Vorab-Erinnerung je Gruppe von Terminen; leer: jede Gruppe wie
+  /// [benachrichtigungVorlaufTage]. Den Text liest und schreibt nur die
+  /// Planung der Erinnerungen.
+  benachrichtigungJeGruppe('benachrichtigung_je_gruppe', '');
 
   const Einstellung(this.schluessel, this.vorgabe);
 
@@ -1307,6 +1374,7 @@ class NeuereDatenbank implements Exception {
   Kontoabgleiche,
   Importlaeufe,
   Importverlauf,
+  ErledigteTermine,
 ])
 class AppDatenbank extends _$AppDatenbank {
   AppDatenbank(super.e);
@@ -1326,7 +1394,7 @@ class AppDatenbank extends _$AppDatenbank {
         }));
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 20;
+  static const schema = 21;
 
   @override
   int get schemaVersion => schema;
@@ -1347,7 +1415,7 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
-        // Regeln für jeden neuen Schritt (die Schritte bis Stand 20 sind
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 21 sind
         // veröffentlicht und bleiben, wie sie sind):
         // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
         //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
@@ -1540,6 +1608,20 @@ class AppDatenbank extends _$AppDatenbank {
               await spalteAnlegen(m, i, i.gegenkontoManuell);
               await spalteAnlegen(m, i, i.importlaufId);
               await bestandskontoAnlegen();
+            }
+            // Stand 21: Termine – der Verlauf der erledigten Termine; an den
+            // eigenen Terminen Wiederholung (Monate, bis) und Notiz, an den
+            // einmaligen Posten „bezahlt am“ und der tatsächliche Betrag, alle
+            // als leere Spalten. Keine neue Zeile.
+            if (von < 21) {
+              await tabelleAnlegen(m, erledigteTermine);
+              final t = termine;
+              await spalteAnlegen(m, t, t.wiederholenMonate);
+              await spalteAnlegen(m, t, t.wiederholenBis);
+              await spalteAnlegen(m, t, t.notiz);
+              final a = abrechnungen;
+              await spalteAnlegen(m, a, a.bezahltAm);
+              await spalteAnlegen(m, a, a.istBetrag);
             }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);

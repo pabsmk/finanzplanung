@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../core/excel/datum.dart';
 
 /// Monatswert eines wiederkehrenden Postens: `Betrag × Zahlungen p. a. / 12`
@@ -45,6 +47,42 @@ int monateImJahr({DateTime? beginn, DateTime? ende, required int jahr}) {
     if (aktivImMonat(beginn: beginn, ende: ende, monat: DateTime.utc(jahr, m))) monate++;
   }
   return monate;
+}
+
+/// Abstand der Zahlungen in ganzen Monaten (3, 6, 12); null, wenn der Betrag
+/// nicht an einzelnen Zahltagen im Rhythmus kommt (monatlich, unbekannt).
+int? rhythmusMonate(int? zahlungenProJahr) {
+  final n = zahlungenProJahr;
+  if (n == null || n < 1 || n >= 12 || 12 % n != 0) return null;
+  return 12 ~/ n;
+}
+
+/// Der erste Zahltag im Rhythmus von [anker] aus, der nicht vor [ab] liegt:
+/// das kleinste `edate(anker, k × abstandMonate)` mit `k >= ersterSchritt`.
+///
+/// Jeder Tag wird vom Anker aus gerechnet und nicht vom vorigen Zahltag, damit
+/// ein Monatsende (31.01.) nicht über einen kurzen Monat auf Dauer zum 28.
+/// wird. Ein Ende prüft der Aufrufer.
+DateTime zahltagImRhythmus({
+  required DateTime anker,
+  required int abstandMonate,
+  required DateTime ab,
+  int ersterSchritt = 0,
+}) {
+  if (abstandMonate < 1) {
+    throw ArgumentError.value(abstandMonate, 'abstandMonate', 'mindestens ein Monat');
+  }
+  final grenze = nurDatum(ab);
+  // Jeder Tag mit k × abstand unter der Monatsdifferenz liegt in einem
+  // früheren Monat als die Grenze; erst ab dort lohnt das Zählen.
+  final monate = monatsnummer(grenze) - monatsnummer(anker);
+  var k = math.max(ersterSchritt, (monate / abstandMonate).floor());
+  var tag = edate(anker, k * abstandMonate);
+  while (tag.isBefore(grenze)) {
+    k++;
+    tag = edate(anker, k * abstandMonate);
+  }
+  return tag;
 }
 
 /// Was ein wiederkehrender Posten mit [betrag] je Zahlung in [jahr] einbringt.
@@ -112,9 +150,9 @@ List<double> betraegeImJahr(List<Zahlungsposten> posten, {required int jahr}) {
 
   void rechne(List<int> kette) {
     final erstes = posten[kette.first];
-    final n = erstes.zahlungenProJahr;
+    final abstand = rhythmusMonate(erstes.zahlungenProJahr);
     final beginn = erstes.beginn;
-    if (beginn == null || n == null || n < 1 || n >= 12 || 12 % n != 0) {
+    if (beginn == null || abstand == null) {
       for (final g in kette) {
         final p = posten[g];
         ergebnis[g] = monatswert(p.betrag, p.zahlungenProJahr) *
@@ -122,7 +160,6 @@ List<double> betraegeImJahr(List<Zahlungsposten> posten, {required int jahr}) {
       }
       return;
     }
-    final abstand = 12 ~/ n;
     final ende = posten[kette.last].ende;
     // Jeder Termin vom ersten Beginn aus gerechnet, damit ein Monatsende
     // (31.01.) nicht über einen kurzen Monat auf Dauer zum 28. wird.

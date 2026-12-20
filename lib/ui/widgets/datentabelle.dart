@@ -92,10 +92,24 @@ class _DatentabelleState extends State<Datentabelle> {
   late final _rollen = ScrollController(
     initialScrollOffset: widget.ersteSichtbareZeile * widget.zeilenhoehe,
   );
+  final _waagrecht = ScrollController();
+
+  @override
+  void didUpdateWidget(Datentabelle alt) {
+    super.didUpdateWidget(alt);
+    // Verschwindet die letzte Zeile, während die Tabelle waagrecht gerollt
+    // ist, stünden Kopf und Leertext abgeschnitten da: zurück an den Anfang.
+    if (widget.zeilen == 0 && alt.zeilen > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _waagrecht.hasClients) _waagrecht.jumpTo(0);
+      });
+    }
+  }
 
   @override
   void dispose() {
     _rollen.dispose();
+    _waagrecht.dispose();
     super.dispose();
   }
 
@@ -172,6 +186,7 @@ class _DatentabelleState extends State<Datentabelle> {
     final kopfFest = widget.kopfFest && widget.kopf != null;
     final Widget tabelle = LayoutBuilder(
       builder: (context, grenzen) => SingleChildScrollView(
+        controller: _waagrecht,
         scrollDirection: Axis.horizontal,
         child: SizedBox(
           width: math.max(grenzen.maxWidth, widget.mindestbreite),

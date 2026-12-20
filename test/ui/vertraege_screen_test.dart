@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/data/kontoimport_repository.dart' show KontoimportRepository;
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/domain/vertraege/vertragsfristen.dart';
@@ -12,6 +13,8 @@ import 'package:finanzplanung/domain/vertraege/zahlungscheck.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/kontoimport_anbieter.dart'
     show kontoimportRepositoryProvider;
+import 'package:finanzplanung/ui/termine/termine_anbieter.dart'
+    show erledigteTermineRepositoryProvider, terminlisteProvider;
 import 'package:finanzplanung/ui/vertraege/beitragsverlauf_karte.dart';
 import 'package:finanzplanung/ui/vertraege/vertrag_dialog.dart';
 import 'package:finanzplanung/ui/vertraege/vertrag_status.dart';
@@ -178,6 +181,80 @@ Future<void> _beitrag(AppDatenbank db, String name, DateTime gueltigAb, double b
 /// Typ des Chips mit dem Text [text]; der Chip muss genau einmal da sein.
 StatusTyp _chip(WidgetTester tester, String text) =>
     tester.widget<StatusChip>(find.widgetWithText(StatusChip, text)).typ;
+
+/// Legt einen Vertrag an, der nicht monatlich zahlt; ohne Angabe jährlich.
+Future<void> _rhythmusvertrag(
+  AppDatenbank db,
+  String name, {
+  required double betrag,
+  String intervall = 'jährlich',
+  DateTime? beginn,
+  DateTime? vertragsjahrAb,
+}) =>
+    db.into(db.vertraege).insert(VertraegeCompanion.insert(
+          name: name,
+          kategorie: 'Versicherungen',
+          betrag: betrag,
+          intervall: intervall,
+          beginn: Value(beginn),
+          laufzeitAb: Value(vertragsjahrAb),
+        ));
+
+/// Hakt die Kündigungsfrist des Vertrags [name] zum Ende [ende] mit einer
+/// Notiz ab – so, wie es die Terminliste tut.
+Future<void> _fristMitNotiz(AppDatenbank db, String name, DateTime ende) async {
+  final vertrag =
+      await (db.select(db.vertraege)..where((v) => v.name.equals(name))).getSingle();
+  await ErledigteTermineRepository(db).fristGeprueftAbhaken(
+    vertragId: vertrag.id,
+    kuendbaresEnde: ende,
+    erledigtAm: DateTime.utc(2026, 12, 1),
+    notiz: 'Angebote verglichen, bleibt',
+    bezeichnung: 'Kündigungsfrist: $name',
+  );
+}
+
+/// Die Einträge im Verlauf der erledigten Termine als (Art, Kennung, Anlass,
+/// erledigt am, Notiz, Bezeichnung, Bereich).
+Future<List<(String, String, String, DateTime, String, String, String)>> _verlauf(
+  WidgetTester tester,
+  AppDatenbank db,
+) async =>
+    [
+      for (final e in (await tester.runAsync(() => db.select(db.erledigteTermine).get()))!)
+        (e.art, e.kennung, e.anlass, e.erledigtAm, e.notiz, e.bezeichnung, e.bereich),
+    ];
+
+/// Ein Verlauf, der lesen, aber nicht schreiben kann – wie bei voller Platte.
+class _WerfendesRepository extends ErledigteTermineRepository {
+  _WerfendesRepository(super.db);
+
+  @override
+  Future<int> fristGeprueftAbhaken({
+    required int vertragId,
+    required DateTime kuendbaresEnde,
+    required DateTime erledigtAm,
+    String notiz = '',
+    required String bezeichnung,
+  }) =>
+      Future.error(Exception('Platte voll'));
+
+  @override
+  Future<void> pruefungZuruecknehmen(int vertragId) => Future.error(Exception('Platte voll'));
+}
+
+/// Ersetzt den Verlauf der App durch einen, der beim Schreiben scheitert.
+final _werfendesRepository = erledigteTermineRepositoryProvider
+    .overrideWith((ref) => _WerfendesRepository(ref.watch(datenbankProvider)));
+
+/// Die Tooltips der Spalte „Intervall“ mit der nächsten Fälligkeit.
+final _faelligkeiten = find.byWidgetPredicate(
+  (w) => w is Tooltip && (w.message ?? '').startsWith('Nächste Fälligkeit: '),
+);
+
+/// Der Tooltip der Spalte „Intervall“ mit genau dieser Meldung.
+Finder _faelligkeit(String meldung) =>
+    find.byWidgetPredicate((w) => w is Tooltip && w.message == meldung);
 
 /// Der Strom-Vertrag der Beispiele als Zeile, mit abweichenden Angaben.
 VertragZeile _zeile({
@@ -421,6 +498,140 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('unter dem Intervall steht bei Jahresbeiträgen die nächste Fälligkeit',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffneVertraege(tester);
+
+    // Nur die drei jährlich zahlenden Verträge der Mappe; die übrigen zahlen
+    // monatlich und bleiben einzeilig.
+    expect(_faelligkeiten, findsNWidgets(3));
+    expect(find.descendant(of: find.byType(Zweizeilig), matching: find.text('monatlich')),
+        findsNothing);
+    expect(find.text('monatlich'), findsWidgets);
+    for (final (name, tag, betrag) in [
+      ('Kfz-Versicherung', '02.01.2027', 540.0),
+      ('Hausratversicherung', '01.07.2027', 98.0),
+      ('Privathaftpflicht', '01.07.2027', 65.0),
+    ]) {
+      final zelle = _faelligkeit('Nächste Fälligkeit: $tag · ${euro(betrag)}');
+      expect(zelle, findsOneWidget, reason: name);
+      final zweizeilig =
+          tester.widget<Zweizeilig>(find.descendant(of: zelle, matching: find.byType(Zweizeilig)));
+      expect((zweizeilig.oben, zweizeilig.unten), ('jährlich', tag), reason: name);
+      // Oben wie die einzeilige Zelle, unten klein in der Nebenfarbe.
+      expect(zweizeilig.obenNormal, isTrue);
+      expect(zweizeilig.obenFarbe, AppFarben.textSekundaer);
+      expect(zweizeilig.untenFarbe, AppFarben.textSekundaer);
+      // In der Zeile des Vertrags.
+      expect(tester.getCenter(zelle).dy, closeTo(tester.getCenter(find.text(name)).dy, 20),
+          reason: name);
+    }
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein überfälliger Jahresbeitrag steht unter dem Intervall und in der Terminliste',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _rhythmusvertrag(db, 'Gebäudeversicherung',
+          betrag: 240, beginn: DateTime.utc(2023, 7, 1));
+      await VertraegeRepository(db).zahlungErfassen(
+          vertrag: 'Gebäudeversicherung', datum: DateTime.utc(2025, 7, 1), betrag: 240);
+    });
+    await _oeffneVertraege(tester);
+
+    // Die Liste nennt die Fälligkeit des Zahlungschecks, auch überfällig.
+    final zelle = _faelligkeit('Nächste Fälligkeit: 01.07.2026 · ${euro(240)}');
+    expect(zelle, findsOneWidget);
+    expect(find.descendant(of: zelle, matching: find.text('01.07.2026')), findsOneWidget);
+    expect(_chip(tester, 'Zahlung überfällig'), StatusTyp.kritisch);
+    expect(
+      tester.getCenter(find.widgetWithText(StatusChip, 'Zahlung überfällig')).dy,
+      closeTo(tester.getCenter(zelle).dy, 20),
+    );
+
+    // Die Terminliste rückt den Beitrag nach 30 Tagen im Rhythmus weiter.
+    await tester.tap(find.text('Termine & Fristen'));
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+    final termine = container.read(terminlisteProvider).requireValue.termine;
+    expect(
+      [
+        for (final t in termine)
+          if (t.eintrag.bezeichnung.startsWith('Beitrag fällig: '))
+            (t.eintrag.bezeichnung, datumText(t.datum)),
+      ],
+      [('Beitrag fällig: Gebäudeversicherung (${euro(240)})', '01.07.2027')],
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Zahlung steht unter dem Intervall der Beitragstermin', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      await _rhythmusvertrag(db, 'Wohngebäude',
+          betrag: 120,
+          beginn: DateTime.utc(2024, 3, 15),
+          vertragsjahrAb: DateTime.utc(2025, 1, 1));
+      await _rhythmusvertrag(db, 'Rechtsschutz',
+          betrag: 80, intervall: 'halbjährlich', beginn: DateTime.utc(2024, 3, 15));
+      // Gekündigt ohne Ende: kein Termin, einzeilig wie bisher.
+      await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+            name: 'Unfallversicherung',
+            kategorie: 'Versicherungen',
+            betrag: 60,
+            intervall: 'jährlich',
+            status: const Value('Gekündigt'),
+            beginn: Value(DateTime.utc(2024, 3, 15)),
+          ));
+    });
+    await _oeffneVertraege(tester);
+
+    expect(_faelligkeiten, findsNWidgets(2));
+    expect(_faelligkeit('Nächste Fälligkeit: 01.01.2027 · ${euro(120)}'), findsOneWidget);
+    expect(_faelligkeit('Nächste Fälligkeit: 15.03.2027 · ${euro(80)}'), findsOneWidget);
+    final zeilen = [for (final z in tester.widgetList<Zweizeilig>(find.byType(Zweizeilig))) z];
+    expect([for (final z in zeilen) (z.oben, z.unten)],
+        containsAll([('jährlich', '01.01.2027'), ('halbjährlich', '15.03.2027')]));
+    expect(find.descendant(of: _faelligkeiten, matching: find.text('jährlich')), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('der Tooltip nennt den Beitrag am Zahltag; ohne Zahltag bleibt die Zelle einzeilig',
+      (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _beispielvertraege(db);
+      // Der Beitrag steigt zwischen Stichtag und Zahltag.
+      await _rhythmusvertrag(db, 'Wohngebäude', betrag: 100, beginn: DateTime.utc(2024, 3, 15));
+      await _beitrag(db, 'Wohngebäude', DateTime.utc(2027, 1, 1), 130);
+      // Ohne Beitrag, ohne Beginn und Vertragsjahr, mit Ende vor dem Zahltag:
+      // jeweils kein Termin.
+      await _rhythmusvertrag(db, 'Glasversicherung', betrag: 0, beginn: DateTime.utc(2024, 3, 15));
+      await _rhythmusvertrag(db, 'Fahrradversicherung', betrag: 50);
+      await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+            name: 'Reiseversicherung',
+            kategorie: 'Versicherungen',
+            betrag: 40,
+            intervall: 'jährlich',
+            status: const Value('Gekündigt'),
+            beginn: Value(DateTime.utc(2024, 3, 15)),
+            endetAm: Value(DateTime.utc(2027, 3, 14)),
+          ));
+    });
+    await _oeffneVertraege(tester);
+
+    expect(_faelligkeiten, findsOneWidget);
+    expect(_faelligkeit('Nächste Fälligkeit: 15.03.2027 · ${euro(130)}'), findsOneWidget);
+    for (final name in ['Glasversicherung', 'Fahrradversicherung', 'Reiseversicherung']) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
+    // Nur die Zelle des Wohngebäudes ist zweizeilig.
+    expect(find.descendant(of: _faelligkeiten, matching: find.text('jährlich')), findsOneWidget);
+    expect(find.text('jährlich'), findsNWidgets(4));
+    await beendeApp(tester);
+  });
+
   group('Kündigungsfrist als Text und Prüfung der Frist', () {
     test('die Frist steht in Monaten, Wochen oder Tagen', () {
       expect(kuendigungsfristText(_zeile(frist: 1)), 'Kündigungsfrist 1 Monat');
@@ -433,14 +644,14 @@ void main() {
       expect(kuendigungsfristText(_zeile(frist: 2, fristTage: 0)), 'ohne Kündigungsfrist');
     });
 
-    test('prüfen lässt sich nur eine offene Frist eines aktiven, verlängernden Vertrags', () {
+    test('prüfen lässt sich nur eine offene Frist eines aktiven Vertrags ohne Enddatum', () {
       final offen = _mitStand(_zeile());
       expect(offen.fristen.fristOffen, isTrue);
       expect(fristPruefbar(offen), isTrue);
       expect(pruefungRuecknehmbar(offen), isFalse);
 
       expect(fristPruefbar(_mitStand(_zeile(endetAm: DateTime.utc(2027, 5, 31)))), isFalse);
-      expect(fristPruefbar(_mitStand(_zeile(verlaengerung: 0))), isFalse);
+      expect(fristPruefbar(_mitStand(_zeile(verlaengerung: 0))), isTrue);
       expect(fristPruefbar(_mitStand(_zeile(status: 'Gekündigt'))), isFalse);
 
       final geprueft = _mitStand(_zeile(fristGeprueftBis: DateTime.utc(2027, 5, 31)));
@@ -452,6 +663,19 @@ void main() {
       final veraltet = _mitStand(_zeile(fristGeprueftBis: DateTime.utc(2026, 5, 31)));
       expect(pruefungRuecknehmbar(veraltet), isFalse);
       expect(fristPruefbar(veraltet), isTrue);
+    });
+
+    test('ohne Verlängerung beruhigt die Prüfung auch eine verstrichene Frist', () {
+      final offen = _mitStand(_zeile(verlaengerung: 0));
+      expect(fristChip(offen), (StatusTyp.kritisch, 'Abgelaufen – prüfen'));
+      expect(pruefungRuecknehmbar(offen), isFalse);
+
+      final geprueft =
+          _mitStand(_zeile(verlaengerung: 0, fristGeprueftBis: DateTime.utc(2026, 5, 31)));
+      expect(geprueft.fristen.hinweis, VertragsHinweis.fristGeprueft);
+      expect(fristChip(geprueft), (StatusTyp.neutral, 'Frist geprüft'));
+      expect(fristPruefbar(geprueft), isFalse);
+      expect(pruefungRuecknehmbar(geprueft), isTrue);
     });
   });
 
@@ -1208,6 +1432,96 @@ void main() {
       await beendeApp(tester);
     });
 
+    /// Bezeichnung, Wert und Zusatz der Kennzahl „Nächste Fälligkeit“.
+    (String, String, String) faelligkeit(WidgetTester tester) {
+      final karte = tester.widgetList<KpiKarte>(find.byType(KpiKarte)).last;
+      return (karte.bezeichnung, karte.wert, karte.zusatz);
+    }
+
+    testWidgets('mit Zahlung nennt die Kennzahl die Fälligkeit aus dem Zahlungscheck',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await oeffne(tester, 'Kfz-Versicherung');
+      expect(faelligkeit(tester), ('Nächste Fälligkeit', '02.01.2027', 'jährlich'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein überfälliger Jahresbeitrag bleibt in der Kennzahl stehen', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _rhythmusvertrag(db, 'Gebäudeversicherung',
+            betrag: 240, beginn: DateTime.utc(2023, 7, 1));
+        await VertraegeRepository(db).zahlungErfassen(
+            vertrag: 'Gebäudeversicherung', datum: DateTime.utc(2025, 7, 1), betrag: 240);
+      });
+      await oeffne(tester, 'Gebäudeversicherung');
+      expect(faelligkeit(tester), ('Nächste Fälligkeit', '01.07.2026', 'jährlich'));
+      expect(find.widgetWithText(StatusChip, 'Zahlung überfällig'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Zahlung nennt die Kennzahl den Beitragstermin und woraus er gerechnet ist',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _rhythmusvertrag(db, 'Wohngebäude',
+            betrag: 120,
+            beginn: DateTime.utc(2024, 3, 15),
+            vertragsjahrAb: DateTime.utc(2025, 1, 1));
+      });
+      await oeffne(tester, 'Wohngebäude');
+      expect(faelligkeit(tester),
+          ('Nächste Fälligkeit', '01.01.2027', 'jährlich · aus Vertragsjahr'));
+
+      // Ohne „Vertragsjahr beginnt am“ zählt der Beginn.
+      await tester.runAsync(() => _aendere(
+          db, 'Wohngebäude', const VertraegeCompanion(laufzeitAb: Value(null))));
+      await tester.pumpAndSettle();
+      expect(faelligkeit(tester), ('Nächste Fälligkeit', '15.03.2027', 'jährlich · aus Beginn'));
+
+      // Eine erfasste Zahlung geht vor; der Zusatz ist wieder nur das Intervall.
+      await tester.runAsync(() => VertraegeRepository(db).zahlungErfassen(
+          vertrag: 'Wohngebäude', datum: DateTime.utc(2026, 3, 20), betrag: 120));
+      await tester.pumpAndSettle();
+      expect(faelligkeit(tester), ('Nächste Fälligkeit', '20.03.2027', 'jährlich'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('der längste Zusatz der Kennzahl ist auch im kleinsten Fenster ganz zu lesen',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _rhythmusvertrag(db, 'Wohngebäude',
+            betrag: 30,
+            intervall: 'vierteljährlich',
+            beginn: DateTime.utc(2024, 3, 15),
+            vertragsjahrAb: DateTime.utc(2025, 1, 1));
+      });
+      await oeffne(tester, 'Wohngebäude');
+      const zusatz = 'vierteljährlich · aus Vertragsjahr';
+      expect(faelligkeit(tester), ('Nächste Fälligkeit', '01.01.2027', zusatz));
+      expect(_ganz(tester, zusatz), isTrue);
+
+      // Im kleinsten Fenster ist die Karte am schmalsten.
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(_ganz(tester, zusatz), isTrue);
+
+      // Ebenso die übrigen Zusätze mit Herkunft.
+      await tester.runAsync(() => _aendere(db, 'Wohngebäude',
+          const VertraegeCompanion(intervall: Value('jährlich'), laufzeitAb: Value(null))));
+      await tester.pumpAndSettle();
+      expect(faelligkeit(tester).$3, 'jährlich · aus Beginn');
+      expect(_ganz(tester, 'jährlich · aus Beginn'), isTrue);
+      await tester.runAsync(() => _aendere(
+          db, 'Wohngebäude', const VertraegeCompanion(intervall: Value('halbjährlich'))));
+      await tester.pumpAndSettle();
+      expect(faelligkeit(tester).$3, 'halbjährlich · aus Beginn');
+      expect(_ganz(tester, 'halbjährlich · aus Beginn'), isTrue);
+      await beendeApp(tester);
+    });
+
     testWidgets('Beitragsänderungen lassen sich anlegen, ändern und löschen', (tester) async {
       final db = await starteApp(tester, vorbereiten: _beispielvertraege);
       await oeffne(tester, 'Strom');
@@ -1334,6 +1648,242 @@ void main() {
       await beendeApp(tester);
     });
 
+    testWidgets('ohne Verlängerung heißt der Knopf „Frist geprüft“ und beruhigt den Vertrag',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _aendere(db, 'Strom', const VertraegeCompanion(verlaengerungMonate: Value(0)));
+      });
+      await oeffne(tester, 'Strom');
+
+      expect(find.widgetWithText(StatusChip, 'Abgelaufen – prüfen'), findsOneWidget);
+      expect(find.text('Kündigen bis 30.04.2026'), findsOneWidget);
+      expect(find.text('Frist geprüft – läuft weiter'), findsNothing);
+
+      await _tippe(tester, find.widgetWithText(TextButton, 'Frist geprüft'));
+      expect(find.widgetWithText(StatusChip, 'Frist geprüft'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Frist geprüft'), findsNothing);
+      expect(find.textContaining('Kündigen bis'), findsNothing);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis,
+          DateTime.utc(2026, 5, 31));
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      expect(find.widgetWithText(StatusChip, 'Abgelaufen – prüfen'), findsOneWidget);
+      expect(find.text('Prüfung zurücknehmen'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Frist geprüft'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      await beendeApp(tester);
+    });
+
+    const rueckfragetext = '„Kündigungsfrist: Strom“ gilt danach wieder als offen. Der Haken '
+        'unter „Termine & Fristen“ samt Datum und Notiz geht verloren.';
+
+    testWidgets('„Frist geprüft – läuft weiter“ steht im Verlauf, bis die Prüfung zurückgeht',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+      final id = (await _gespeichert(tester, db, 'Strom')).id;
+
+      await _tippe(tester, find.text('Frist geprüft – läuft weiter'));
+      expect(find.widgetWithText(StatusChip, 'Verlängert bis 31.05.2028'), findsOneWidget);
+      expect(await _verlauf(tester, db), [
+        (
+          'kuendigungsfrist',
+          '$id',
+          '2027-05-31',
+          DateTime.utc(2026, 12, 3),
+          '',
+          'Kündigungsfrist: Strom',
+          'Verträge',
+        ),
+      ]);
+      expect(find.byType(SnackBar), findsNothing);
+
+      // Ohne Notiz geht nichts verloren: keine Rückfrage.
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      expect(find.text('Prüfung zurücknehmen?'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'OK · 148 Tage'), findsOneWidget);
+      expect(await _verlauf(tester, db), isEmpty);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('trägt der Haken eine Notiz, fragt „Prüfung zurücknehmen“ vorher nach',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _fristMitNotiz(db, 'Strom', DateTime.utc(2027, 5, 31));
+      });
+      await oeffne(tester, 'Strom');
+      expect(find.widgetWithText(StatusChip, 'Verlängert bis 31.05.2028'), findsOneWidget);
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      expect(find.text('Prüfung zurücknehmen?'), findsOneWidget);
+      expect(find.text(rueckfragetext), findsOneWidget);
+      // Es geht nichts verloren, was sich nicht neu eintragen ließe: gefüllt in
+      // der Hauptfarbe, nicht rot.
+      final knopf = find.widgetWithText(FilledButton, 'Zurücknehmen');
+      expect(knopf, findsOneWidget);
+      expect(tester.widget<FilledButton>(knopf).style, isNull);
+      expect(find.widgetWithText(TextButton, 'Abbrechen'), findsOneWidget);
+      expect(tester.getCenter(find.text('Abbrechen')).dx, lessThan(tester.getCenter(knopf).dx));
+
+      // „Abbrechen“ lässt Prüfung und Haken stehen.
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.text('Prüfung zurücknehmen?'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'Verlängert bis 31.05.2028'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis,
+          DateTime.utc(2027, 5, 31));
+      expect([for (final e in await _verlauf(tester, db)) e.$5], ['Angebote verglichen, bleibt']);
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zurücknehmen'));
+      expect(find.text('Prüfung zurücknehmen?'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'OK · 148 Tage'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      expect(await _verlauf(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Verlängerung steht „Frist geprüft“ im Verlauf und fragt nur mit Notiz',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _aendere(db, 'Strom', const VertraegeCompanion(verlaengerungMonate: Value(0)));
+      });
+      await oeffne(tester, 'Strom');
+      final id = (await _gespeichert(tester, db, 'Strom')).id;
+
+      await _tippe(tester, find.widgetWithText(TextButton, 'Frist geprüft'));
+      expect(find.widgetWithText(StatusChip, 'Frist geprüft'), findsOneWidget);
+      expect(await _verlauf(tester, db), [
+        (
+          'kuendigungsfrist',
+          '$id',
+          '2026-05-31',
+          DateTime.utc(2026, 12, 3),
+          '',
+          'Kündigungsfrist: Strom',
+          'Verträge',
+        ),
+      ]);
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      expect(find.text('Prüfung zurücknehmen?'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'Abgelaufen – prüfen'), findsOneWidget);
+      expect(await _verlauf(tester, db), isEmpty);
+
+      // Mit Notiz – etwa abgehakt in der Terminliste – kommt die Rückfrage.
+      await tester.runAsync(() => _fristMitNotiz(db, 'Strom', DateTime.utc(2026, 5, 31)));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(StatusChip, 'Frist geprüft'), findsOneWidget);
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      expect(find.text(rueckfragetext), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.widgetWithText(StatusChip, 'Frist geprüft'), findsOneWidget);
+      expect(await _verlauf(tester, db), hasLength(1));
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zurücknehmen'));
+      expect(find.widgetWithText(StatusChip, 'Abgelaufen – prüfen'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      expect(await _verlauf(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Notiz aus Leerzeichen zählt wie in der Terminliste als keine Notiz',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _fristMitNotiz(db, 'Strom', DateTime.utc(2027, 5, 31));
+        await db.update(db.erledigteTermine).write(
+            const ErledigteTermineCompanion(notiz: Value('  ')));
+      });
+      await oeffne(tester, 'Strom');
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      expect(find.text('Prüfung zurücknehmen?'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'OK · 148 Tage'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      expect(await _verlauf(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Prüfung ohne Eintrag im Verlauf geht ohne Rückfrage zurück',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _aendere(
+            db, 'Strom', VertraegeCompanion(fristGeprueftBis: Value(DateTime.utc(2027, 5, 31))));
+      });
+      await oeffne(tester, 'Strom');
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      expect(find.text('Prüfung zurücknehmen?'), findsNothing);
+      expect(find.widgetWithText(StatusChip, 'OK · 148 Tage'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      expect(await _verlauf(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('gibt es den Vertrag nicht mehr, meldet „Frist geprüft“ das und schreibt nichts',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: _beispielvertraege);
+      await oeffne(tester, 'Strom');
+
+      // An der App vorbei, damit die Ansicht davon nichts erfährt.
+      await tester.runAsync(() => db.customStatement("DELETE FROM vertraege WHERE name = 'Strom'"));
+      await _tippe(tester, find.text('Frist geprüft – läuft weiter'));
+
+      expect(find.text('Den Vertrag „Strom“ gibt es nicht mehr.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(await _verlauf(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('lässt sich „Frist geprüft“ nicht speichern, meldet die Ansicht das',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: _beispielvertraege,
+        ueberschreiben: [_werfendesRepository],
+      );
+      await oeffne(tester, 'Strom');
+
+      await _tippe(tester, find.text('Frist geprüft – läuft weiter'));
+      expect(find.text('Der Haken ließ sich nicht speichern. (Exception: Platte voll)'),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Frist geprüft – läuft weiter'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis, isNull);
+      expect(await _verlauf(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('lässt sich die Prüfung nicht zurücknehmen, meldet die Ansicht das',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _beispielvertraege(db);
+          await _fristMitNotiz(db, 'Strom', DateTime.utc(2027, 5, 31));
+        },
+        ueberschreiben: [_werfendesRepository],
+      );
+      await oeffne(tester, 'Strom');
+
+      await _tippe(tester, find.text('Prüfung zurücknehmen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zurücknehmen'));
+      expect(find.text('Der Haken ließ sich nicht zurücknehmen. (Exception: Platte voll)'),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(find.widgetWithText(StatusChip, 'Verlängert bis 31.05.2028'), findsOneWidget);
+      expect((await _gespeichert(tester, db, 'Strom')).fristGeprueftBis,
+          DateTime.utc(2027, 5, 31));
+      expect([for (final e in await _verlauf(tester, db)) e.$5], ['Angebote verglichen, bleibt']);
+      await beendeApp(tester);
+    });
+
     testWidgets('die Zahlungen stehen nach Datum, am selben Tag die zuletzt erfasste zuerst',
         (tester) async {
       await starteApp(tester, vorbereiten: (db) async {
@@ -1406,6 +1956,9 @@ void main() {
     const hilfeOhneEnde = 'Ohne Enddatum zählt der gekündigte Vertrag im Plan nicht.';
     const hilfeVertragsjahr =
         'Nur wenn das Vertragsjahr nicht am Beginn startet, z. B. immer am 01.01.';
+    const hilfeVertragsjahrZahltag = '$hilfeVertragsjahr Ohne erfasste Zahlung auch der Zahltag.';
+    const hilfeBeginn =
+        'Ein Tag, an dem schon gezahlt wurde, kein künftiger. Erfasste Zahlungen gehen vor.';
     const intervallFest = 'Die Beitragsänderungen stehen in der Vertragsansicht. Solange es '
         'Beitragsänderungen gibt, bleibt das Intervall fest.';
 
@@ -1476,6 +2029,58 @@ void main() {
       expect(find.text(hilfeOhneEnde), findsOneWidget);
       expect(_ganz(tester, hilfeOhneEnde), isTrue);
       expect(_inhalt(tester, 'Endet am'), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Hilfen unter „Beginn“ und „Vertragsjahr beginnt am“ folgen dem Intervall',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _beispielvertraege);
+      await _oeffneVertraege(tester);
+      await tester.tap(find.text('Neuer Vertrag'));
+      await tester.pumpAndSettle();
+      Finder unter(String feld, String hilfe) =>
+          find.descendant(of: _feld(feld), matching: find.text(hilfe));
+
+      // Monatlich ist vorgewählt: kein Zahltag aus Beginn oder Vertragsjahr.
+      expect(find.text(hilfeBeginn), findsNothing);
+      expect(unter('Vertragsjahr beginnt am', hilfeVertragsjahr), findsOneWidget);
+      expect(find.text(hilfeVertragsjahrZahltag), findsNothing);
+
+      await _waehle(tester, 'Intervall', 'jährlich');
+      expect(unter('Beginn', hilfeBeginn), findsOneWidget);
+      expect(unter('Vertragsjahr beginnt am', hilfeVertragsjahrZahltag), findsOneWidget);
+      // Beide ganz zu lesen, auch im drittelbreiten Feld „Beginn“.
+      expect(_ganz(tester, hilfeBeginn), isTrue);
+      expect(_ganz(tester, hilfeVertragsjahrZahltag), isTrue);
+
+      await _waehle(tester, 'Intervall', 'monatlich');
+      expect(find.text(hilfeBeginn), findsNothing);
+      expect(unter('Vertragsjahr beginnt am', hilfeVertragsjahr), findsOneWidget);
+      for (final intervall in ['vierteljährlich', 'halbjährlich']) {
+        await _waehle(tester, 'Intervall', intervall);
+        expect(find.text(hilfeBeginn), findsOneWidget, reason: intervall);
+        expect(find.text(hilfeVertragsjahrZahltag), findsOneWidget, reason: intervall);
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein festes Intervall mit Rhythmus zeigt die Hilfe unter „Beginn“',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _beispielvertraege(db);
+        await _rhythmusvertrag(db, 'Wohngebäude', betrag: 120, beginn: DateTime.utc(2024, 3, 15));
+        await _beitrag(db, 'Wohngebäude', DateTime.utc(2025, 3, 15), 130);
+      });
+      await _oeffneVertraege(tester);
+      await _vertragBearbeiten(tester, 'Wohngebäude');
+
+      // Die Beitragsänderung sperrt das Intervall; die Hilfe richtet sich danach.
+      expect(
+        tester.widget<DropdownButtonFormField<String>>(_auswahl('Intervall')).onChanged,
+        isNull,
+      );
+      expect(find.text(hilfeBeginn), findsOneWidget);
+      expect(find.text(hilfeVertragsjahrZahltag), findsOneWidget);
       await beendeApp(tester);
     });
 

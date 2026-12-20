@@ -13,6 +13,7 @@ import 'vertraege_anbieter.dart';
     VertragsHinweis.gekuendigt => (StatusTyp.neutral, 'Gekündigt · Ende fehlt'),
     VertragsHinweis.jederzeitKuendbar => (StatusTyp.positiv, 'Jederzeit kündbar'),
     VertragsHinweis.verlaengert => (StatusTyp.positiv, _verlaengertText(v.fristen)),
+    VertragsHinweis.fristGeprueft => (StatusTyp.neutral, 'Frist geprüft'),
     VertragsHinweis.abgelaufen => (StatusTyp.kritisch, 'Abgelaufen – prüfen'),
     VertragsHinweis.fristLaeuftBaldAb => (
         StatusTyp.warnung,
@@ -54,19 +55,17 @@ String kuendigungsfristText(VertragZeile v) {
   return 'Kündigungsfrist $monate ${monate == 1 ? 'Monat' : 'Monate'}';
 }
 
-/// Ob sich die offene Frist als geprüft festhalten lässt („Frist geprüft –
-/// läuft weiter“): nur bei einem aktiven Vertrag ohne Enddatum, der sich
-/// verlängert und dessen Kündigungsfrist noch offen ist.
+/// Ob sich die offene Frist als geprüft festhalten lässt: bei einem aktiven
+/// Vertrag ohne Enddatum, dessen Kündigungsfrist noch offen ist – mit
+/// Verlängerung als „Frist geprüft – läuft weiter“, ohne als „Frist geprüft“.
 bool fristPruefbar(VertragMitStand v) =>
-    v.statusAktiv &&
-    v.vertrag.endetAm == null &&
-    v.vertrag.verlaengerungMonate > 0 &&
-    v.fristen.fristOffen;
+    v.statusAktiv && v.vertrag.endetAm == null && v.fristen.fristOffen;
 
-/// Ob eine festgehaltene Prüfung der Frist gerade greift und sich
-/// zurücknehmen lässt.
+/// Ob eine festgehaltene Prüfung der Frist gerade greift („verlängert“ oder
+/// „Frist geprüft“) und sich zurücknehmen lässt.
 bool pruefungRuecknehmbar(VertragMitStand v) =>
-    v.fristen.hinweis == VertragsHinweis.verlaengert;
+    v.fristen.hinweis == VertragsHinweis.verlaengert ||
+    v.fristen.hinweis == VertragsHinweis.fristGeprueft;
 
 /// Chip der Spalte „Zahlungscheck“.
 (StatusTyp, String) zahlungChip(Zahlungscheck c) => switch (c) {

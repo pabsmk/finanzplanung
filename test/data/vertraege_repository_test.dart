@@ -483,6 +483,9 @@ void main() {
       expect(zurueck.fristGeprueftBis, isNull);
       expect(zurueck.betrag, 98);
       expect(zurueck.endetAm, tag(2027, 5, 31));
+      // Nur das Feld am Vertrag: In den Verlauf der erledigten Termine
+      // schreibt erst ErledigteTermineRepository.
+      expect(await db.select(db.erledigteTermine).get(), isEmpty);
     });
   });
 

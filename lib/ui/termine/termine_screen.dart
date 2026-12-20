@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,18 +8,25 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/termine/termine.dart';
+import '../../domain/termine/wiederholung.dart';
 import '../design/tokens.dart';
 import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
+import '../vertraege/vertraege_anbieter.dart';
+import '../vertraege/vertrag_dialog.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
+import '../widgets/zweizeilig.dart';
+import '../zaehler/zaehler_anbieter.dart';
 import 'benachrichtigungen_anbieter.dart';
 import 'benachrichtigungen_dialog.dart';
+import 'erledigt_dialog.dart';
 import 'termin_dialog.dart';
 import 'termine_anbieter.dart';
+import 'terminziel.dart';
 
 enum _Filter {
   alle('Alle'),
@@ -26,13 +35,16 @@ enum _Filter {
   geplant('Geplant'),
 
   /// Alle eigenen Termine – auch solche außerhalb der Vorschau.
-  eigene('Eigene Termine');
+  eigene('Eigene Termine'),
+
+  /// Der Verlauf der abgehakten Termine.
+  erledigt('Erledigt');
 
   const _Filter(this.bezeichnung);
   final String bezeichnung;
 
   bool passt(Termin t) => switch (this) {
-        _Filter.alle || _Filter.eigene => true,
+        _Filter.alle || _Filter.eigene || _Filter.erledigt => true,
         _Filter.dringend => t.dringlichkeit == Dringlichkeit.ueberfaellig ||
             t.dringlichkeit == Dringlichkeit.dringend,
         _Filter.bald => t.dringlichkeit == Dringlichkeit.bald,
@@ -40,22 +52,16 @@ enum _Filter {
       };
 }
 
-/// Modul, in dem ein Termin entsteht und gepflegt wird; `null` bei eigenen
-/// Terminen und bei Quellen, deren Modul es noch nicht gibt.
-Modul? _modulVon(Terminquelle quelle) => switch (quelle) {
-      Terminquelle.vertraege => Modul.vertraege,
-      Terminquelle.zaehler || Terminquelle.nebenkosten => Modul.zaehler,
-      Terminquelle.kredite => Modul.kredite,
-      Terminquelle.sparziele => Modul.vermoegen,
-      Terminquelle.abrechnungen => Modul.jahresplan,
-      Terminquelle.baufinanzierung => Modul.baufinanzierung,
-      _ => null,
-    };
+/// Ob [t] länger zurückliegt, als die Vorschau zeigt – das gibt es nur unter
+/// „Eigene Termine“.
+bool _vergangen(Termin t) => t.tage < -rueckschauTage;
 
-/// Farbe und Text des Status-Chips. Eigene Termine, die länger zurückliegen,
-/// als die Vorschau zeigt, gelten als vergangen.
-(StatusTyp, String) _status(Termin t) {
-  if (t.tage < -rueckschauTage) return (StatusTyp.neutral, 'Vergangen');
+/// Farbe und Text des Status-Chips. Ein abgehakter eigener Termin ist
+/// erledigt; eigene Termine, die länger zurückliegen, als die Vorschau zeigt,
+/// gelten als vergangen.
+(StatusTyp, String) _status(Termin t, {required bool erledigt}) {
+  if (erledigt) return (StatusTyp.positiv, 'Erledigt');
+  if (_vergangen(t)) return (StatusTyp.neutral, 'Vergangen');
   return switch (t.dringlichkeit) {
     Dringlichkeit.ueberfaellig => (StatusTyp.kritisch, 'Überfällig'),
     Dringlichkeit.dringend => (StatusTyp.warnung, 'Dringend'),
@@ -66,13 +72,29 @@ Modul? _modulVon(Terminquelle quelle) => switch (quelle) {
 
 String _monateText(int monate) => monate == 1 ? '1 Monat' : '$monate Monate';
 
+/// Der Vertrag zur Kündigungsfrist [t] aus [vertraege]; `null`, wenn es ihn
+/// nicht (mehr) gibt oder die Verträge noch laden.
+VertragMitStand? _vertragZu(Termin t, List<VertragMitStand>? vertraege) {
+  final id = int.tryParse(t.eintrag.kennung ?? '');
+  if (id == null || vertraege == null) return null;
+  return vertraege.where((v) => v.vertrag.id == id).firstOrNull;
+}
+
 /// Modul Termine & Fristen nach dem gleichnamigen Figma-Screen: alle Fristen
-/// der anderen Module und eigene Termine in einer Liste nach Datum.
+/// der anderen Module und eigene Termine in einer Liste nach Datum, dazu der
+/// Verlauf der erledigten.
 class TermineScreen extends ConsumerStatefulWidget {
-  const TermineScreen({super.key, required this.onModulOeffnen});
+  const TermineScreen({
+    super.key,
+    required this.onModulOeffnen,
+    required this.onAusgabenOeffnen,
+  });
 
   /// Wechselt in das Modul, aus dem ein Termin stammt.
   final ValueChanged<Modul> onModulOeffnen;
+
+  /// Öffnet „Einnahmen & Ausgaben“ mit dem Reiter „Ausgaben“.
+  final VoidCallback onAusgabenOeffnen;
 
   @override
   ConsumerState<TermineScreen> createState() => _TermineScreenState();
@@ -83,10 +105,10 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
   final _suchfokus = FocusNode();
   _Filter _filter = _Filter.alle;
 
-  /// Solange die Auswahl der Vorschau offen ist, wirken die Kürzel nicht. Ein
-  /// schlichtes Feld: Die Auswahl meldet sich auch mitten im Aufbau, und an der
-  /// Seite ändert sich dadurch nichts.
-  bool _vorschauOffen = false;
+  /// Solange die Auswahl der Vorschau oder ein Zeilenmenü offen ist, wirken
+  /// die Kürzel nicht. Ein schlichtes Feld: Die Menüs melden sich auch mitten
+  /// im Aufbau, und an der Seite ändert sich dadurch nichts.
+  bool _auswahlOffen = false;
 
   @override
   void dispose() {
@@ -96,11 +118,11 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
   }
 
   void _neu() {
-    if (!_vorschauOffen) _bearbeiten();
+    if (!_auswahlOffen) _bearbeiten();
   }
 
   void _zurSuche() {
-    if (_vorschauOffen) return;
+    if (_auswahlOffen) return;
     _suchfokus.requestFocus();
     _suche.selection = TextSelection(baseOffset: 0, extentOffset: _suche.text.length);
   }
@@ -114,8 +136,13 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     final vorschau = ref.read(terminVorschauProvider);
     final sichtbar = vorschau != null &&
         inVorschau(datum, stichtag: ref.read(stichtagProvider), horizontMonate: vorschau);
-    // Ein Termin außerhalb der Vorschau stünde sonst nirgends in der Liste.
-    if (!sichtbar) setState(() => _filter = _Filter.eigene);
+    // Ein Termin, dessen nächstes Datum außerhalb der Vorschau liegt, stünde
+    // sonst nirgends in der Liste; der Verlauf zeigt ihn nie.
+    if (!sichtbar) {
+      setState(() => _filter = _Filter.eigene);
+    } else if (_filter == _Filter.erledigt) {
+      setState(() => _filter = _Filter.alle);
+    }
   }
 
   void _oeffnen(Termin termin, List<TerminZeile> eigene) {
@@ -124,8 +151,140 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       _bearbeiten(eigene.where((t) => t.id == id).firstOrNull);
       return;
     }
-    final modul = _modulVon(termin.eintrag.quelle);
+    if (oeffnetAusgaben(termin.eintrag)) {
+      widget.onAusgabenOeffnen();
+      return;
+    }
+    final modul = modulFuer(termin.eintrag.quelle);
     if (modul != null) widget.onModulOeffnen(modul);
+  }
+
+  /// Zeigt [text] als Meldung; eine ältere Meldung macht Platz.
+  static void _melden(ScaffoldMessengerState melder, String text, {SnackBarAction? aktion}) {
+    melder
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        // Auch mit „Rückgängig“ verschwindet sie von selbst.
+        persist: false,
+        content: Text(text),
+        action: aktion,
+      ));
+  }
+
+  /// Ob es den Vertrag zur Kündigungsfrist [termin] noch gibt; sonst eine
+  /// Meldung.
+  VertragMitStand? _vertragOderMeldung(Termin termin) {
+    final vertrag = _vertragZu(termin, ref.read(vertragsuebersichtProvider).value);
+    if (vertrag == null) _melden(ScaffoldMessenger.of(context), 'Den Vertrag gibt es nicht mehr.');
+    return vertrag;
+  }
+
+  /// Hakt [termin] über den Dialog ab; mit [laeuftWeiter] als „Frist geprüft
+  /// – läuft weiter“.
+  Future<void> _abhaken(Termin termin, {bool laeuftWeiter = false}) async {
+    VertragMitStand? vertrag;
+    if (termin.eintrag.art == Terminart.kuendigungsfrist) {
+      vertrag = _vertragOderMeldung(termin);
+      if (vertrag == null) return;
+    }
+    final weiter = laeuftWeiter ? vertrag : null;
+    // Die Meldung und ihr „Rückgängig“ brauchen die Seite nicht mehr: Sie
+    // wirken auch, wenn inzwischen ein anderes Modul offen ist.
+    final repo = ref.read(erledigteTermineRepositoryProvider);
+    final melder = ScaffoldMessenger.of(context);
+    final id = await showDialog<int>(
+      context: context,
+      builder: (_) => ErledigtDialog(termin: termin, laeuftWeiter: weiter),
+    );
+    if (id == null) return;
+    _melden(
+      melder,
+      erledigtMeldung(termin, laeuftWeiter: weiter),
+      aktion: SnackBarAction(
+        label: 'Rückgängig',
+        onPressed: () async {
+          try {
+            await repo.zuruecknehmen(id);
+          } catch (fehler) {
+            _melden(melder, 'Der Haken ließ sich nicht zurücknehmen. (${fehlerKurz(fehler)})');
+          }
+        },
+      ),
+    );
+  }
+
+  /// Öffnet „Vertrag bearbeiten“ zur Kündigungsfrist [termin], damit dort
+  /// „Endet am“ eingetragen wird.
+  void _gekuendigt(Termin termin) {
+    final vertrag = _vertragOderMeldung(termin);
+    if (vertrag == null) return;
+    zeigeVertragDialog(context, ref.read(vertragsuebersichtProvider).value ?? const [], vertrag);
+  }
+
+  /// Nimmt den Haken des eigenen Termins [termin] zurück.
+  Future<void> _zuruecknehmenEigenen(Termin termin) async {
+    final repo = ref.read(erledigteTermineRepositoryProvider);
+    final melder = ScaffoldMessenger.of(context);
+    final schluessel = (
+      art: Terminart.eigener,
+      kennung: '${termin.eintrag.eigenerTerminId}',
+      anlass: anlassText(termin.datum),
+    );
+    try {
+      final zeile = await repo.finde(schluessel);
+      if (zeile == null || !mounted || !await hakenZuruecknehmenBestaetigt(context, zeile)) {
+        return;
+      }
+      await repo.zuruecknehmenSchluessel(schluessel);
+      _melden(melder, '„${termin.eintrag.bezeichnung}“ ist wieder offen.');
+    } catch (fehler) {
+      _melden(melder, 'Der Haken ließ sich nicht zurücknehmen. (${fehlerKurz(fehler)})');
+    }
+  }
+
+  /// Nimmt den Haken [e] aus dem Verlauf zurück.
+  Future<void> _zuruecknehmen(ErledigterTerminZeile e) async {
+    final repo = ref.read(erledigteTermineRepositoryProvider);
+    final melder = ScaffoldMessenger.of(context);
+    if (!await hakenZuruecknehmenBestaetigt(context, e)) return;
+    try {
+      await repo.zuruecknehmen(e.id);
+      _melden(melder, '„${e.bezeichnung}“ ist wieder offen.');
+    } catch (fehler) {
+      _melden(melder, 'Der Haken ließ sich nicht zurücknehmen. (${fehlerKurz(fehler)})');
+    }
+  }
+
+  /// Öffnet einen Eintrag des Verlaufs zum Bearbeiten.
+  Future<void> _verlaufBearbeiten(ErledigterTerminZeile e) async {
+    final melder = ScaffoldMessenger.of(context);
+    final ergebnis = await showDialog<bool>(
+      context: context,
+      builder: (_) => ErledigtBearbeitenDialog(eintrag: e),
+    );
+    if (ergebnis == false) _melden(melder, '„${e.bezeichnung}“ ist wieder offen.');
+  }
+
+  /// Chip hinter einem Eintrag des Verlaufs, dessen Quelle gelöscht ist;
+  /// `null`, solange eine Quelle lädt, und bei Arten ohne Prüfung.
+  String? _geloescht(
+    ErledigterTerminZeile e, {
+    required List<VertragMitStand>? vertraege,
+    required List<ZaehlerMitStand>? zaehler,
+    required List<TerminZeile>? eigene,
+  }) {
+    final art = Terminart.values.asNameMap()[e.art];
+    bool fehlt(Iterable<int>? ids) => ids != null && !ids.any((id) => '$id' == e.kennung);
+    return switch (art) {
+      Terminart.kuendigungsfrist || Terminart.sonderkuendigungVertrag
+          when fehlt(vertraege?.map((v) => v.vertrag.id)) =>
+        'Vertrag gelöscht',
+      Terminart.sonderkuendigungZaehler || Terminart.preisgarantie
+          when fehlt(zaehler?.map((z) => z.zeile.id)) =>
+        'Zähler gelöscht',
+      Terminart.eigener when fehlt(eigene?.map((t) => t.id)) => 'Termin gelöscht',
+      _ => null,
+    };
   }
 
   @override
@@ -139,38 +298,107 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
         );
   }
 
+  /// Die eigenen Termine für den Filter „Eigene Termine“: je Termin eine
+  /// Zeile unter dem ersten offenen Vorkommen ab dem Stichtag; sind alle
+  /// erledigt, unter dem letzten. Dazu die Zeilen, die schon erledigt sind.
+  (List<Termin>, Set<Termin>) _eigeneZeilen(List<TerminZeile> eigene, DateTime stichtag) {
+    final haken = ref.watch(eigeneErledigtProvider);
+    final erledigt = Set<Termin>.identity();
+    final termine = <(int, Termin)>[];
+    for (final t in eigene) {
+      final abgehakt = haken[t.id] ?? const <DateTime>{};
+      final datum = uebersichtsdatum(
+        erstes: t.datum,
+        monate: t.wiederholenMonate,
+        wiederholenBis: t.wiederholenBis,
+        stichtag: stichtag,
+        erledigt: abgehakt,
+      );
+      final termin = Termin(
+        eintrag: Termineintrag.eigener(
+          id: t.id,
+          datum: datum,
+          termin: t.termin,
+          bereich: t.bereich,
+        ),
+        datum: datum,
+        tage: tageZwischen(stichtag, datum),
+      );
+      if (abgehakt.contains(nurDatum(datum))) erledigt.add(termin);
+      termine.add((t.id, termin));
+    }
+    termine.sort((a, b) {
+      final nachDatum = a.$2.datum.compareTo(b.$2.datum);
+      return nachDatum != 0 ? nachDatum : a.$1.compareTo(b.$1);
+    });
+    return ([for (final (_, t) in termine) t], erledigt);
+  }
+
   Widget _inhalt(Terminliste liste, List<TerminZeile> eigene) {
     final stichtag = ref.watch(stichtagProvider);
     final vorschau = ref.watch(terminVorschauProvider)!;
+    final erledigte = ref.watch(erledigteTermineProvider).value ?? const <ErledigterTerminZeile>[];
+    final vertraege = ref.watch(vertragsuebersichtProvider);
     final ueberfaellig = liste.anzahl(Dringlichkeit.ueberfaellig);
     final naechster = liste.naechster;
     final anzahl = liste.termine.length;
     final erinnert = ref.watch(erinnerungseinstellungenProvider)?.aktiv ?? true;
-
-    final basis = _filter == _Filter.eigene
-        ? [
-            for (final t in eigene)
-              Termin(
-                eintrag: Termineintrag.eigener(
-                  id: t.id,
-                  datum: t.datum,
-                  termin: t.termin,
-                  bereich: t.bereich,
-                ),
-                datum: t.datum,
-                tage: tageZwischen(stichtag, t.datum),
-              ),
-          ]
-        : liste.termine;
+    final leer = liste.termine.isEmpty && eigene.isEmpty && erledigte.isEmpty;
+    final eigeneJeId = {for (final t in eigene) t.id: t};
     final suchtext = _suche.text.trim().toLowerCase();
-    final sichtbar = [
-      for (final t in basis)
-        if (_filter.passt(t) &&
-            (suchtext.isEmpty ||
-                t.eintrag.bezeichnung.toLowerCase().contains(suchtext) ||
-                t.eintrag.bereich.toLowerCase().contains(suchtext)))
-          t,
-    ];
+    bool trifft(String? text) => text != null && text.toLowerCase().contains(suchtext);
+
+    final Widget tabelle;
+    if (_filter == _Filter.erledigt) {
+      final zaehler = ref.watch(zaehleruebersichtProvider);
+      final eigeneQuelle = ref.watch(eigeneTermineProvider);
+      final sichtbar = [
+        for (final e in erledigte)
+          if (suchtext.isEmpty || trifft(e.bezeichnung) || trifft(e.bereich) || trifft(e.notiz)) e,
+      ];
+      tabelle = _Verlaufstabelle(
+        eintraege: sichtbar,
+        leerText: erledigte.isEmpty
+            ? 'Noch keine erledigten Termine.'
+            : 'Keine Termine für diese Auswahl.',
+        geloescht: (e) => _geloescht(
+          e,
+          vertraege: vertraege.hasValue ? vertraege.requireValue : null,
+          zaehler: zaehler.hasValue ? zaehler.requireValue : null,
+          eigene: eigeneQuelle.hasValue ? eigeneQuelle.requireValue : null,
+        ),
+        onTap: _verlaufBearbeiten,
+        onZuruecknehmen: _zuruecknehmen,
+      );
+    } else {
+      final (basis, erledigt) = _filter == _Filter.eigene
+          ? _eigeneZeilen(eigene, stichtag)
+          : (liste.termine, Set<Termin>.identity());
+      TerminZeile? zeileVon(Termin t) => eigeneJeId[t.eintrag.eigenerTerminId];
+      final sichtbar = [
+        for (final t in basis)
+          if (_filter.passt(t) &&
+              (suchtext.isEmpty ||
+                  trifft(t.eintrag.bezeichnung) ||
+                  trifft(t.eintrag.bereich) ||
+                  trifft(zeileVon(t)?.notiz)))
+            t,
+      ];
+      tabelle = _Termintabelle(
+        termine: sichtbar,
+        erledigt: erledigt,
+        zeileVon: zeileVon,
+        vertragVon: (t) => _vertragZu(t, vertraege.value),
+        leerText: _filter == _Filter.eigene && eigene.isEmpty
+            ? 'Noch keine eigenen Termine.'
+            : 'Keine Termine für diese Auswahl.',
+        onTap: (termin) => _oeffnen(termin, eigene),
+        onAbhaken: _abhaken,
+        onGekuendigt: _gekuendigt,
+        onZuruecknehmen: _zuruecknehmenEigenen,
+        onMenue: (offen) => _auswahlOffen = offen,
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
@@ -179,18 +407,19 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
         children: [
           Modulkuerzel(
             onNeu: _neu,
-            onSuchen: liste.termine.isEmpty && eigene.isEmpty ? null : _zurSuche,
+            onSuchen: leer ? null : _zurSuche,
             child: Modulkopf(
               titel: 'Termine & Fristen',
               untertitel: '${anzahl == 1 ? '1 Termin' : '$anzahl Termine und Fristen'} aus '
-                  'Verträgen, Zählern, Krediten, Sparzielen, Abrechnungen und eigenen Einträgen',
+                  'Verträgen, Einnahmen & Ausgaben, Zählern, Krediten, Baufinanzierung, '
+                  'Sparzielen, Abrechnungen, Steuer und eigenen Einträgen',
               aktionen: [
                 _Vorschauwahl(
                   monate: vorschau,
                   onGewaehlt: (monate) => ref
                       .read(datenbankProvider)
                       .setzeEinstellung(Einstellung.terminVorschauMonate, '$monate'),
-                  onOffen: (offen) => _vorschauOffen = offen,
+                  onOffen: (offen) => _auswahlOffen = offen,
                 ),
                 IconButton.outlined(
                   tooltip: 'Benachrichtigungen',
@@ -220,16 +449,17 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
             ),
           ),
           const SizedBox(height: Mass.abstand24),
-          if (liste.termine.isEmpty && eigene.isEmpty)
+          if (leer)
             Expanded(
               child: Align(
                 alignment: Alignment.topCenter,
                 child: Leerzustand(
                   icon: Icons.notifications_outlined,
                   titel: 'Noch keine Termine',
-                  erklaerung: 'Kündigungsfristen, letzte Kreditraten, Sparziele und Abrechnungen '
-                      'erscheinen hier von selbst, sobald sie erfasst sind. Eigene Termine wie '
-                      'TÜV oder Ausweis trägst du selbst ein.',
+                  erklaerung: 'Kündigungsfristen, fällige Beiträge, Einnahmen und Ausgaben mit '
+                      'Zahltag, Zählerablesungen, letzte Kreditraten, Zinsbindung, Sparziele, '
+                      'Abrechnungen und Steuerfristen erscheinen hier von selbst, sobald sie '
+                      'erfasst sind. Eigene Termine wie TÜV oder Ausweis trägst du selbst ein.',
                   aktion: 'Neuer Termin',
                   onAktion: _bearbeiten,
                 ),
@@ -268,7 +498,7 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
                 Suchfeld(
                   controller: _suche,
                   focusNode: _suchfokus,
-                  hinweis: 'Termin oder Bereich suchen',
+                  hinweis: 'Termin, Bereich oder Notiz suchen',
                   onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(width: Mass.abstand8),
@@ -281,15 +511,7 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
               ],
             ),
             const SizedBox(height: Mass.abstand24),
-            Expanded(
-              child: _Termintabelle(
-                termine: sichtbar,
-                leerText: _filter == _Filter.eigene && eigene.isEmpty
-                    ? 'Noch keine eigenen Termine.'
-                    : 'Keine Termine für diese Auswahl.',
-                onTap: (termin) => _oeffnen(termin, eigene),
-              ),
-            ),
+            Expanded(child: tabelle),
           ],
         ],
       ),
@@ -312,9 +534,8 @@ class _Vorschauwahl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MenuAnchor(
-      onOpen: () => onOffen(true),
-      onClose: () => onOffen(false),
+    return _Menue(
+      onOffen: onOffen,
       builder: (context, menue, _) => OutlinedButton.icon(
         onPressed: () => menue.isOpen ? menue.close() : menue.open(),
         iconAlignment: IconAlignment.end,
@@ -330,13 +551,176 @@ class _Vorschauwahl extends StatelessWidget {
   }
 }
 
+/// Ein Menü an einem Knopf, das meldet, ob es offen ist. Verschwindet es,
+/// während es offen ist – etwa weil seine Zeile nach einer Änderung der Daten
+/// wegfällt –, ruft das Menü selbst kein `onClose`; dann meldet es hier „zu“,
+/// sonst wirkten die Kürzel nicht mehr.
+class _Menue extends StatefulWidget {
+  const _Menue({
+    super.key,
+    required this.onOffen,
+    required this.builder,
+    required this.menuChildren,
+    this.breite,
+  });
+
+  final ValueChanged<bool> onOffen;
+  final MenuAnchorChildBuilder builder;
+  final List<Widget> menuChildren;
+
+  /// Mit einer Breite liegt das Menü rechtsbündig unter dem Knopf, sonst
+  /// linksbündig.
+  final double? breite;
+
+  @override
+  State<_Menue> createState() => _MenueState();
+}
+
+class _MenueState extends State<_Menue> {
+  bool _offen = false;
+
+  void _melden(bool offen) {
+    _offen = offen;
+    widget.onOffen(offen);
+  }
+
+  @override
+  void dispose() {
+    if (_offen) widget.onOffen(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final breite = widget.breite;
+    return MenuAnchor(
+      onOpen: () => _melden(true),
+      onClose: () => _melden(false),
+      alignmentOffset: breite == null ? Offset.zero : Offset(-breite, 0),
+      style: breite == null
+          ? null
+          : MenuStyle(
+              alignment: AlignmentDirectional.bottomEnd,
+              minimumSize: WidgetStatePropertyAll(Size(breite, 0)),
+              maximumSize: WidgetStatePropertyAll(Size(breite, double.infinity)),
+            ),
+      builder: widget.builder,
+      menuChildren: widget.menuChildren,
+    );
+  }
+}
+
 /// Tabelle nach dem Figma-Baustein „Tabelle/Terminzeile“.
 class _Termintabelle extends StatelessWidget {
-  const _Termintabelle({required this.termine, required this.leerText, required this.onTap});
+  const _Termintabelle({
+    required this.termine,
+    required this.erledigt,
+    required this.zeileVon,
+    required this.vertragVon,
+    required this.leerText,
+    required this.onTap,
+    required this.onAbhaken,
+    required this.onGekuendigt,
+    required this.onZuruecknehmen,
+    required this.onMenue,
+  });
 
   final List<Termin> termine;
+
+  /// Die Zeilen, die schon abgehakt sind – nur unter „Eigene Termine“.
+  final Set<Termin> erledigt;
+
+  /// Der eigene Termin hinter einer Zeile; `null` bei allen anderen.
+  final TerminZeile? Function(Termin) zeileVon;
+
+  /// Der Vertrag hinter einer Kündigungsfrist; `null`, wenn es ihn nicht gibt.
+  final VertragMitStand? Function(Termin) vertragVon;
   final String leerText;
   final ValueChanged<Termin> onTap;
+  final void Function(Termin termin, {bool laeuftWeiter}) onAbhaken;
+  final ValueChanged<Termin> onGekuendigt;
+  final ValueChanged<Termin> onZuruecknehmen;
+
+  /// Meldet, ob ein Zeilenmenü offen ist.
+  final ValueChanged<bool> onMenue;
+
+  Widget _terminzelle(Termin t, TextStyle? betont) {
+    final zeile = zeileVon(t);
+    final zusatz = zeile == null
+        ? null
+        : terminzusatz(
+            monate: zeile.wiederholenMonate,
+            wiederholenBis: zeile.wiederholenBis,
+            notiz: zeile.notiz,
+          );
+    if (zusatz == null) {
+      return Text(t.eintrag.bezeichnung,
+          maxLines: 1, overflow: TextOverflow.ellipsis, style: betont);
+    }
+    final zelle = Zweizeilig(t.eintrag.bezeichnung, zusatz);
+    final notiz = zeile!.notiz?.trim() ?? '';
+    // Die Zeile zeigt nur den Anfang der Notiz; ganz steht sie beim Zeigen.
+    return notiz.isEmpty
+        ? zelle
+        : Tooltip(message: notiz, constraints: const BoxConstraints(maxWidth: 420), child: zelle);
+  }
+
+  /// Häkchen, Menü oder „Zurücknehmen“ einer Zeile; leer, wo es nichts
+  /// abzuhaken gibt.
+  Widget _knopf(Termin t) {
+    if (erledigt.contains(t)) {
+      return IconButton(
+        tooltip: 'Zurücknehmen',
+        iconSize: 20,
+        color: AppFarben.textSekundaer,
+        icon: const Icon(Icons.undo),
+        onPressed: () => onZuruecknehmen(t),
+      );
+    }
+    // Was vergangen ist, mahnt nicht mehr und wird nicht mehr abgehakt.
+    if (!(t.eintrag.art?.abhakbar ?? false) || _vergangen(t)) {
+      return const SizedBox.shrink();
+    }
+    if (t.eintrag.art != Terminart.kuendigungsfrist) {
+      return IconButton(
+        tooltip: 'Abhaken',
+        iconSize: 20,
+        color: AppFarben.textSekundaer,
+        icon: const Icon(Icons.check_circle_outline),
+        onPressed: () => onAbhaken(t),
+      );
+    }
+    // Ohne Vertrag lässt sich die Verlängerung nicht bestimmen: Die Zeile
+    // verhält sich wie eine Frist ohne Verlängerung.
+    final vertrag = vertragVon(t);
+    final verlaengert = (vertrag?.vertrag.verlaengerungMonate ?? 0) > 0;
+    return _Menue(
+      // Die Tabelle baut ihre Zeilen nach der Nummer. Ohne Schlüssel bliebe ein
+      // offenes Menü stehen, wenn ein anderer Termin an seine Zeile rückt, und
+      // wirkte dann auf diesen; so entsteht ein neues, und das alte meldet „zu“.
+      key: ValueKey(t.eintrag.schluessel),
+      onOffen: onMenue,
+      // Wie im Entwurf unter dem Knopf, rechts mit ihm bündig.
+      breite: 280,
+      builder: (context, menue, _) => IconButton(
+        tooltip: verlaengert ? 'Läuft weiter oder gekündigt' : 'Erledigt oder gekündigt',
+        iconSize: 20,
+        color: AppFarben.textSekundaer,
+        icon: const Icon(Icons.check_circle_outline),
+        onPressed: () => menue.isOpen ? menue.close() : menue.open(),
+      ),
+      menuChildren: [
+        MenuItemButton(
+          onPressed: () => onAbhaken(t, laeuftWeiter: verlaengert),
+          child: Text(verlaengert ? 'Läuft weiter …' : 'Erledigt …'),
+        ),
+        MenuItemButton(
+          onPressed: vertrag == null ? null : () => onGekuendigt(t),
+          child: const Text('Gekündigt – Enddatum eintragen …'),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -347,7 +731,7 @@ class _Termintabelle extends StatelessWidget {
 
     return Datentabelle(
       zeilenhoehe: 48,
-      mindestbreite: 880,
+      mindestbreite: 936,
       leerText: leerText,
       spalten: const [
         Tabellenspalte('Datum', breite: 100),
@@ -355,26 +739,116 @@ class _Termintabelle extends StatelessWidget {
         Tabellenspalte('Bereich', breite: 170),
         Tabellenspalte('Fällig', breite: 120),
         Tabellenspalte('Status', breite: 130),
+        Tabellenspalte('', breite: 40),
         Tabellenspalte('', breite: 20),
       ],
       zeilen: termine.length,
       onTap: (i) => onTap(termine[i]),
       zellen: (context, i) {
         final t = termine[i];
-        final (typ, status) = _status(t);
+        final (typ, status) = _status(t, erledigt: erledigt.contains(t));
         return [
           Text(datumText(t.datum), style: primaer),
-          Text(t.eintrag.bezeichnung, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
+          _terminzelle(t, betont),
           Text(t.eintrag.bereich, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
           Text(faelligText(t.tage), style: sekundaer),
           StatusChip(typ: typ, text: status),
+          _knopf(t),
           // Der Pfeil führt in das Modul, aus dem der Termin stammt.
-          if (_modulVon(t.eintrag.quelle) == null)
+          if (modulFuer(t.eintrag.quelle) == null)
             const SizedBox.shrink()
           else
             const Icon(Icons.chevron_right, size: 20, color: AppFarben.textTertiaer),
         ];
       },
     );
+  }
+}
+
+/// Verlauf der erledigten Termine (Figma: „Termine & Fristen · Erledigt –
+/// Verlauf“), der zuletzt erledigte zuerst.
+class _Verlaufstabelle extends StatelessWidget {
+  const _Verlaufstabelle({
+    required this.eintraege,
+    required this.leerText,
+    required this.geloescht,
+    required this.onTap,
+    required this.onZuruecknehmen,
+  });
+
+  final List<ErledigterTerminZeile> eintraege;
+  final String leerText;
+
+  /// Text des Chips hinter einem Eintrag, dessen Quelle gelöscht ist.
+  final String? Function(ErledigterTerminZeile) geloescht;
+  final ValueChanged<ErledigterTerminZeile> onTap;
+  final ValueChanged<ErledigterTerminZeile> onZuruecknehmen;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final primaer = text.bodyMedium?.copyWith(color: AppFarben.textPrimaer);
+    final sekundaer = text.bodyMedium?.copyWith(color: AppFarben.textSekundaer);
+    final tertiaer = text.bodyMedium?.copyWith(color: AppFarben.textTertiaer);
+    final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
+    Text einzeilig(String inhalt, TextStyle? stil) =>
+        Text(inhalt, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
+
+    return LayoutBuilder(
+      builder: (context, grenzen) => Datentabelle(
+        zeilenhoehe: 48,
+        mindestbreite: _mindestbreite,
+        leerText: leerText,
+        spalten: [
+          const Tabellenspalte('Erledigt am', breite: 100),
+          const Tabellenspalte('Termin / Frist'),
+          const Tabellenspalte('Zum Termin', breite: 184),
+          const Tabellenspalte('Bereich', breite: 150),
+          Tabellenspalte('Notiz', breite: _notizbreite(grenzen.maxWidth)),
+          const Tabellenspalte('', breite: 40),
+        ],
+        zeilen: eintraege.length,
+        onTap: (i) => onTap(eintraege[i]),
+        zellen: (context, i) {
+          final e = eintraege[i];
+          final schluessel = schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass);
+          final chip = geloescht(e);
+          final notiz = e.notiz.trim();
+          return [
+            Text(datumText(e.erledigtAm), style: primaer),
+            Row(
+              children: [
+                Flexible(child: einzeilig(e.bezeichnung, betont)),
+                if (chip != null) ...[
+                  const SizedBox(width: Mass.abstand8),
+                  StatusChip(typ: StatusTyp.neutral, text: chip),
+                ],
+              ],
+            ),
+            einzeilig(schluessel == null ? '–' : zumTermin(schluessel), sekundaer),
+            einzeilig(e.bereich, sekundaer),
+            notiz.isEmpty ? Text('–', style: tertiaer) : einzeilig(notiz, sekundaer),
+            IconButton(
+              tooltip: 'Zurücknehmen',
+              iconSize: 20,
+              color: AppFarben.textSekundaer,
+              icon: const Icon(Icons.undo),
+              onPressed: () => onZuruecknehmen(e),
+            ),
+          ];
+        },
+      ),
+    );
+  }
+
+  static const _mindestbreite = 936.0;
+
+  /// „Termin / Frist“ und „Notiz“ teilen sich den freien Platz 3 : 2. Die
+  /// Datentabelle teilt Spalten ohne Breite nur gleich auf; deshalb bekommt
+  /// „Notiz“ zwei Fünftel dessen, was die festen Spalten, ihre Abstände und der
+  /// Innenrand der Tabelle in der Breite [breite] übrig lassen.
+  static double _notizbreite(double breite) {
+    const fest = 100.0 + 184 + 150 + 40 + 5 * Mass.abstand16 + 2 * Mass.abstand20;
+    return (math.max(breite, _mindestbreite) - fest) * 2 / 5;
   }
 }

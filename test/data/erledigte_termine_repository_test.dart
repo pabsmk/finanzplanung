@@ -1,0 +1,644 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/erledigte_termine_repository.dart';
+import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/data/termine_repository.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/data/zaehler_repository.dart';
+import 'package:finanzplanung/domain/termine/termine.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  late AppDatenbank db;
+  late ErledigteTermineRepository repo;
+
+  setUp(() {
+    db = AppDatenbank(NativeDatabase.memory());
+    repo = ErledigteTermineRepository(db);
+  });
+  tearDown(() => db.close());
+
+  Terminschluessel schluessel(Terminart art, {String kennung = '', String anlass = ''}) =>
+      (art: art, kennung: kennung, anlass: anlass);
+
+  Future<int> hake(
+    Terminschluessel s, {
+    DateTime? am,
+    String notiz = '',
+    String bezeichnung = 'Rauchmelder prüfen',
+    String bereich = 'Wohnen',
+  }) =>
+      repo.abhaken(
+        schluessel: s,
+        erledigtAm: am ?? DateTime.utc(2026, 12, 3),
+        notiz: notiz,
+        bezeichnung: bezeichnung,
+        bereich: bereich,
+      );
+
+  Future<List<ErledigterTerminZeile>> alle() => repo.beobachte().first;
+
+  Future<List<Map<String, Object?>>> roh() async => [
+        for (final z in await db.customSelect('SELECT * FROM erledigte_termine ORDER BY id').get())
+          z.data,
+      ];
+
+  Future<int> vertrag(String name, {int verlaengerungMonate = 12}) =>
+      db.into(db.vertraege).insert(VertraegeCompanion.insert(
+            name: name,
+            kategorie: 'Energie',
+            betrag: 95,
+            intervall: 'monatlich',
+            beginn: Value(DateTime.utc(2025, 6, 1)),
+            mindestlaufzeitMonate: const Value(24),
+            verlaengerungMonate: Value(verlaengerungMonate),
+            kuendigungsfristMonate: const Value(1),
+          ));
+
+  Future<DateTime?> geprueftBis(int id) async =>
+      (await (db.select(db.vertraege)..where((v) => v.id.equals(id))).getSingle())
+          .fristGeprueftBis;
+
+  final ende = DateTime.utc(2027, 5, 31);
+
+  test('in einer neuen Datenbank ist der Verlauf leer', () async {
+    expect(await alle(), isEmpty);
+  });
+
+  test('der zuletzt erledigte zuerst, am selben Tag der zuletzt angelegte zuerst', () async {
+    final a = await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'),
+        am: DateTime.utc(2026, 3, 2));
+    final b = await hake(schluessel(Terminart.eigener, kennung: '2', anlass: '2026-05-01'),
+        am: DateTime.utc(2026, 11, 20));
+    final c = await hake(schluessel(Terminart.steuererklaerung, kennung: '2025'),
+        am: DateTime.utc(2026, 7, 20));
+    final d = await hake(schluessel(Terminart.eigener, kennung: '3', anlass: '2026-04-01'),
+        am: DateTime.utc(2026, 7, 20));
+
+    expect([for (final e in await alle()) e.id], [b, d, c, a]);
+  });
+
+  test('ein zweiter Haken mit demselben Schlüssel ersetzt den ersten und behält die Nummer',
+      () async {
+    final s = schluessel(Terminart.eigener, kennung: '7', anlass: '2026-03-01');
+    final erste = await hake(s, notiz: 'erst', am: DateTime.utc(2026, 3, 2));
+
+    final zweite = await hake(
+      s,
+      notiz: 'alle vier geprüft',
+      am: DateTime.utc(2026, 3, 5),
+      bezeichnung: 'Rauchmelder im Haus prüfen',
+      bereich: 'Haus',
+    );
+
+    expect(zweite, erste);
+    final e = (await alle()).single;
+    expect(
+      (e.id, e.erledigtAm, e.notiz, e.bezeichnung, e.bereich),
+      (erste, DateTime.utc(2026, 3, 5), 'alle vier geprüft', 'Rauchmelder im Haus prüfen', 'Haus'),
+    );
+  });
+
+  test('ein doppelter Klick auf den Haken legt nur einen Eintrag an', () async {
+    final s = schluessel(Terminart.eigener, kennung: '7', anlass: '2026-03-01');
+
+    final ids = await Future.wait([
+      hake(s, am: DateTime.utc(2026, 12, 3)),
+      hake(s, am: DateTime.utc(2026, 12, 4)),
+    ]);
+
+    expect(ids[1], ids[0]);
+    expect(await roh(), hasLength(1));
+  });
+
+  test('gleiche Art und Kennung mit anderem Anlass sind zwei Einträge', () async {
+    await hake(schluessel(Terminart.eigener, kennung: '7', anlass: '2026-03-01'));
+    await hake(schluessel(Terminart.eigener, kennung: '7', anlass: '2027-03-01'));
+    await hake(schluessel(Terminart.eigener, kennung: '8', anlass: '2027-03-01'));
+    expect(await alle(), hasLength(3));
+  });
+
+  test('finde liefert den Eintrag zum Schlüssel oder null', () async {
+    final s = schluessel(Terminart.preisgarantie, kennung: '4', anlass: '2027-01-31');
+    final id = await hake(s, notiz: 'Tarif verglichen');
+
+    final gefunden = await repo.finde(s);
+    expect((gefunden?.id, gefunden?.notiz), (id, 'Tarif verglichen'));
+    expect(await repo.finde(schluessel(Terminart.preisgarantie, kennung: '4')), isNull);
+    expect(
+      await repo.finde(schluessel(Terminart.sonderkuendigungZaehler, kennung: '4',
+          anlass: '2027-01-31')),
+      isNull,
+    );
+  });
+
+  for (final anlass in ['2027-3-1', 'morgen', '2027-02-30', '2027-13-45', '2027-03-01 ']) {
+    test('der Anlass „$anlass“ wird abgelehnt, und nichts wird geschrieben', () async {
+      expect(ErledigteTermineRepository.anlassGueltig(anlass), isFalse);
+      await expectLater(
+        hake(schluessel(Terminart.eigener, kennung: '1', anlass: anlass)),
+        throwsArgumentError,
+      );
+      await expectLater(
+        repo.zuruecknehmenSchluessel(schluessel(Terminart.eigener, kennung: '1', anlass: anlass)),
+        throwsArgumentError,
+      );
+      expect(await roh(), isEmpty);
+    });
+  }
+
+  test('ein leerer Anlass und der 29. Februar eines Schaltjahrs gelten', () async {
+    expect(ErledigteTermineRepository.anlassGueltig(''), isTrue);
+    expect(ErledigteTermineRepository.anlassGueltig('2028-02-29'), isTrue);
+    expect(ErledigteTermineRepository.anlassGueltig('2027-02-29'), isFalse);
+    await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2028-02-29'));
+    expect((await alle()).single.anlass, '2028-02-29');
+  });
+
+  test('die Notiz wird ohne Leerraum am Rand gespeichert, ohne Notiz steht leer', () async {
+    await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'),
+        notiz: '  geprüft  ');
+    await repo.abhaken(
+      schluessel: schluessel(Terminart.steuererklaerung, kennung: '2025'),
+      erledigtAm: DateTime.utc(2026, 7, 20),
+      bezeichnung: 'Steuererklärung 2025 (Pflichtabgabe)',
+      bereich: 'Steuer',
+    );
+    expect([for (final z in await roh()) z['notiz']], ['geprüft', '']);
+  });
+
+  test('erledigt am wird als Tag ohne Uhrzeit gespeichert, die Art mit ihrem Namen', () async {
+    await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-12-01'),
+        am: DateTime(2026, 12, 20, 15, 30));
+    final z = (await roh()).single;
+    expect((z['art'], z['kennung'], z['anlass'], z['erledigt_am']),
+        (Terminart.eigener.name, '1', '2026-12-01', '2026-12-20'));
+  });
+
+  test('aendern ändert nur Datum und Notiz; einen fehlenden Eintrag meldet es', () async {
+    final id = await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'),
+        notiz: 'erst');
+
+    await repo.aendern(id, erledigtAm: DateTime(2026, 12, 4, 23, 59), notiz: '  danach  ');
+
+    final e = (await alle()).single;
+    expect((e.id, e.erledigtAm, e.notiz, e.bezeichnung, e.bereich, e.anlass),
+        (id, DateTime.utc(2026, 12, 4), 'danach', 'Rauchmelder prüfen', 'Wohnen', '2026-03-01'));
+    await expectLater(
+      repo.aendern(9999, erledigtAm: DateTime.utc(2026, 12, 4), notiz: ''),
+      throwsStateError,
+    );
+  });
+
+  test('zuruecknehmen löscht genau die eine Zeile und gibt sie zurück', () async {
+    final id = await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'),
+        notiz: 'alle vier geprüft');
+    await hake(schluessel(Terminart.eigener, kennung: '2', anlass: '2026-03-01'));
+    final vorher = (await alle()).firstWhere((e) => e.id == id);
+
+    final weg = await repo.zuruecknehmen(id);
+
+    expect(weg, vorher);
+    expect([for (final e in await alle()) e.kennung], ['2']);
+  });
+
+  test('eine unbekannte Nummer liefert null und ändert nichts', () async {
+    await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'));
+    expect(await repo.zuruecknehmen(9999), isNull);
+    expect(await alle(), hasLength(1));
+  });
+
+  test('zuruecknehmenSchluessel löscht den Eintrag zum Schlüssel', () async {
+    final s = schluessel(Terminart.eigener, kennung: '3', anlass: '2026-03-01');
+    final id = await hake(s);
+    await hake(schluessel(Terminart.eigener, kennung: '3', anlass: '2027-03-01'));
+
+    final weg = await repo.zuruecknehmenSchluessel(s);
+
+    expect(weg?.id, id);
+    expect([for (final e in await alle()) e.anlass], ['2027-03-01']);
+    expect(await repo.zuruecknehmenSchluessel(s), isNull);
+  });
+
+  test('ein Haken an einem eigenen Termin bleibt nach dessen Löschen stehen und lässt sich '
+      'zurücknehmen', () async {
+    final termine = TermineRepository(db);
+    await termine.speichern(TermineRepository.eintrag(
+      datum: DateTime.utc(2026, 3, 1),
+      termin: 'Rauchmelder prüfen',
+      bereich: 'Wohnen',
+      wiederholenMonate: 12,
+    ));
+    final termin = (await termine.beobachteTermine().first).single;
+    final id = await hake(schluessel(Terminart.eigener, kennung: '${termin.id}',
+        anlass: '2026-03-01'));
+
+    await termine.loeschen(termin.id);
+
+    expect((await alle()).single.id, id);
+    expect((await repo.zuruecknehmen(id))?.id, id);
+    expect(await alle(), isEmpty);
+  });
+
+  test('ein Haken an einem Vertrag bleibt nach dessen Löschen stehen', () async {
+    final id = await vertrag('Strom');
+    await hake(schluessel(Terminart.sonderkuendigungVertrag, kennung: '$id',
+        anlass: '2027-01-01'));
+    final zeile = await (db.select(db.vertraege)..where((v) => v.id.equals(id))).getSingle();
+
+    await VertraegeRepository(db).loeschen(zeile);
+
+    expect((await alle()).single.kennung, '$id');
+  });
+
+  // Haken bleiben nach dem Löschen ihrer Quelle stehen. Dass sie nie still an
+  // einer neu angelegten Quelle hängen, liegt nur daran, dass deren Tabellen
+  // eine gelöschte Nummer nie wieder vergeben.
+  group('ein stehen gebliebener Haken trifft nie eine neu angelegte Quelle', () {
+    test('jede Tabelle, auf deren Nummer ein Haken zeigt, vergibt Nummern nur einmal', () async {
+      const tabellen = [
+        'vertraege',
+        'kredite',
+        'abrechnungen',
+        'zaehler',
+        'sparziele',
+        'termine',
+        'einnahmen',
+        'ausgaben',
+      ];
+      final aufbau = {
+        for (final z in await db
+            .customSelect("SELECT name, sql FROM sqlite_master WHERE type = 'table'")
+            .get())
+          z.read<String>('name'): z.read<String>('sql'),
+      };
+      for (final t in tabellen) {
+        expect(aufbau[t], contains('AUTOINCREMENT'), reason: t);
+      }
+    });
+
+    Future<void> pruefe({
+      required Terminart art,
+      required Future<int> Function(String name) anlegen,
+      required Future<void> Function(int id) loeschen,
+    }) async {
+      final alt = await anlegen('Erster');
+      final s = schluessel(art, kennung: '$alt', anlass: '2027-03-01');
+      await hake(s);
+
+      // Die gelöschte ist die höchste Nummer – ohne Schutz käme sie wieder.
+      await loeschen(alt);
+      final neu = await anlegen('Zweiter');
+
+      expect(neu, isNot(alt));
+      expect(await repo.finde(schluessel(art, kennung: '$neu', anlass: '2027-03-01')), isNull);
+      expect((await repo.finde(s))?.kennung, '$alt');
+    }
+
+    test('eigener Termin', () async {
+      final termine = TermineRepository(db);
+      await pruefe(
+        art: Terminart.eigener,
+        anlegen: (name) async {
+          await termine.speichern(TermineRepository.eintrag(
+            datum: DateTime.utc(2027, 3, 1),
+            termin: name,
+            bereich: 'Wohnen',
+          ));
+          return (await termine.beobachteTermine().first).single.id;
+        },
+        loeschen: termine.loeschen,
+      );
+    });
+
+    test('Vertrag', () async {
+      await pruefe(
+        art: Terminart.sonderkuendigungVertrag,
+        anlegen: vertrag,
+        loeschen: (id) async => VertraegeRepository(db).loeschen(
+            await (db.select(db.vertraege)..where((v) => v.id.equals(id))).getSingle()),
+      );
+    });
+
+    test('Zähler', () async {
+      final zaehler = ZaehlerRepository(db);
+      await pruefe(
+        art: Terminart.zaehlerablesung,
+        anlegen: (name) =>
+            zaehler.speichereZaehler(ZaehlerCompanion.insert(name: name, medium: 'Strom')),
+        loeschen: zaehler.loescheZaehler,
+      );
+    });
+  });
+
+  group('Kündigungsfrist und „Frist geprüft“ am Vertrag', () {
+    test('fristGeprueftAbhaken setzt beides und liefert die Nummer', () async {
+      final v = await vertrag('Strom');
+
+      final id = await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        notiz: ' Tarif geprüft, bleibt ',
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+
+      expect(await geprueftBis(v), ende);
+      final e = (await alle()).single;
+      expect(
+        (e.id, e.art, e.kennung, e.anlass, e.erledigtAm, e.notiz, e.bezeichnung, e.bereich),
+        (
+          id,
+          'kuendigungsfrist',
+          '$v',
+          '2027-05-31',
+          DateTime.utc(2026, 12, 3),
+          'Tarif geprüft, bleibt',
+          'Kündigungsfrist: Strom',
+          'Verträge',
+        ),
+      );
+    });
+
+    test('auch ohne Verlängerung', () async {
+      final v = await vertrag('Zeitschrift', verlaengerungMonate: 0);
+      await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: 'Kündigungsfrist: Zeitschrift',
+      );
+      expect(await geprueftBis(v), ende);
+      expect((await alle()).single.notiz, '');
+    });
+
+    test('ein früherer gewöhnlicher Haken desselben Endes wird ersetzt und behält die Nummer',
+        () async {
+      final v = await vertrag('Strom');
+      final erste = await hake(
+        schluessel(Terminart.kuendigungsfrist, kennung: '$v', anlass: '2027-05-31'),
+        bezeichnung: 'Kündigungsfrist: Strom',
+        bereich: 'Verträge',
+      );
+
+      final zweite = await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 4),
+        notiz: 'bleibt',
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+
+      expect(zweite, erste);
+      final e = (await alle()).single;
+      expect((e.erledigtAm, e.notiz), (DateTime.utc(2026, 12, 4), 'bleibt'));
+    });
+
+    test('ohne den Vertrag schreibt fristGeprueftAbhaken nichts', () async {
+      await expectLater(
+        repo.fristGeprueftAbhaken(
+          vertragId: 9999,
+          kuendbaresEnde: ende,
+          erledigtAm: DateTime.utc(2026, 12, 3),
+          bezeichnung: 'Kündigungsfrist: Strom',
+        ),
+        throwsStateError,
+      );
+      expect(await alle(), isEmpty);
+    });
+
+    test('scheitert der Haken, bleibt auch der Vertrag ungeprüft', () async {
+      final v = await vertrag('Strom');
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE INSERT ON erledigte_termine '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.fristGeprueftAbhaken(
+          vertragId: v,
+          kuendbaresEnde: ende,
+          erledigtAm: DateTime.utc(2026, 12, 3),
+          bezeichnung: 'Kündigungsfrist: Strom',
+        ),
+        throwsA(anything),
+      );
+
+      expect(await geprueftBis(v), isNull);
+      expect(await alle(), isEmpty);
+    });
+
+    test('zuruecknehmen leert die Prüfung, wenn sie zum Haken passt', () async {
+      final v = await vertrag('Strom');
+      final id = await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+
+      final weg = await repo.zuruecknehmen(id);
+
+      expect(weg?.anlass, '2027-05-31');
+      expect(await geprueftBis(v), isNull);
+      expect(await alle(), isEmpty);
+    });
+
+    test('zuruecknehmenSchluessel leert die Prüfung ebenso', () async {
+      final v = await vertrag('Strom');
+      await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+
+      await repo.zuruecknehmenSchluessel(
+          schluessel(Terminart.kuendigungsfrist, kennung: '$v', anlass: '2027-05-31'));
+
+      expect(await geprueftBis(v), isNull);
+    });
+
+    test('eine Prüfung für ein anderes Ende bleibt beim Zurücknehmen stehen', () async {
+      final v = await vertrag('Strom');
+      final andere = await vertrag('Gas');
+      final id = await hake(
+        schluessel(Terminart.kuendigungsfrist, kennung: '$v', anlass: '2027-05-31'),
+        bezeichnung: 'Kündigungsfrist: Strom',
+        bereich: 'Verträge',
+      );
+      final spaeter = DateTime.utc(2028, 5, 31);
+      await VertraegeRepository(db).fristGeprueftSetzen(v, spaeter);
+      await VertraegeRepository(db).fristGeprueftSetzen(andere, ende);
+
+      await repo.zuruecknehmen(id);
+
+      expect(await geprueftBis(v), spaeter);
+      // Ein anderer Vertrag mit demselben Ende bleibt erst recht unberührt.
+      expect(await geprueftBis(andere), ende);
+    });
+
+    test('andere Arten lassen die Prüfung am Vertrag unberührt', () async {
+      final v = await vertrag('Strom');
+      await VertraegeRepository(db).fristGeprueftSetzen(v, ende);
+      final id = await hake(schluessel(Terminart.sonderkuendigungVertrag, kennung: '$v',
+          anlass: '2027-05-31'));
+
+      await repo.zuruecknehmen(id);
+
+      expect(await geprueftBis(v), ende);
+    });
+
+    test('scheitert das Leeren der Prüfung, bleibt auch der Haken stehen', () async {
+      final v = await vertrag('Strom');
+      final id = await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON vertraege '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(repo.zuruecknehmen(id), throwsA(anything));
+
+      expect((await alle()).single.id, id);
+    });
+
+    test('über den Schlüssel ebenso: scheitert das Leeren, bleibt der Haken', () async {
+      final v = await vertrag('Strom');
+      final id = await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON vertraege '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.zuruecknehmenSchluessel(
+            schluessel(Terminart.kuendigungsfrist, kennung: '$v', anlass: '2027-05-31')),
+        throwsA(anything),
+      );
+
+      expect((await alle()).single.id, id);
+      expect(await geprueftBis(v), ende);
+    });
+
+    test('eine Kennung in anderer Schreibweise lässt die Prüfung stehen', () async {
+      final v = await vertrag('Strom');
+      await VertraegeRepository(db).fristGeprueftSetzen(v, ende);
+      final ids = [
+        for (final kennung in ['0$v', '+$v', ' $v'])
+          await hake(schluessel(Terminart.kuendigungsfrist, kennung: kennung,
+              anlass: '2027-05-31')),
+      ];
+
+      for (final id in ids) {
+        await repo.zuruecknehmen(id);
+      }
+
+      expect(await alle(), isEmpty);
+      expect(await geprueftBis(v), ende);
+    });
+
+    test('pruefungZuruecknehmen löscht beides', () async {
+      final v = await vertrag('Strom');
+      await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+      // Ein Haken zu einem anderen Ende desselben Vertrags bleibt.
+      await hake(schluessel(Terminart.kuendigungsfrist, kennung: '$v', anlass: '2026-05-31'));
+
+      await repo.pruefungZuruecknehmen(v);
+
+      expect(await geprueftBis(v), isNull);
+      expect([for (final e in await alle()) e.anlass], ['2026-05-31']);
+    });
+
+    test('scheitert bei pruefungZuruecknehmen das Löschen, bleibt auch die Prüfung', () async {
+      final v = await vertrag('Strom');
+      final id = await repo.fristGeprueftAbhaken(
+        vertragId: v,
+        kuendbaresEnde: ende,
+        erledigtAm: DateTime.utc(2026, 12, 3),
+        bezeichnung: 'Kündigungsfrist: Strom',
+      );
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE DELETE ON erledigte_termine '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(repo.pruefungZuruecknehmen(v), throwsA(anything));
+
+      expect(await geprueftBis(v), ende);
+      expect((await alle()).single.id, id);
+    });
+
+    test('pruefungZuruecknehmen ohne Verlaufseintrag leert nur die Prüfung', () async {
+      final v = await vertrag('Strom');
+      await VertraegeRepository(db).fristGeprueftSetzen(v, ende);
+      await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2027-05-31'));
+
+      await repo.pruefungZuruecknehmen(v);
+
+      expect(await geprueftBis(v), isNull);
+      expect(await alle(), hasLength(1));
+    });
+
+    test('pruefungZuruecknehmen ohne Prüfung tut nichts', () async {
+      final v = await vertrag('Strom');
+      await hake(schluessel(Terminart.kuendigungsfrist, kennung: '$v', anlass: '2027-05-31'));
+
+      await repo.pruefungZuruecknehmen(v);
+      await repo.pruefungZuruecknehmen(9999);
+
+      expect(await alle(), hasLength(1));
+    });
+  });
+
+  test('ein Abbruch des Aufrufers nimmt Haken und Prüfung mit zurück', () async {
+    final v = await vertrag('Strom');
+    await expectLater(
+      db.transaction(() async {
+        await repo.fristGeprueftAbhaken(
+          vertragId: v,
+          kuendbaresEnde: ende,
+          erledigtAm: DateTime.utc(2026, 12, 3),
+          bezeichnung: 'Kündigungsfrist: Strom',
+        );
+        await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'));
+        throw StateError('Abbruch');
+      }),
+      throwsStateError,
+    );
+
+    expect(await geprueftBis(v), isNull);
+    expect(await alle(), isEmpty);
+  });
+
+  test('der Jahreswechsel lässt den Verlauf stehen', () async {
+    final id = await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'),
+        notiz: 'erledigt');
+    final jahre = JahresabschlussRepository(db);
+    await jahre.setzeErledigt('anfangssaldo', true);
+    for (final jahr in [2026, 2027]) {
+      await jahre.jahrAbschliessen(
+        werte: JahreCompanion.insert(
+          jahr: Value(jahr),
+          einnahmen: 70000,
+          ausgaben: 45000,
+          gesamtvermoegen: 40000,
+          schulden: 5000,
+        ),
+        anfangssaldo: 0,
+      );
+    }
+
+    // Die Checkliste des Abschlusses beginnt neu, der Verlauf nicht.
+    expect(await jahre.beobachteErledigt().first, isEmpty);
+    final e = (await alle()).single;
+    expect((e.id, e.notiz), (id, 'erledigt'));
+  });
+}

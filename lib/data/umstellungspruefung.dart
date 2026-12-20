@@ -42,7 +42,7 @@ class Umstellungspruefung {
     'zahlungen': 'Zahlungen',
     'buchungen': 'Haushaltsbuch',
     'termine': 'Termine',
-    'abrechnungen': 'Guthaben und Nachzahlungen',
+    'abrechnungen': 'Einmalige Posten',
     'budgets': 'Budgets',
     'budgetstaende': 'Budgetänderungen',
     'vermoegenspositionen': 'Vermögen',
@@ -79,6 +79,7 @@ class Umstellungspruefung {
     'kontoabgleiche': 'Kontoabgleiche',
     'importlaeufe': 'Einlesevorgänge des Kontoimports',
     'importverlauf': 'Importverlauf des Kontoimports',
+    'erledigte_termine': 'Erledigte Termine',
   };
 
   /// Befund, wenn SQLite an der Datei etwas auszusetzen hat.

@@ -24,6 +24,10 @@ enum VertragsHinweis {
   /// Die Frist zum nächsten kündbaren Ende ist geprüft; der Vertrag läuft
   /// bewusst eine weitere Verlängerung.
   verlaengert,
+
+  /// Die Frist zum kündbaren Ende eines Vertrags ohne Verlängerung ist geprüft.
+  /// Sie mahnt nicht mehr, auch wenn „Kündigen bis“ schon verstrichen ist.
+  fristGeprueft,
 }
 
 /// Aus Beginn, Laufzeit und Fristen abgeleitete Termine eines Vertrags.
@@ -66,6 +70,13 @@ class Vertragsfristen {
           hinweis == VertragsHinweis.fristLaeuftBaldAb ||
           hinweis == VertragsHinweis.abgelaufen);
 }
+
+/// Letzter Tag der Verlängerung um [verlaengerungMonate], die nach dem
+/// kündbaren Ende [kuendbaresEnde] beginnt. Nach dieser Rechnung nennen
+/// Vertragsansicht und Dialog „Termin erledigt“ das Ende, bis zu dem ein
+/// Vertrag mit geprüfter Frist weiterläuft.
+DateTime verlaengerungsende(DateTime kuendbaresEnde, int verlaengerungMonate) =>
+    plusTage(edate(plusTage(kuendbaresEnde, 1), verlaengerungMonate), -1);
 
 /// Berechnet die Kündigungstermine eines Vertrags zum [stichtag].
 ///
@@ -141,13 +152,15 @@ Vertragsfristen berechneVertragsfristen({
   final tage = kuendigenBis == null ? null : tageZwischen(stichtag, kuendigenBis);
 
   // Eine geprüfte Frist greift nur für genau das Ende, das geprüft wurde. Ist
-  // die Frist verstrichen oder rückt eine Korrektur der Laufzeit das Ende vor,
-  // gilt wieder die gewöhnliche Warnung.
+  // die Frist verstrichen und rückt das Ende damit eine Verlängerung weiter,
+  // oder rückt eine Korrektur der Laufzeit das Ende vor, gilt wieder die
+  // gewöhnliche Warnung. Ohne Verlängerung bleibt das kündbare Ende das Ende
+  // der Mindestlaufzeit; dort hält die Prüfung darum auch über „Kündigen bis“
+  // hinaus.
   final geprueft = fristGeprueftBis;
-  final verlaengertBis = verlaengerungMonate > 0 &&
-          geprueft != null &&
-          nurDatum(geprueft) == kuendbaresEnde
-      ? plusTage(edate(plusTage(nurDatum(geprueft), 1), verlaengerungMonate), -1)
+  final endeGeprueft = geprueft != null && nurDatum(geprueft) == kuendbaresEnde;
+  final verlaengertBis = verlaengerungMonate > 0 && endeGeprueft
+      ? verlaengerungsende(kuendbaresEnde, verlaengerungMonate)
       : null;
 
   final VertragsHinweis hinweis;
@@ -159,6 +172,8 @@ Vertragsfristen berechneVertragsfristen({
     hinweis = VertragsHinweis.jederzeitKuendbar;
   } else if (verlaengertBis != null) {
     hinweis = VertragsHinweis.verlaengert;
+  } else if (verlaengerungMonate == 0 && endeGeprueft) {
+    hinweis = VertragsHinweis.fristGeprueft;
   } else if (tage! < 0) {
     hinweis = VertragsHinweis.abgelaufen;
   } else if (tage <= warnfristTage) {

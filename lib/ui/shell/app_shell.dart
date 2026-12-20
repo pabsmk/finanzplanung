@@ -158,7 +158,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onAusgabenOeffnen: auswahl.oeffneAusgaben,
                 ),
               Modul.jahresplan => const JahresplanScreen(),
-              Modul.termine => TermineScreen(onModulOeffnen: waehle),
+              Modul.termine => TermineScreen(
+                  onModulOeffnen: waehle,
+                  onAusgabenOeffnen: auswahl.oeffneAusgaben,
+                ),
               Modul.posten => PostenScreen(mitAusgaben: auswahl.ausgabenZuerst),
               Modul.vertraege => const VertraegeScreen(),
               Modul.kredite => const KrediteScreen(),

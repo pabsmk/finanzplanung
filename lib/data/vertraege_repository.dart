@@ -127,9 +127,12 @@ class VertraegeRepository {
                 b.vertragId.equals(vertragId) & b.gueltigAb.equalsValue(nurDatum(gueltigAb))))
           .go();
 
-  /// Hält fest, dass die Kündigungsfrist bis zum Vertragsende [bis] geprüft
-  /// ist und der Vertrag weiterlaufen soll; `null` nimmt die Prüfung zurück.
-  /// Sonst ändert sie nichts am Vertrag.
+  /// Setzt nur das Feld „Frist geprüft“ am Vertrag auf das kündbare Ende
+  /// [bis]; `null` leert es. Sonst ändert sie nichts am Vertrag und schreibt
+  /// nichts in den Verlauf der erledigten Termine. Die App hakt eine
+  /// Kündigungsfrist deshalb über `ErledigteTermineRepository.fristGeprueftAbhaken`
+  /// ab und nimmt sie über `pruefungZuruecknehmen` zurück – nur so bleiben
+  /// Vertrag und Verlauf gleich.
   Future<void> fristGeprueftSetzen(int vertragId, DateTime? bis) =>
       (_db.update(_db.vertraege)..where((v) => v.id.equals(vertragId)))
           .write(VertraegeCompanion(fristGeprueftBis: Value(bis)));

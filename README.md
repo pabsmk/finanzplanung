@@ -62,21 +62,55 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   jüngsten Sicherung dort – ab 15 Tagen oder ohne Sicherung als Warnung –, bei
   Schäden an der Datenbank ein Hinweis mit Weg zu den Sicherungen)
 - **Termine & Fristen** – Kündigungsfristen, Vertragsenden („Vertrag endet“),
-  Sonderkündigungen („Sonderkündigung prüfen“), Zählerablesungen, letzte
-  Kreditraten, Sparziele, Abrechnungen, Einwendungsfrist, Ende der Zinsbindung,
-  Abgabefrist der Steuererklärung und eigene Termine in einer Liste nach Datum
-  mit Dringlichkeit; Vorschau in Monaten wählbar, eigene Termine anlegen,
-  bearbeiten, löschen. **Benachrichtigungen**: Windows erinnert an jeden Termin
-  der Liste am Tag selbst und – wählbar – 1 bis 30 Tage vorher, zur gewählten
-  vollen Stunde (Vorgabe: 7 Tage vorher, 9 Uhr); Termine desselben Tages stehen
-  in einer Benachrichtigung (bei mehr als zwei der erste und „und n weitere“ –
-  unter dem Titel ist Platz für zwei Zeilen). Die Erinnerungen werden für ein
-  Jahr im Voraus bei Windows vorgemerkt und erscheinen deshalb auch, wenn die
-  App geschlossen ist – der Rechner muss zu der Uhrzeit aber laufen, Windows
-  reicht Verpasstes nicht nach (über Fälliges und Überfälliges unterrichtet das
-  Dashboard). Ein Klick auf die Benachrichtigung öffnet die Terminliste. Ein-
-  und Ausschalten, Vorlauf, Uhrzeit und „Probe senden“ über die Glocke im Modul
-  oder in den Einstellungen
+  Sonderkündigungen („Sonderkündigung prüfen“), fällige Beiträge
+  vierteljährlicher bis jährlicher Verträge („Beitrag fällig“, aus der letzten
+  Zahlung, sonst aus „Vertragsjahr beginnt am“ oder dem Beginn), fällige
+  Einnahmen und Ausgaben mit Beginn („Einnahme fällig“, „Ausgabe fällig“, am
+  Folgetag der nächste Zahltag), endende Einnahmen und Ausgaben („Einnahme
+  endet“, „Ausgabe endet“), Zählerablesungen, letzte Kreditraten, Sparziele,
+  Abrechnungen, Einwendungsfrist, Ende der Zinsbindung, Abgabefrist der
+  Steuererklärung und eigene Termine in einer Liste nach Datum mit
+  Dringlichkeit; ein Klick auf einen Termin öffnet sein Modul; Vorschau in
+  Monaten wählbar, eigene Termine anlegen, bearbeiten, löschen – einmalig oder
+  wiederkehrend in ganzen Monaten (monatlich bis alle 240 Monate, jedes
+  Vorkommen vom ersten Datum aus, am Monatsende der Monatsletzte), auf Wunsch
+  mit Enddatum „Bis“ und mehrzeiliger Notiz; Ändern und Löschen gelten für die
+  ganze Reihe; die Liste zeigt je Reihe das nächste Vorkommen und die
+  verstrichenen, solange sie nicht abgehakt und höchstens 30 Tage alt sind.
+  **Abhaken**: Kündigungsfristen, Sonderkündigungen (Vertrag und Zähler), Ende
+  der Preisgarantie, Einwendungsfrist, Ende der Zinsbindung, Forward-Darlehen,
+  Steuererklärung und eigene Termine lassen sich mit Datum und Notiz als
+  erledigt abhaken; sie verschwinden dann aus Liste, Dashboard-Zahl und
+  Erinnerungen. Der Filter „Erledigt“ zeigt den Verlauf, auch für gelöschte
+  Verträge, Zähler und Termine; dort lässt sich ein Haken ändern oder
+  zurücknehmen. Bei Verträgen mit Verlängerung ist der Haken an der
+  Kündigungsfrist dasselbe wie „Frist geprüft – läuft weiter“, ohne
+  Verlängerung steht danach am Vertrag „Frist geprüft“; beide Stellen nehmen
+  ihn gemeinsam zurück. „Gekündigt – Enddatum eintragen …“ öffnet „Vertrag
+  bearbeiten“, um „Endet am“ einzutragen. Ohne Haken rechnet die Liste weiter
+  nach den Regeln der Mappe (30 Tage Rückschau, Grenzen 30 und 90 Tage).
+  **Benachrichtigungen**: Windows erinnert an jeden nicht abgehakten Termin der
+  Liste und bei wiederkehrenden Terminen an jedes Vorkommen in der Vorschau, am
+  Tag selbst und – wählbar – 1 bis 60 Tage vorher, zur gewählten vollen Stunde
+  (Vorgabe: 7 Tage vorher, 9 Uhr); je Gruppe (Kündigungen, Vertragsende und
+  Beiträge, Preise, Ablesungen und Vorräte, Kredite und Baufinanzierung, Steuer
+  und Nebenkosten, Einnahmen und Ausgaben, eigene Termine) lässt sich ein
+  eigener Vorlauf oder „Nicht erinnern“ wählen – das betrifft nur Windows,
+  Liste und Dashboard zeigen den Termin weiter; eine Vorab-Erinnerung, deren
+  Tag beim Eintragen schon vorbei ist, wird nicht nachgeholt. Termine desselben
+  Tages stehen in einer Benachrichtigung (bei mehr als zwei der erste und „und
+  n weitere“ – unter dem Titel ist Platz für zwei Zeilen). Die Erinnerungen
+  werden bei Windows vorgemerkt und erscheinen deshalb auch, wenn die App
+  geschlossen ist – der Rechner muss zu der Uhrzeit aber laufen, Windows
+  reicht Verpasstes nicht nach (über Fälliges und Überfälliges unterrichtet
+  das Dashboard). Vorgemerkt wird bis zum Ende der Vorschau, höchstens ein
+  Jahr im Voraus; wer die App länger nicht öffnet, wird an spätere Termine
+  nicht erinnert. Ein Klick auf die Benachrichtigung öffnet die
+  Terminliste. Was Windows schon angezeigt hat, bleibt in seiner
+  Benachrichtigungsliste, auch wenn der Termin danach erledigt oder seine
+  Gruppe stumm geschaltet wird; die App nimmt nur Vorgemerktes zurück. Ein- und
+  Ausschalten, Vorlauf, Uhrzeit, Wahl je Gruppe und „Probe senden“ über die
+  Glocke im Modul oder in den Einstellungen
 - **Jahresplan** – Plan je Monat (Einnahmen, laufende Ausgaben, Verträge,
   Kreditraten, Abrechnungen, Saldo, Kontostand) und Ist aus Haushaltsbuch und
   Zahlungen mit Abweichung der Einnahmen und der Ausgaben; einmalige
@@ -126,10 +160,15 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
 - **Verträge** – Liste mit Kündigungsfrist und Zahlungscheck, Ende
   („Endet am“), Beitragsverlauf in der Vertragsansicht, Kündigungsfristen in
   Monaten, Wochen oder Tagen, „Vertragsjahr beginnt am“, „jederzeit kündbar“
-  und „Frist geprüft – läuft weiter“, Suche (auch nach Vertragsnummer und
-  Notiz), Filter, Anlegen, Bearbeiten, Löschen, Zahlungen erfassen. Ein Klick
-  auf einen Vertrag öffnet seine Vertragsansicht mit letzter Zahlung, gezahlt
-  im Planjahr gegen Soll, nächster Fälligkeit, Beitragsverlauf, Notiz und allen
+  und „Frist geprüft – läuft weiter“ (ohne Verlängerung „Frist geprüft“, mit
+  „Prüfung zurücknehmen“), Suche (auch nach Vertragsnummer und
+  Notiz), Filter, Anlegen, Bearbeiten, Löschen, Zahlungen erfassen. Bei
+  nicht monatlichem Beitrag nennt die Liste unter dem Intervall die nächste
+  Fälligkeit, sobald sie sich rechnen lässt – nach einer erfassten Zahlung
+  die des Zahlungschecks, sonst den Tag von „Beitrag fällig“ –, der Tooltip
+  dazu den Betrag. Ein
+  Klick auf einen Vertrag öffnet seine Vertragsansicht mit letzter Zahlung,
+  gezahlt im Planjahr gegen Soll, nächster Fälligkeit, Beitragsverlauf, Notiz und allen
   Zahlungen; jede Zahlung lässt sich dort ändern oder löschen. Je Vertrag eine
   Notiz und eine „Erlaubte Abweichung“, bis zu der der Zahlungscheck nichts
   meldet
@@ -564,17 +603,57 @@ die App einmal von selbst die Übersicht „Werte 2027 aktualisiert“. Die Date
 bleibt bei Stand 20; wie es zurück zu 1.7.0 geht, steht unter „Umstellung der
 Datenbank“.
 
+**Neu in 1.8.0.** Termine lassen sich abhaken: Das Häkchen rechts in der Zeile
+öffnet einen Dialog mit Datum und Notiz, die Meldung danach bietet
+„Rückgängig“, und der Filter „Erledigt“ zeigt den Verlauf, in dem sich ein
+Haken ändern oder zurücknehmen lässt. Abgehakte Termine mahnen nirgends mehr –
+weder in der Liste noch auf dem Dashboard noch bei Windows. Bei
+Kündigungsfristen stehen „Läuft weiter …“ (mit Verlängerung) bzw. „Erledigt …“
+und „Gekündigt – Enddatum eintragen …“ zur Wahl; ein Vertrag ohne Verlängerung
+kennt jetzt „Frist geprüft“, danach mahnt die Frist auch nach ihrem Ablauf
+nicht mehr. Eigene Termine können sich in ganzen Monaten wiederholen, auf
+Wunsch bis zu einem Datum, und haben eine Notiz; Ändern und Löschen gelten für
+die ganze Reihe, vorhandene Termine bleiben einmalig. Neu in der Liste sind
+„Beitrag fällig“ für Verträge mit vierteljährlichem, halbjährlichem oder
+jährlichem Beitrag – aus der letzten Zahlung, sonst aus „Vertragsjahr beginnt
+am“ oder dem Beginn –, „Einnahme fällig“ und „Ausgabe fällig“ für nicht
+monatliche Posten mit Beginn sowie „Einnahme endet“ und „Ausgabe endet“.
+Damit ein solcher Posten seinen Zahltag bekommt, trägt man als Beginn einen Tag
+ein, an dem schon gezahlt wurde. Die Vertragsliste nennt unter dem Intervall
+die nächste Fälligkeit: nach einer erfassten Zahlung die des Zahlungschecks
+(letzte Zahlung plus ein Intervall), sonst den Tag von „Beitrag fällig“; ohne
+erfasste Zahlung sagt die Vertragsansicht unter „Nächste Fälligkeit“, ob der
+Tag aus dem Vertragsjahr oder dem Beginn gerechnet ist. Bleibt eine Zahlung
+länger als 30 Tage aus, steht „Beitrag fällig“ in der Terminliste schon auf
+dem nächsten Tag im Rhythmus, und vor dem Beginn eines Vertrags steht dort
+keiner; der Zahlungscheck rechnet davon unberührt weiter aus der letzten
+Zahlung. Erinnerungen je Gruppe: Im Dialog
+„Benachrichtigungen“ bekommt jede der acht Gruppen von Terminen einen eigenen
+Vorlauf (bis 60 Tage) oder „Nicht erinnern“; ohne eigene Wahl bleibt alles wie
+bisher, und „Vorab erinnern“ für alle geht jetzt ebenfalls bis 60 Tage. Ohne
+Haken und Wiederholungen zeigt und rechnet die App wie bisher; gewollt anders
+ist, dass die neuen Termine „Beitrag fällig“, „Einnahme fällig“, „Ausgabe
+fällig“, „Einnahme endet“ und „Ausgabe endet“ von selbst aus vorhandenen
+Verträgen und Posten entstehen und in der Liste, in der Zahl der
+dringenden Termine auf dem Dashboard und in den Erinnerungen mitzählen.
+Die Datenbank hat Stand 21 (eine neue Tabelle für erledigte Termine, drei neue
+Spalten in `Termine`, zwei noch ungenutzte in `Abrechnungen` und eine neue
+Einstellung); wie es zurück zu 1.7.x geht, steht unter „Umstellung der
+Datenbank“.
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
 Zahlung), Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
 Einstellungen über den Bereich „Belege“ bzw. „Steuerparameter“). In Dialogen
 speichert die Eingabetaste aus einem Textfeld heraus – außer beim Abschließen
 eines Jahres, beim Übernehmen von Abrechnungen, beim Speicherort und beim
-Einlesen eines Kontoauszugs; in der Notiz eines Vertrags beginnt sie eine neue
-Zeile –, Esc bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich
-kurz schreiben („5.12.26“). Ohne Jahr liegt ein Datum, wo etwas geschehen ist
-(Buchungen, Zahlungen, Belege, Ablesungen, Lieferungen, Gutschriften, der
-Eingang einer Nebenkostenabrechnung, Stände im Vermögen), höchstens 31 Tage
+Einlesen eines Kontoauszugs; in der Notiz eines Vertrags oder eigenen Termins
+beginnt sie eine neue Zeile, nicht aber in der Notiz beim Abhaken –, Esc
+bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz
+schreiben („5.12.26“). Ohne Jahr liegt ein Datum, wo
+etwas geschehen ist (Buchungen, Zahlungen, Belege, Ablesungen, Lieferungen,
+Gutschriften, der Eingang einer Nebenkostenabrechnung, Stände im Vermögen),
+höchstens 31 Tage
 nach heute, sonst im Vorjahr – „31.12.“ meint im Januar den Dezember davor; wo
 etwas ansteht (Termine, das Zieldatum eines Sparziels), liegt es höchstens 31
 Tage vor heute, sonst im Folgejahr – „15.1.“ meint im Dezember den Januar
@@ -599,7 +678,9 @@ Aufbau des Codes:
   Mehrjahresübersicht, Ausgaben je Kategorie und Jahr, Steuerschätzung mit
   Belegauswertung, Rentenplanung, Wohngeld und Zuschussprüfung, Szenarien,
   Versicherungscheck, Kontoimport (CSV lesen, Stichwörter, Dubletten),
-  Erinnerungen an Termine, Betragsänderung ab einem Monat, Betrags- und
+  Erinnerungen an Termine (auch je Gruppe), wiederkehrende eigene Termine,
+  Zahltage von Beiträgen und Posten, erledigte Termine in der Terminliste,
+  Betragsänderung ab einem Monat, Betrags- und
   Beitragsverlauf, Laufzeit eines Vertrags bis zu seinem Ende, Zusammenführen
   geteilter Einträge, Abgleich der Einnahmen und der festen Ausgaben mit dem
   Haushaltsbuch, Rentenverlauf mit Anpassungen, Versionsnummern und
@@ -781,7 +862,10 @@ und behält ebenso viele; ist seine jüngste älter als 14 Tage, weisen der
 Dialog, das Dashboard und ein Punkt an „Einstellungen“ darauf hin. Beim
 Wiederherstellen legt die App den jetzigen Stand als „Vor Wiederherstellung“
 beiseite; eine Sicherung aus einer älteren Version stellt sie um, eine aus
-einer neueren lehnt sie ab. Ist ein zweiter Ordner gewählt, bleiben Anzahl und
+einer neueren lehnt sie ab. Eine Sicherung aus einer Version vor 1.8.0 bringt
+keine Haken an Terminen, keine Wiederholungen und keine Notizen eigener
+Termine mit; die Erinnerungen gelten danach wieder für alle Gruppen gleich.
+Ist ein zweiter Ordner gewählt, bleiben Anzahl und
 Ordner danach, wie sie waren. Über „Aus Datei wiederherstellen …“ lässt sich
 auch eine Datei von anderswo zurückholen, und ein Start, bei dem sich die
 Datenbank nicht öffnen lässt, bietet das ebenfalls an.
@@ -834,8 +918,8 @@ bei Windows vorgemerkt ist – und löscht die beiden Einträge in der
 Registrierung. Wer stattdessen nur einen kopierten Release-Ordner löscht, ruft
 vorher `finanzplanung.exe --abmelden` selbst auf oder schaltet die
 Benachrichtigungen im Dialog aus: Was bei Windows vorgemerkt ist, bleibt sonst
-bis zu ein Jahr lang stehen und erscheint weiter; die beiden Einträge in der
-Registrierung bleiben dann liegen.
+stehen – bis zum Ende der Vorschau, höchstens ein Jahr lang – und erscheint
+weiter; die beiden Einträge in der Registrierung bleiben dann liegen.
 
 ### Umstellung der Datenbank
 
@@ -872,7 +956,13 @@ gibt; Verweise auf gelöschte Konten, Abgleiche und Einlesevorgänge ohne Konto,
 halb eingetragene Anfangsstände und Buchungen mit einem eigenen Konto als
 Gegenkonto meldet es, ohne sich dafür von selbst zu öffnen. Seit 1.7.1 meldet
 es auch ein Konto, das mit mehreren Vermögenspositionen verknüpft ist – ebenfalls
-ohne sich dafür von selbst zu öffnen.
+ohne sich dafür von selbst zu öffnen. Das Update auf 1.8.0 bringt keine neue
+Meldung: Erledigte Termine, deren Vertrag, Zähler oder eigener Termin gelöscht
+ist, bleiben als Verlauf stehen und gelten nicht als Eintrag, der ins Leere
+zeigt. Die Wahl je Gruppe der Erinnerungen steht seit 1.8.0 in der Einstellung
+`benachrichtigung_je_gruppe` als Text, z. B. `kuendigungen=30;eigene=aus`; leer
+heißt: jede Gruppe wie der Vorlauf für alle. Unbekannte oder kaputte Angaben
+gelten als ohne eigene Wahl.
 
 **Zurück zu einer älteren Version.** Hat ein Update die Datenbank nicht
 umgestellt – so von 1.7.0 auf 1.7.1, beide mit Stand 20 –, öffnet die ältere
@@ -882,9 +972,14 @@ Hand: App schließen, `finanzplanung.sqlite` im Datenordner umbenennen und der
 Kopie vor genau diesem Update – ihr Name nennt den Stand der älteren Version –
 den Namen `finanzplanung.sqlite` geben; was seit dem Update eingegeben wurde,
 fehlt dann. Eine ältere Kopie gehört zu einem früheren Update und enthält
-dessen Stand. Zurück zu 1.7.0 gelten zwei Grenzen: „Daten prüfen ›
-Zusammenführen“ beachtet dort die Zielkonten geteilter Ausgaben nicht – sie
-gehen verloren oder gelten danach für den ganzen Verlauf –, und ein dort von
+dessen Stand. Von 1.8.0 zurück zu 1.7.0 oder 1.7.1 geht es nur so: 1.8.0 stellt
+die Datei auf Stand 21 um, und die ältere Version öffnet sie danach nicht mehr
+(„Die Datenbank stammt aus einer neueren Version“). Die passende Kopie heißt
+`finanzplanung-vor-update-schema20-<Datum>.sqlite`; Haken, Wiederholungen und
+Notizen an Terminen fehlen danach. Eine Sicherung aus 1.8.0 lässt sich in 1.7.x
+ebenso wenig wiederherstellen. Zurück zu 1.7.0 gelten zwei Grenzen: „Daten
+prüfen › Zusammenführen“ beachtet dort die Zielkonten geteilter Ausgaben
+nicht – sie gehen verloren oder gelten danach für den ganzen Verlauf –, und ein dort von
 Hand geänderter Kontostand eines archivierten Jahres heißt in 1.7.1 weiter
 „Summe der geführten Konten“, bis er in 1.7.1 mit einem anderen Betrag
 gespeichert wird.
@@ -899,7 +994,7 @@ Mit einem neuen Stand kommt eine Datei dazu; die vorhandenen bleiben, wie sie
 sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 
 ```powershell
-$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v21.sqlite"; flutter test tool\altstand_test.dart
+$env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v22.sqlite"; flutter test tool\altstand_test.dart
 ```
 
 **Regeln für einen neuen Stand.** Schritte in `onUpgrade`

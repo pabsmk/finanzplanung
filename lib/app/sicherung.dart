@@ -12,6 +12,11 @@ import 'speicherort.dart';
 /// nach dem Wiederherstellen bei einem einzigen Konto.
 const ersterStandMitKonten = 20;
 
+/// Ab diesem Stand kennt die Datenbank erledigte Termine, Wiederholungen und
+/// Notizen an eigenen Terminen. Ältere Sicherungen haben nach dem
+/// Wiederherstellen nichts davon.
+const ersterStandMitErledigtenTerminen = 21;
+
 /// Ob sich eine Sicherung mit dieser Version der App zurückholen lässt.
 enum Eignung {
   /// Sie hat den Stand dieser Version.

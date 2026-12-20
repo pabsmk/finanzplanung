@@ -41,6 +41,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// gemerktem Vertrag.
 /// `finanzplanung-v20.sqlite` mit Konten, Abgleichen, Einlesevorgängen und
 /// Importverlauf und allen Kontospalten.
+/// `finanzplanung-v21.sqlite` mit erledigten Terminen, wiederkehrenden eigenen
+/// Terminen mit Notiz und einem einmaligen Posten mit „bezahlt am“ und
+/// tatsächlichem Betrag.
 /// Mit jedem neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der
 /// Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
@@ -879,7 +882,7 @@ void main() {
       }
       expect(await db.select(db.budgetstaende).get(), isEmpty);
       expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
-      expect(AppDatenbank.schema, 20);
+      expect(AppDatenbank.schema, 21);
     });
   }
 
@@ -2007,7 +2010,7 @@ void main() {
       ],
       everyElement(isNull),
     );
-    expect(_stand(File((await db.dateipfad())!)), 20);
+    expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
   });
 
   test('Stand 20: Die Summe laut Bank am 31.12.2026 ist der Kontostand der Zeile 2026',
@@ -2073,5 +2076,78 @@ void main() {
     // Ein leeres Format heißt: nichts gemerkt.
     expect(laufGiro.importformat, '');
     expect(Importformat.ausJson(laufGiro.importformat), isNull);
+  });
+
+  test('Stand 21: erledigte Termine, Wiederholung und Notiz der Termine, bezahlt am und '
+      'tatsächlicher Betrag kommen zurück', () async {
+    final db = AppDatenbank(NativeDatabase(lege(21)));
+    addTearDown(db.close);
+    DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+
+    final termine = await (db.select(db.termine)
+          ..orderBy([(t) => OrderingTerm(expression: t.id)]))
+        .get();
+    final rauchmelder = termine.singleWhere((t) => t.termin == 'Rauchmelder prüfen');
+    final erledigt = await (db.select(db.erledigteTermine)
+          ..orderBy([(e) => OrderingTerm(expression: e.id)]))
+        .get();
+    expect(
+      [
+        for (final e in erledigt)
+          (e.art, e.kennung, e.anlass, e.erledigtAm, e.notiz, e.bezeichnung, e.bereich),
+      ],
+      [
+        (
+          'eigener',
+          '${rauchmelder.id}',
+          '2026-03-01',
+          tag(2026, 3, 2),
+          'alle vier geprüft',
+          'Rauchmelder prüfen',
+          'Wohnen',
+        ),
+        (
+          'steuererklaerung',
+          '2025',
+          '',
+          tag(2026, 7, 20),
+          '',
+          'Steuererklärung 2025 (Pflichtabgabe)',
+          'Steuer',
+        ),
+      ],
+    );
+    expect([for (final e in erledigt) e.id], [1, 2]);
+
+    expect(
+      {
+        for (final t in termine)
+          if (t.wiederholenMonate != null || t.wiederholenBis != null || t.notiz != null)
+            t.termin: (t.wiederholenMonate, t.wiederholenBis, t.notiz),
+      },
+      {
+        'Hauptuntersuchung (TÜV) Auto': (24, null, 'Prüfstelle am Gewerbegebiet, ohne Termin'),
+        'Rauchmelder prüfen': (12, tag(2030, 12, 31), 'Ersatzbatterien im Flurschrank'),
+      },
+    );
+    expect(termine.length, greaterThan(2));
+    expect((rauchmelder.datum, rauchmelder.bereich), (tag(2026, 3, 1), 'Wohnen'));
+
+    final abrechnungen = await db.select(db.abrechnungen).get();
+    expect(
+      {
+        for (final a in abrechnungen)
+          if (a.bezahltAm != null || a.istBetrag != null) a.name: (a.bezahltAm, a.istBetrag),
+      },
+      {'Nebenkostenabrechnung': (tag(2026, 11, 20), -238.9)},
+    );
+    expect(abrechnungen.length, greaterThan(1));
+
+    expect(
+      await db.einstellung(Einstellung.benachrichtigungJeGruppe),
+      'kuendigungen=30;ablesungen=aus;eigene=0',
+    );
+    expect(db.umstellung, isNull);
+    expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
   });
 }

@@ -32,6 +32,9 @@ class Rueckfragekaestchen {
 
 /// Rückfrage vor einer Aktion (Figma: „Ablesung trotzdem speichern?“) mit den
 /// Textknöpfen „Abbrechen“ und [bestaetigen]; [kritisch] färbt den zweiten rot.
+/// Mit [gefuellt] ist der zweite ein gefüllter Knopf – in der Hauptfarbe, mit
+/// [kritisch] in Rot. Das hebt eine Rückfrage heraus, die mehr mitnimmt, als
+/// die Zeile zeigt, an der sie ausgelöst wurde.
 /// Ein [hinweis] steht als Band vom Typ [hinweisTyp] unter dem Text, danach
 /// die [hinweise] in ihrer Reihenfolge. Ein [kaestchen] steht zwischen Text
 /// und Bändern.
@@ -42,6 +45,7 @@ Future<bool> rueckfrage(
   required String text,
   required String bestaetigen,
   bool kritisch = false,
+  bool gefuellt = false,
   String? hinweis,
   StatusTyp hinweisTyp = StatusTyp.info,
   List<Rueckfragehinweis> hinweise = const [],
@@ -100,11 +104,24 @@ Future<bool> rueckfrage(
           onPressed: () => Navigator.of(context).pop(false),
           child: const Text('Abbrechen'),
         ),
-        TextButton(
-          style: kritisch ? TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch) : null,
-          onPressed: () => Navigator.of(context).pop(true),
-          child: Text(bestaetigen),
-        ),
+        if (gefuellt)
+          FilledButton(
+            style: kritisch
+                ? FilledButton.styleFrom(
+                    backgroundColor: AppFarben.statusKritisch,
+                    foregroundColor: AppFarben.aufPrimaer,
+                  )
+                : null,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(bestaetigen),
+          )
+        else
+          TextButton(
+            style:
+                kritisch ? TextButton.styleFrom(foregroundColor: AppFarben.statusKritisch) : null,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(bestaetigen),
+          ),
       ],
     ),
   );
@@ -113,11 +130,13 @@ Future<bool> rueckfrage(
 
 /// Fragt nach, bevor etwas gelöscht wird: [titel] wie „Buchung löschen?“,
 /// [was] sagt, was verschwindet; ein [hinweis] und die [hinweise] stehen als
-/// Bänder darunter, ein [kaestchen] dazwischen – wie bei [rueckfrage].
+/// Bänder darunter, ein [kaestchen] dazwischen – wie bei [rueckfrage]. Mit
+/// [gefuellt] ist „Löschen“ ein gefüllter roter Knopf.
 Future<bool> loeschenBestaetigen(
   BuildContext context,
   String titel,
   String was, {
+  bool gefuellt = false,
   String? hinweis,
   StatusTyp hinweisTyp = StatusTyp.info,
   List<Rueckfragehinweis> hinweise = const [],
@@ -129,6 +148,7 @@ Future<bool> loeschenBestaetigen(
       text: was,
       bestaetigen: 'Löschen',
       kritisch: true,
+      gefuellt: gefuellt,
       hinweis: hinweis,
       hinweisTyp: hinweisTyp,
       hinweise: hinweise,

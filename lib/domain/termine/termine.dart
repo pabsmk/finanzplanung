@@ -1,4 +1,5 @@
 import '../../core/excel/datum.dart';
+import '../../core/format.dart';
 
 /// Termine, die höchstens so viele Tage zurückliegen, bleiben in der Liste.
 const rueckschauTage = 30;
@@ -24,12 +25,117 @@ enum Terminquelle {
   steuer('Steuer'),
   nebenkosten('Nebenkosten'),
   baufinanzierung('Baufinanzierung'),
-  rente('Rente');
+  rente('Rente'),
+
+  /// Fällige und endende Einnahmen und Ausgaben.
+  posten('Einnahmen & Ausgaben');
 
   const Terminquelle(this.bereich);
 
   /// Bereich, unter dem die Termine dieser Quelle in der Liste stehen.
   final String bereich;
+}
+
+/// Welcher Art ein Termin ist – daran erkennt die App einen abgehakten Termin
+/// wieder, auch wenn er umbenannt wird oder sein Datum wandert.
+///
+/// Der Name jeder Art steht in der Datenbank bei den erledigten Terminen; nie
+/// umbenennen, neue Arten hinten anhängen.
+enum Terminart {
+  kuendigungsfrist(Terminquelle.vertraege, abhakbar: true),
+  vertragsende(Terminquelle.vertraege),
+  sonderkuendigungVertrag(Terminquelle.vertraege, abhakbar: true),
+  letzteRate(Terminquelle.kredite),
+  abrechnung(Terminquelle.abrechnungen),
+  zaehlerablesung(Terminquelle.zaehler),
+  bestandsablesung(Terminquelle.zaehler),
+  ablesungZumPreiswechsel(Terminquelle.zaehler),
+  sonderkuendigungZaehler(Terminquelle.zaehler, abhakbar: true),
+  preisgarantie(Terminquelle.zaehler, abhakbar: true),
+  nachbestellen(Terminquelle.zaehler),
+  vorratAufgebraucht(Terminquelle.zaehler),
+  einwendungsfrist(Terminquelle.nebenkosten, abhakbar: true),
+  endeZinsbindung(Terminquelle.baufinanzierung, abhakbar: true),
+  forwardDarlehen(Terminquelle.baufinanzierung, abhakbar: true),
+  steuererklaerung(Terminquelle.steuer, abhakbar: true),
+  sparziel(Terminquelle.sparziele),
+  eigener(Terminquelle.eigene, abhakbar: true),
+  beitragFaellig(Terminquelle.vertraege),
+  einnahmeFaellig(Terminquelle.posten),
+  ausgabeFaellig(Terminquelle.posten),
+  einnahmeEndet(Terminquelle.posten),
+  ausgabeEndet(Terminquelle.posten);
+
+  const Terminart(this.quelle, {this.abhakbar = false});
+
+  final Terminquelle quelle;
+
+  /// Ob sich ein Termin dieser Art von Hand abhaken lässt. Die übrigen
+  /// erledigen sich durch die Eingaben in ihrem Modul von selbst.
+  final bool abhakbar;
+}
+
+/// Woran ein abgehakter Termin wiedererkannt wird: Art, Nummer der Quelle
+/// (bei der Steuererklärung das Steuerjahr) und Anlass als `JJJJ-MM-TT`;
+/// Fehlendes steht als ''. Records vergleichen nach Wert und taugen deshalb
+/// als Element einer Menge.
+typedef Terminschluessel = ({Terminart art, String kennung, String anlass});
+
+/// Der Tag als `JJJJ-MM-TT`, genau wie die Datenbank Tage speichert.
+String anlassText(DateTime tag) =>
+    '${tag.year.toString().padLeft(4, '0')}-'
+    '${tag.month.toString().padLeft(2, '0')}-'
+    '${tag.day.toString().padLeft(2, '0')}';
+
+final _anlassMuster = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+/// Der Tag zu einem Anlass aus [anlassText]; `null` bei '' und bei allem,
+/// was kein echter Kalendertag ist (etwa `2027-02-30`).
+DateTime? anlassTag(String anlass) {
+  if (!_anlassMuster.hasMatch(anlass)) return null;
+  final tag = DateTime.utc(
+    int.parse(anlass.substring(0, 4)),
+    int.parse(anlass.substring(5, 7)),
+    int.parse(anlass.substring(8, 10)),
+  );
+  // DateTime rechnet einen 30. Februar still in den März um.
+  return anlassText(tag) == anlass ? tag : null;
+}
+
+/// Der Schlüssel zu einer gespeicherten Zeile; `null`, wenn [art] keine
+/// bekannte Art ist – etwa aus einer Sicherung einer neueren Version.
+Terminschluessel? schluesselAus({
+  required String art,
+  required String kennung,
+  required String anlass,
+}) {
+  final bekannt = Terminart.values.asNameMap()[art];
+  if (bekannt == null) return null;
+  return (art: bekannt, kennung: kennung, anlass: anlass);
+}
+
+/// Text der Spalte „Zum Termin“ im Verlauf. Er entsteht allein aus dem
+/// Schlüssel, weil es die Quelle eines alten Hakens oft nicht mehr gibt.
+/// Die übrigen Arten zeigen auch mit Anlass einen Strich: Ihr Anlass ist
+/// nur Teil der Kennung und sagt im Verlauf nichts Eigenes.
+String zumTermin(Terminschluessel s) {
+  if (s.art == Terminart.steuererklaerung) {
+    return s.kennung.isEmpty ? '–' : 'Steuerjahr ${s.kennung}';
+  }
+  final tag = anlassTag(s.anlass);
+  if (tag == null) return '–';
+  final text = datumText(tag);
+  return switch (s.art) {
+    Terminart.kuendigungsfrist => 'zum $text',
+    Terminart.sonderkuendigungVertrag => 'Erhöhung ab $text',
+    Terminart.forwardDarlehen => 'Zinsbindung bis $text',
+    Terminart.eigener ||
+    Terminart.sonderkuendigungZaehler ||
+    Terminart.preisgarantie ||
+    Terminart.einwendungsfrist ||
+    Terminart.endeZinsbindung => text,
+    _ => '–',
+  };
 }
 
 /// Ein Termin oder eine Frist, bevor die Liste gefiltert und sortiert wird.
@@ -40,30 +146,61 @@ class Termineintrag {
     required this.bezeichnung,
     this._bereich,
     this.eigenerTerminId,
+    this.art,
+    this.kennung,
+    this.anlasstag,
   });
 
+  // Die Nummern der Quellen sind freiwillig, damit Aufrufe ohne sie weiter
+  // übersetzen; ein Eintrag ohne Nummer hat dann die Kennung ''.
+
   /// Kündigungsfrist eines Vertrags; gekündigte Verträge haben keine mehr.
+  /// Anlass ist das kündbare Ende, nicht „Kündigen bis“: Rückt die Frist bei
+  /// einer Verlängerung weiter, ist es eine neue.
   const Termineintrag.kuendigungsfrist({
     required String vertrag,
     required bool aktiv,
     required DateTime? kuendigenBis,
+    int? vertragId,
+    DateTime? kuendbaresEnde,
   }) : this(
           quelle: Terminquelle.vertraege,
           datum: aktiv ? kuendigenBis : null,
           bezeichnung: 'Kündigungsfrist: $vertrag',
+          art: Terminart.kuendigungsfrist,
+          kennung: vertragId == null ? null : '$vertragId',
+          anlasstag: kuendbaresEnde,
         );
 
   /// Letzter Tag eines Vertrags mit Enddatum, siehe [vertragsendetag].
-  const Termineintrag.vertragsende({required String vertrag, required DateTime? datum})
-      : this(quelle: Terminquelle.vertraege, datum: datum, bezeichnung: 'Vertrag endet: $vertrag');
+  const Termineintrag.vertragsende({
+    required String vertrag,
+    required DateTime? datum,
+    int? vertragId,
+  }) : this(
+          quelle: Terminquelle.vertraege,
+          datum: datum,
+          bezeichnung: 'Vertrag endet: $vertrag',
+          art: Terminart.vertragsende,
+          kennung: vertragId == null ? null : '$vertragId',
+          anlasstag: datum,
+        );
 
   /// Erinnerung an das Sonderkündigungsrecht vor einer Erhöhung durch den
-  /// Anbieter, siehe [sonderkuendigungstag].
-  const Termineintrag.sonderkuendigungVertrag({required String vertrag, required DateTime? datum})
-      : this(
+  /// Anbieter, siehe [sonderkuendigungstag]. Anlass ist der Tag, ab dem die
+  /// Erhöhung gilt – das Datum des Termins wandert, die Erhöhung bleibt.
+  const Termineintrag.sonderkuendigungVertrag({
+    required String vertrag,
+    required DateTime? datum,
+    int? vertragId,
+    DateTime? erhoehungAb,
+  }) : this(
           quelle: Terminquelle.vertraege,
           datum: datum,
           bezeichnung: 'Sonderkündigung prüfen: $vertrag',
+          art: Terminart.sonderkuendigungVertrag,
+          kennung: vertragId == null ? null : '$vertragId',
+          anlasstag: erhoehungAb,
         );
 
   /// Voraussichtlich letzte Rate eines Kredits, solange er läuft.
@@ -71,10 +208,13 @@ class Termineintrag {
     required String kredit,
     required bool laeuft,
     required DateTime? voraussichtlichesEnde,
+    int? kreditId,
   }) : this(
           quelle: Terminquelle.kredite,
           datum: laeuft ? voraussichtlichesEnde : null,
           bezeichnung: 'Letzte Rate: $kredit',
+          art: Terminart.letzteRate,
+          kennung: kreditId == null ? null : '$kreditId',
         );
 
   /// Fälligkeit einer Abrechnung, die im Jahresplan berücksichtigt wird.
@@ -82,72 +222,121 @@ class Termineintrag {
     required String name,
     required bool beruecksichtigen,
     required DateTime? faelligAm,
+    int? abrechnungId,
   }) : this(
           quelle: Terminquelle.abrechnungen,
           datum: beruecksichtigen ? faelligAm : null,
           bezeichnung: 'Abrechnung: $name',
+          art: Terminart.abrechnung,
+          kennung: abrechnungId == null ? null : '$abrechnungId',
+          anlasstag: faelligAm,
         );
 
   /// Nächste Ablesung eines Zählers: letzte Ablesung plus Ableseintervall.
-  const Termineintrag.zaehlerablesung({required String zaehler, required DateTime? naechste})
-      : this(
+  const Termineintrag.zaehlerablesung({
+    required String zaehler,
+    required DateTime? naechste,
+    int? zaehlerId,
+  }) : this(
           quelle: Terminquelle.zaehler,
           datum: naechste,
           bezeichnung: 'Zählerablesung: $zaehler',
+          art: Terminart.zaehlerablesung,
+          kennung: zaehlerId == null ? null : '$zaehlerId',
         );
 
   /// Nächste Bestandsablesung eines Vorrats.
-  const Termineintrag.bestandsablesung({required String vorrat, required DateTime? naechste})
-      : this(
+  const Termineintrag.bestandsablesung({
+    required String vorrat,
+    required DateTime? naechste,
+    int? zaehlerId,
+  }) : this(
           quelle: Terminquelle.zaehler,
           datum: naechste,
           bezeichnung: 'Bestand ablesen: $vorrat',
+          art: Terminart.bestandsablesung,
+          kennung: zaehlerId == null ? null : '$zaehlerId',
         );
 
   /// Am Tag eines Preiswechsels fehlt noch die Ablesung – mit ihr wird der
   /// Verbrauch genau statt nach Tagen aufgeteilt.
-  const Termineintrag.ablesungZumPreiswechsel({required String zaehler, required DateTime datum})
-      : this(
+  const Termineintrag.ablesungZumPreiswechsel({
+    required String zaehler,
+    required DateTime datum,
+    int? zaehlerId,
+  }) : this(
           quelle: Terminquelle.zaehler,
           datum: datum,
           bezeichnung: 'Zählerstand zum Preiswechsel ablesen: $zaehler',
+          art: Terminart.ablesungZumPreiswechsel,
+          kennung: zaehlerId == null ? null : '$zaehlerId',
+          anlasstag: datum,
         );
 
   /// Letzter Tag vor einer Preiserhöhung: Bis dahin lässt sich meist
   /// außerordentlich kündigen.
-  const Termineintrag.sonderkuendigung({required String zaehler, required DateTime datum})
-      : this(
+  const Termineintrag.sonderkuendigung({
+    required String zaehler,
+    required DateTime datum,
+    int? zaehlerId,
+  }) : this(
           quelle: Terminquelle.zaehler,
           datum: datum,
           bezeichnung: 'Sonderkündigung wegen Preiserhöhung prüfen: $zaehler',
+          art: Terminart.sonderkuendigungZaehler,
+          kennung: zaehlerId == null ? null : '$zaehlerId',
+          anlasstag: datum,
         );
 
   /// Ende der Preisgarantie des laufenden Tarifs.
-  const Termineintrag.preisgarantie({required String zaehler, required DateTime datum})
-      : this(
+  const Termineintrag.preisgarantie({
+    required String zaehler,
+    required DateTime datum,
+    int? zaehlerId,
+  }) : this(
           quelle: Terminquelle.zaehler,
           datum: datum,
           bezeichnung: 'Preisgarantie endet: $zaehler',
+          art: Terminart.preisgarantie,
+          kennung: zaehlerId == null ? null : '$zaehlerId',
+          anlasstag: datum,
         );
 
   /// Der Bestand eines Vorrats fällt voraussichtlich unter den Meldebestand.
-  const Termineintrag.nachbestellen({required String vorrat, required DateTime? datum})
-      : this(quelle: Terminquelle.zaehler, datum: datum, bezeichnung: 'Nachbestellen: $vorrat');
+  const Termineintrag.nachbestellen({
+    required String vorrat,
+    required DateTime? datum,
+    int? zaehlerId,
+  }) : this(
+          quelle: Terminquelle.zaehler,
+          datum: datum,
+          bezeichnung: 'Nachbestellen: $vorrat',
+          art: Terminart.nachbestellen,
+          kennung: zaehlerId == null ? null : '$zaehlerId',
+        );
 
   /// Ein Vorrat ohne Meldebestand ist voraussichtlich aufgebraucht.
-  const Termineintrag.vorratAufgebraucht({required String vorrat, required DateTime? datum})
-      : this(
+  const Termineintrag.vorratAufgebraucht({
+    required String vorrat,
+    required DateTime? datum,
+    int? zaehlerId,
+  }) : this(
           quelle: Terminquelle.zaehler,
           datum: datum,
           bezeichnung: 'Vorrat voraussichtlich aufgebraucht: $vorrat',
+          art: Terminart.vorratAufgebraucht,
+          kennung: zaehlerId == null ? null : '$zaehlerId',
         );
 
-  /// Ende der Frist für Einwendungen gegen die Nebenkostenabrechnung.
+  /// Ende der Frist für Einwendungen gegen die Nebenkostenabrechnung. Es gibt
+  /// nur eine Abrechnung zur Zeit; der Anlass unterscheidet die Jahre.
   const Termineintrag.einwendungsfrist(DateTime? einwendungenBis)
       : this(
           quelle: Terminquelle.nebenkosten,
           datum: einwendungenBis,
           bezeichnung: 'Einwendungsfrist Nebenkostenabrechnung',
+          art: Terminart.einwendungsfrist,
+          anlasstag: einwendungenBis,
         );
 
   /// Ende der Zinsbindung, solange die Baufinanzierung berücksichtigt wird.
@@ -156,19 +345,28 @@ class Termineintrag {
           quelle: Terminquelle.baufinanzierung,
           datum: aktiv ? ende : null,
           bezeichnung: 'Ende Zinsbindung Baufinanzierung',
+          art: Terminart.endeZinsbindung,
+          anlasstag: ende,
         );
 
   /// Erinnerung, drei Jahre vor dem Ende der Zinsbindung Anschlussangebote
-  /// zu vergleichen.
-  const Termineintrag.forwardDarlehen({required bool aktiv, required DateTime? vergleichAb})
-      : this(
+  /// zu vergleichen. Anlass ist das Ende der Zinsbindung, nicht der Tag des
+  /// Vergleichs – beides hängt an derselben Zinsbindung.
+  const Termineintrag.forwardDarlehen({
+    required bool aktiv,
+    required DateTime? vergleichAb,
+    DateTime? endeZinsbindung,
+  }) : this(
           quelle: Terminquelle.baufinanzierung,
           datum: aktiv ? vergleichAb : null,
           bezeichnung: 'Forward-Darlehen vergleichen',
+          art: Terminart.forwardDarlehen,
+          anlasstag: endeZinsbindung,
         );
 
   /// Abgabefrist der Steuererklärung: bei Pflicht der 31.07. des Folgejahres,
-  /// sonst vier Jahre Zeit.
+  /// sonst vier Jahre Zeit. Erkannt wird sie am Steuerjahr, damit ein Wechsel
+  /// zwischen Pflicht und freiwillig den Haken nicht verliert.
   const Termineintrag.steuererklaerung({
     required int steuerjahr,
     required bool pflicht,
@@ -178,13 +376,25 @@ class Termineintrag {
           datum: frist,
           bezeichnung: 'Steuererklärung $steuerjahr '
               '${pflicht ? '(Pflichtabgabe)' : '(freiwillig, 4 Jahre Zeit)'}',
+          art: Terminart.steuererklaerung,
+          kennung: '$steuerjahr',
         );
 
   /// Zieldatum eines Sparziels.
-  const Termineintrag.sparziel({required String name, required DateTime? zieldatum})
-      : this(quelle: Terminquelle.sparziele, datum: zieldatum, bezeichnung: 'Sparziel: $name');
+  const Termineintrag.sparziel({
+    required String name,
+    required DateTime? zieldatum,
+    int? sparzielId,
+  }) : this(
+          quelle: Terminquelle.sparziele,
+          datum: zieldatum,
+          bezeichnung: 'Sparziel: $name',
+          art: Terminart.sparziel,
+          kennung: sparzielId == null ? null : '$sparzielId',
+        );
 
-  /// Ein selbst eingetragener Termin (tblTermine).
+  /// Ein selbst eingetragener Termin (tblTermine) – bei einer Wiederholung
+  /// eines ihrer Vorkommen, das sein eigenes Datum als Anlass trägt.
   const Termineintrag.eigener({
     required int id,
     required DateTime datum,
@@ -196,6 +406,56 @@ class Termineintrag {
           bezeichnung: termin,
           bereich: bereich,
           eigenerTerminId: id,
+          art: Terminart.eigener,
+          kennung: '$id',
+          anlasstag: datum,
+        );
+
+  /// Nächster Zahltag eines Vertrags, der nicht monatlich zahlt.
+  Termineintrag.beitragFaellig({
+    required int vertragId,
+    required String vertrag,
+    required double betrag,
+    required DateTime datum,
+  }) : this(
+          quelle: Terminquelle.vertraege,
+          datum: datum,
+          bezeichnung: 'Beitrag fällig: $vertrag (${euro(betrag)})',
+          art: Terminart.beitragFaellig,
+          kennung: '$vertragId',
+          anlasstag: datum,
+        );
+
+  /// Nächster Zahltag einer Einnahme oder Ausgabe, die nicht monatlich kommt.
+  Termineintrag.postenFaellig({
+    required bool ausgabe,
+    required int postenId,
+    required String bezeichnung,
+    required double betrag,
+    required DateTime datum,
+  }) : this(
+          quelle: Terminquelle.posten,
+          datum: datum,
+          bezeichnung: '${ausgabe ? 'Ausgabe' : 'Einnahme'} fällig: '
+              '$bezeichnung (${euro(betrag)})',
+          art: ausgabe ? Terminart.ausgabeFaellig : Terminart.einnahmeFaellig,
+          kennung: '$postenId',
+          anlasstag: datum,
+        );
+
+  /// Letzter Tag einer Einnahme oder Ausgabe, siehe [vertragsendetag].
+  Termineintrag.postenEndet({
+    required bool ausgabe,
+    required int postenId,
+    required String bezeichnung,
+    required DateTime datum,
+  }) : this(
+          quelle: Terminquelle.posten,
+          datum: datum,
+          bezeichnung: '${ausgabe ? 'Ausgabe' : 'Einnahme'} endet: $bezeichnung',
+          art: ausgabe ? Terminart.ausgabeEndet : Terminart.einnahmeEndet,
+          kennung: '$postenId',
+          anlasstag: datum,
         );
 
   final Terminquelle quelle;
@@ -208,7 +468,25 @@ class Termineintrag {
   /// Schlüssel des eigenen Termins; nur diese lassen sich hier ändern.
   final int? eigenerTerminId;
 
+  /// `null` bei Einträgen ohne Art; die lassen sich nie abhaken.
+  final Terminart? art;
+
+  /// Nummer der Quelle als Text, bei der Steuererklärung das Steuerjahr.
+  final String? kennung;
+
+  /// Tag, an dem ein abgehakter Termin wiedererkannt wird. Er ist ein Datum
+  /// statt Text, weil die Konstruktoren const bleiben und dort kein Text aus
+  /// einem Datum entstehen kann.
+  final DateTime? anlasstag;
+
   String get bereich => _bereich ?? quelle.bereich;
+
+  /// Der Anlass als `JJJJ-MM-TT`, siehe [anlassText].
+  String? get anlass => anlasstag == null ? null : anlassText(anlasstag!);
+
+  /// Woran ein Haken diesen Termin wiedererkennt; `null` ohne Art.
+  Terminschluessel? get schluessel =>
+      art == null ? null : (art: art!, kennung: kennung ?? '', anlass: anlass ?? '');
 }
 
 /// Wie bald ein Termin ansteht.
@@ -275,7 +553,8 @@ class Terminliste {
 
 /// Tag des Termins „Vertrag endet“: das Enddatum, bis einschließlich dieses
 /// Tags. Danach ist nichts mehr zu tun, deshalb verschwindet der Termin schon
-/// am Folgetag statt erst nach der üblichen Rückschau.
+/// am Folgetag statt erst nach der üblichen Rückschau. Ebenso für das Ende
+/// einer Einnahme oder Ausgabe.
 DateTime? vertragsendetag({required DateTime? endetAm, required DateTime stichtag}) {
   if (endetAm == null) return null;
   final ende = nurDatum(endetAm);
@@ -320,4 +599,34 @@ Terminliste berechneTermine({
     return nachQuelle != 0 ? nachQuelle : a.$1.compareTo(b.$1);
   });
   return Terminliste([for (final (_, termin) in termine) termin]);
+}
+
+/// Die Liste ohne die Termine, deren Schlüssel abgehakt ist; die Reihenfolge
+/// bleibt. Einträge ohne Art sind nie erledigt.
+///
+/// Eine Kündigungsfrist bleibt hier stehen: Ob sie erledigt ist, sagt allein
+/// „Frist geprüft“ am Vertrag, und dann steht sie gar nicht erst in der Liste.
+/// Ein Haken für ein früheres Ende darf eine Frist, die am Vertrag wieder
+/// offen ist, nicht verbergen.
+Terminliste ohneErledigte(Terminliste liste, Set<Terminschluessel> erledigt) =>
+    Terminliste([
+      for (final t in liste.termine)
+        if (t.eintrag.art == Terminart.kuendigungsfrist ||
+            !erledigt.contains(t.eintrag.schluessel))
+          t,
+    ]);
+
+/// Je Reihe eines eigenen Termins das Überfällige und das nächste Vorkommen:
+/// alle Vorkommen vor dem Stichtag und das erste ab dem Stichtag. Spätere
+/// Vorkommen würden die Liste füllen, ohne dass jetzt etwas zu tun wäre. Alle
+/// anderen Termine bleiben – ein Zähler kann mehrere Preiswechsel haben, die
+/// alle zählen.
+Terminliste naechsteJeReihe(Terminliste liste) {
+  final gezeigt = <int>{};
+  bool bleibt(Termin t) {
+    final id = t.eintrag.eigenerTerminId;
+    return id == null || t.tage < 0 || gezeigt.add(id);
+  }
+
+  return Terminliste([for (final t in liste.termine) if (bleibt(t)) t]);
 }

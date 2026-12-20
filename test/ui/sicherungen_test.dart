@@ -469,7 +469,8 @@ void main() {
       await beendeApp(tester);
     });
 
-    test('das Info-Band nennt bei Sicherungen ohne Konten das Konto aus der Umstellung', () {
+    test('das Info-Band nennt bei Sicherungen ohne Konten das Konto aus der Umstellung und bei '
+        'Sicherungen vor den erledigten Terminen die Termine', () {
       const ohneKonten = 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine '
           'Konten. Nach dem Wiederherstellen stellt die App sie auf den heutigen Stand um: '
           'Alle Buchungen und Zahlungen stehen dann bei einem einzigen Konto „Girokonto“. '
@@ -479,16 +480,24 @@ void main() {
           'Vermögenspositionen fehlen danach.';
       const allgemein = 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
           'Wiederherstellen stellt die App sie auf den heutigen Stand um.';
+      const termineFehlen = 'Haken an Terminen, Wiederholungen und Notizen eigener Termine '
+          'sind nicht mehr da, und die Erinnerungen gelten wieder für alle Gruppen gleich.';
+      const vorTerminen = 'Die Sicherung stammt aus einer Version vor 1.8.0. Nach dem '
+          'Wiederherstellen stellt die App sie auf den heutigen Stand um. $termineFehlen';
       expect(umstellungsband(0), isNull);
       expect(umstellungsband(-1), isNull);
-      expect(umstellungsband(1), ohneKonten);
-      expect(umstellungsband(14), ohneKonten);
-      expect(umstellungsband(19), ohneKonten);
-      expect(umstellungsband(20), isNull);
+      expect(umstellungsband(1), '$ohneKonten $termineFehlen');
+      expect(umstellungsband(14), '$ohneKonten $termineFehlen');
+      expect(umstellungsband(19), '$ohneKonten $termineFehlen');
+      expect(umstellungsband(20), vorTerminen);
       expect(umstellungsband(21), isNull);
-      expect(umstellungsband(20, schema: 21), allgemein);
+      expect(umstellungsband(20, schema: 21), vorTerminen);
       expect(umstellungsband(21, schema: 21), isNull);
-      expect(umstellungsband(19, schema: 21), ohneKonten);
+      expect(umstellungsband(19, schema: 21), '$ohneKonten $termineFehlen');
+      expect(umstellungsband(21, schema: 22), allgemein);
+      expect(umstellungsband(20, schema: 22), vorTerminen);
+      expect(umstellungsband(19, schema: 20), ohneKonten);
+      expect(umstellungsband(19, schema: 19), isNull);
     });
 
     testWidgets('das Band nennt „Girokonto“, auch wenn das Konto heute anders heißt',
@@ -509,6 +518,44 @@ void main() {
       expect(find.textContaining('einzigen Konto „Girokonto“'), findsOneWidget);
       expect(find.textContaining('Giro Alltag'), findsNothing);
       expect(find.textContaining('aus einer älteren Version der App'), findsNothing);
+      await _tippe(tester, find.text('Abbrechen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('das Band nennt bei einer Sicherung aus 1.7.x die Termine', (tester) async {
+      await starteApp(
+        tester,
+        sicherung: TestSicherung(vorhanden: [
+          _drei()[0],
+          _drei()[1],
+          _sicherung(
+            'finanzplanung-vor-update-schema20-2026-12-20.sqlite',
+            Dateiart.vorUpdate,
+            DateTime(2026, 12, 20),
+            groesse: 245760,
+            stand: 20,
+          ),
+        ]),
+      );
+      await _oeffneUeberEinstellungen(tester);
+
+      await _tippe(tester, _wiederherstellen().at(2));
+      expect(find.text('Vor Update · Stand 20 · 240 KB'), findsNWidgets(2));
+      expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung, StatusTyp.info]);
+      expect(_baender(tester).last.text, umstellungsband(20));
+      expect(find.textContaining('kennt keine Konten'), findsNothing);
+      expect(find.textContaining('Haken an Terminen'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Sicherung im heutigen Stand zeigt kein Info-Band', (tester) async {
+      await starteApp(tester, sicherung: TestSicherung(vorhanden: _drei()));
+      await _oeffneUeberEinstellungen(tester);
+
+      await _tippe(tester, _wiederherstellen().at(0));
+      expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung]);
+      expect(find.textContaining('Haken an Terminen'), findsNothing);
       await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
     });

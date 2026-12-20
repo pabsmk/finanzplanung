@@ -1644,7 +1644,8 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
   /// Nach der Mindestlaufzeit jederzeit kündbar.
   final bool? jederzeitKuendbar;
 
-  /// Kündbares Ende, für das entschieden ist: Der Vertrag läuft weiter.
+  /// Kündbares Ende, für das die Kündigungsfrist geprüft ist: Der Vertrag läuft
+  /// darüber hinaus weiter oder endet dort, weil er sich nicht verlängert.
   final DateTime? fristGeprueftBis;
 
   /// Kündigungsfrist in Tagen (Wochen werden als Tage × 7 gespeichert). Ist
@@ -5140,8 +5141,45 @@ class $TermineTable extends Termine with TableInfo<$TermineTable, TerminZeile> {
     requiredDuringInsert: false,
     defaultValue: const Constant('Sonstiges'),
   );
+  static const VerificationMeta _wiederholenMonateMeta = const VerificationMeta(
+    'wiederholenMonate',
+  );
   @override
-  List<GeneratedColumn> get $columns => [id, datum, termin, bereich];
+  late final GeneratedColumn<int> wiederholenMonate = GeneratedColumn<int>(
+    'wiederholen_monate',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  wiederholenBis = GeneratedColumn<String>(
+    'wiederholen_bis',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<DateTime?>($TermineTable.$converterwiederholenBisn);
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    datum,
+    termin,
+    bereich,
+    wiederholenMonate,
+    wiederholenBis,
+    notiz,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -5171,6 +5209,21 @@ class $TermineTable extends Termine with TableInfo<$TermineTable, TerminZeile> {
         bereich.isAcceptableOrUnknown(data['bereich']!, _bereichMeta),
       );
     }
+    if (data.containsKey('wiederholen_monate')) {
+      context.handle(
+        _wiederholenMonateMeta,
+        wiederholenMonate.isAcceptableOrUnknown(
+          data['wiederholen_monate']!,
+          _wiederholenMonateMeta,
+        ),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
     return context;
   }
 
@@ -5198,6 +5251,20 @@ class $TermineTable extends Termine with TableInfo<$TermineTable, TerminZeile> {
         DriftSqlType.string,
         data['${effectivePrefix}bereich'],
       )!,
+      wiederholenMonate: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}wiederholen_monate'],
+      ),
+      wiederholenBis: $TermineTable.$converterwiederholenBisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}wiederholen_bis'],
+        ),
+      ),
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      ),
     );
   }
 
@@ -5208,6 +5275,10 @@ class $TermineTable extends Termine with TableInfo<$TermineTable, TerminZeile> {
 
   static TypeConverter<DateTime, String> $converterdatum =
       const DatumConverter();
+  static TypeConverter<DateTime, String> $converterwiederholenBis =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterwiederholenBisn =
+      NullAwareTypeConverter.wrap($converterwiederholenBis);
 }
 
 class TerminZeile extends DataClass implements Insertable<TerminZeile> {
@@ -5215,11 +5286,25 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
   final DateTime datum;
   final String termin;
   final String bereich;
+
+  /// Abstand der Wiederholung in ganzen Monaten, gerechnet vom [datum] aus;
+  /// `NULL` heißt „einmalig“.
+  final int? wiederholenMonate;
+
+  /// Letzter Tag, an dem die Reihe noch ein Vorkommen haben kann; `NULL` heißt
+  /// „ohne Ende“. Ohne [wiederholenMonate] immer `NULL`.
+  final DateTime? wiederholenBis;
+
+  /// Freitext zum Termin; `NULL` heißt „keine Notiz“.
+  final String? notiz;
   const TerminZeile({
     required this.id,
     required this.datum,
     required this.termin,
     required this.bereich,
+    this.wiederholenMonate,
+    this.wiederholenBis,
+    this.notiz,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5232,6 +5317,17 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
     }
     map['termin'] = Variable<String>(termin);
     map['bereich'] = Variable<String>(bereich);
+    if (!nullToAbsent || wiederholenMonate != null) {
+      map['wiederholen_monate'] = Variable<int>(wiederholenMonate);
+    }
+    if (!nullToAbsent || wiederholenBis != null) {
+      map['wiederholen_bis'] = Variable<String>(
+        $TermineTable.$converterwiederholenBisn.toSql(wiederholenBis),
+      );
+    }
+    if (!nullToAbsent || notiz != null) {
+      map['notiz'] = Variable<String>(notiz);
+    }
     return map;
   }
 
@@ -5241,6 +5337,15 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
       datum: Value(datum),
       termin: Value(termin),
       bereich: Value(bereich),
+      wiederholenMonate: wiederholenMonate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(wiederholenMonate),
+      wiederholenBis: wiederholenBis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(wiederholenBis),
+      notiz: notiz == null && nullToAbsent
+          ? const Value.absent()
+          : Value(notiz),
     );
   }
 
@@ -5254,6 +5359,9 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
       datum: serializer.fromJson<DateTime>(json['datum']),
       termin: serializer.fromJson<String>(json['termin']),
       bereich: serializer.fromJson<String>(json['bereich']),
+      wiederholenMonate: serializer.fromJson<int?>(json['wiederholenMonate']),
+      wiederholenBis: serializer.fromJson<DateTime?>(json['wiederholenBis']),
+      notiz: serializer.fromJson<String?>(json['notiz']),
     );
   }
   @override
@@ -5264,6 +5372,9 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
       'datum': serializer.toJson<DateTime>(datum),
       'termin': serializer.toJson<String>(termin),
       'bereich': serializer.toJson<String>(bereich),
+      'wiederholenMonate': serializer.toJson<int?>(wiederholenMonate),
+      'wiederholenBis': serializer.toJson<DateTime?>(wiederholenBis),
+      'notiz': serializer.toJson<String?>(notiz),
     };
   }
 
@@ -5272,11 +5383,21 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
     DateTime? datum,
     String? termin,
     String? bereich,
+    Value<int?> wiederholenMonate = const Value.absent(),
+    Value<DateTime?> wiederholenBis = const Value.absent(),
+    Value<String?> notiz = const Value.absent(),
   }) => TerminZeile(
     id: id ?? this.id,
     datum: datum ?? this.datum,
     termin: termin ?? this.termin,
     bereich: bereich ?? this.bereich,
+    wiederholenMonate: wiederholenMonate.present
+        ? wiederholenMonate.value
+        : this.wiederholenMonate,
+    wiederholenBis: wiederholenBis.present
+        ? wiederholenBis.value
+        : this.wiederholenBis,
+    notiz: notiz.present ? notiz.value : this.notiz,
   );
   TerminZeile copyWithCompanion(TermineCompanion data) {
     return TerminZeile(
@@ -5284,6 +5405,13 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
       datum: data.datum.present ? data.datum.value : this.datum,
       termin: data.termin.present ? data.termin.value : this.termin,
       bereich: data.bereich.present ? data.bereich.value : this.bereich,
+      wiederholenMonate: data.wiederholenMonate.present
+          ? data.wiederholenMonate.value
+          : this.wiederholenMonate,
+      wiederholenBis: data.wiederholenBis.present
+          ? data.wiederholenBis.value
+          : this.wiederholenBis,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
     );
   }
 
@@ -5293,13 +5421,24 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
           ..write('id: $id, ')
           ..write('datum: $datum, ')
           ..write('termin: $termin, ')
-          ..write('bereich: $bereich')
+          ..write('bereich: $bereich, ')
+          ..write('wiederholenMonate: $wiederholenMonate, ')
+          ..write('wiederholenBis: $wiederholenBis, ')
+          ..write('notiz: $notiz')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, datum, termin, bereich);
+  int get hashCode => Object.hash(
+    id,
+    datum,
+    termin,
+    bereich,
+    wiederholenMonate,
+    wiederholenBis,
+    notiz,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -5307,7 +5446,10 @@ class TerminZeile extends DataClass implements Insertable<TerminZeile> {
           other.id == this.id &&
           other.datum == this.datum &&
           other.termin == this.termin &&
-          other.bereich == this.bereich);
+          other.bereich == this.bereich &&
+          other.wiederholenMonate == this.wiederholenMonate &&
+          other.wiederholenBis == this.wiederholenBis &&
+          other.notiz == this.notiz);
 }
 
 class TermineCompanion extends UpdateCompanion<TerminZeile> {
@@ -5315,17 +5457,26 @@ class TermineCompanion extends UpdateCompanion<TerminZeile> {
   final Value<DateTime> datum;
   final Value<String> termin;
   final Value<String> bereich;
+  final Value<int?> wiederholenMonate;
+  final Value<DateTime?> wiederholenBis;
+  final Value<String?> notiz;
   const TermineCompanion({
     this.id = const Value.absent(),
     this.datum = const Value.absent(),
     this.termin = const Value.absent(),
     this.bereich = const Value.absent(),
+    this.wiederholenMonate = const Value.absent(),
+    this.wiederholenBis = const Value.absent(),
+    this.notiz = const Value.absent(),
   });
   TermineCompanion.insert({
     this.id = const Value.absent(),
     required DateTime datum,
     required String termin,
     this.bereich = const Value.absent(),
+    this.wiederholenMonate = const Value.absent(),
+    this.wiederholenBis = const Value.absent(),
+    this.notiz = const Value.absent(),
   }) : datum = Value(datum),
        termin = Value(termin);
   static Insertable<TerminZeile> custom({
@@ -5333,12 +5484,18 @@ class TermineCompanion extends UpdateCompanion<TerminZeile> {
     Expression<String>? datum,
     Expression<String>? termin,
     Expression<String>? bereich,
+    Expression<int>? wiederholenMonate,
+    Expression<String>? wiederholenBis,
+    Expression<String>? notiz,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (datum != null) 'datum': datum,
       if (termin != null) 'termin': termin,
       if (bereich != null) 'bereich': bereich,
+      if (wiederholenMonate != null) 'wiederholen_monate': wiederholenMonate,
+      if (wiederholenBis != null) 'wiederholen_bis': wiederholenBis,
+      if (notiz != null) 'notiz': notiz,
     });
   }
 
@@ -5347,12 +5504,18 @@ class TermineCompanion extends UpdateCompanion<TerminZeile> {
     Value<DateTime>? datum,
     Value<String>? termin,
     Value<String>? bereich,
+    Value<int?>? wiederholenMonate,
+    Value<DateTime?>? wiederholenBis,
+    Value<String?>? notiz,
   }) {
     return TermineCompanion(
       id: id ?? this.id,
       datum: datum ?? this.datum,
       termin: termin ?? this.termin,
       bereich: bereich ?? this.bereich,
+      wiederholenMonate: wiederholenMonate ?? this.wiederholenMonate,
+      wiederholenBis: wiederholenBis ?? this.wiederholenBis,
+      notiz: notiz ?? this.notiz,
     );
   }
 
@@ -5373,6 +5536,17 @@ class TermineCompanion extends UpdateCompanion<TerminZeile> {
     if (bereich.present) {
       map['bereich'] = Variable<String>(bereich.value);
     }
+    if (wiederholenMonate.present) {
+      map['wiederholen_monate'] = Variable<int>(wiederholenMonate.value);
+    }
+    if (wiederholenBis.present) {
+      map['wiederholen_bis'] = Variable<String>(
+        $TermineTable.$converterwiederholenBisn.toSql(wiederholenBis.value),
+      );
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
     return map;
   }
 
@@ -5382,7 +5556,10 @@ class TermineCompanion extends UpdateCompanion<TerminZeile> {
           ..write('id: $id, ')
           ..write('datum: $datum, ')
           ..write('termin: $termin, ')
-          ..write('bereich: $bereich')
+          ..write('bereich: $bereich, ')
+          ..write('wiederholenMonate: $wiederholenMonate, ')
+          ..write('wiederholenBis: $wiederholenBis, ')
+          ..write('notiz: $notiz')
           ..write(')'))
         .toString();
   }
@@ -5460,6 +5637,26 @@ class $AbrechnungenTable extends Abrechnungen
     defaultValue: const Constant(true),
   );
   @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> bezahltAm =
+      GeneratedColumn<String>(
+        'bezahlt_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($AbrechnungenTable.$converterbezahltAmn);
+  static const VerificationMeta _istBetragMeta = const VerificationMeta(
+    'istBetrag',
+  );
+  @override
+  late final GeneratedColumn<double> istBetrag = GeneratedColumn<double>(
+    'ist_betrag',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
   List<GeneratedColumn> get $columns => [
     id,
     name,
@@ -5467,6 +5664,8 @@ class $AbrechnungenTable extends Abrechnungen
     betrag,
     quelle,
     beruecksichtigen,
+    bezahltAm,
+    istBetrag,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -5514,6 +5713,12 @@ class $AbrechnungenTable extends Abrechnungen
         ),
       );
     }
+    if (data.containsKey('ist_betrag')) {
+      context.handle(
+        _istBetragMeta,
+        istBetrag.isAcceptableOrUnknown(data['ist_betrag']!, _istBetragMeta),
+      );
+    }
     return context;
   }
 
@@ -5549,6 +5754,16 @@ class $AbrechnungenTable extends Abrechnungen
         DriftSqlType.bool,
         data['${effectivePrefix}beruecksichtigen'],
       )!,
+      bezahltAm: $AbrechnungenTable.$converterbezahltAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bezahlt_am'],
+        ),
+      ),
+      istBetrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}ist_betrag'],
+      ),
     );
   }
 
@@ -5561,6 +5776,10 @@ class $AbrechnungenTable extends Abrechnungen
       const DatumConverter();
   static TypeConverter<DateTime?, String?> $converterfaelligAmn =
       NullAwareTypeConverter.wrap($converterfaelligAm);
+  static TypeConverter<DateTime, String> $converterbezahltAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbezahltAmn =
+      NullAwareTypeConverter.wrap($converterbezahltAm);
 }
 
 class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
@@ -5570,6 +5789,14 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
   final double betrag;
   final String quelle;
   final bool beruecksichtigen;
+
+  /// Tag, an dem tatsächlich gezahlt wurde oder das Geld einging; `NULL` heißt
+  /// „nicht festgehalten“.
+  final DateTime? bezahltAm;
+
+  /// Tatsächlicher Betrag, Vorzeichen wie [betrag]; `NULL` heißt „nicht
+  /// festgehalten“.
+  final double? istBetrag;
   const AbrechnungZeile({
     required this.id,
     required this.name,
@@ -5577,6 +5804,8 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     required this.betrag,
     required this.quelle,
     required this.beruecksichtigen,
+    this.bezahltAm,
+    this.istBetrag,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5591,6 +5820,14 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     map['betrag'] = Variable<double>(betrag);
     map['quelle'] = Variable<String>(quelle);
     map['beruecksichtigen'] = Variable<bool>(beruecksichtigen);
+    if (!nullToAbsent || bezahltAm != null) {
+      map['bezahlt_am'] = Variable<String>(
+        $AbrechnungenTable.$converterbezahltAmn.toSql(bezahltAm),
+      );
+    }
+    if (!nullToAbsent || istBetrag != null) {
+      map['ist_betrag'] = Variable<double>(istBetrag);
+    }
     return map;
   }
 
@@ -5604,6 +5841,12 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
       betrag: Value(betrag),
       quelle: Value(quelle),
       beruecksichtigen: Value(beruecksichtigen),
+      bezahltAm: bezahltAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bezahltAm),
+      istBetrag: istBetrag == null && nullToAbsent
+          ? const Value.absent()
+          : Value(istBetrag),
     );
   }
 
@@ -5619,6 +5862,8 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
       betrag: serializer.fromJson<double>(json['betrag']),
       quelle: serializer.fromJson<String>(json['quelle']),
       beruecksichtigen: serializer.fromJson<bool>(json['beruecksichtigen']),
+      bezahltAm: serializer.fromJson<DateTime?>(json['bezahltAm']),
+      istBetrag: serializer.fromJson<double?>(json['istBetrag']),
     );
   }
   @override
@@ -5631,6 +5876,8 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
       'betrag': serializer.toJson<double>(betrag),
       'quelle': serializer.toJson<String>(quelle),
       'beruecksichtigen': serializer.toJson<bool>(beruecksichtigen),
+      'bezahltAm': serializer.toJson<DateTime?>(bezahltAm),
+      'istBetrag': serializer.toJson<double?>(istBetrag),
     };
   }
 
@@ -5641,6 +5888,8 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     double? betrag,
     String? quelle,
     bool? beruecksichtigen,
+    Value<DateTime?> bezahltAm = const Value.absent(),
+    Value<double?> istBetrag = const Value.absent(),
   }) => AbrechnungZeile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -5648,6 +5897,8 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     betrag: betrag ?? this.betrag,
     quelle: quelle ?? this.quelle,
     beruecksichtigen: beruecksichtigen ?? this.beruecksichtigen,
+    bezahltAm: bezahltAm.present ? bezahltAm.value : this.bezahltAm,
+    istBetrag: istBetrag.present ? istBetrag.value : this.istBetrag,
   );
   AbrechnungZeile copyWithCompanion(AbrechnungenCompanion data) {
     return AbrechnungZeile(
@@ -5659,6 +5910,8 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
       beruecksichtigen: data.beruecksichtigen.present
           ? data.beruecksichtigen.value
           : this.beruecksichtigen,
+      bezahltAm: data.bezahltAm.present ? data.bezahltAm.value : this.bezahltAm,
+      istBetrag: data.istBetrag.present ? data.istBetrag.value : this.istBetrag,
     );
   }
 
@@ -5670,14 +5923,24 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
           ..write('faelligAm: $faelligAm, ')
           ..write('betrag: $betrag, ')
           ..write('quelle: $quelle, ')
-          ..write('beruecksichtigen: $beruecksichtigen')
+          ..write('beruecksichtigen: $beruecksichtigen, ')
+          ..write('bezahltAm: $bezahltAm, ')
+          ..write('istBetrag: $istBetrag')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, name, faelligAm, betrag, quelle, beruecksichtigen);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    faelligAm,
+    betrag,
+    quelle,
+    beruecksichtigen,
+    bezahltAm,
+    istBetrag,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -5687,7 +5950,9 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
           other.faelligAm == this.faelligAm &&
           other.betrag == this.betrag &&
           other.quelle == this.quelle &&
-          other.beruecksichtigen == this.beruecksichtigen);
+          other.beruecksichtigen == this.beruecksichtigen &&
+          other.bezahltAm == this.bezahltAm &&
+          other.istBetrag == this.istBetrag);
 }
 
 class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
@@ -5697,6 +5962,8 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
   final Value<double> betrag;
   final Value<String> quelle;
   final Value<bool> beruecksichtigen;
+  final Value<DateTime?> bezahltAm;
+  final Value<double?> istBetrag;
   const AbrechnungenCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
@@ -5704,6 +5971,8 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     this.betrag = const Value.absent(),
     this.quelle = const Value.absent(),
     this.beruecksichtigen = const Value.absent(),
+    this.bezahltAm = const Value.absent(),
+    this.istBetrag = const Value.absent(),
   });
   AbrechnungenCompanion.insert({
     this.id = const Value.absent(),
@@ -5712,6 +5981,8 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     required double betrag,
     this.quelle = const Value.absent(),
     this.beruecksichtigen = const Value.absent(),
+    this.bezahltAm = const Value.absent(),
+    this.istBetrag = const Value.absent(),
   }) : name = Value(name),
        betrag = Value(betrag);
   static Insertable<AbrechnungZeile> custom({
@@ -5721,6 +5992,8 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     Expression<double>? betrag,
     Expression<String>? quelle,
     Expression<bool>? beruecksichtigen,
+    Expression<String>? bezahltAm,
+    Expression<double>? istBetrag,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -5729,6 +6002,8 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
       if (betrag != null) 'betrag': betrag,
       if (quelle != null) 'quelle': quelle,
       if (beruecksichtigen != null) 'beruecksichtigen': beruecksichtigen,
+      if (bezahltAm != null) 'bezahlt_am': bezahltAm,
+      if (istBetrag != null) 'ist_betrag': istBetrag,
     });
   }
 
@@ -5739,6 +6014,8 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     Value<double>? betrag,
     Value<String>? quelle,
     Value<bool>? beruecksichtigen,
+    Value<DateTime?>? bezahltAm,
+    Value<double?>? istBetrag,
   }) {
     return AbrechnungenCompanion(
       id: id ?? this.id,
@@ -5747,6 +6024,8 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
       betrag: betrag ?? this.betrag,
       quelle: quelle ?? this.quelle,
       beruecksichtigen: beruecksichtigen ?? this.beruecksichtigen,
+      bezahltAm: bezahltAm ?? this.bezahltAm,
+      istBetrag: istBetrag ?? this.istBetrag,
     );
   }
 
@@ -5773,6 +6052,14 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     if (beruecksichtigen.present) {
       map['beruecksichtigen'] = Variable<bool>(beruecksichtigen.value);
     }
+    if (bezahltAm.present) {
+      map['bezahlt_am'] = Variable<String>(
+        $AbrechnungenTable.$converterbezahltAmn.toSql(bezahltAm.value),
+      );
+    }
+    if (istBetrag.present) {
+      map['ist_betrag'] = Variable<double>(istBetrag.value);
+    }
     return map;
   }
 
@@ -5784,7 +6071,9 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
           ..write('faelligAm: $faelligAm, ')
           ..write('betrag: $betrag, ')
           ..write('quelle: $quelle, ')
-          ..write('beruecksichtigen: $beruecksichtigen')
+          ..write('beruecksichtigen: $beruecksichtigen, ')
+          ..write('bezahltAm: $bezahltAm, ')
+          ..write('istBetrag: $istBetrag')
           ..write(')'))
         .toString();
   }
@@ -25860,6 +26149,522 @@ class ImportverlaufCompanion extends UpdateCompanion<ImportverlaufZeile> {
   }
 }
 
+class $ErledigteTermineTable extends ErledigteTermine
+    with TableInfo<$ErledigteTermineTable, ErledigterTerminZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ErledigteTermineTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _artMeta = const VerificationMeta('art');
+  @override
+  late final GeneratedColumn<String> art = GeneratedColumn<String>(
+    'art',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kennungMeta = const VerificationMeta(
+    'kennung',
+  );
+  @override
+  late final GeneratedColumn<String> kennung = GeneratedColumn<String>(
+    'kennung',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _anlassMeta = const VerificationMeta('anlass');
+  @override
+  late final GeneratedColumn<String> anlass = GeneratedColumn<String>(
+    'anlass',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> erledigtAm =
+      GeneratedColumn<String>(
+        'erledigt_am',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($ErledigteTermineTable.$convertererledigtAm);
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _bezeichnungMeta = const VerificationMeta(
+    'bezeichnung',
+  );
+  @override
+  late final GeneratedColumn<String> bezeichnung = GeneratedColumn<String>(
+    'bezeichnung',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bereichMeta = const VerificationMeta(
+    'bereich',
+  );
+  @override
+  late final GeneratedColumn<String> bereich = GeneratedColumn<String>(
+    'bereich',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    art,
+    kennung,
+    anlass,
+    erledigtAm,
+    notiz,
+    bezeichnung,
+    bereich,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'erledigte_termine';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ErledigterTerminZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('art')) {
+      context.handle(
+        _artMeta,
+        art.isAcceptableOrUnknown(data['art']!, _artMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_artMeta);
+    }
+    if (data.containsKey('kennung')) {
+      context.handle(
+        _kennungMeta,
+        kennung.isAcceptableOrUnknown(data['kennung']!, _kennungMeta),
+      );
+    }
+    if (data.containsKey('anlass')) {
+      context.handle(
+        _anlassMeta,
+        anlass.isAcceptableOrUnknown(data['anlass']!, _anlassMeta),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    if (data.containsKey('bezeichnung')) {
+      context.handle(
+        _bezeichnungMeta,
+        bezeichnung.isAcceptableOrUnknown(
+          data['bezeichnung']!,
+          _bezeichnungMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_bezeichnungMeta);
+    }
+    if (data.containsKey('bereich')) {
+      context.handle(
+        _bereichMeta,
+        bereich.isAcceptableOrUnknown(data['bereich']!, _bereichMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bereichMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {art, kennung, anlass},
+  ];
+  @override
+  ErledigterTerminZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ErledigterTerminZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      art: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}art'],
+      )!,
+      kennung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kennung'],
+      )!,
+      anlass: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}anlass'],
+      )!,
+      erledigtAm: $ErledigteTermineTable.$convertererledigtAm.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}erledigt_am'],
+        )!,
+      ),
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+      bezeichnung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bezeichnung'],
+      )!,
+      bereich: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bereich'],
+      )!,
+    );
+  }
+
+  @override
+  $ErledigteTermineTable createAlias(String alias) {
+    return $ErledigteTermineTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertererledigtAm =
+      const DatumConverter();
+}
+
+class ErledigterTerminZeile extends DataClass
+    implements Insertable<ErledigterTerminZeile> {
+  final int id;
+
+  /// Name des Werts von `Terminart`; ein gespeicherter Name wird nie
+  /// umbenannt.
+  final String art;
+
+  /// Nummer der Quelle als Text, bei der Steuer das Steuerjahr; '' heißt
+  /// „keine“. Nie `NULL`: Im eindeutigen Schlüssel wären zwei `NULL` nie
+  /// gleich.
+  final String kennung;
+
+  /// Fester Bezug des Termins als Tag `JJJJ-MM-TT`; '' heißt „keiner“.
+  final String anlass;
+
+  /// Tag, an dem der Termin erledigt wurde.
+  final DateTime erledigtAm;
+  final String notiz;
+
+  /// Bezeichnung und Bereich des Termins beim Abhaken.
+  final String bezeichnung;
+  final String bereich;
+  const ErledigterTerminZeile({
+    required this.id,
+    required this.art,
+    required this.kennung,
+    required this.anlass,
+    required this.erledigtAm,
+    required this.notiz,
+    required this.bezeichnung,
+    required this.bereich,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['art'] = Variable<String>(art);
+    map['kennung'] = Variable<String>(kennung);
+    map['anlass'] = Variable<String>(anlass);
+    {
+      map['erledigt_am'] = Variable<String>(
+        $ErledigteTermineTable.$convertererledigtAm.toSql(erledigtAm),
+      );
+    }
+    map['notiz'] = Variable<String>(notiz);
+    map['bezeichnung'] = Variable<String>(bezeichnung);
+    map['bereich'] = Variable<String>(bereich);
+    return map;
+  }
+
+  ErledigteTermineCompanion toCompanion(bool nullToAbsent) {
+    return ErledigteTermineCompanion(
+      id: Value(id),
+      art: Value(art),
+      kennung: Value(kennung),
+      anlass: Value(anlass),
+      erledigtAm: Value(erledigtAm),
+      notiz: Value(notiz),
+      bezeichnung: Value(bezeichnung),
+      bereich: Value(bereich),
+    );
+  }
+
+  factory ErledigterTerminZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ErledigterTerminZeile(
+      id: serializer.fromJson<int>(json['id']),
+      art: serializer.fromJson<String>(json['art']),
+      kennung: serializer.fromJson<String>(json['kennung']),
+      anlass: serializer.fromJson<String>(json['anlass']),
+      erledigtAm: serializer.fromJson<DateTime>(json['erledigtAm']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+      bezeichnung: serializer.fromJson<String>(json['bezeichnung']),
+      bereich: serializer.fromJson<String>(json['bereich']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'art': serializer.toJson<String>(art),
+      'kennung': serializer.toJson<String>(kennung),
+      'anlass': serializer.toJson<String>(anlass),
+      'erledigtAm': serializer.toJson<DateTime>(erledigtAm),
+      'notiz': serializer.toJson<String>(notiz),
+      'bezeichnung': serializer.toJson<String>(bezeichnung),
+      'bereich': serializer.toJson<String>(bereich),
+    };
+  }
+
+  ErledigterTerminZeile copyWith({
+    int? id,
+    String? art,
+    String? kennung,
+    String? anlass,
+    DateTime? erledigtAm,
+    String? notiz,
+    String? bezeichnung,
+    String? bereich,
+  }) => ErledigterTerminZeile(
+    id: id ?? this.id,
+    art: art ?? this.art,
+    kennung: kennung ?? this.kennung,
+    anlass: anlass ?? this.anlass,
+    erledigtAm: erledigtAm ?? this.erledigtAm,
+    notiz: notiz ?? this.notiz,
+    bezeichnung: bezeichnung ?? this.bezeichnung,
+    bereich: bereich ?? this.bereich,
+  );
+  ErledigterTerminZeile copyWithCompanion(ErledigteTermineCompanion data) {
+    return ErledigterTerminZeile(
+      id: data.id.present ? data.id.value : this.id,
+      art: data.art.present ? data.art.value : this.art,
+      kennung: data.kennung.present ? data.kennung.value : this.kennung,
+      anlass: data.anlass.present ? data.anlass.value : this.anlass,
+      erledigtAm: data.erledigtAm.present
+          ? data.erledigtAm.value
+          : this.erledigtAm,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      bezeichnung: data.bezeichnung.present
+          ? data.bezeichnung.value
+          : this.bezeichnung,
+      bereich: data.bereich.present ? data.bereich.value : this.bereich,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ErledigterTerminZeile(')
+          ..write('id: $id, ')
+          ..write('art: $art, ')
+          ..write('kennung: $kennung, ')
+          ..write('anlass: $anlass, ')
+          ..write('erledigtAm: $erledigtAm, ')
+          ..write('notiz: $notiz, ')
+          ..write('bezeichnung: $bezeichnung, ')
+          ..write('bereich: $bereich')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    art,
+    kennung,
+    anlass,
+    erledigtAm,
+    notiz,
+    bezeichnung,
+    bereich,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ErledigterTerminZeile &&
+          other.id == this.id &&
+          other.art == this.art &&
+          other.kennung == this.kennung &&
+          other.anlass == this.anlass &&
+          other.erledigtAm == this.erledigtAm &&
+          other.notiz == this.notiz &&
+          other.bezeichnung == this.bezeichnung &&
+          other.bereich == this.bereich);
+}
+
+class ErledigteTermineCompanion extends UpdateCompanion<ErledigterTerminZeile> {
+  final Value<int> id;
+  final Value<String> art;
+  final Value<String> kennung;
+  final Value<String> anlass;
+  final Value<DateTime> erledigtAm;
+  final Value<String> notiz;
+  final Value<String> bezeichnung;
+  final Value<String> bereich;
+  const ErledigteTermineCompanion({
+    this.id = const Value.absent(),
+    this.art = const Value.absent(),
+    this.kennung = const Value.absent(),
+    this.anlass = const Value.absent(),
+    this.erledigtAm = const Value.absent(),
+    this.notiz = const Value.absent(),
+    this.bezeichnung = const Value.absent(),
+    this.bereich = const Value.absent(),
+  });
+  ErledigteTermineCompanion.insert({
+    this.id = const Value.absent(),
+    required String art,
+    this.kennung = const Value.absent(),
+    this.anlass = const Value.absent(),
+    required DateTime erledigtAm,
+    this.notiz = const Value.absent(),
+    required String bezeichnung,
+    required String bereich,
+  }) : art = Value(art),
+       erledigtAm = Value(erledigtAm),
+       bezeichnung = Value(bezeichnung),
+       bereich = Value(bereich);
+  static Insertable<ErledigterTerminZeile> custom({
+    Expression<int>? id,
+    Expression<String>? art,
+    Expression<String>? kennung,
+    Expression<String>? anlass,
+    Expression<String>? erledigtAm,
+    Expression<String>? notiz,
+    Expression<String>? bezeichnung,
+    Expression<String>? bereich,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (art != null) 'art': art,
+      if (kennung != null) 'kennung': kennung,
+      if (anlass != null) 'anlass': anlass,
+      if (erledigtAm != null) 'erledigt_am': erledigtAm,
+      if (notiz != null) 'notiz': notiz,
+      if (bezeichnung != null) 'bezeichnung': bezeichnung,
+      if (bereich != null) 'bereich': bereich,
+    });
+  }
+
+  ErledigteTermineCompanion copyWith({
+    Value<int>? id,
+    Value<String>? art,
+    Value<String>? kennung,
+    Value<String>? anlass,
+    Value<DateTime>? erledigtAm,
+    Value<String>? notiz,
+    Value<String>? bezeichnung,
+    Value<String>? bereich,
+  }) {
+    return ErledigteTermineCompanion(
+      id: id ?? this.id,
+      art: art ?? this.art,
+      kennung: kennung ?? this.kennung,
+      anlass: anlass ?? this.anlass,
+      erledigtAm: erledigtAm ?? this.erledigtAm,
+      notiz: notiz ?? this.notiz,
+      bezeichnung: bezeichnung ?? this.bezeichnung,
+      bereich: bereich ?? this.bereich,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (art.present) {
+      map['art'] = Variable<String>(art.value);
+    }
+    if (kennung.present) {
+      map['kennung'] = Variable<String>(kennung.value);
+    }
+    if (anlass.present) {
+      map['anlass'] = Variable<String>(anlass.value);
+    }
+    if (erledigtAm.present) {
+      map['erledigt_am'] = Variable<String>(
+        $ErledigteTermineTable.$convertererledigtAm.toSql(erledigtAm.value),
+      );
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    if (bezeichnung.present) {
+      map['bezeichnung'] = Variable<String>(bezeichnung.value);
+    }
+    if (bereich.present) {
+      map['bereich'] = Variable<String>(bereich.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ErledigteTermineCompanion(')
+          ..write('id: $id, ')
+          ..write('art: $art, ')
+          ..write('kennung: $kennung, ')
+          ..write('anlass: $anlass, ')
+          ..write('erledigtAm: $erledigtAm, ')
+          ..write('notiz: $notiz, ')
+          ..write('bezeichnung: $bezeichnung, ')
+          ..write('bereich: $bereich')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatenbank extends GeneratedDatabase {
   _$AppDatenbank(QueryExecutor e) : super(e);
   $AppDatenbankManager get managers => $AppDatenbankManager(this);
@@ -25929,6 +26734,9 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
   late final $KontoabgleicheTable kontoabgleiche = $KontoabgleicheTable(this);
   late final $ImportlaeufeTable importlaeufe = $ImportlaeufeTable(this);
   late final $ImportverlaufTable importverlauf = $ImportverlaufTable(this);
+  late final $ErledigteTermineTable erledigteTermine = $ErledigteTermineTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -25981,6 +26789,7 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
     kontoabgleiche,
     importlaeufe,
     importverlauf,
+    erledigteTermine,
   ];
 }
 
@@ -29187,12 +29996,18 @@ typedef $$TermineTableCreateCompanionBuilder = TermineCompanion Function({
   required DateTime datum,
   required String termin,
   Value<String> bereich,
+  Value<int?> wiederholenMonate,
+  Value<DateTime?> wiederholenBis,
+  Value<String?> notiz,
 });
 typedef $$TermineTableUpdateCompanionBuilder = TermineCompanion Function({
   Value<int> id,
   Value<DateTime> datum,
   Value<String> termin,
   Value<String> bereich,
+  Value<int?> wiederholenMonate,
+  Value<DateTime?> wiederholenBis,
+  Value<String?> notiz,
 });
 
 class $$TermineTableFilterComposer
@@ -29222,6 +30037,22 @@ class $$TermineTableFilterComposer
 
   ColumnFilters<String> get bereich => $composableBuilder(
     column: $table.bereich,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get wiederholenMonate => $composableBuilder(
+    column: $table.wiederholenMonate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get wiederholenBis => $composableBuilder(
+    column: $table.wiederholenBis,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -29254,6 +30085,21 @@ class $$TermineTableOrderingComposer
     column: $table.bereich,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get wiederholenMonate => $composableBuilder(
+    column: $table.wiederholenMonate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get wiederholenBis => $composableBuilder(
+    column: $table.wiederholenBis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$TermineTableAnnotationComposer
@@ -29276,6 +30122,20 @@ class $$TermineTableAnnotationComposer
 
   GeneratedColumn<String> get bereich =>
       $composableBuilder(column: $table.bereich, builder: (column) => column);
+
+  GeneratedColumn<int> get wiederholenMonate => $composableBuilder(
+    column: $table.wiederholenMonate,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get wiederholenBis =>
+      $composableBuilder(
+        column: $table.wiederholenBis,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
 }
 
 class $$TermineTableTableManager
@@ -29313,11 +30173,17 @@ class $$TermineTableTableManager
                 Value<DateTime> datum = const Value.absent(),
                 Value<String> termin = const Value.absent(),
                 Value<String> bereich = const Value.absent(),
+                Value<int?> wiederholenMonate = const Value.absent(),
+                Value<DateTime?> wiederholenBis = const Value.absent(),
+                Value<String?> notiz = const Value.absent(),
               }) => TermineCompanion(
                 id: id,
                 datum: datum,
                 termin: termin,
                 bereich: bereich,
+                wiederholenMonate: wiederholenMonate,
+                wiederholenBis: wiederholenBis,
+                notiz: notiz,
               ),
           createCompanionCallback:
               ({
@@ -29325,11 +30191,17 @@ class $$TermineTableTableManager
                 required DateTime datum,
                 required String termin,
                 Value<String> bereich = const Value.absent(),
+                Value<int?> wiederholenMonate = const Value.absent(),
+                Value<DateTime?> wiederholenBis = const Value.absent(),
+                Value<String?> notiz = const Value.absent(),
               }) => TermineCompanion.insert(
                 id: id,
                 datum: datum,
                 termin: termin,
                 bereich: bereich,
+                wiederholenMonate: wiederholenMonate,
+                wiederholenBis: wiederholenBis,
+                notiz: notiz,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -29370,6 +30242,8 @@ typedef $$AbrechnungenTableCreateCompanionBuilder =
       required double betrag,
       Value<String> quelle,
       Value<bool> beruecksichtigen,
+      Value<DateTime?> bezahltAm,
+      Value<double?> istBetrag,
     });
 typedef $$AbrechnungenTableUpdateCompanionBuilder =
     AbrechnungenCompanion Function({
@@ -29379,6 +30253,8 @@ typedef $$AbrechnungenTableUpdateCompanionBuilder =
       Value<double> betrag,
       Value<String> quelle,
       Value<bool> beruecksichtigen,
+      Value<DateTime?> bezahltAm,
+      Value<double?> istBetrag,
     });
 
 class $$AbrechnungenTableFilterComposer
@@ -29418,6 +30294,17 @@ class $$AbrechnungenTableFilterComposer
 
   ColumnFilters<bool> get beruecksichtigen => $composableBuilder(
     column: $table.beruecksichtigen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get bezahltAm =>
+      $composableBuilder(
+        column: $table.bezahltAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get istBetrag => $composableBuilder(
+    column: $table.istBetrag,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -29460,6 +30347,16 @@ class $$AbrechnungenTableOrderingComposer
     column: $table.beruecksichtigen,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get bezahltAm => $composableBuilder(
+    column: $table.bezahltAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get istBetrag => $composableBuilder(
+    column: $table.istBetrag,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AbrechnungenTableAnnotationComposer
@@ -29490,6 +30387,12 @@ class $$AbrechnungenTableAnnotationComposer
     column: $table.beruecksichtigen,
     builder: (column) => column,
   );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get bezahltAm =>
+      $composableBuilder(column: $table.bezahltAm, builder: (column) => column);
+
+  GeneratedColumn<double> get istBetrag =>
+      $composableBuilder(column: $table.istBetrag, builder: (column) => column);
 }
 
 class $$AbrechnungenTableTableManager
@@ -29529,6 +30432,8 @@ class $$AbrechnungenTableTableManager
                 Value<double> betrag = const Value.absent(),
                 Value<String> quelle = const Value.absent(),
                 Value<bool> beruecksichtigen = const Value.absent(),
+                Value<DateTime?> bezahltAm = const Value.absent(),
+                Value<double?> istBetrag = const Value.absent(),
               }) => AbrechnungenCompanion(
                 id: id,
                 name: name,
@@ -29536,6 +30441,8 @@ class $$AbrechnungenTableTableManager
                 betrag: betrag,
                 quelle: quelle,
                 beruecksichtigen: beruecksichtigen,
+                bezahltAm: bezahltAm,
+                istBetrag: istBetrag,
               ),
           createCompanionCallback:
               ({
@@ -29545,6 +30452,8 @@ class $$AbrechnungenTableTableManager
                 required double betrag,
                 Value<String> quelle = const Value.absent(),
                 Value<bool> beruecksichtigen = const Value.absent(),
+                Value<DateTime?> bezahltAm = const Value.absent(),
+                Value<double?> istBetrag = const Value.absent(),
               }) => AbrechnungenCompanion.insert(
                 id: id,
                 name: name,
@@ -29552,6 +30461,8 @@ class $$AbrechnungenTableTableManager
                 betrag: betrag,
                 quelle: quelle,
                 beruecksichtigen: beruecksichtigen,
+                bezahltAm: bezahltAm,
+                istBetrag: istBetrag,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -41203,6 +42114,284 @@ typedef $$ImportverlaufTableProcessedTableManager =
       ImportverlaufZeile,
       PrefetchHooks Function()
     >;
+typedef $$ErledigteTermineTableCreateCompanionBuilder =
+    ErledigteTermineCompanion Function({
+      Value<int> id,
+      required String art,
+      Value<String> kennung,
+      Value<String> anlass,
+      required DateTime erledigtAm,
+      Value<String> notiz,
+      required String bezeichnung,
+      required String bereich,
+    });
+typedef $$ErledigteTermineTableUpdateCompanionBuilder =
+    ErledigteTermineCompanion Function({
+      Value<int> id,
+      Value<String> art,
+      Value<String> kennung,
+      Value<String> anlass,
+      Value<DateTime> erledigtAm,
+      Value<String> notiz,
+      Value<String> bezeichnung,
+      Value<String> bereich,
+    });
+
+class $$ErledigteTermineTableFilterComposer
+    extends Composer<_$AppDatenbank, $ErledigteTermineTable> {
+  $$ErledigteTermineTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kennung => $composableBuilder(
+    column: $table.kennung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get anlass => $composableBuilder(
+    column: $table.anlass,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get erledigtAm =>
+      $composableBuilder(
+        column: $table.erledigtAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bereich => $composableBuilder(
+    column: $table.bereich,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ErledigteTermineTableOrderingComposer
+    extends Composer<_$AppDatenbank, $ErledigteTermineTable> {
+  $$ErledigteTermineTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kennung => $composableBuilder(
+    column: $table.kennung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get anlass => $composableBuilder(
+    column: $table.anlass,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get erledigtAm => $composableBuilder(
+    column: $table.erledigtAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bereich => $composableBuilder(
+    column: $table.bereich,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ErledigteTermineTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $ErledigteTermineTable> {
+  $$ErledigteTermineTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get art =>
+      $composableBuilder(column: $table.art, builder: (column) => column);
+
+  GeneratedColumn<String> get kennung =>
+      $composableBuilder(column: $table.kennung, builder: (column) => column);
+
+  GeneratedColumn<String> get anlass =>
+      $composableBuilder(column: $table.anlass, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get erledigtAm =>
+      $composableBuilder(
+        column: $table.erledigtAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<String> get bezeichnung => $composableBuilder(
+    column: $table.bezeichnung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get bereich =>
+      $composableBuilder(column: $table.bereich, builder: (column) => column);
+}
+
+class $$ErledigteTermineTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $ErledigteTermineTable,
+          ErledigterTerminZeile,
+          $$ErledigteTermineTableFilterComposer,
+          $$ErledigteTermineTableOrderingComposer,
+          $$ErledigteTermineTableAnnotationComposer,
+          $$ErledigteTermineTableCreateCompanionBuilder,
+          $$ErledigteTermineTableUpdateCompanionBuilder,
+          (
+            ErledigterTerminZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $ErledigteTermineTable,
+              ErledigterTerminZeile
+            >,
+          ),
+          ErledigterTerminZeile,
+          PrefetchHooks Function()
+        > {
+  $$ErledigteTermineTableTableManager(
+    _$AppDatenbank db,
+    $ErledigteTermineTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ErledigteTermineTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ErledigteTermineTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ErledigteTermineTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> art = const Value.absent(),
+                Value<String> kennung = const Value.absent(),
+                Value<String> anlass = const Value.absent(),
+                Value<DateTime> erledigtAm = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+                Value<String> bezeichnung = const Value.absent(),
+                Value<String> bereich = const Value.absent(),
+              }) => ErledigteTermineCompanion(
+                id: id,
+                art: art,
+                kennung: kennung,
+                anlass: anlass,
+                erledigtAm: erledigtAm,
+                notiz: notiz,
+                bezeichnung: bezeichnung,
+                bereich: bereich,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String art,
+                Value<String> kennung = const Value.absent(),
+                Value<String> anlass = const Value.absent(),
+                required DateTime erledigtAm,
+                Value<String> notiz = const Value.absent(),
+                required String bezeichnung,
+                required String bereich,
+              }) => ErledigteTermineCompanion.insert(
+                id: id,
+                art: art,
+                kennung: kennung,
+                anlass: anlass,
+                erledigtAm: erledigtAm,
+                notiz: notiz,
+                bezeichnung: bezeichnung,
+                bereich: bereich,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ErledigteTermineTable, ErledigterTerminZeile>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $ErledigteTermineTable,
+                    ErledigterTerminZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ErledigteTermineTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $ErledigteTermineTable,
+      ErledigterTerminZeile,
+      $$ErledigteTermineTableFilterComposer,
+      $$ErledigteTermineTableOrderingComposer,
+      $$ErledigteTermineTableAnnotationComposer,
+      $$ErledigteTermineTableCreateCompanionBuilder,
+      $$ErledigteTermineTableUpdateCompanionBuilder,
+      (
+        ErledigterTerminZeile,
+        BaseReferences<
+          _$AppDatenbank,
+          $ErledigteTermineTable,
+          ErledigterTerminZeile
+        >,
+      ),
+      ErledigterTerminZeile,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatenbankManager {
   final _$AppDatenbank _db;
@@ -41301,4 +42490,6 @@ class $AppDatenbankManager {
       $$ImportlaeufeTableTableManager(_db, _db.importlaeufe);
   $$ImportverlaufTableTableManager get importverlauf =>
       $$ImportverlaufTableTableManager(_db, _db.importverlauf);
+  $$ErledigteTermineTableTableManager get erledigteTermine =>
+      $$ErledigteTermineTableTableManager(_db, _db.erledigteTermine);
 }

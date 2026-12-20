@@ -192,5 +192,19 @@ void main() {
       expect(h.zahlungshinweise, 3);
       expect(h.termineDringend, 4);
     });
+
+    test('eine geprüfte Frist zählt nicht als Kündigungsfrist', () {
+      final h = zaehleHinweise(
+        fristen: const [
+          VertragsHinweis.fristGeprueft,
+          VertragsHinweis.verlaengert,
+          VertragsHinweis.abgelaufen,
+        ],
+        zahlungschecks: const [],
+        zahlungsstatus: const [],
+        termineDringend: 0,
+      );
+      expect(h.kuendigungsfristen, 1);
+    });
   });
 }

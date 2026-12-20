@@ -80,22 +80,36 @@ String sicherungsbeschreibung(Sicherung s) {
 /// den Konten nennt das Konto, das die Umstellung anlegt, bei dem Namen, den
 /// sie ihm gibt – nicht beim heutigen Namen dieses Kontos – und sagt, dass mit
 /// den Konten auch die Zielkonten der Sparraten und die Konten an den
-/// Vermögenspositionen verloren gehen.
+/// Vermögenspositionen verloren gehen. Eine Sicherung aus der Zeit vor den
+/// erledigten Terminen sagt, dass Haken an Terminen, Wiederholungen, Notizen
+/// eigener Termine und die Erinnerungen je Gruppe danach fehlen.
 @visibleForTesting
 String? umstellungsband(int stand, {int schema = AppDatenbank.schema}) {
   if (stand <= 0 || stand >= schema) return null;
+  final ohneTermine =
+      stand < ersterStandMitErledigtenTerminen && schema >= ersterStandMitErledigtenTerminen;
   if (stand < ersterStandMitKonten) {
-    return 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine Konten. Nach '
-        'dem Wiederherstellen stellt die App sie auf den heutigen Stand um: Alle Buchungen '
-        'und Zahlungen stehen dann bei einem einzigen Konto „$bestandskontoName“. Deine '
-        'Konten, Anfangsstände, Abgleiche, gemerkten Spalten und der Importverlauf sind '
-        'nicht mehr da – schon Übernommenes erscheint beim nächsten Einlesen wieder als '
-        '„bereits erfasst“. Zielkonten von Sparraten und Verknüpfungen von '
-        'Vermögenspositionen fehlen danach.';
+    return ohneTermine ? '$_ohneKonten $_termineFehlen' : _ohneKonten;
   }
-  return 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
-      'Wiederherstellen stellt die App sie auf den heutigen Stand um.';
+  return ohneTermine ? _vorTerminen : _allgemein;
 }
+
+const _ohneKonten = 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine Konten. '
+    'Nach dem Wiederherstellen stellt die App sie auf den heutigen Stand um: Alle Buchungen '
+    'und Zahlungen stehen dann bei einem einzigen Konto „$bestandskontoName“. Deine '
+    'Konten, Anfangsstände, Abgleiche, gemerkten Spalten und der Importverlauf sind '
+    'nicht mehr da – schon Übernommenes erscheint beim nächsten Einlesen wieder als '
+    '„bereits erfasst“. Zielkonten von Sparraten und Verknüpfungen von '
+    'Vermögenspositionen fehlen danach.';
+
+const _termineFehlen = 'Haken an Terminen, Wiederholungen und Notizen eigener Termine sind '
+    'nicht mehr da, und die Erinnerungen gelten wieder für alle Gruppen gleich.';
+
+const _vorTerminen = 'Die Sicherung stammt aus einer Version vor 1.8.0. Nach dem '
+    'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_termineFehlen';
+
+const _allgemein = 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
+    'Wiederherstellen stellt die App sie auf den heutigen Stand um.';
 
 String _gross(String text) => text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 
