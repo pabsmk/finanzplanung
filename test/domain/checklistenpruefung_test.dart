@@ -1,6 +1,7 @@
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/domain/jahresabschluss/abrechnungsvorschlaege.dart';
 import 'package:finanzplanung/domain/jahresabschluss/checklistenpruefung.dart';
+import 'package:finanzplanung/domain/konten/kontensumme.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _gas = (id: 1, name: 'Gas', istVorrat: false, abrechnungsbeginn: null);
@@ -35,6 +36,7 @@ Checklistenpruefung _pruefe({
   double? kontostandIst,
   List<AbrechnungVorlage> abrechnungen = const [],
   ({int anzahl, int vorlaeufig})? parameterFolgejahr,
+  Anfangssaldovergleich? kontenvergleich,
 }) =>
     pruefeCheckliste(
       jahr: jahr,
@@ -50,6 +52,7 @@ Checklistenpruefung _pruefe({
       kontostandIst: kontostandIst,
       abrechnungen: abrechnungen,
       parameterFolgejahr: parameterFolgejahr,
+      kontenvergleich: kontenvergleich,
     );
 
 ({bool erkannt, String text})? _befund(Checklistenpruefung p, String schluessel) {
@@ -254,6 +257,104 @@ void main() {
 
     test('ohne Zeile oder ohne Kontostand laut Auszug kein Befund', () {
       expect(_pruefe(anfangssaldo: 2000).befunde.containsKey('anfangssaldo'), isFalse);
+    });
+  });
+
+  group('anfangssaldo mit der Summe der Konten', () {
+    // Die Summe der Konten am 31.12.2026: 31.080, die Visa nur rechnerisch.
+    const visa = [(id: 3, name: 'Visa')];
+    const gleich = AnfangssaldoGleich(
+      summeCent: 3108000,
+      rechnerischeKonten: visa,
+      beginnenSpaeter: [],
+    );
+    // Anfangssaldo 18.000: Die Summe liegt 13.080 darüber.
+    const weichtAb = AnfangssaldoWeichtAb(
+      summeCent: 3108000,
+      rechnerischeKonten: visa,
+      beginnenSpaeter: [],
+      abweichungCent: 1308000,
+    );
+
+    test('gleich der Summe: erkannt, auch wenn der Kontostand laut Auszug anders ist', () {
+      final p = _pruefe(anfangssaldo: 31080, kontostandIst: 18000, kontenvergleich: gleich);
+      expect(_befund(p, 'anfangssaldo'),
+          (erkannt: true, text: 'Gleich der Summe deiner Konten am 31.12.2026'));
+      // Das Jahr im Satz ist das Jahr der Liste.
+      final p2025 = _pruefe(
+        jahr: 2025,
+        planjahr: 2026,
+        stichtag: DateTime.utc(2026, 1, 5),
+        anfangssaldo: 31080,
+        kontostandIst: 18000,
+        kontenvergleich: gleich,
+      );
+      expect(_befund(p2025, 'anfangssaldo')!.text,
+          'Gleich der Summe deiner Konten am 31.12.2025');
+    });
+
+    test('weicht ab: offen mit der Summe der Konten – nicht der Abweichung, nicht dem '
+        'Kontostand laut Auszug', () {
+      final p = _pruefe(anfangssaldo: 18000, kontostandIst: 18000, kontenvergleich: weichtAb);
+      expect(_befund(p, 'anfangssaldo'),
+          (erkannt: false, text: 'Weicht von der Summe deiner Konten ab (${euro(31080)})'));
+      expect(euro(31080), startsWith('31.080,00'));
+    });
+
+    test('auch ohne Kontostand laut Auszug zählt der Vergleich mit der Summe', () {
+      expect(_befund(_pruefe(anfangssaldo: 31080, kontenvergleich: gleich), 'anfangssaldo'),
+          (erkannt: true, text: 'Gleich der Summe deiner Konten am 31.12.2026'));
+      expect(_befund(_pruefe(anfangssaldo: 18000, kontenvergleich: weichtAb), 'anfangssaldo'),
+          (erkannt: false, text: 'Weicht von der Summe deiner Konten ab (${euro(31080)})'));
+    });
+
+    test('kein Vergleich, fehlende Anfangsstände oder keiner: die Regel mit dem Kontostand '
+        'laut Auszug', () {
+      for (final v in <Anfangssaldovergleich?>[
+        const KeinVergleich(),
+        const FehlendeAnfangsstaende([(id: 4, name: 'Tagesgeld')]),
+        null,
+      ]) {
+        expect(
+          _befund(
+            _pruefe(anfangssaldo: 13250.004, kontostandIst: 13250, kontenvergleich: v),
+            'anfangssaldo',
+          ),
+          (erkannt: true, text: 'Gleich dem Kontostand laut Auszug vom 31.12.2026'),
+          reason: '$v',
+        );
+        expect(
+          _befund(
+            _pruefe(anfangssaldo: 13250.01, kontostandIst: 2480.3, kontenvergleich: v),
+            'anfangssaldo',
+          ),
+          (erkannt: false, text: 'Weicht vom Kontostand laut Auszug ab (${euro(2480.3)})'),
+          reason: '$v',
+        );
+        expect(
+          _pruefe(anfangssaldo: 2000, kontenvergleich: v).befunde.containsKey('anfangssaldo'),
+          isFalse,
+          reason: '$v',
+        );
+      }
+    });
+
+    test('vor dem Abschluss und im Dezember danach kein Befund', () {
+      for (final v in <Anfangssaldovergleich>[gleich, weichtAb]) {
+        for (final (planjahr, stichtag) in [
+          (2026, DateTime.utc(2027, 1, 5)),
+          (2027, DateTime.utc(2026, 12, 31)),
+        ]) {
+          final p = _pruefe(
+            planjahr: planjahr,
+            stichtag: stichtag,
+            anfangssaldo: 31080,
+            kontostandIst: 31080,
+            kontenvergleich: v,
+          );
+          expect(p.befunde.containsKey('anfangssaldo'), isFalse, reason: '$v $planjahr');
+        }
+      }
     });
   });
 

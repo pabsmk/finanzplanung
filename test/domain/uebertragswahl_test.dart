@@ -648,6 +648,7 @@ void main() {
         textAndereSeite: 'Sparplan',
         zugangGebucht: null,
         zahlungWirdUmbuchung: false,
+        stichwortumbuchung: null,
       ));
     });
 
@@ -712,6 +713,278 @@ void main() {
             (tagesgeld, giro, 'Dauerauftrag Sparplan'));
       });
     }
+  });
+
+  group('Kein Übertrag an einer Zeile, die ihr Stichwort als Umbuchung bucht', () {
+    final ruecklage = _stichwort(1, 'Übertrag Rücklage', _umbuchung, gegenkonto: tagesgeld);
+    final haushaltsgeld = _stichwort(1, 'Haushaltsgeld', _umbuchung, gegenkonto: haushalt);
+
+    /// Die Einordnung von Zeile [id], an der „ausdrücklich kein Gegenkonto“
+    /// gespeichert ist – wie nach „Kein Übertrag“.
+    Zuordnung nachKeinem(Uebertragslage lage, int id) => _einordnen(Uebertragslage(
+          konten: lage.konten,
+          stichworte: lage.stichworte,
+          vertraege: lage.vertraege,
+          buchungen: lage.buchungen,
+          zahlungen: lage.zahlungen,
+          zeilen: [
+            for (final z in lage.zeilen)
+              z.id == id
+                  ? _zeile(z.id, z.kontoId, z.datum, z.betrag, z.text,
+                      kategorieManuell: z.kategorieManuell, gegenkontoManuell: gegenkontoKeines)
+                  : z,
+          ],
+          belegt: lage.belegt,
+          einlesezeitraeume: lage.einlesezeitraeume,
+          einnahmen: lage.einnahmen,
+          ausgaben: lage.ausgaben,
+          stichtag: lage.stichtag,
+          abgeschlosseneJahre: lage.abgeschlosseneJahre,
+        ))[id]!;
+
+    /// Feld der Wirkungszeile und Funktion an Zeile [id], dazu die
+    /// Einordnung danach: Stufe, Typ, Kategorie, Gegenkonto, Halt.
+    ({
+      Stichwortumbuchung? feld,
+      Stichwortumbuchung? funktion,
+      (int, String?, String?, int?, Halt) danach,
+    }) pruefe(Uebertragslage lage, int id, {String fall = ''}) {
+      final z = _einordnen(lage)[id]!;
+      expect((fall, z.halt), (fall, Halt.moeglich));
+      expect(zieleFuer(lage, _einordnen(lage), id), contains(keinUebertrag));
+      final n = nachKeinem(lage, id);
+      return (
+        feld: wirkungszeile(lage, z, _wahl(keinUebertrag, keinUebertragAn: id))!
+            .stichwortumbuchung,
+        funktion: stichwortumbuchungNachKeinemGegenkonto(lage, z),
+        danach: (n.stufe, n.typ, n.kategorie, n.gegenkontoId, n.halt),
+      );
+    }
+
+    test('Abbuchung, das Stichwort unter „Umbuchung“ nennt ihr eigenes Konto: Umbuchung ohne '
+        'Gegenkonto, wie die Einordnung danach', () {
+      final lage = _lage(stichworte: [
+        ruecklage
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+        _zeile(2, giro, tag(2026, 3, 11), 100, 'Eingang vom Tagesgeld'),
+      ]);
+      expect(_einordnen(lage)[1]!.typ, _abgang);
+      final p = pruefe(lage, 1);
+      expect(p.feld, (stichwort: ruecklage, zugang: false, gegenkonto: null));
+      expect(p.funktion, p.feld);
+      expect(p.danach, (5, _abgang, _umbuchung, null, Halt.keiner));
+    });
+
+    test('Eingang, das Stichwort unter „Umbuchung“ nennt sein eigenes Konto: Umbuchung ohne '
+        'Gegenkonto, wie die Einordnung danach', () {
+      final lage = _lage(stichworte: [
+        ruecklage
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 10), 100, 'Übertrag Rücklage März'),
+        _zeile(2, giro, tag(2026, 3, 9), -100, 'Ueberweisung an Tagesgeld'),
+      ]);
+      expect(_einordnen(lage)[1]!.typ, _zugang);
+      final p = pruefe(lage, 1);
+      expect(p.feld, (stichwort: ruecklage, zugang: true, gegenkonto: null));
+      expect(p.funktion, p.feld);
+      expect(p.danach, (5, _zugang, _umbuchung, null, Halt.keiner));
+    });
+
+    test('Abbuchung, das Stichwort unter „Umbuchung“ nennt ein anderes eigenes Konto als die '
+        'andere Seite: Umbuchung auf dieses Konto', () {
+      final lage = _lage(stichworte: [
+        haushaltsgeld
+      ], zeilen: [
+        _zeile(1, giro, tag(2026, 5, 3), -200, 'Haushaltsgeld Mai'),
+        _zeile(2, tagesgeld, tag(2026, 5, 4), 200, 'Gutschrift'),
+      ]);
+      final vorher = _einordnen(lage)[1]!;
+      expect((vorher.stufe, vorher.typ, vorher.gegenkontoId), (6, _abgang, haushalt));
+      final p = pruefe(lage, 1);
+      expect(p.feld, (stichwort: haushaltsgeld, zugang: false, gegenkonto: haushalt));
+      expect(p.funktion, p.feld);
+      expect(p.danach, (6, _abgang, _umbuchung, haushalt, Halt.keiner));
+    });
+
+    test('Eingang, das Stichwort unter „Umbuchung“ nennt ein anderes eigenes Konto als die '
+        'andere Seite: Umbuchung von diesem Konto', () {
+      final lage = _lage(stichworte: [
+        haushaltsgeld
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 5, 5), 80, 'Rückgabe Haushaltsgeld'),
+        _zeile(2, giro, tag(2026, 5, 4), -80, 'Ueberweisung'),
+      ]);
+      final p = pruefe(lage, 1);
+      expect(p.feld, (stichwort: haushaltsgeld, zugang: true, gegenkonto: haushalt));
+      expect(p.funktion, p.feld);
+      expect(p.danach, (6, _zugang, _umbuchung, haushalt, Halt.keiner));
+    });
+
+    test('das Stichwort steht unter „Umbuchung“ ohne Konto oder mit einem, das es nicht gibt: '
+        'Umbuchung ohne Gegenkonto, wie die Regel für Importzeilen danach bucht', () {
+      for (final konto in [null, 99]) {
+        final intern = _stichwort(1, 'Umbuchung intern', _umbuchung, gegenkonto: konto);
+        final ab = _lage(stichworte: [
+          intern
+        ], zeilen: [
+          _zeile(1, giro, tag(2026, 5, 3), -70, 'Umbuchung intern'),
+          _zeile(2, tagesgeld, tag(2026, 5, 4), 70, 'Gutschrift'),
+        ]);
+        final p = pruefe(ab, 1, fall: 'Abbuchung, Konto $konto');
+        expect(p.feld, (stichwort: intern, zugang: false, gegenkonto: null));
+        expect(p.funktion, p.feld);
+        expect(p.danach, (7, _abgang, _umbuchung, null, Halt.keiner));
+
+        final zu = _lage(stichworte: [
+          intern
+        ], zeilen: [
+          _zeile(1, giro, tag(2026, 5, 4), 70, 'Umbuchung intern'),
+          _zeile(2, tagesgeld, tag(2026, 5, 3), -70, 'Ueberweisung'),
+        ]);
+        final q = pruefe(zu, 1, fall: 'Eingang, Konto $konto');
+        expect(q.feld, (stichwort: intern, zugang: true, gegenkonto: null));
+        expect(q.funktion, q.feld);
+        expect(q.danach, (7, _zugang, _umbuchung, null, Halt.keiner));
+      }
+    });
+
+    test('nicht gesetzt: ohne Stichwort, Ausgaben-Kategorie mit dem eigenen Konto, Kategorie von '
+        'Hand', () {
+      final faelle = {
+        'ohne Stichwort': _lage(zeilen: [
+          _zeile(1, giro, tag(2026, 5, 3), -100, 'Ueberweisung'),
+          _zeile(2, tagesgeld, tag(2026, 5, 4), 100, 'Gutschrift'),
+        ]),
+        'Ausgaben-Kategorie': _lage(stichworte: [
+          _stichwort(1, 'Sparplan', _sparen, gegenkonto: tagesgeld)
+        ], zeilen: [
+          _zeile(1, tagesgeld, tag(2026, 5, 3), -50, 'Sparplan Rückbuchung'),
+          _zeile(2, giro, tag(2026, 5, 4), 50, 'Gutschrift'),
+        ]),
+      };
+      for (final MapEntry(key: name, value: lage) in faelle.entries) {
+        final p = pruefe(lage, 1, fall: name);
+        expect((name, p.feld, p.funktion), (name, null, null));
+      }
+
+      // Eine Kategorie von Hand hält die Zeile nicht zurück; die Wahl steht
+      // dort nicht, und die Funktion meldet keine Umbuchung des Stichworts.
+      final vonHand = _lage(stichworte: [
+        ruecklage
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück',
+            kategorieManuell: _umbuchung),
+        _zeile(2, giro, tag(2026, 3, 11), 100, 'Eingang vom Tagesgeld'),
+      ]);
+      final z = _einordnen(vonHand)[1]!;
+      expect((z.stufe, z.typ, z.halt), (1, _abgang, Halt.keiner));
+      expect(stichwortumbuchungNachKeinemGegenkonto(vonHand, z), isNull);
+      expect(nachKeinem(vonHand, 1).stufe, 1);
+    });
+
+    test('nicht gesetzt: andere Ziele, „Kein Übertrag“ an der anderen Zeile, nur ein Konto', () {
+      final lage = _lage(stichworte: [
+        ruecklage
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+        _zeile(2, giro, tag(2026, 3, 11), 100, 'Eingang vom Tagesgeld'),
+      ]);
+      final alle = _einordnen(lage);
+      for (final ziel in [umschichten, sparrate]) {
+        final w = wirkungszeile(lage, alle[1]!, _wahl(ziel, gegenkonto: tagesgeld));
+        expect(w?.stichwortumbuchung, isNull);
+      }
+      // Merkt sich „Kein Übertrag“ die andere Zeile, bleibt diese Zeile, wie sie ist.
+      expect(
+          wirkungszeile(lage, alle[1]!, _wahl(keinUebertrag, keinUebertragAn: 2))!
+              .stichwortumbuchung,
+          isNull);
+      // Von der anderen Seite aus: Sie trifft kein Stichwort.
+      expect(
+          wirkungszeile(lage, alle[2]!, _wahl(keinUebertrag, keinUebertragAn: 2))!
+              .stichwortumbuchung,
+          isNull);
+
+      final einKonto = _lage(
+        konten: [_tagesgeld],
+        stichworte: [ruecklage],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück')],
+      );
+      expect(stichwortumbuchungNachKeinemGegenkonto(einKonto, _einordnen(einKonto)[1]!), isNull);
+    });
+
+    test('Eingang mit einem Stichwort aufs eigene Konto, den eine frühere Umbuchung belegt: '
+        'gesetzt, wie die Einordnung danach', () {
+      final sparplan = _stichwort(1, 'Sparplan', _sparen, gegenkonto: tagesgeld);
+      final lage = _lage(
+        stichworte: [sparplan],
+        buchungen: [
+          _buchung(10, tagesgeld, tag(2026, 1, 5), 300, _zugang,
+              kategorie: _umbuchung, text: 'Sparplan Januar'),
+        ],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 3, 5), 300, 'Sparplan März')],
+      );
+      final z = _einordnen(lage)[1]!;
+      expect(stichwortumbuchungNachKeinemGegenkonto(lage, z),
+          (stichwort: sparplan, zugang: true, gegenkonto: null));
+      final n = nachKeinem(lage, 1);
+      expect((n.stufe, n.typ, n.gegenkontoId), (5, _zugang, null));
+    });
+
+    test('Eingang mit Beleg und einer gleich hohen Ausgabe auf dem Giro: die Wahl steht da, das '
+        'Feld ist gesetzt', () {
+      final sparplan = _stichwort(1, 'Sparplan', _sparen, gegenkonto: tagesgeld);
+      final lage = _lage(
+        stichworte: [sparplan],
+        buchungen: [
+          _buchung(10, tagesgeld, tag(2026, 1, 5), 300, _zugang,
+              kategorie: _umbuchung, text: 'Sparplan Januar'),
+          _buchung(11, giro, tag(2026, 3, 4), -300, _ausgabe,
+              kategorie: 'Lebensmittel', text: 'Dauerauftrag'),
+        ],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 3, 5), 300, 'Sparplan März')],
+      );
+      final p = pruefe(lage, 1);
+      expect(p.feld, (stichwort: sparplan, zugang: true, gegenkonto: null));
+      expect(p.funktion, p.feld);
+      expect(p.danach.$1, 5);
+      expect(p.danach.$2, _zugang);
+      expect(p.danach.$4, isNull);
+    });
+
+    test('zwei passende Stichwörter: das Feld nennt das erste', () {
+      final uebertrag = _stichwort(1, 'Übertrag', _umbuchung, gegenkonto: tagesgeld);
+      final ruecklageHaushalt = _stichwort(2, 'Rücklage', _umbuchung, gegenkonto: haushalt);
+      final zeilen = [
+        _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+        _zeile(2, giro, tag(2026, 3, 11), 100, 'Gutschrift'),
+      ];
+      final eigenes = pruefe(_lage(stichworte: [uebertrag, ruecklageHaushalt], zeilen: zeilen), 1);
+      expect(eigenes.feld, (stichwort: uebertrag, zugang: false, gegenkonto: null));
+      expect(eigenes.danach, (5, _abgang, _umbuchung, null, Halt.keiner));
+
+      // Steht „Rücklage“ vorn, zählt es: Umbuchung auf das Haushaltskonto.
+      final vorn = _stichwort(1, 'Rücklage', _umbuchung, gegenkonto: haushalt);
+      final hinten = _stichwort(2, 'Übertrag', _umbuchung, gegenkonto: tagesgeld);
+      final anderes = pruefe(_lage(stichworte: [vorn, hinten], zeilen: zeilen), 1);
+      expect(anderes.feld, (stichwort: vorn, zugang: false, gegenkonto: haushalt));
+      expect(anderes.danach, (6, _abgang, _umbuchung, haushalt, Halt.keiner));
+
+      // Steht ein Stichwort der Ausgaben vorn, gibt es keine Umbuchung des Stichworts.
+      final ausgabe = pruefe(
+          _lage(stichworte: [
+            _stichwort(1, 'Sparplan', _sparen, gegenkonto: tagesgeld),
+            hinten,
+          ], zeilen: [
+            _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Sparplan Übertrag'),
+            _zeile(2, giro, tag(2026, 3, 11), 100, 'Gutschrift'),
+          ]),
+          1);
+      expect((ausgabe.feld, ausgabe.funktion), (null, null));
+      expect(ausgabe.danach.$1, 5);
+      expect(ausgabe.danach.$2, isNull);
+    });
   });
 
   group('Gegenkonto beim Übernehmen', () {
@@ -916,6 +1189,45 @@ void main() {
       expect(alle[14]!.halt, Halt.moeglich);
       expect(vorwahlZeilendialog(lage, alle, 14).ziel, sparrate);
       expect(vorwahlZeilendialog(lage, alle, 14).satz, isNull);
+    });
+
+    test('Umbuchungs-Stichwort des eigenen Kontos an der Abbuchung: Umschichten vorgewählt', () {
+      // So gemerkt an einem Eingang auf dem Giro ohne gewähltes Gegenkonto.
+      final ruecklage = _stichwort(3, 'Rücklage', _umbuchung, gegenkonto: giro);
+      Uebertragslage lage(List<int> monate) => _lage(
+            konten: [_giro, _tagesgeld],
+            stichworte: [ruecklage],
+            zeilen: [
+              for (final m in monate) ...[
+                _zeile(m, giro, tag(2026, m, 3), -200, 'Rücklage Monat'),
+                _zeile(10 + m, tagesgeld, tag(2026, m, 4), 200, 'Gutschrift'),
+              ],
+            ],
+          );
+      final einzeln = lage([9]);
+      final alle = _einordnen(einzeln);
+      expect((alle[9]!.stufenname, alle[9]!.status, alle[9]!.typ, alle[9]!.gegenkontoId),
+          ('4→5', Importstatus.neuHaushaltsbuch, _abgang, null));
+      expect((alle[19]!.stufenname, alle[19]!.status), ('4→8', Importstatus.kategorieFehlt));
+      for (final id in [9, 19]) {
+        expect(alle[id]!.halt, Halt.moeglich);
+        expect(vorwahlZeilendialog(einzeln, alle, id), (
+          ziel: umschichten,
+          satz: null,
+          sammeldialogWaehltVor: false,
+          anzahlInGruppe: 1,
+        ));
+      }
+      // Als einziger Eintrag seiner Gruppe wählt der Sammeldialog nichts vor.
+      final e = sammeldialog(einzeln, alle).single.eintraege.single;
+      expect((e.vorwahl, e.vorwahlNurNachBetrag, e.satz),
+          (null, false, Hinweissatz.einzelnerGleicherBetrag));
+
+      // Zwei Monate: vorgewählt, und nicht nur nach dem Betrag.
+      final zwei = lage([9, 10]);
+      final gruppe = sammeldialog(zwei, _einordnen(zwei)).single.eintraege;
+      expect([for (final e in gruppe) (e.zeileId, e.vorwahl, e.vorwahlNurNachBetrag, e.grad)],
+          [(9, umschichten, false, 1), (10, umschichten, false, 1)]);
     });
 
     test('mehrdeutig: nicht eindeutig; ohne Halt kein Satz', () {

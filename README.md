@@ -84,7 +84,19 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Jahr fällig waren, sind ausgeblendet („Frühere anzeigen“). Bis das Planjahr
   abgeschlossen ist, zeigt eine Vorschau das nächste Jahr mit den Beträgen,
   die dann gelten – auch mit schon erfassten Betragsänderungen –, ohne etwas
-  zu speichern
+  zu speichern. Hat ein Konto einen Anfangsstand, gilt der Kontostand für alle
+  geführten Konten zusammen (die Kreditkarte als Minus): Ein Band vergleicht
+  den Anfangssaldo mit der Summe der Konten am 01.01. („Summe übernehmen …“)
+  und nennt Konten ohne Anfangsstand, die Zeile „Auf eigene Konten“ zeigt
+  Ausgaben mit Zielkonto, „Kontostand (Prognose)“ im Ist nimmt bis zum letzten
+  vergangenen Monat die Summe der Konten und rechnet danach mit dem Plan weiter,
+  die Kennzahl „Kontostand am 31.12.“ nennt diese Prognose neben dem Planwert,
+  und ein Band unter dem Ist erklärt, warum die Summe der Konten von dem
+  abweicht, was das Haushaltsbuch erwarten lässt. Für vorbeigegangene Monate,
+  bevor das erste Konto zählt, zeigt die Prognose den Plan (die Erklärung der
+  Zeile sagt es); was nach dem Schließen eines Kontos noch mit ihm als Ziel-
+  oder Gegenkonto gebucht wird, zählt nicht mehr als auf den eigenen Konten
+  geblieben – außer die Gegenbuchung dazu steht im Haushaltsbuch
 - **Einnahmen & Ausgaben** – wiederkehrende Posten mit Intervall, Monatswert
   und Laufzeit; Suche, Filter, Anlegen, Bearbeiten, Löschen. **Betrag ändern
   ab …** gibt einem Posten ab einem Monatsersten einen neuen Betrag: Der Posten
@@ -107,7 +119,10 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   steht „Abbuchung \<Monat Jahr> wie geplant“ oder der abweichende Betrag, der
   Tooltip nennt die Buchung, das Dashboard zählt die abweichenden Ausgaben.
   Erstattungen und Umbuchungen zählen dabei nicht; eine fehlende Abbuchung ist
-  kein Befund
+  kein Befund. Ab zwei Konten nennt eine Ausgabe wie ein Vertrag auf Wunsch
+  ein Sparkonto mit Anfangsstand als „Zielkonto (optional)“: Die Sparrate
+  bleibt Ausgabe in Budget und Sparquote, senkt den geplanten Kontostand aber
+  nicht
 - **Verträge** – Liste mit Kündigungsfrist und Zahlungscheck, Ende
   („Endet am“), Beitragsverlauf in der Vertragsansicht, Kündigungsfristen in
   Monaten, Wochen oder Tagen, „Vertragsjahr beginnt am“, „jederzeit kündbar“
@@ -166,9 +181,23 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Stichwort die Zuordnung. „Übernehmen“ schreibt alles Zugeordnete ins
   Haushaltsbuch und zu den Zahlungen; vermutete Überträge und Umsätze, die einem
   Eintrag auf einem anderen Konto gleichen, übergeht es – sie klärst du in der
-  Zeile oder in „Überträge prüfen“. Der Rest bleibt in der Importliste.
-  Dieselbe Datei ein zweites Mal einzulesen nimmt nichts doppelt auf. Die
-  Stichwortliste startet mit der Liste der Mappe (ohne deren
+  Zeile oder in „Überträge prüfen“. Mit übernommen werden Zeilen, zu denen die
+  App kein Gegenstück findet und deren Stichwort unter „Umbuchung“ das Konto
+  der Zeile selbst nennt: Eingänge wie Abbuchungen werden ohne Nachfrage
+  Umbuchungen ohne Gegenkonto, auch nach „Kein Übertrag“ (findet die App das
+  Gegenstück, ordnet sie die Zeile wie jeden anderen Übertrag ein); an einer
+  Zeile mit gespeichertem „Kein Übertrag“ sagt das die zweite Zeile der Spalte
+  „Kategorie“ („trotz „Kein Übertrag“: Stichwort …“). Liegt die andere Seite
+  auf einem Konto, für das keine Auszüge eingelesen werden, bucht man sie dort
+  von Hand, sonst stimmt dessen Kontostand nicht; ein solches Stichwort gehört
+  deshalb nicht zu Texten, die auch von fremden Konten, als Zinsen oder als
+  Gebühr kommen. Der Rest bleibt in der Importliste. Trägt eine Zeile das
+  eigene Konto als Gegenkonto, zählt das wie „kein Gegenkonto“; unter einer von
+  Hand gewählten Kategorie bleibt ein Sparkonto nur Gegenkonto, wenn die
+  Kategorie zu den Ausgaben gehört, und das Konto eines Stichworts, dessen
+  Kategorie weder „Umbuchung“ ist noch zu den Ausgaben gehört, erklärt keinen
+  Übertrag. Dieselbe Datei ein zweites Mal einzulesen nimmt nichts doppelt auf.
+  Die Stichwortliste startet mit der Liste der Mappe (ohne deren
   Beispiel-Anbieter) und lässt sich ändern, ergänzen und umsortieren – das
   erste passende Stichwort zählt
 - **Einstellungen** – Planjahr, Anfangssaldo, Konten (führt in die Unteransicht
@@ -191,8 +220,9 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   oder Kredit, Kategorien, die es nicht mehr gibt, doppelte Namen, Zeilen ohne
   Haupteintrag, Buchungen mit einem unbekannten Typ, eine Kategorie
   „Umbuchung“ in einer Liste, Stichwörter, deren Vertrag oder Kredit es nicht
-  mehr gibt – und bietet, wo es geht, eine Abhilfe an (zuordnen, löschen,
-  wieder anlegen, ersetzen, Handwahl verwerfen, Zuordnung verwerfen); früher
+  mehr gibt, ein Konto an mehreren Vermögenspositionen – und bietet, wo es
+  geht, eine Abhilfe an (zuordnen, löschen, wieder anlegen, ersetzen, Handwahl
+  verwerfen, Zuordnung verwerfen, Verknüpfung entfernen); früher
   mit „Betrag ändern ab …“ geteilte Einträge zeigt es unter „Geteilte
   Einträge“ und führt sie auf Wunsch zu einem Eintrag mit Betragsverlauf
   zusammen; Buchungen vom Typ „Einnahme“ unter einer Kategorie, die nur in der
@@ -224,8 +254,12 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   App beim ersten Start im neuen Jahr selbst fest – mit den Werten von diesem
   Tag, nur die Schulden zum 31.12. gerechnet –, kennzeichnet ihn als
   „automatisch“ und erinnert, bis er geprüft ist; einen vorhandenen
-  überschreibt sie nie. Sparziele mit nötiger Rate, Fortschritt und
-  Sparplan-Check
+  überschreibt sie nie. Eine Position lässt sich unter „Geführtes Konto“ mit
+  einem offenen Konto verknüpfen, das keine Kreditkarte ist (jedes Konto mit
+  höchstens einer Position); ist dessen Stand laut Bank neuer als der Stand
+  der Position, zeigt die Tabelle „Kontostand neuer“, und „Stand übernehmen“ im
+  Dialog trägt ihn ein – von selbst schreibt die App ihn nie. Sparziele mit
+  nötiger Rate, Fortschritt und Sparplan-Check
 - **Zähler & Nebenkosten** – Zähler für Strom, Wasser, Gas, Fern- und Nahwärme
   mit Ablesungen, hochgerechnetem Jahresverbrauch, Kosten und erwartetem
   Ergebnis der Jahresabrechnung; Verbrauch je Monat. Preisverlauf je Zähler:
@@ -277,7 +311,20 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   bearbeitet das Jahr (auch Löschen), rechnet es aus dem Ist neu oder nimmt
   den letzten Abschluss zurück, solange das Planjahr auf dem Jahr danach steht
   und der Abschluss mit 1.4.0 oder neuer gemacht wurde (die Archivkopie und
-  die Haken der Checkliste bleiben)
+  die Haken der Checkliste bleiben). Zählt zum 31.12. ein Konto mit seinem
+  Anfangsstand, gilt der Kontostand für alle Konten (Abschnitt „Kontostand
+  31.12.\<Jahr> – alle Konten“): „Laut Auszug“ ist mit der Summe der Konten
+  laut Bank zum 31.12. vorbelegt, wenn sie ganz laut Bank feststeht – sonst
+  bietet nach dem 31.12. ein Band sie zum Übernehmen an –, ein Band warnt,
+  wenn der Anfangssaldo nicht zur Summe der Konten am 01.01. passt
+  („Anfangssaldo anpassen …“), das Jahresblatt nennt dann „Summe der geführten
+  Konten“, und „Aus dem Ist neu berechnen“ trägt einen fehlenden Kontostand aus
+  den Konten nach, wenn ihre Summe zum 31.12. ganz laut Bank feststeht. Nach
+  dem Jahreswechsel gleicht die Checkliste den Anfangssaldo mit der Summe der
+  Konten am 31.12. ab (wo ein Stand laut Bank fehlt, mit dem rechnerischen;
+  fehlt einem Konto der Anfangsstand, wie bisher mit dem Kontostand laut
+  Auszug), und „Jahr bearbeiten“ nennt einen Kontostand aus den Konten unter
+  „Kontostand 31.12. laut Auszug“ „Summe der geführten Konten“
 - **Steuer** – grobe Schätzung der Einkommensteuer eines Steuerjahres wie im
   Blatt „Steuer“ der Mappe, ersetzt keine Steuerberatung: Arbeitslohn aus der
   Lohnsteuerbescheinigung mit Aktivrente und Werbungskosten (Entfernungs- und
@@ -375,7 +422,7 @@ oder neuer gemacht wurde; die Archivkopie bleibt liegen. Jedes archivierte Jahr
 hat ein Jahresblatt mit Plan, Ist, Kontostand und Werten zum Jahresende. Die
 Steuer- und Sozialparameter 2027 kommen mit dem Update und werden beim ersten
 Start einmal eingetragen; eigene Werte bleiben stehen, darunter Kirchensteuer
-und Zusatzbeitrag. Noch nicht verkündete Werte sind als „vorläufig“ markiert,
+und Zusatzbeitrag. Noch nicht beschlossene Werte sind als „vorläufig“ markiert,
 und eine Übersicht zeigt nach dem Update, was eingetragen wurde. Die Datenbank
 hat Stand 17 (22 neue Spalten in `Jahre`, drei neue Einstellungen).
 
@@ -450,11 +497,72 @@ Datei. „Budget ändern ab …“ schlägt im Januar den 01.01. vor, das Fenste
 sich nicht kleiner als 1100 × 700 ziehen, und ein unlesbares Planjahr meldet
 sich in Verträgen und Krediten mit einem Hinweis. „Daten prüfen“ meldet auch
 Unstimmigkeiten an den Konten. Jahresplan, Prognose, Jahresabschluss und
-Vermögen rechnen in dieser Version noch wie bisher; die Kontostände fließen dort
-mit der nächsten Version ein. Die Datenbank hat Stand 20 (vier neue Tabellen
-für Konten, Abgleiche, Einlesevorgänge und den Importverlauf, 16 neue Spalten,
-darunter am Stichwort ein Gegenkonto und zwei Merkmale für Überträge und am
-Vertrag ein Zielkonto).
+Vermögen rechnen in 1.7.0 noch wie bisher; die Kontostände fließen dort mit
+1.7.1 ein. Die Datenbank hat Stand 20 (vier neue Tabellen für Konten,
+Abgleiche, Einlesevorgänge und den Importverlauf, 16 neue Spalten, darunter am
+Stichwort ein Gegenkonto und zwei Merkmale für Überträge und am Vertrag ein
+Zielkonto).
+
+**Neu in 1.7.1.** Die Konten fließen in die Planung ein, sobald ein Konto einen
+Anfangsstand hat; ohne einen rechnet die App wie bisher. Der Kontostand im
+Jahresplan gilt dann für alle geführten Konten zusammen, und der Anfangssaldo –
+in den Einstellungen jetzt „Anfangssaldo“ – steht für ihre Summe am 01.01.;
+weicht er davon ab, sagt es ein Band, und „Summe übernehmen …“ öffnet den Dialog
+„Anfangssaldo“ mit der Summe im Feld. Von selbst ändert die App den Anfangssaldo
+nie. Ausgaben und Verträge können ein Sparkonto mit Anfangsstand als
+„Zielkonto (optional)“ nennen: Die Sparrate bleibt Ausgabe in Saldo, Budget und
+Sparquote, senkt den geplanten Kontostand aber nicht; was das im Monat
+ausmacht, zeigt die Zeile „Auf eigene Konten“. **Hinweis:** Ein Zielkonto, das
+ein Vertrag schon seit 1.7.0 trägt, wirkt jetzt sofort im Plan – hat das
+Zielkonto einen Anfangsstand, steigt der geplante Kontostand um diese Raten. In
+der Tabelle „Ist“ nimmt „Kontostand (Prognose)“ bis zum letzten vergangenen
+Monat die Summe der Konten und rechnet danach mit dem Plan weiter, die Kennzahl
+„Kontostand am 31.12.“ nennt diese Prognose neben dem Planwert, und ein Band
+unter der Tabelle erklärt, wo die Summe der Konten von dem abweicht, was das
+Haushaltsbuch erwarten lässt. Für vorbeigegangene Monate, bevor das erste Konto
+zählt, zeigt die Prognose den Plan; was nach dem Schließen eines Kontos noch mit
+ihm als Ziel- oder Gegenkonto gebucht wird, zählt nicht mehr als auf den
+eigenen Konten geblieben, außer die Gegenbuchung dazu steht im Haushaltsbuch.
+„Jahr abschließen“ rechnet im Abschnitt
+„Kontostand 31.12.\<Jahr> – alle Konten“ mit der Summe der Konten: Steht sie
+ganz laut Bank fest, ist „Laut Auszug“ damit vorbelegt, sonst bietet nach dem
+31.12. ein Band sie zum Übernehmen an, und ein weiteres warnt, wenn der
+Anfangssaldo nicht zur Summe der Konten am 01.01. passt. Das Jahresblatt nennt
+dann „Summe der geführten Konten“, und „Aus dem Ist neu berechnen“ trägt einen
+fehlenden Kontostand aus den Konten nach, wenn ihre Summe ganz laut Bank
+feststeht. Nach dem Jahreswechsel gleicht die Checkliste den Anfangssaldo mit
+der Summe der Konten am 31.12. ab, und „Jahr bearbeiten“ nennt einen Kontostand
+aus den Konten „Summe der geführten Konten“. Eine Vermögensposition lässt sich
+unter „Geführtes Konto“ mit einem Konto verknüpfen; „Kontostand neuer“ in der
+Tabelle zeigt, wenn dessen Stand laut Bank neuer ist, und „Stand übernehmen“ im
+Dialog trägt ihn ein – von selbst schreibt die App ihn nie. „Daten prüfen“
+meldet ein Konto an mehreren Positionen und bietet „Verknüpfung entfernen“ an,
+ohne sich dafür von selbst zu öffnen. Beim Einlesen von Kontoauszügen ändert
+sich viererlei: Ein Stichwort unter „Umbuchung“, das das Konto der Zeile selbst
+nennt, bucht Eingänge und Abbuchungen, zu denen die App kein Gegenstück findet,
+ohne Nachfrage als Umbuchung (Zeilen mit Gegenstück ordnet sie wie jeden
+anderen Übertrag ein) – liegt die andere Seite auf einem Konto, für das du
+keine Auszüge einliest, buch sie dort von Hand, sonst stimmt dessen Kontostand
+nicht, und leg ein solches Stichwort nicht für Texte an, die auch von fremden
+Konten, als Zinsen oder als Gebühr kommen; trägt eine Zeile das eigene Konto
+als Gegenkonto, zählt das wie „kein Gegenkonto“; unter einer von Hand gewählten
+Kategorie bleibt ein Sparkonto nur Gegenkonto, wenn die Kategorie zu den
+Ausgaben gehört; und das Konto eines Stichworts, dessen Kategorie weder
+„Umbuchung“ ist noch zu den Ausgaben gehört, erklärt keinen Übertrag mehr. Bucht
+eine Zeile mit gespeichertem „Kein Übertrag“ ihr Stichwort trotzdem als
+Umbuchung, sagt das die Spalte „Kategorie“ der Importliste („trotz „Kein
+Übertrag“: Stichwort …“). Steht bei „Gegenbuchung fehlt“ die Gegenseite schon
+als Umbuchung ohne Gegenkonto auf dem anderen Konto, wählt der Dialog den Weg,
+der einen vorhandenen Umsatz verbindet, mit dieser Umbuchung vor. In „Überträge
+prüfen“ sagt das Band nach „Übernehmen“ jetzt, dass ein früherer Schritt die
+Einträge verändert hat, die nicht übernommen wurden, und dass du sie prüfen und
+dann übernehmen sollst. Neun Steuer- und Sozialwerte für 2027 stehen jetzt fest
+und gelten nicht mehr als „vorläufig“, ohne dass sich eine Zahl ändert; die
+übrigen 18 vorläufigen Werte bleiben es, bis ein späteres Update sie bestätigt
+oder berichtigt. Deine eigenen Werte bleiben stehen, und nach dem Update zeigt
+die App einmal von selbst die Übersicht „Werte 2027 aktualisiert“. Die Datenbank
+bleibt bei Stand 20; wie es zurück zu 1.7.0 geht, steht unter „Umstellung der
+Datenbank“.
 
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
@@ -762,7 +870,24 @@ Umstellung gilt, wenn nicht genau ein offenes Konto Hauptkonto ist oder wenn
 Buchungen, Zahlungen oder Importzeilen zu einem Konto gehören, das es nicht
 gibt; Verweise auf gelöschte Konten, Abgleiche und Einlesevorgänge ohne Konto,
 halb eingetragene Anfangsstände und Buchungen mit einem eigenen Konto als
-Gegenkonto meldet es, ohne sich dafür von selbst zu öffnen.
+Gegenkonto meldet es, ohne sich dafür von selbst zu öffnen. Seit 1.7.1 meldet
+es auch ein Konto, das mit mehreren Vermögenspositionen verknüpft ist – ebenfalls
+ohne sich dafür von selbst zu öffnen.
+
+**Zurück zu einer älteren Version.** Hat ein Update die Datenbank nicht
+umgestellt – so von 1.7.0 auf 1.7.1, beide mit Stand 20 –, öffnet die ältere
+Version die Datei, wie sie ist; an ihr ist nichts zu tun, und eine Kopie vor
+dem Update legt die App dabei gar nicht an. Hat es umgestellt, geht es nur von
+Hand: App schließen, `finanzplanung.sqlite` im Datenordner umbenennen und der
+Kopie vor genau diesem Update – ihr Name nennt den Stand der älteren Version –
+den Namen `finanzplanung.sqlite` geben; was seit dem Update eingegeben wurde,
+fehlt dann. Eine ältere Kopie gehört zu einem früheren Update und enthält
+dessen Stand. Zurück zu 1.7.0 gelten zwei Grenzen: „Daten prüfen ›
+Zusammenführen“ beachtet dort die Zielkonten geteilter Ausgaben nicht – sie
+gehen verloren oder gelten danach für den ganzen Verlauf –, und ein dort von
+Hand geänderter Kontostand eines archivierten Jahres heißt in 1.7.1 weiter
+„Summe der geführten Konten“, bis er in 1.7.1 mit einem anderen Betrag
+gespeichert wird.
 
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die

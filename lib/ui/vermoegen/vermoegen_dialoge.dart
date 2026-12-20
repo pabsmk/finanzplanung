@@ -8,7 +8,9 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/seed/listen.dart' as listen;
 import '../../domain/vermoegen/jahresendstand.dart';
+import '../../domain/vermoegen/kontoverknuepfung.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../widgets/betragsfeld.dart';
 import '../widgets/datum_feld.dart';
@@ -35,6 +37,11 @@ List<DropdownMenuItem<String>> _auswahl(Iterable<String> werte, String aktuell) 
       for (final w in {...werte, aktuell})
         DropdownMenuItem(value: w, child: Text(w, overflow: TextOverflow.ellipsis)),
     ];
+
+/// Der Stand laut Bank eines Kontos mit Tag und Betrag – im Band des
+/// Positionsdialogs und am Hinweis „Kontostand neuer“ der Positionstabelle.
+String standLautBankText(StandLautBank s) =>
+    'Stand laut Bank am ${datumText(s.tag)}: ${euro(s.stand)}';
 
 /// Dialog zum Anlegen und Bearbeiten einer Vermögensposition
 /// (Figma: „Dialog · Position bearbeiten“).
@@ -67,6 +74,14 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
   late bool _liquide = widget.bisher?.liquide ?? true;
   bool _speichert = false;
 
+  /// Das geführte Konto der Position; geschrieben wird es nur, wenn der letzte
+  /// Aufbau das Feld „Geführtes Konto“ gezeigt hat.
+  late int? _konto = widget.bisher?.kontoId;
+  bool _kontofeld = false;
+
+  /// Die ids der Konten, die das Feld im letzten Aufbau zur Wahl gestellt hat.
+  Set<int> _waehlbareIds = const {};
+
   @override
   void dispose() {
     for (final c in [_bezeichnung, _institut, _stand, _standPer, _notiz]) {
@@ -77,6 +92,12 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
 
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
+    // Ist das gewählte Konto seit der Wahl nicht mehr wählbar – geschlossen,
+    // gelöscht oder an einer anderen Position –, bleibt die gespeicherte
+    // Verknüpfung; sonst hinge ein Konto an zwei Positionen.
+    final konto = _konto;
+    final schreiben = _kontofeld &&
+        (konto == null || konto == widget.bisher?.kontoId || _waehlbareIds.contains(konto));
     setState(() => _speichert = true);
     await ref.read(vermoegenRepositoryProvider).speicherePosition(
           VermoegenspositionenCompanion(
@@ -87,11 +108,122 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
             standPer: Value(_standPer.datum(ref)),
             liquide: Value(_liquide),
             notiz: Value(_notiz.text.trim()),
+            // Ohne Feld – verborgen, oder die Daten laden noch – bleibt die
+            // gespeicherte Verknüpfung, wie sie ist.
+            kontoId: schreiben ? Value(konto) : const Value.absent(),
           ),
           id: widget.bisher?.id,
         );
     if (mounted) Navigator.of(context).pop();
   }
+
+  /// Die Konten, die das Feld „Geführtes Konto“ anbietet, oder `null`, wenn
+  /// es fehlt: solange Konten oder Positionen laden oder sich nicht lesen
+  /// lassen – Riverpod behält dann den alten Wert, der hier nicht zählt –
+  /// und wenn [feldSichtbar] es nicht zeigt.
+  List<Positionskonto>? _waehlbar(
+    AsyncValue<List<KontoZeile>> konten,
+    AsyncValue<List<VermoegenZeile>> positionen,
+  ) {
+    if ([konten, positionen].any((q) => q.isLoading || q.hasError || !q.hasValue)) return null;
+    final waehlbar = waehlbareKonten(
+      [for (final k in konten.requireValue) positionskontoAus(k)],
+      [for (final p in positionen.requireValue) (id: p.id, kontoId: p.kontoId)],
+      widget.bisher?.id,
+    );
+    return feldSichtbar(waehlbar, widget.bisher?.kontoId) ? waehlbar : null;
+  }
+
+  /// Das Feld „Geführtes Konto“: „–“, die [waehlbar]en Konten – eines ohne
+  /// Anfangsstand mit dem Untertitel „noch ohne Anfangsstand“ – und zuletzt
+  /// ein gespeichertes Konto, das nicht mehr wählbar ist, in der Schreibweise
+  /// von [kontoAnzeigeZuId]. Namen enden einzeilig mit „…“.
+  Widget _kontofeldBauen(List<Positionskonto> waehlbar, List<KontoZeile> konten) {
+    final text = Theme.of(context).textTheme;
+    String name(int id) => kontoAnzeigeZuId(id, konten);
+    Text einzeilig(String inhalt, [TextStyle? stil]) =>
+        Text(inhalt, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
+    // Ein gespeichertes Konto, das nicht mehr wählbar ist, bleibt als letzter
+    // Eintrag stehen. Ebenso die Wahl im Feld, wenn ihr Konto inzwischen an
+    // einer anderen Position hängt – etwa diese, gerade gespeicherte, während
+    // sich der Dialog schließt.
+    final bleiben = [
+      for (final id in {widget.bisher?.kontoId, _konto})
+        if (id != null && !waehlbar.any((k) => k.id == id)) id,
+    ];
+    final eintraege = <(String, DropdownMenuItem<int?>)>[
+      ('–', const DropdownMenuItem(value: null, child: Text('–'))),
+      for (final k in waehlbar)
+        (
+          name(k.id),
+          DropdownMenuItem(
+            value: k.id,
+            child: k.anfang != null
+                ? einzeilig(name(k.id))
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      einzeilig(name(k.id)),
+                      einzeilig(
+                        'noch ohne Anfangsstand',
+                        text.bodySmall?.copyWith(color: AppFarben.textTertiaer),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      for (final id in bleiben)
+        (name(id), DropdownMenuItem(value: id, child: einzeilig(name(id)))),
+    ];
+    return DropdownButtonFormField<int?>(
+      isExpanded: true,
+      icon: _pfeil,
+      initialValue: _konto,
+      decoration: const InputDecoration(labelText: 'Geführtes Konto'),
+      items: [for (final (_, eintrag) in eintraege) eintrag],
+      // Im Feld steht nur der Name, einzeilig.
+      selectedItemBuilder: (_) => [for (final (n, _) in eintraege) einzeilig(n)],
+      // Das Band folgt der Wahl.
+      onChanged: (id) => setState(() => _konto = id),
+    );
+  }
+
+  /// Das Band unter dem Feld: Es bietet den Stand laut Bank des gewählten
+  /// Kontos an, wenn [standAnbieten] es sagt, und folgt dabei den Feldern
+  /// „Stand“ und „Stand per“. „Stand übernehmen“ füllt nur diese beiden;
+  /// danach ist „Stand“ gefüllt und der Stand nicht mehr neuer, und das Band
+  /// verschwindet. Einen negativen Stand kann eine Position nicht tragen –
+  /// dann nennt das Band nur den Grund.
+  Widget _band(StandLautBank? letzter) => ListenableBuilder(
+        listenable: Listenable.merge([_stand, _standPer]),
+        builder: (context, _) {
+          final anbieten = standAnbieten(
+            standText: _stand.text,
+            standPerText: _standPer.text,
+            standPer: _standPer.datum(ref),
+            letzter: letzter,
+          );
+          if (letzter == null || !anbieten) return const SizedBox.shrink();
+          final negativ = letzter.stand < 0;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Hinweisband(
+              typ: StatusTyp.info,
+              text: negativ
+                  ? 'Der Kontostand ist negativ und lässt sich als Position nicht übernehmen.'
+                  : standLautBankText(letzter),
+              aktion: negativ ? null : 'Stand übernehmen',
+              onAktion: negativ
+                  ? null
+                  : () {
+                      _stand.text = zahlText(letzter.stand);
+                      _standPer.text = datumText(letzter.tag);
+                    },
+            ),
+          );
+        },
+      );
 
   Future<void> _loeschen() async {
     final p = widget.bisher!;
@@ -107,6 +239,18 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // Das Feld „Geführtes Konto“ wartet nicht auf die Konten; bis sie da sind,
+    // fehlt es samt Band.
+    final konten = ref.watch(kontenProvider);
+    final waehlbar = _waehlbar(konten, ref.watch(vermoegenspositionenProvider));
+    final staende = ref.watch(standLautBankJeKontoProvider);
+    _kontofeld = waehlbar != null;
+    _waehlbareIds = {for (final k in waehlbar ?? const <Positionskonto>[]) k.id};
+    final konto = _konto;
+    final letzter = waehlbar == null || konto == null || staende.isLoading || staende.hasError
+        ? null
+        : staende.value?[konto];
+
     return Dialograhmen(
       titel: widget.bisher == null ? 'Neue Position' : 'Position bearbeiten',
       formular: _formular,
@@ -135,6 +279,10 @@ class _PositionDialogState extends ConsumerState<PositionDialog> {
             decoration: const InputDecoration(labelText: 'Institut'),
           ),
         ]),
+        if (waehlbar != null) ...[
+          Formularzeile(felder: [_kontofeldBauen(waehlbar, konten.requireValue)]),
+          _band(letzter),
+        ],
         Formularzeile(felder: [
           TextFormField(
             controller: _stand,
@@ -240,7 +388,11 @@ class _SparzielDialogState extends ConsumerState<SparzielDialog> {
 
   @override
   Widget build(BuildContext context) {
-    Widget betrag(TextEditingController controller, String bezeichnung, {bool groesserNull = false}) =>
+    Widget betrag(
+      TextEditingController controller,
+      String bezeichnung, {
+      bool groesserNull = false,
+    }) =>
         TextFormField(
           controller: controller,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),

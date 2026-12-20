@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
+import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -50,9 +51,11 @@ void main() {
         );
       }
       expect((await db.parametersatz(2026)).wert('P_GFB'), 12348);
-      // Eine neue Datenbank hat nichts nachzumelden.
-      expect(await db.einstellung(Einstellung.parameterLieferung), '${zweite.nummer}');
-      expect(await db.einstellung(Einstellung.parameterLieferungGemeldet), '${zweite.nummer}');
+      // Eine neue Datenbank hat nichts nachzumelden – auch nicht die jüngste
+      // Lieferung, die nur Werte der zweiten bestätigt.
+      final letzte = parameterlieferungen.last.nummer;
+      expect(await db.einstellung(Einstellung.parameterLieferung), '$letzte');
+      expect(await db.einstellung(Einstellung.parameterLieferungGemeldet), '$letzte');
     });
 
     test('startet mit den Vorgaben aus dem Blatt Einstellungen', () async {
@@ -91,8 +94,9 @@ void main() {
           wert: 13000,
           bezeichnung: 'Grundfreibetrag',
         ));
-    final geliefert = parameterlieferungen.last.jahre[neuestesParameterjahr]!
-        .singleWhere((w) => w.schluessel == 'P_GFB');
+    // Die jüngste Lieferung nennt nicht jeden Schlüssel – maßgeblich ist der
+    // jüngste gelieferte Wert.
+    final geliefert = gelieferterWert('P_GFB', neuestesParameterjahr, parameterlieferungen)!;
     expect((await db.parametersatz(jahr - 1)).wert('P_GFB'), geliefert.wert);
     expect((await db.parametersatz(jahr)).wert('P_GFB'), 13000);
   });

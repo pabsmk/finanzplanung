@@ -183,7 +183,9 @@ Future<void> _gruende(AppDatenbank db) async {
         zielkontoId: Value(k.tagesgeld),
       ));
   await _stichworte(db, [
-    _wort('Zinsertrag', buchungskategorieUmbuchung, gegenkonto: k.tagesgeld),
+    // Kein Umbuchungs-Stichwort: Eines unter „Umbuchung“, das das eigene Konto
+    // nennt, bucht die Zeile still als Umbuchung und fragt nicht nach.
+    _wort('Zinsertrag', 'Sparen & Vorsorge', gegenkonto: k.tagesgeld),
     _wort('Wochenmarkt', 'Lebensmittel', gegenkonto: k.gemeinsam),
     StichworteCompanion.insert(
         position: 0,
@@ -235,6 +237,73 @@ Future<void> _gruende(AppDatenbank db) async {
   ]) {
     await _zeile(db, text, betrag, datum, konto);
   }
+}
+
+/// Ein Stichwort unter „Umbuchung“, das das Tagesgeld selbst nennt, mit einem
+/// Eingang und einer Abbuchung auf dem Tagesgeld, die es treffen; dazu eine
+/// Umbuchung von Hand auf dem Girokonto, deren gespeichertes Gegenkonto das
+/// Girokonto selbst ist.
+Future<void> _eigenesKonto(AppDatenbank db) async {
+  final k = await _konten(db);
+  await _stichworte(db, [_wort('Ruecklage', buchungskategorieUmbuchung, gegenkonto: k.tagesgeld)]);
+  await _zeile(db, 'Ruecklage Einzahlung', 100, _tag(2026, 11, 5), k.tagesgeld);
+  await _zeile(db, 'Ruecklage zurueck', -40, _tag(2026, 11, 20), k.tagesgeld);
+  await db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+        buchungstag: _tag(2026, 11, 12),
+        verwendungszweck: 'Umbuchung Rest',
+        betrag: -30,
+        kontoId: Value(k.giro),
+        kategorieManuell: const Value(buchungskategorieUmbuchung),
+        gegenkontoManuell: Value(k.giro),
+      ));
+}
+
+/// Eine offene Importzeile mit gespeichertem Gegenkonto [gegenkonto] – 0 heißt
+/// „ausdrücklich keines“, so steht es nach der Wahl „Kein Übertrag“.
+Future<int> _zeileMitWahl(AppDatenbank db, String text, double betrag, DateTime datum, int konto,
+        {required int gegenkonto, String kategorie = ''}) =>
+    db.into(db.importzeilen).insert(ImportzeilenCompanion.insert(
+          buchungstag: datum,
+          verwendungszweck: text,
+          betrag: betrag,
+          kontoId: Value(konto),
+          kategorieManuell: Value(kategorie),
+          gegenkontoManuell: Value(gegenkonto),
+        ));
+
+/// Zeilen, an denen „Kein Übertrag“ gespeichert ist, neben Zeilen ohne Wahl:
+/// Das Stichwort „Ruecklage“ unter „Umbuchung“ nennt das Tagesgeld selbst und
+/// bucht seine Zeilen dort trotzdem als Umbuchung; das Stichwort „Baeckerei“
+/// steht unter einer Ausgaben-Kategorie.
+Future<void> _keinUebertragGespeichert(AppDatenbank db) async {
+  final k = await _konten(db);
+  await _stichworte(db, [
+    _wort('Ruecklage', buchungskategorieUmbuchung, gegenkonto: k.tagesgeld),
+    _wort('Baeckerei', 'Lebensmittel'),
+    StichworteCompanion.insert(
+        position: 0,
+        stichwort: 'Sparen ~* Tagesgeld',
+        kategorie: buchungskategorieUmbuchung,
+        gegenkontoId: Value(k.tagesgeld),
+        nurText: const Value(true)),
+  ]);
+  await _zeileMitWahl(db, 'Sparen * Tagesgeld', 70, _tag(2026, 11, 9), k.tagesgeld,
+      gegenkonto: gegenkontoKeines);
+  await _zeileMitWahl(db, 'Ruecklage Einzahlung', 100, _tag(2026, 11, 5), k.tagesgeld,
+      gegenkonto: gegenkontoKeines);
+  await _zeileMitWahl(db, 'Ruecklage zurueck', -40, _tag(2026, 11, 20), k.tagesgeld,
+      gegenkonto: gegenkontoKeines);
+  // Das eigene Konto als gespeichertes Gegenkonto zählt wie „keines“.
+  await _zeileMitWahl(db, 'Ruecklage Rest', -25, _tag(2026, 11, 21), k.tagesgeld,
+      gegenkonto: k.tagesgeld);
+  await _zeile(db, 'Ruecklage Monat', 60, _tag(2026, 11, 6), k.tagesgeld);
+  // Gespeichert ist ein anderes eigenes Konto, nicht „Kein Übertrag“.
+  await _zeileMitWahl(db, 'Ruecklage Giro', 50, _tag(2026, 11, 12), k.tagesgeld,
+      gegenkonto: k.giro);
+  await _zeileMitWahl(db, 'Baeckerei Korn', -4.5, _tag(2026, 11, 7), k.giro,
+      gegenkonto: gegenkontoKeines);
+  await _zeileMitWahl(db, 'Ruecklage von Hand', -30, _tag(2026, 11, 8), k.tagesgeld,
+      gegenkonto: gegenkontoKeines, kategorie: buchungskategorieUmbuchung);
 }
 
 /// Nur das Girokonto der Umstellung, mit Stichwörtern wie in [_gruende].
@@ -795,6 +864,82 @@ void main() {
     expect(await _offen(tester, db), ['Zinsen']);
     expect(await _gebucht(tester, db, 'Einkauf'), einkauf);
     expect((await _gebucht(tester, db, 'Kiosk am Markt')).gegenkontoId, isNull);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Stichwort unter „Umbuchung“ mit dem eigenen Konto: Eingang und Abbuchung still als '
+      'Umbuchung ohne Gegenkonto; das eigene Konto als Gegenkonto bucht keines', (tester) async {
+    final (db, _) = await _start(tester, _eigenesKonto);
+    for (final text in ['Ruecklage Einzahlung', 'Ruecklage zurueck']) {
+      expect(_kategorie(tester, text), ['Umbuchung', 'Stichwort „Ruecklage“'], reason: text);
+      expect(_status(tester, text).last, 'neu', reason: text);
+    }
+    expect(find.text(uebertraegePruefenTitel), findsNothing);
+
+    await _tippe(tester, find.text('3 übernehmen'));
+    expect(await _offen(tester, db), isEmpty);
+    final konten = (await tester.runAsync(() => db.select(db.konten).get()))!;
+    int konto(String name) => konten.singleWhere((k) => k.name == name).id;
+    for (final (text, typ, kontoId) in [
+      ('Ruecklage Einzahlung', buchungstypUmbuchungZugang, konto('Tagesgeld')),
+      ('Ruecklage zurueck', buchungstypUmbuchungAbgang, konto('Tagesgeld')),
+      ('Umbuchung Rest', buchungstypUmbuchungAbgang, konto('Girokonto')),
+    ]) {
+      final b = await _gebucht(tester, db, text);
+      expect((b.typ, b.kategorie, b.kontoId, b.gegenkontoId),
+          (typ, buchungskategorieUmbuchung, kontoId, null), reason: text);
+    }
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Kein Übertrag“ gespeichert, das Stichwort bucht trotzdem als Umbuchung: die zweite '
+      'Zeile sagt es; jede andere Zeile wie bisher', (tester) async {
+    final (db, container) = await _start(tester, _keinUebertragGespeichert);
+    const trotz = 'trotz „Kein Übertrag“: Stichwort „Ruecklage“';
+    final (:lage, :alle) = _stand(container);
+    // Eingang, Abbuchung und das eigene Konto als gespeichertes Gegenkonto.
+    for (final text in ['Ruecklage Einzahlung', 'Ruecklage zurueck', 'Ruecklage Rest']) {
+      // Der ganze Hinweis steht auch als Tooltip an der Zelle: In der Spalte
+      // endet er vor dem Namen des Stichworts.
+      expect(_kategorie(tester, text), ['[$trotz]', 'Umbuchung', trotz], reason: text);
+      expect(_status(tester, text), ['neu'], reason: text);
+      final z = alle[await _id(tester, db, text)]!;
+      expect(stichwortumbuchungNachKeinemGegenkonto(lage, z), isNotNull, reason: text);
+    }
+    const trotzMaske = 'trotz „Kein Übertrag“: Stichwort „Sparen * Tagesgeld“';
+    expect(_kategorie(tester, 'Sparen * Tagesgeld'), ['[$trotzMaske]', 'Umbuchung', trotzMaske]);
+    // Ohne gespeicherte Wahl wie bisher.
+    expect(_kategorie(tester, 'Ruecklage Monat'), ['Umbuchung', 'Stichwort „Ruecklage“']);
+    // Ein anderes Konto gespeichert: Die Einordnung im Zustand nach „Kein
+    // Übertrag“ sähe die Umbuchung, gewählt ist aber das Giro – wie bisher.
+    final giro = alle[await _id(tester, db, 'Ruecklage Giro')]!;
+    expect(stichwortumbuchungNachKeinemGegenkonto(lage, giro), isNotNull);
+    expect(_kategorie(tester, 'Ruecklage Giro'), ['Umbuchung', 'Stichwort „Ruecklage“']);
+    // Gespeichertes „keines“, das Stichwort steht unter einer Ausgaben-Kategorie.
+    expect(_kategorie(tester, 'Baeckerei Korn'), ['Lebensmittel', 'Stichwort „Baeckerei“']);
+    // Gespeichertes „keines“ mit einer Kategorie von Hand.
+    expect(_kategorie(tester, 'Ruecklage von Hand'), ['Umbuchung', 'von Hand gewählt']);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Kein Übertrag“ gespeichert mit einem Konto: die zweite Zeile wie bisher',
+      (tester) async {
+    final (_, container) = await _start(tester, (db) async {
+      await db.delete(db.stichworte).go();
+      final giro = (await db.select(db.konten).getSingle()).id;
+      await _stichworte(db, [_wort('Ruecklage', buchungskategorieUmbuchung)]);
+      await _zeileMitWahl(db, 'Ruecklage Einzahlung', 100, _tag(2026, 11, 5), giro,
+          gegenkonto: gegenkontoKeines);
+      await _zeileMitWahl(db, 'Ruecklage zurueck', -40, _tag(2026, 11, 20), giro,
+          gegenkonto: giro);
+    });
+    expect(container.read(einordnungProvider).requireValue, isEmpty);
+    for (final text in ['Ruecklage Einzahlung', 'Ruecklage zurueck']) {
+      expect(_kategorie(tester, text), ['Umbuchung', 'Stichwort „Ruecklage“'], reason: text);
+    }
     expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });

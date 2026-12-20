@@ -5,6 +5,8 @@ library;
 
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
+import '../konten/kontensumme.dart';
+import '../konten/kontostand.dart' show centVon;
 import '../vermoegen/jahresendstand.dart';
 import 'archivquelle.dart';
 
@@ -170,6 +172,157 @@ Jahresendwerte jahresendwerte({
     kontostandIst: dezember.kontostand,
     automatischAm: dezember.automatischAm,
   );
+}
+
+/// Der Wert von `jahre.kontostand_quelle`, wenn der Kontostand laut Auszug die
+/// Summe der geführten Konten ist. Leer heißt: wie bisher, aus dem Vermögen
+/// oder von Hand.
+const kontostandQuelleKonten = 'konten';
+
+/// Ob der gespeicherte [kontostand] laut Auszug einer Zeile der
+/// Mehrjahresübersicht die Summe der geführten Konten ist: Die [quelle] der
+/// Zeile ist die der Konten, und es gibt einen Kontostand. Eine Quelle ohne
+/// Kontostand sagt nichts – ein geleerter Kontostand kann seine Quelle behalten
+/// haben.
+bool kontostandStammtAusKonten({required String? quelle, required double? kontostand}) =>
+    quelle == kontostandQuelleKonten && kontostand != null;
+
+/// Woher die Vorbelegung des Kontostands laut Auszug kommt.
+enum Kontostandherkunft {
+  /// Die Summe der geführten Konten laut Bank zum 31.12.
+  konten,
+
+  /// Der Stand zum 31.12. im Vermögen – die Summe der Positionen der Art
+  /// „Girokonto“.
+  vermoegen,
+}
+
+/// Die Summe der Konten zum 31.12., die der Abschluss anbietet, weil sie nicht
+/// ganz laut Bank feststeht: [wert] in Euro, [rechnerisch] die Konten, die
+/// darin nur mit ihrem rechnerischen Stand stehen.
+typedef Kontostandangebot = ({double wert, List<Kontoname> rechnerisch});
+
+/// Die Vorbelegung des Kontostands laut Auszug beim Abschluss eines Jahres.
+class Kontostandvorbelegung {
+  const Kontostandvorbelegung({
+    required this.herkunft,
+    this.wert,
+    this.angebot,
+    this.ohneStand = const [],
+    this.zaehlt = false,
+  });
+
+  final Kontostandherkunft herkunft;
+
+  /// Der vorbelegte Betrag; `null`, wenn es bei Herkunft „vermoegen“ keinen
+  /// Stand zum 31.12. gibt.
+  final double? wert;
+
+  /// Die Summe der Konten zum Übernehmen; nur bei Herkunft „vermoegen“.
+  final Kontostandangebot? angebot;
+
+  /// Die Konten, denen für die Summe zum 31.12. noch der Anfangsstand fehlt.
+  final List<Kontoname> ohneStand;
+
+  /// Ob zum 31.12. mindestens ein Konto zur Summe gehört. Nur dann spricht der
+  /// Abschluss von allen Konten statt vom Girokonto.
+  final bool zaehlt;
+}
+
+/// Die Vorbelegung des Kontostands laut Auszug beim Abschluss von [jahr] am
+/// [stichtag]. [k] ist die Summe der Konten am 31.12. des Jahres,
+/// [dezemberKontostand] der Kontostand aus dem Stand zum 31.12. im Vermögen.
+///
+/// Gehört zum 31.12. kein Konto zur Summe, bleibt es beim Vermögen wie vor
+/// den Konten. Steht die Summe ganz laut Bank fest, ist sie der Wert. Sonst
+/// bleibt das Vermögen der Wert: Rechnerische Stände sind kein Kontoauszug.
+/// Dann bietet der Abschluss die gemischte Summe an – aber nur, wenn der 31.12.
+/// vor dem [stichtag] liegt, sonst können noch Bewegungen bis zum Jahresende
+/// fehlen. Fehlt einem Konto der Anfangsstand, gibt es keine Summe; genannt
+/// werden dann diese Konten. Der Kontostand der Konten wird dabei nie aus dem
+/// Vermögen abgeleitet.
+Kontostandvorbelegung kontostandVorbelegung({
+  required int jahr,
+  required DateTime stichtag,
+  required Kontensumme k,
+  required double? dezemberKontostand,
+}) {
+  if (k.tag != jahresende(jahr)) {
+    throw ArgumentError.value(k.tag, 'k', 'Die Summe muss zum 31.12.$jahr gelten');
+  }
+  final vermoegen = Kontostandvorbelegung(
+    herkunft: Kontostandherkunft.vermoegen,
+    wert: dezemberKontostand,
+  );
+  if (k.zaehlt.isEmpty) return vermoegen;
+  final lautBank = k.lautBank;
+  if (lautBank != null) {
+    return Kontostandvorbelegung(
+      herkunft: Kontostandherkunft.konten,
+      wert: lautBank,
+      zaehlt: true,
+    );
+  }
+  final gemischt = k.gemischt;
+  return Kontostandvorbelegung(
+    herkunft: Kontostandherkunft.vermoegen,
+    wert: dezemberKontostand,
+    angebot: gemischt != null && k.vorStichtag(stichtag)
+        ? (wert: gemischt, rechnerisch: k.ohneLautBank)
+        : null,
+    ohneStand: k.ohneStand,
+    zaehlt: true,
+  );
+}
+
+/// Als was ein Betrag des Kontostands laut Auszug die Summe der Konten ist.
+enum Kontensummenart {
+  /// Die Summe der Konten ganz laut Bank – die Vorbelegung aus den Konten.
+  lautBank,
+
+  /// Die angebotene Summe der Konten, die nicht ganz laut Bank feststeht.
+  angebot,
+
+  /// Keine Summe der Konten: leer, aus dem Vermögen oder von Hand.
+  keine,
+}
+
+/// Als was [betrag] die Summe der Konten aus der [vorbelegung] ist. Ein
+/// Betrag ist sie, wenn er auf den Cent der Vorbelegung aus den Konten
+/// entspricht (ganz laut Bank) oder dem Angebot aus den Konten (nicht ganz
+/// laut Bank). Ein leerer Betrag und jeder andere ist keine Summe der Konten
+/// – auch dann nicht, wenn er nur dem Stand im Vermögen gleicht, denn der ist
+/// kein Kontoauszug der geführten Konten. Gleicht der Stand im Vermögen auf
+/// den Cent dem Angebot, ist der Betrag das Angebot.
+///
+/// Danach richtet sich, ob der Abschluss den Kontostand als Summe der Konten
+/// festhält und was der Dialog unter dem Feld dazu sagt; beides muss
+/// übereinstimmen.
+Kontensummenart kontensummenart(double? betrag, Kontostandvorbelegung vorbelegung) {
+  if (betrag == null) return Kontensummenart.keine;
+  bool gleich(double? wert) => wert != null && centVon(wert) == centVon(betrag);
+  if (vorbelegung.herkunft == Kontostandherkunft.konten && gleich(vorbelegung.wert)) {
+    return Kontensummenart.lautBank;
+  }
+  if (gleich(vorbelegung.angebot?.wert)) return Kontensummenart.angebot;
+  return Kontensummenart.keine;
+}
+
+/// Der Kontostand laut Auszug, den eine Neuberechnung eines archivierten
+/// Jahres aus den Konten einträgt; `null`, wenn er nicht aus den Konten kommt.
+///
+/// Einen Wert gibt es genau dann, wenn der [bisher] festgehaltene Kontostand
+/// fehlt, zum 31.12. mindestens ein Konto zur Summe gehört, die [vorbelegung]
+/// aus den Konten stammt – die Summe also ganz laut Bank feststeht – und sie
+/// einen Wert hat. Ein vorhandener Kontostand wird nie ersetzt, und ein
+/// rechnerischer Stand ist kein Kontoauszug.
+double? kontostandNachtrag({
+  required double? bisher,
+  required Kontostandvorbelegung? vorbelegung,
+}) {
+  if (bisher != null || vorbelegung == null) return null;
+  if (!vorbelegung.zaehlt || vorbelegung.herkunft != Kontostandherkunft.konten) return null;
+  return vorbelegung.wert;
 }
 
 /// Worauf der Abschlussdialog hinweist; keine Warnung sperrt den Abschluss.

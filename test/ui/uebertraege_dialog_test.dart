@@ -29,6 +29,7 @@ import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -940,8 +941,10 @@ void main() {
     expect(find.byType(UebertraegeDialog), findsOneWidget);
     expect(app.protokoll, ['Sicherung', {karten[0]}, {karten[1]}, {karten[2]}]);
     expect(_baender(tester), contains(uebersprungenText(2)));
-    expect(uebersprungenText(2),
-        '2 Einträge wurden übersprungen, weil sich ihre Lage geändert hat.');
+    expect(
+        uebersprungenText(2),
+        '2 Einträge wurden nicht übernommen, weil frühere Schritte sie verändert haben – '
+        'prüfe sie und übernimm sie dann.');
     // Das Band steht gleich unter dem Kopf.
     final band = _imDialog(find.byWidgetPredicate(
         (w) => w is Hinweisband && w.text == uebersprungenText(2)));
@@ -967,8 +970,10 @@ void main() {
     await _uebernimm(tester);
     expect(find.byType(UebertraegeDialog), findsOneWidget);
     expect(_baender(tester), contains(uebersprungenText(1)));
-    expect(uebersprungenText(1),
-        '1 Eintrag wurde übersprungen, weil sich seine Lage geändert hat.');
+    expect(
+        uebersprungenText(1),
+        '1 Eintrag wurde nicht übernommen, weil ein früherer Schritt ihn verändert hat – '
+        'prüfe ihn und übernimm ihn dann.');
     expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });
@@ -1867,6 +1872,49 @@ void main() {
     expect(tester.getSize(_imDialog(find.byType(Form))).width, lessThanOrEqualTo(920));
     await tester.ensureVisible(_imDialog(find.text(koepfe.last)));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('1100 × 700: das Band nach „Übernehmen“ zeigt den ganzen Satz und bleibt im '
+      'Dialog', (tester) async {
+    final app = await _start(tester);
+    tester.view.physicalSize = const Size(1100, 700);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    await _oeffne(tester);
+    final gutschriften = [
+      for (final m in [9, 10]) await _zeile(tester, app.db, 'Gutschrift Sparen', m),
+    ];
+    app.lauf.beimSichern = () =>
+        (app.db.delete(app.db.importzeilen)..where((z) => z.id.isIn(gutschriften))).go();
+    await _uebernimm(tester);
+    expect(_baender(tester), contains(uebersprungenText(2)));
+    final band = _imDialog(find.byWidgetPredicate(
+        (w) => w is Hinweisband && w.text == uebersprungenText(2)));
+    final satz = find.descendant(of: band, matching: find.text(uebersprungenText(2)));
+    // Der Satz darf umbrechen, aber nie abgeschnitten werden: ohne Zeilengrenze,
+    // und jedes Zeichen liegt innerhalb des Absatzes.
+    final absatz = tester.renderObject<RenderParagraph>(satz);
+    expect(absatz.softWrap, isTrue);
+    expect(absatz.maxLines, isNull);
+    expect(absatz.didExceedMaxLines, isFalse);
+    final kaesten = absatz.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: uebersprungenText(2).length));
+    expect(kaesten, isNotEmpty);
+    for (final k in kaesten) {
+      expect(k.right, lessThanOrEqualTo(absatz.size.width + 0.5));
+      expect(k.bottom, lessThanOrEqualTo(absatz.size.height + 0.5));
+    }
+    // Satz im Band, Band im Dialog.
+    final rahmen = tester.getRect(_imDialog(find.byType(Form)));
+    final bandRechteck = tester.getRect(band);
+    final satzRechteck = tester.getRect(satz);
+    expect(satzRechteck.left, greaterThanOrEqualTo(bandRechteck.left));
+    expect(satzRechteck.right, lessThanOrEqualTo(bandRechteck.right));
+    expect(satzRechteck.bottom, lessThanOrEqualTo(bandRechteck.bottom));
+    expect(bandRechteck.left, greaterThanOrEqualTo(rahmen.left));
+    expect(bandRechteck.right, lessThanOrEqualTo(rahmen.right));
     expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });

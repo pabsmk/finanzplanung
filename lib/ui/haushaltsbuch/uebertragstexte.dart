@@ -48,6 +48,12 @@ String kurzgrund(Zuordnung z) => switch (z.uebertragsgrund) {
 String kurzgrundUebertragMit(Uebertragslage lage, Zuordnung z) =>
     'Übertrag mit „${_name(lage, z.gegenkontoId!)}“';
 
+/// Die zweite Zeile einer Zeile, an der „Kein Übertrag“ gespeichert ist und
+/// die ihr Stichwort [stichwort] trotzdem als Umbuchung bucht. Das Neue steht
+/// vorn: Ein langer Text endet in der schmalen Spalte mit „…“.
+String kurzgrundTrotzKeinUebertrag(String stichwort) =>
+    'trotz „Kein Übertrag“: Stichwort „$stichwort“';
+
 /// Der Chip der Statusspalte an einer zurückgehaltenen Zeile.
 String statuszeilentext(Statuszeile s) => switch (s) {
       Statuszeile.moeglicherUebertrag || Statuszeile.gleichesStichwort => 'Übertrag? – prüfen',
@@ -198,7 +204,12 @@ String kreditkartentext(String karte) => 'Diese Abbuchung bezahlt Umsätze, die 
     'Soll sie Ausgabe bleiben, wähle „Kein Übertrag – normal buchen“ und buche den Eingang auf '
     'der Karte als Umbuchung.';
 
-/// Was eine vollständige Wahl bewirkt.
+/// Was eine vollständige Wahl bewirkt. Bei „Kein Übertrag“ sagt der Satz,
+/// dass die App die Zeile wie eine normale Einnahme oder Ausgabe einordnet –
+/// außer die Einordnung bucht sie danach wegen ihres Stichworts doch als
+/// Umbuchung (das meldet [Wirkungszeile.stichwortumbuchung]); dann nennt er
+/// das Stichwort, die Umbuchung ohne oder mit dem Konto des Stichworts und
+/// wie die Zeile stattdessen Einnahme oder Ausgabe wird.
 String wirkungssatz(Uebertragslage lage, Wirkungszeile w) {
   String y() => _name(lage, w.gegenkonto!);
   final betrag = euro(w.cent / 100);
@@ -230,10 +241,24 @@ String wirkungssatz(Uebertragslage lage, Wirkungszeile w) {
           ? '$anfang. Kommt der Auszug von „${y()}“, verbindet die App beides.'
           : '$anfang; auf „${y()}“ steht der Eingang als Umbuchung.';
     case Uebertragsziel.keinUebertrag:
-      const anfang = 'Danach ordnet die App diese Zeile wie eine normale Einnahme oder Ausgabe ein';
-      if (w.ohneAndereSeite) return '$anfang.';
-      return '$anfang; „${w.textAndereSeite}“ auf „${_name(lage, w.kontoAndereSeite!)}“ bleibt, '
-          'wie es ist.';
+      final andere = w.ohneAndereSeite
+          ? ''
+          : '; „${w.textAndereSeite}“ auf „${_name(lage, w.kontoAndereSeite!)}“ bleibt, '
+              'wie es ist';
+      final u = w.stichwortumbuchung;
+      if (u == null) {
+        return 'Danach ordnet die App diese Zeile wie eine normale Einnahme oder Ausgabe '
+            'ein$andere.';
+      }
+      // Die Zeile bleibt wegen ihres Stichworts eine Umbuchung.
+      final art = u.zugang ? 'Einnahme' : 'Ausgabe';
+      final g = u.gegenkonto;
+      final wie = g == null
+          ? 'ohne Gegenkonto'
+          : '${u.zugang ? 'von' : 'auf'} „${_name(lage, g)}“';
+      return 'Danach bucht die App diese Zeile wegen des Stichworts '
+          '„${anzeigetext(u.stichwort.stichwort)}“ als Umbuchung $wie – sie zählt nicht als '
+          '$art$andere. Soll sie $art sein, wähle in der Zeile selbst eine Kategorie.';
     case Uebertragsziel.geldVon:
       return 'Danach zählt der Eingang nicht als Einnahme. Kommt der Auszug des anderen Kontos, '
           'verbindet die App beides.';
@@ -334,11 +359,14 @@ String _stichworttext(Uebertragslage lage, int id) =>
 
 const ohneWahlText = 'Einträge ohne Wahl bleiben offen.';
 
-/// Der Hinweis, wenn beim Anwenden Einträge übersprungen wurden.
+/// Der Hinweis, wenn beim Anwenden Einträge übersprungen wurden. Er nennt die
+/// Ursache – ein vorher angewendeter Eintrag hat die Lage verändert – und sagt,
+/// was zu tun ist, damit niemand denkt, die Einträge seien verloren.
 String uebersprungenText(int eintraege) => eintraege == 1
-    ? '1 Eintrag wurde übersprungen, weil sich seine Lage geändert hat.'
-    : '${ganzzahlText(eintraege)} Einträge wurden übersprungen, weil sich ihre Lage geändert '
-        'hat.';
+    ? '1 Eintrag wurde nicht übernommen, weil ein früherer Schritt ihn verändert hat – '
+        'prüfe ihn und übernimm ihn dann.'
+    : '${ganzzahlText(eintraege)} Einträge wurden nicht übernommen, weil frühere Schritte '
+        'sie verändert haben – prüfe sie und übernimm sie dann.';
 
 /// Die Fehlerzeile, wenn nach einem geschriebenen Eintrag der neue Stand nicht
 /// lädt: Was bis dahin angewendet ist, bleibt gebucht. [grund] ist der kurze
@@ -358,9 +386,12 @@ const schliessenText = 'Schließen';
 // Stichwortdialog und Liste
 // ---------------------------------------------------------------------------
 
+/// Der Hilfetext unter „Gegenkonto“ im Stichwortdialog: was das gewählte
+/// Konto bewirkt, auch wenn es das Konto ist, auf dem der Umsatz steht.
 const stichwortGegenkontoHilfe = 'Das eigene Konto, auf das das Geld geht. Mit „Umbuchung“ '
     'zählt der Umsatz nicht als Ausgabe; mit einer Ausgaben-Kategorie bleibt er Ausgabe '
-    '(Sparrate auf ein Sparkonto).';
+    '(Sparrate auf ein Sparkonto). Auf diesem Konto selbst bucht die App mit „Umbuchung“ '
+    'Eingänge und Abbuchungen mit dem Stichwort als Umbuchung, auch ohne Gegenbuchung.';
 const stichwortHinweisErsterSatz =
     'Steht das Stichwort im Text einer Buchung, bekommt sie diese Kategorie.';
 const stichwortHinweisMehrereKonten = 'Das erste passende Stichwort zählt. Bei einem Eingang '

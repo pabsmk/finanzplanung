@@ -1,7 +1,9 @@
+import '../../core/excel/datum.dart' show nurDatum;
 import '../budget/budget.dart' show kategorieKreditraten;
 import '../konten/konten.dart' show gegenkontoKeines, istSparkonto;
 import '../kontoimport/kontoimport.dart' show Importziel;
 import '../posten/zusammenfuehren.dart';
+import '../vermoegen/kontoverknuepfung.dart' show waehlbareKonten;
 import '../versicherungen/versicherungscheck.dart' show kategorieVersicherungen;
 import '../zuschuesse/zuschuesse.dart' show kategorieKindergeld, kategorienNettoeinkommen;
 
@@ -102,6 +104,11 @@ enum Befundart {
   /// Ein Gegenkonto, Zielkonto oder verknüpftes Konto, das es nicht gibt.
   kontoverweisUnbekannt,
 
+  /// Ein Konto, das es gibt, ist mit mehreren Vermögenspositionen verknüpft.
+  /// Ein Konto gehört zu genau einer Position; die mit der kleinsten id
+  /// behält es.
+  kontoAnMehrerenPositionen,
+
   /// Abgleiche, Einlesevorgänge oder Einträge im Importverlauf ohne Konto.
   kontozeileOhneKonto,
 
@@ -146,7 +153,8 @@ enum Abhilfe {
   /// Die betroffenen Zeilen löschen; bei einer Handwahl nur die Wahl, bei
   /// einem Stichwort nur der gemerkte Vertrag oder Kredit; bei einem
   /// Kontoverweis nur der Verweis, bei einem halben Anfangsstand nur
-  /// Anfangsstand und Anfangsdatum.
+  /// Anfangsstand und Anfangsdatum, bei einem Konto an mehreren
+  /// Vermögenspositionen nur die Verknüpfung aller außer der ersten Position.
   loeschen,
 
   /// Die fehlende Kategorie wieder in ihre Liste aufnehmen.
@@ -207,6 +215,7 @@ class Befund {
     required this.abhilfen,
     this.staende,
     this.buchungstyp,
+    this.kontoId,
   });
 
   final Befundart art;
@@ -215,9 +224,9 @@ class Befund {
   /// Zahlungsart; bei Zeilen ohne Haupteintrag die Tabelle der Zeilen, bei
   /// geteilten Einträgen ihre Bezeichnung; bei bewegungOhneKonto und
   /// kontoverweisUnbekannt die Kennung des fehlenden Kontos als Text, bei
-  /// kontozeileOhneKonto die Tabelle, bei anfangsstandHalb und
-  /// bewegungAnEigenesKonto der Name des Kontos; leer bei
-  /// bestandskontoUngueltig und hauptkontoUngueltig.
+  /// kontozeileOhneKonto die Tabelle, bei anfangsstandHalb,
+  /// kontoAnMehrerenPositionen und bewegungAnEigenesKonto der Name des
+  /// Kontos; leer bei bestandskontoUngueltig und hauptkontoUngueltig.
   final String bezug;
 
   /// Bei Kategorien: ob die Liste der Einnahmen (`true`) oder die der
@@ -241,6 +250,10 @@ class Befund {
   /// Nur bei [Befundart.bewegungAnEigenesKonto]: der Typ der Buchungen
   /// (`buchungstypAusgabe`, `buchungstypEinnahme` oder `buchungstypErstattung`).
   final String? buchungstyp;
+
+  /// Nur bei [Befundart.kontoAnMehrerenPositionen]: die id des Kontos, mit
+  /// dem die Positionen der [zeilen] verknüpft sind.
+  final int? kontoId;
 }
 
 /// Eine erfasste Zahlung. [kredit] sagt, wohin die Zahlungsart zeigt: auf
@@ -360,6 +373,7 @@ class Datenbestand {
     this.kontoverweise = const [],
     this.ohneKontoId = const [],
     this.stichwortziele = const {},
+    this.zielkontenAusgaben = const {},
   });
 
   /// Die Namen aller Verträge bzw. Kredite; ein mehrfach vergebener Name
@@ -402,6 +416,11 @@ class Datenbestand {
   /// Das Ziel jedes Stichworts („Haushaltsbuch“ oder „Zahlungen“) nach seiner
   /// id – wie es in der Spalte `ziel` steht.
   final Map<int, String> stichwortziele;
+
+  /// Das Zielkonto jeder Ausgabe, die eines nennt, nach der id der Ausgabe –
+  /// so, wie es in der Spalte `zielkonto_id` steht. Ausgaben ohne Zielkonto
+  /// fehlen.
+  final Map<int, int> zielkontenAusgaben;
 }
 
 /// Der Befund für eine Datei, an der SQLite die [meldungen] bemängelt.
@@ -431,6 +450,7 @@ List<Befund> pruefeDaten(Datenbestand b) => [
       ..._handwahlenOhneZiel(b),
       ..._stichwoerterOhneZiel(b),
       ..._kontoverweiseUnbekannt(b),
+      ..._kontenAnMehrerenPositionen(b),
       ..._kontozeilenOhneKonto(b),
       ..._halbeAnfangsstaende(b),
       ..._bewegungenAnEigeneKonten(b),
@@ -615,6 +635,39 @@ List<Befund> _kontoverweiseUnbekannt(Datenbestand b) {
   ];
 }
 
+/// Je Konto, das es gibt und das mit mindestens zwei Vermögenspositionen
+/// verknüpft ist, ein Befund – nach (position, id) der Konten, geschlossene
+/// eingeschlossen. Die Zeilen sind die Positionen nach ihrer id; die erste
+/// behält die Verknüpfung. Ein Verweis auf ein Konto, das es nicht gibt,
+/// gehört zu [_kontoverweiseUnbekannt].
+List<Befund> _kontenAnMehrerenPositionen(Datenbestand b) {
+  final konten = {for (final k in b.konten) k.id: k};
+  final jeKonto = <int, List<Pruefkontoverweis>>{};
+  for (final v in b.kontoverweise) {
+    if (!v.eigenes &&
+        v.tabelle == Prueftabelle.vermoegenspositionen &&
+        konten.containsKey(v.konto)) {
+      jeKonto.putIfAbsent(v.konto, () => []).add(v);
+    }
+  }
+  final mehrfach = [
+    for (final MapEntry(key: konto, value: positionen) in jeKonto.entries)
+      if (positionen.length > 1) konten[konto]!,
+  ]..sort(_nachPosition);
+  return [
+    for (final k in mehrfach)
+      Befund(
+        art: Befundart.kontoAnMehrerenPositionen,
+        bezug: k.name,
+        kontoId: k.id,
+        zeilen: [
+          for (final v in jeKonto[k.id]!..sort((x, y) => x.id.compareTo(y.id))) _verweiszeile(v),
+        ],
+        abhilfen: const {Abhilfe.loeschen},
+      ),
+  ];
+}
+
 /// Je Tabelle ein Befund für Abgleiche, Einlesevorgänge und Einträge im
 /// Importverlauf, deren Konto es nicht gibt (auch 0).
 List<Befund> _kontozeilenOhneKonto(Datenbestand b) {
@@ -693,7 +746,10 @@ List<Befund> _bewegungenAnEigeneKonten(Datenbestand b) {
 /// (position, id). Leer heißt: kein Knopf „Zuordnen …“.
 ///
 /// Ein geschlossenes Konto kommt nur in Frage, wenn keine Zeile des Befunds
-/// nach seiner Schließung liegt.
+/// nach seiner Schließung liegt. Einer Vermögensposition bietet es dieselben
+/// Konten an wie das Feld „Geführtes Konto“ – offen, keine Kreditkarte, mit
+/// keiner anderen Position verknüpft –, und das nur, wenn der Befund genau
+/// eine Position nennt.
 List<Pruefkonto> zuordenbareKonten(Befund befund, Datenbestand bestand) {
   final zeilen = befund.zeilen;
   final grundmenge = [
@@ -787,7 +843,34 @@ List<Pruefkonto> zuordenbareKonten(Befund befund, Datenbestand bestand) {
               if (istSparkonto(k.art) && k.anfangsstand != null && k.anfangsstandAm != null) k,
           ];
         case Prueftabelle.vermoegenspositionen:
-          return offen;
+          // Ein Konto gehört zu genau einer Position: Mehrere Positionen auf
+          // einmal bekämen alle dasselbe Konto – dann bleibt nur „Verweis
+          // entfernen“.
+          if (zeilen.length > 1) return const [];
+          final nachId = {for (final k in bestand.konten) k.id: k};
+          // Dieselbe Wahl wie das Feld „Geführtes Konto“ im Positionsdialog.
+          final waehlbar = waehlbareKonten(
+            [
+              for (final k in bestand.konten)
+                (
+                  id: k.id,
+                  art: k.art,
+                  position: k.position,
+                  geschlossenAm: k.geschlossenAm,
+                  anfang: switch ((k.anfangsstand, k.anfangsstandAm)) {
+                    (final stand?, final am?) => (stand: stand, am: nurDatum(am)),
+                    _ => null,
+                  },
+                ),
+            ],
+            [
+              for (final v in bestand.kontoverweise)
+                if (!v.eigenes && v.tabelle == Prueftabelle.vermoegenspositionen)
+                  (id: v.id, kontoId: v.konto),
+            ],
+            int.tryParse(zeilen.single.kennung),
+          );
+          return [for (final k in waehlbar) nachId[k.id]!];
       }
       return const [];
     case _:
@@ -1152,14 +1235,25 @@ List<Befund> _fehlendeFesteKategorien(Datenbestand b) {
 
 /// Früher geteilte Einträge, die sich zusammenführen lassen – Einnahmen vor
 /// Ausgaben, dann nach Bezeichnung.
+///
+/// Eine Kette bilden nur Ausgaben mit demselben Zielkonto (oder alle ohne),
+/// genau wie beim Zusammenführen selbst: Das Zielkonto gilt für den ganzen
+/// Verlauf, und eine Kette mit verschiedenen Zielkonten lehnte es ab.
 List<Befund> _geteiltePosten(Datenbestand b) {
   final befunde = <Befund>[];
   for (final tabelle in const [Prueftabelle.einnahmen, Prueftabelle.ausgaben]) {
-    final ketten = zusammenfuehrbareKetten([
-      for (final p in b.posten)
-        if (p.tabelle == tabelle) p,
-    ])
-      ..sort((x, y) {
+    final jeZielkonto = <int?, List<Pruefposten>>{};
+    for (final p in b.posten) {
+      if (p.tabelle != tabelle) continue;
+      // Einnahmen haben nie ein Zielkonto; ihre ids zählen nicht als Ausgaben.
+      final ziel = tabelle == Prueftabelle.ausgaben ? b.zielkontenAusgaben[p.id] : null;
+      (jeZielkonto[ziel] ??= []).add(p);
+    }
+    // Über alle Zielkonten hinweg sortiert, damit die Befunde so stehen wie
+    // ohne Zielkonten.
+    final ketten = [
+      for (final gruppe in jeZielkonto.values) ...zusammenfuehrbareKetten(gruppe),
+    ]..sort((x, y) {
         final nachName = x.first.bezeichnung.compareTo(y.first.bezeichnung);
         return nachName != 0 ? nachName : x.first.id.compareTo(y.first.id);
       });

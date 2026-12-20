@@ -14,6 +14,7 @@ import 'package:finanzplanung/ui/haushaltsbuch/uebertragstexte.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/formularzeile.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -472,6 +473,48 @@ void main() {
     expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });
+
+  for (final (breite, hoehe) in const [(1440.0, 900.0), (1100.0, 700.0)]) {
+    testWidgets('${breite.round()} × ${hoehe.round()}: der Hilfetext unter „Gegenkonto“ steht '
+        'ganz da, mit allen drei Sätzen', (tester) async {
+      final (_, container) = await _start(tester, _mehrereKonten);
+      tester.view.physicalSize = Size(breite, hoehe);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpAndSettle();
+      // „Sparuebertrag“: Umbuchung mit Gegenkonto Tagesgeld.
+      await _oeffne(tester, 3);
+      expect(_feld(tester).angebot.gesperrt, isFalse);
+      expect(_feld(tester).wert, _kontoId(container, 'Tagesgeld'));
+      expect(
+          stichwortGegenkontoHilfe,
+          'Das eigene Konto, auf das das Geld geht. Mit „Umbuchung“ zählt der Umsatz nicht als '
+          'Ausgabe; mit einer Ausgaben-Kategorie bleibt er Ausgabe (Sparrate auf ein '
+          'Sparkonto). Auf diesem Konto selbst bucht die App mit „Umbuchung“ Eingänge und '
+          'Abbuchungen mit dem Stichwort als Umbuchung, auch ohne Gegenbuchung.');
+      final hilfe = _imDialog(find.text(stichwortGegenkontoHilfe));
+      expect(hilfe, findsOneWidget);
+      await tester.ensureVisible(hilfe);
+      await tester.pumpAndSettle();
+      // Der Text darf umbrechen, aber nie abgeschnitten werden: Jedes Zeichen
+      // liegt innerhalb des Absatzes, der Absatz unter dem Feld und im Bild.
+      final absatz = tester.renderObject<RenderParagraph>(hilfe);
+      expect(absatz.didExceedMaxLines, isFalse);
+      final kaesten = absatz.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: stichwortGegenkontoHilfe.length));
+      expect(kaesten, isNotEmpty);
+      for (final k in kaesten) {
+        expect(k.right, lessThanOrEqualTo(absatz.size.width + 0.5));
+        expect(k.bottom, lessThanOrEqualTo(absatz.size.height + 0.5));
+      }
+      final feld = _imDialog(find.byType(Gegenkontofeld));
+      expect(tester.getRect(hilfe).left, greaterThanOrEqualTo(tester.getRect(feld).left));
+      expect(tester.getRect(hilfe).right, lessThanOrEqualTo(tester.getRect(feld).right));
+      expect(tester.getRect(hilfe).bottom, lessThanOrEqualTo(hoehe));
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+  }
 }
 
 /// Gibt dem Stichwort „Beides“ ein Gegenkonto auf dem Tagesgeld und öffnet es

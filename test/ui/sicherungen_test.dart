@@ -475,7 +475,8 @@ void main() {
           'Alle Buchungen und Zahlungen stehen dann bei einem einzigen Konto „Girokonto“. '
           'Deine Konten, Anfangsstände, Abgleiche, gemerkten Spalten und der Importverlauf '
           'sind nicht mehr da – schon Übernommenes erscheint beim nächsten Einlesen wieder '
-          'als „bereits erfasst“.';
+          'als „bereits erfasst“. Zielkonten von Sparraten und Verknüpfungen von '
+          'Vermögenspositionen fehlen danach.';
       const allgemein = 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
           'Wiederherstellen stellt die App sie auf den heutigen Stand um.';
       expect(umstellungsband(0), isNull);

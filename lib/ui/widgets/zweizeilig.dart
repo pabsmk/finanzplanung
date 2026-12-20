@@ -12,6 +12,7 @@ class Zweizeilig extends StatelessWidget {
     this.ganz = false,
     this.obenFarbe = AppFarben.textPrimaer,
     this.untenFarbe = AppFarben.textSekundaer,
+    this.obenNormal = false,
   });
 
   final String oben;
@@ -28,6 +29,10 @@ class Zweizeilig extends StatelessWidget {
   /// Farbe der unteren Zeile; ohne Angabe wie bisher die Nebenfarbe.
   final Color untenFarbe;
 
+  /// Die obere Zeile in normaler Schrift statt betont – wie eine einzeilige
+  /// Textzelle, unter die eine kleine Zeile kommt; ohne Angabe betont.
+  final bool obenNormal;
+
   Widget _zeile(String inhalt, TextStyle? stil) {
     if (!ganz) return Text(inhalt, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
     return FittedBox(
@@ -40,11 +45,12 @@ class Zweizeilig extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final obenSchrift = obenNormal ? text.bodyMedium : text.labelLarge;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: rechts ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
-        _zeile(oben, text.labelLarge?.copyWith(color: obenFarbe)),
+        _zeile(oben, obenSchrift?.copyWith(color: obenFarbe)),
         _zeile(unten, text.bodySmall?.copyWith(color: untenFarbe)),
       ],
     );

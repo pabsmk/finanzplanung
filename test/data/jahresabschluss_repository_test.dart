@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -607,6 +608,44 @@ void main() {
       expect(danach, bisher);
     });
 
+    test('ein Abschluss mit der Summe der Konten: Die Rücknahme entfernt seine Zeile', () async {
+      await repo.jahrAbschliessen(
+        werte: _voll(2026, abgeschlossenAm: DateTime.utc(2027, 1, 10))
+            .copyWith(kontostandIst: const Value(31100), kontostandQuelle: const Value('konten')),
+        anfangssaldo: 31100,
+      );
+      expect((await zeile(2026))!.kontostandQuelle, 'konten');
+      // Der Merkwert behält seine Fassung; einer aus der Zeit vor den Konten
+      // lässt sich so weiter lesen.
+      final json = jsonDecode(await db.einstellung(Einstellung.abschlussVorher))
+          as Map<String, dynamic>;
+      expect(json['version'], 1);
+
+      await repo.abschlussZuruecknehmen();
+
+      expect(await zeile(2026), isNull);
+      expect(await db.einstellung(Einstellung.anfangssaldo), '12345.67');
+    });
+
+    test('ein Abschluss mit der Summe der Konten über einer nachgetragenen Zeile: '
+        'Die Rücknahme bringt deren leere Quelle zurück', () async {
+      await repo.speichereJahr(_voll(2026, abgeschlossenAm: DateTime.utc(2025, 3, 1)));
+      final bisher = (await zeile(2026))!;
+      expect(bisher.kontostandQuelle, isNull);
+      await repo.jahrAbschliessen(
+        werte: _voll(2026, abgeschlossenAm: DateTime.utc(2027, 1, 10))
+            .copyWith(kontostandIst: const Value(31100), kontostandQuelle: const Value('konten')),
+        anfangssaldo: 31100,
+      );
+      expect((await zeile(2026))!.kontostandQuelle, 'konten');
+
+      await repo.abschlussZuruecknehmen();
+
+      final zurueck = (await zeile(2026))!;
+      expect(zurueck.kontostandQuelle, isNull);
+      expect(zurueck, bisher);
+    });
+
     test('ein weitergeblättertes Steuerjahr bleibt, eine alte Liste beginnt neu', () async {
       await db.setzeEinstellung(Einstellung.checklisteJahr, '2025');
       await abschliessen(2026);
@@ -785,6 +824,215 @@ void main() {
     test('für ein Jahr ohne Zeile gibt es einen Fehler', () async {
       await expectLater(repo.ausIstNeuBerechnen(2026, ist: ist), throwsA(isA<StateError>()));
       expect(await jahre(), isEmpty);
+    });
+
+    group('mit der Summe der Konten zum 31.12.', () {
+      // Ganz laut Bank: der Wert aus den Konten.
+      const ausKonten = Kontostandvorbelegung(
+        herkunft: Kontostandherkunft.konten,
+        wert: 31100,
+        zaehlt: true,
+      );
+      // Ein Konto zählt, steht aber nur rechnerisch da: der Wert aus dem
+      // Vermögen, dazu ein Angebot.
+      const ausVermoegen = Kontostandvorbelegung(
+        herkunft: Kontostandherkunft.vermoegen,
+        wert: 2480.3,
+        angebot: (wert: 31080, rechnerisch: [(id: 3, name: 'Visa')]),
+        zaehlt: true,
+      );
+      // Kein Konto zählt: wie vor den Konten.
+      const ohneKonto = Kontostandvorbelegung(herkunft: Kontostandherkunft.vermoegen, wert: 2480.3);
+
+      /// Eine nachgetragene Zeile ohne Kontostand laut Auszug.
+      Future<void> ohneKontostand() =>
+          repo.speichereJahr(_voll(2026).copyWith(kontostandIst: const Value(null)));
+
+      test('füllt einen leeren Kontostand aus den Konten, auch ohne Stand zum 31.12.', () async {
+        await ohneKontostand();
+        final vorher = (await zeile(2026))!;
+
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, kontostand: ausKonten);
+
+        final z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (31100.0, 'konten'));
+        // Ohne Stand bleiben Vermögen und Tag des Stands.
+        expect((z.gesamtvermoegen, z.standZum), (vorher.gesamtvermoegen, vorher.standZum));
+      });
+
+      test('mit Stand zum 31.12.: Vermögen von dort, der Kontostand aus den Konten', () async {
+        await ohneKontostand();
+
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, stand: stand, kontostand: ausKonten);
+
+        final z = (await zeile(2026))!;
+        expect((z.gesamtvermoegen, z.schulden), (71900.0, 11320.15));
+        expect((z.kontostandIst, z.kontostandQuelle), (31100.0, 'konten'));
+      });
+
+      test('zählt ein Konto, steht die Summe aber nicht ganz laut Bank: bleibt er leer',
+          () async {
+        await ohneKontostand();
+
+        await repo.ausIstNeuBerechnenMitKonten(
+            2026, ist: ist, stand: stand, kontostand: ausVermoegen);
+
+        final z = (await zeile(2026))!;
+        // Der Stand gilt für das Vermögen, sein Kontostand aber nicht.
+        expect(z.gesamtvermoegen, 71900.0);
+        expect((z.kontostandIst, z.kontostandQuelle), (null, null));
+      });
+
+      test('ein vorhandener Kontostand bleibt samt Quelle', () async {
+        await repo.speichereJahr(_voll(2026));
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, stand: stand, kontostand: ausKonten);
+        var z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (2315.87, null));
+
+        await db.customStatement(
+            "UPDATE jahre SET kontostand_quelle = 'konten' WHERE jahr = 2026");
+        await repo.ausIstNeuBerechnenMitKonten(
+            2026, ist: ist, stand: stand, kontostand: ausVermoegen);
+        z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (2315.87, 'konten'));
+      });
+
+      test('ohne zählendes Konto wie bisher aus dem Stand, ohne Quelle', () async {
+        await ohneKontostand();
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, stand: stand, kontostand: ohneKonto);
+        var z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (2480.3, null));
+
+        // Ohne Stand bleibt er leer – wie ohne Vorbelegung.
+        await repo.speichereJahr(
+          const JahreCompanion(jahr: Value(2026), kontostandIst: Value(null)),
+          bisherigesJahr: 2026,
+        );
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, kontostand: ohneKonto);
+        z = (await zeile(2026))!;
+        expect(z.kontostandIst, isNull);
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, stand: stand, kontostand: null);
+        z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (2480.3, null));
+      });
+
+      test('ohne zählendes Konto: der Wert aus dem Stand trägt eine stehen gebliebene Quelle '
+          '„Konten“ nicht weiter', () async {
+        // Ein leerer Kontostand, an dem noch die Quelle der Konten steht.
+        Future<void> leerMitQuelle() async {
+          await repo.speichereJahr(
+            const JahreCompanion(jahr: Value(2026), kontostandIst: Value(null)),
+            bisherigesJahr: 2026,
+          );
+          await db.customStatement(
+              "UPDATE jahre SET kontostand_quelle = 'konten' WHERE jahr = 2026");
+          final z = (await zeile(2026))!;
+          expect((z.kontostandIst, z.kontostandQuelle), (null, 'konten'));
+        }
+
+        await ohneKontostand();
+        await leerMitQuelle();
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, stand: stand, kontostand: ohneKonto);
+        var z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (2480.3, null));
+
+        // Ebenso ohne Vorbelegung.
+        await leerMitQuelle();
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, stand: stand, kontostand: null);
+        z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (2480.3, null));
+
+        // Ohne Stand wird nichts nachgetragen; die Quelle bleibt, wie sie ist.
+        await leerMitQuelle();
+        await repo.ausIstNeuBerechnenMitKonten(2026, ist: ist, kontostand: ohneKonto);
+        z = (await zeile(2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (null, 'konten'));
+      });
+    });
+  });
+
+  group('Quelle des Kontostands beim Bearbeiten', () {
+    /// Ein abgeschlossenes Jahr, dessen Kontostand die Summe der Konten ist.
+    Future<JahrZeile> ausKonten() async {
+      await repo.speichereJahr(
+        _voll(2026).copyWith(
+          kontostandIst: const Value(31100),
+          kontostandQuelle: const Value('konten'),
+        ),
+      );
+      return (await zeile(2026))!;
+    }
+
+    Future<void> bearbeiten(JahreCompanion daten, {int bisher = 2026}) =>
+        repo.speichereJahr(daten, bisherigesJahr: bisher);
+
+    test('bleibt, solange der Kontostand auf den Cent gleich bleibt', () async {
+      final vorher = await ausKonten();
+
+      await bearbeiten(const JahreCompanion(
+        jahr: Value(2026),
+        einnahmen: Value(80000),
+        kontostandIst: Value(31100.004),
+      ));
+      expect(
+        await zeile(2026),
+        vorher.copyWith(einnahmen: 80000, kontostandIst: const Value(31100.004)),
+      );
+
+      await bearbeiten(const JahreCompanion(jahr: Value(2026), notiz: Value('geprüft')));
+      expect((await zeile(2026))!.kontostandQuelle, 'konten');
+    });
+
+    test('wird leer, wenn sich der Kontostand um einen Cent ändert', () async {
+      final vorher = await ausKonten();
+
+      await bearbeiten(const JahreCompanion(jahr: Value(2026), kontostandIst: Value(31100.01)));
+
+      expect(
+        await zeile(2026),
+        vorher.copyWith(kontostandIst: const Value(31100.01), kontostandQuelle: const Value(null)),
+      );
+    });
+
+    test('wird leer, wenn der Kontostand gelöscht wird', () async {
+      await ausKonten();
+      await bearbeiten(const JahreCompanion(jahr: Value(2026), kontostandIst: Value(null)));
+      final z = (await zeile(2026))!;
+      expect((z.kontostandIst, z.kontostandQuelle), (null, null));
+    });
+
+    test('wird leer, wenn das Jahr umbenannt wird – alles Übrige zieht mit', () async {
+      final vorher = await ausKonten();
+
+      await bearbeiten(const JahreCompanion(jahr: Value(2025)));
+
+      expect(await jahre(), [2025]);
+      expect(
+        await zeile(2025),
+        vorher.copyWith(jahr: 2025, kontostandQuelle: const Value(null)),
+      );
+    });
+
+    test('eine ausdrücklich genannte Quelle gilt', () async {
+      await ausKonten();
+      await bearbeiten(const JahreCompanion(
+        jahr: Value(2026),
+        kontostandIst: Value(31080),
+        kontostandQuelle: Value('konten'),
+      ));
+      final z = (await zeile(2026))!;
+      expect((z.kontostandIst, z.kontostandQuelle), (31080.0, 'konten'));
+    });
+
+    test('eine neue Zeile behält, was sie mitbringt', () async {
+      await ausKonten();
+      await repo.speichereJahr(
+        _jahr(2025).copyWith(
+          kontostandIst: const Value(1500),
+          kontostandQuelle: const Value('konten'),
+        ),
+      );
+      expect((await zeile(2025))!.kontostandQuelle, 'konten');
     });
   });
 

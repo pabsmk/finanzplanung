@@ -3,6 +3,7 @@ import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
+import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/zuschuesse/wohngeld.dart';
 import 'package:finanzplanung/domain/zuschuesse/zuschuesse.dart';
@@ -673,7 +674,11 @@ void main() {
   testWidgets('für ein Jahr außerhalb der Wohngeldtabellen erscheint der Hinweis zum Wohngeld',
       (tester) async {
     final jahr = neuestesParameterjahr;
-    final vorlaeufig = parameterlieferungen.last.jahre[jahr]!.where((w) => w.vorlaeufig).length;
+    // Über alle Lieferungen: Eine spätere darf vorläufige Werte bestätigen.
+    final vorlaeufig = [
+      for (final k in parameterkatalog.keys)
+        if (gelieferterWert(k, jahr, parameterlieferungen)?.vorlaeufig ?? false) k,
+    ].length;
     await starteApp(
       tester,
       vorbereiten: (db) => db.setzeEinstellung(Einstellung.planjahr, '$jahr'),

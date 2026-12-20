@@ -1,7 +1,9 @@
 import 'package:finanzplanung/data/db/datenbank.dart' show StichwortZeile;
+import 'package:finanzplanung/domain/konten/konten.dart' show gegenkontoKeines;
 import 'package:finanzplanung/domain/kontoimport/kontoimport.dart';
 import 'package:finanzplanung/domain/kontoimport/uebertragswahl.dart';
 import 'package:finanzplanung/domain/kontoimport/zuordnung_konten.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/importregel.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/uebertragstexte.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -222,6 +224,7 @@ Wirkungszeile _wirkung(
   String? textAndereSeite,
   ({String typ, String kategorie, String text})? zugangGebucht,
   bool zahlungWirdUmbuchung = false,
+  Stichwortumbuchung? stichwortumbuchung,
 }) =>
     (
       ziel: ziel,
@@ -236,7 +239,110 @@ Wirkungszeile _wirkung(
       textAndereSeite: textAndereSeite,
       zugangGebucht: zugangGebucht,
       zahlungWirdUmbuchung: zahlungWirdUmbuchung,
+      stichwortumbuchung: stichwortumbuchung,
     );
+
+/// Die Konten von [_lage] mit [stichworte] und den offenen Zeilen [zeilen],
+/// ohne Buchungen und Zahlungen.
+Uebertragslage _eigeneLage(List<Stichwortkern> stichworte, List<Zeilenkern> zeilen) =>
+    Uebertragslage(
+      konten: _lage.konten,
+      stichworte: stichworte,
+      vertraege: const {},
+      buchungen: const [],
+      zahlungen: const [],
+      zeilen: zeilen,
+      belegt: const {},
+      einlesezeitraeume: const [],
+      einnahmen: _lage.einnahmen,
+      ausgaben: _lage.ausgaben,
+      stichtag: _lage.stichtag,
+      abgeschlosseneJahre: const {},
+    );
+
+Zeilenkern _zeile(int id, int konto, DateTime datum, double betrag, String text,
+        {String kategorieManuell = '', int? gegenkontoManuell}) =>
+    (
+      id: id,
+      kontoId: konto,
+      datum: datum,
+      betrag: betrag,
+      text: text,
+      kategorieManuell: kategorieManuell,
+      gegenkontoManuell: gegenkontoManuell,
+    );
+
+/// Die Einordnung wie im Kontoimport, mit der Regel für Importzeilen ohne
+/// Verträge.
+Map<int, Zuordnung> _einordnen(Uebertragslage lage) {
+  final zeilen = {
+    for (final s in lage.stichworte)
+      s.id: StichwortZeile(
+        id: s.id,
+        position: s.position,
+        stichwort: s.stichwort,
+        kategorie: s.kategorie,
+        ziel: s.ziel.bezeichnung,
+        zahlungsart: '',
+        zuordnung: null,
+        gegenkontoId: s.gegenkontoId,
+        nurText: s.nurText,
+        keinUebertrag: s.keinUebertrag,
+      ),
+  };
+  return einordnen(lage, genauErfasst: const {}, grundregel: (zeile, s, bereitsErfasst) {
+    final regel = importregel(
+      umsatz: Umsatz(
+        buchungstag: zeile.datum,
+        text: zeile.text,
+        betrag: zeile.betrag,
+        kategorieManuell: zeile.kategorieManuell,
+      ),
+      stichwort: s == null ? null : zeilen[s.id],
+      bereitsErfasst: bereitsErfasst,
+      einnahmen: lage.einnahmen,
+      ausgaben: lage.ausgaben,
+    );
+    return (
+      status: regel.status,
+      typ: regel.typ,
+      kategorie: regel.kategorie,
+      ziel: regel.ziel,
+      grund: regel.grund,
+      vertragspartner: regel.vertragspartner,
+      vertrag: null,
+    );
+  });
+}
+
+/// Der Satz unter „Kein Übertrag“ an der zurückgehaltenen Zeile [id].
+String _keinUebertragSatz(Uebertragslage lage, int id) {
+  final z = _einordnen(lage)[id]!;
+  expect(z.halt, Halt.moeglich);
+  final w = wirkungszeile(lage, z, (
+    ziel: Uebertragsziel.keinUebertrag,
+    kandidat: null,
+    gegenkonto: null,
+    kategorie: null,
+    keinUebertragAn: id,
+  ))!;
+  return wirkungssatz(lage, w);
+}
+
+/// Stufe, Typ und Gegenkonto der Zeile [id], wenn an ihr „ausdrücklich kein
+/// Gegenkonto“ gespeichert ist – so steht es nach „Kein Übertrag“.
+(int, String?, int?) _nachKeinem(Uebertragslage lage, int id) {
+  final n = _einordnen(_eigeneLage(lage.stichworte, [
+    for (final z in lage.zeilen)
+      z.id == id
+          ? _zeile(z.id, z.kontoId, z.datum, z.betrag, z.text,
+              kategorieManuell: z.kategorieManuell, gegenkontoManuell: gegenkontoKeines)
+          : z,
+  ]))[id]!;
+  return (n.stufe, n.typ, n.gegenkontoId);
+}
+
+const _alterSatz = 'Danach ordnet die App diese Zeile wie eine normale Einnahme oder Ausgabe ein';
 
 Gruppenschluessel _schluessel(Eintragsart art, {int? konto, int? stichwort, int? zeileId}) => (
       art: art,
@@ -317,6 +423,13 @@ void main() {
     test('still eingeordnet ohne Stichwort: Übertrag mit dem anderen Konto', () {
       expect(kurzgrundUebertragMit(_lage, _z(_eingang, stufe: 3, gegenkonto: _giro)),
           'Übertrag mit „Giro Alltag“');
+    });
+
+    test('trotz „Kein Übertrag“ bucht das Stichwort: das Neue vorn, das Stichwort wie gegeben', () {
+      expect(kurzgrundTrotzKeinUebertrag('Übertrag Rücklage'),
+          'trotz „Kein Übertrag“: Stichwort „Übertrag Rücklage“');
+      expect(kurzgrundTrotzKeinUebertrag('Abo * Premium'),
+          'trotz „Kein Übertrag“: Stichwort „Abo * Premium“');
     });
 
     test('Statuszeilen wörtlich und höchstens 22 Zeichen', () {
@@ -638,6 +751,229 @@ void main() {
           'Danach zählt die Abbuchung nicht als Ausgabe.');
     });
 
+    test('Kein Übertrag, das Stichwort bucht die Zeile trotzdem als Umbuchung: jede Fassung '
+        'wörtlich, das Stichwort ohne Masken', () {
+      final wort = _stichwort(7, 'Übertrag Rücklage ~*fix', gegenkonto: _tagesgeld);
+      String satz({required bool zugang, int? konto, bool andere = false}) => wirkungssatz(
+          _lage,
+          _wirkung(Uebertragsziel.keinUebertrag,
+              ohneAndereSeite: !andere,
+              gegenkonto: null,
+              kontoAndereSeite: andere ? _giro : null,
+              textAndereSeite: andere ? 'Gutschrift Rücklage' : null,
+              stichwortumbuchung: (stichwort: wort, zugang: zugang, gegenkonto: konto)));
+      const anfang = 'Danach bucht die App diese Zeile wegen des Stichworts '
+          '„Übertrag Rücklage *fix“ als Umbuchung';
+      const andere = '; „Gutschrift Rücklage“ auf „Giro Alltag“ bleibt, wie es ist';
+      const ausgabe = '. Soll sie Ausgabe sein, wähle in der Zeile selbst eine Kategorie.';
+      const einnahme = '. Soll sie Einnahme sein, wähle in der Zeile selbst eine Kategorie.';
+      expect(satz(zugang: false),
+          '$anfang ohne Gegenkonto – sie zählt nicht als Ausgabe$ausgabe');
+      expect(satz(zugang: false, andere: true),
+          '$anfang ohne Gegenkonto – sie zählt nicht als Ausgabe$andere$ausgabe');
+      expect(satz(zugang: true),
+          '$anfang ohne Gegenkonto – sie zählt nicht als Einnahme$einnahme');
+      expect(satz(zugang: true, andere: true),
+          '$anfang ohne Gegenkonto – sie zählt nicht als Einnahme$andere$einnahme');
+      expect(satz(zugang: false, konto: _haushalt),
+          '$anfang auf „Haushaltskonto“ – sie zählt nicht als Ausgabe$ausgabe');
+      expect(satz(zugang: false, konto: _haushalt, andere: true),
+          '$anfang auf „Haushaltskonto“ – sie zählt nicht als Ausgabe$andere$ausgabe');
+      expect(satz(zugang: true, konto: _haushalt),
+          '$anfang von „Haushaltskonto“ – sie zählt nicht als Einnahme$einnahme');
+      expect(satz(zugang: true, konto: _haushalt, andere: true),
+          '$anfang von „Haushaltskonto“ – sie zählt nicht als Einnahme$andere$einnahme');
+      // Ganz ausgeschrieben, wie der Nutzer ihn liest:
+      expect(
+          satz(zugang: false, andere: true),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Übertrag Rücklage *fix“ als '
+          'Umbuchung ohne Gegenkonto – sie zählt nicht als Ausgabe; „Gutschrift Rücklage“ auf '
+          '„Giro Alltag“ bleibt, wie es ist. Soll sie Ausgabe sein, wähle in der Zeile selbst '
+          'eine Kategorie.');
+    });
+
+    final ruecklage = _stichwort(1, 'Übertrag Rücklage', gegenkonto: _tagesgeld);
+
+    test('Kein Übertrag an einer Abbuchung mit „Umbuchung“ aufs eigene Konto: der Satz sagt, '
+        'was die Einordnung danach bucht', () {
+      final lage = _eigeneLage([
+        ruecklage
+      ], [
+        _zeile(1, _tagesgeld, DateTime.utc(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+        _zeile(2, _giro, DateTime.utc(2026, 3, 11), 100, 'Gutschrift Rücklage'),
+      ]);
+      expect(
+          _keinUebertragSatz(lage, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Übertrag Rücklage“ als '
+          'Umbuchung ohne Gegenkonto – sie zählt nicht als Ausgabe; „Gutschrift Rücklage“ auf '
+          '„Giro Alltag“ bleibt, wie es ist. Soll sie Ausgabe sein, wähle in der Zeile selbst '
+          'eine Kategorie.');
+      expect(_nachKeinem(lage, 1), (5, 'Umbuchung (Abgang)', null));
+    });
+
+    test('Kein Übertrag an einem Eingang mit „Umbuchung“ aufs eigene Konto: der Satz sagt, was '
+        'die Einordnung danach bucht', () {
+      final lage = _eigeneLage([
+        ruecklage
+      ], [
+        _zeile(1, _tagesgeld, DateTime.utc(2026, 3, 10), 100, 'Übertrag Rücklage März'),
+        _zeile(2, _giro, DateTime.utc(2026, 3, 9), -100, 'Ueberweisung an Tagesgeld'),
+      ]);
+      expect(
+          _keinUebertragSatz(lage, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Übertrag Rücklage“ als '
+          'Umbuchung ohne Gegenkonto – sie zählt nicht als Einnahme; „Ueberweisung an Tagesgeld“ '
+          'auf „Giro Alltag“ bleibt, wie es ist. Soll sie Einnahme sein, wähle in der Zeile '
+          'selbst eine Kategorie.');
+      expect(_nachKeinem(lage, 1), (5, 'Umbuchung (Zugang)', null));
+    });
+
+    test('Kein Übertrag, das Stichwort nennt ein anderes eigenes Konto: Umbuchung auf und von '
+        'diesem Konto, wie die Einordnung danach', () {
+      final haushaltsgeld = _stichwort(1, 'Haushaltsgeld', gegenkonto: _haushalt);
+      final ab = _eigeneLage([
+        haushaltsgeld
+      ], [
+        _zeile(1, _giro, DateTime.utc(2026, 5, 3), -200, 'Haushaltsgeld Mai'),
+        _zeile(2, _tagesgeld, DateTime.utc(2026, 5, 4), 200, 'Gutschrift'),
+      ]);
+      expect(
+          _keinUebertragSatz(ab, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Haushaltsgeld“ als Umbuchung '
+          'auf „Haushaltskonto“ – sie zählt nicht als Ausgabe; „Gutschrift“ auf „Tagesgeld '
+          'Beispielbank“ bleibt, wie es ist. Soll sie Ausgabe sein, wähle in der Zeile selbst '
+          'eine Kategorie.');
+      expect(_nachKeinem(ab, 1), (6, 'Umbuchung (Abgang)', _haushalt));
+
+      final zu = _eigeneLage([
+        haushaltsgeld
+      ], [
+        _zeile(1, _tagesgeld, DateTime.utc(2026, 5, 5), 80, 'Rückgabe Haushaltsgeld'),
+        _zeile(2, _giro, DateTime.utc(2026, 5, 4), -80, 'Ueberweisung'),
+      ]);
+      expect(
+          _keinUebertragSatz(zu, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Haushaltsgeld“ als Umbuchung '
+          'von „Haushaltskonto“ – sie zählt nicht als Einnahme; „Ueberweisung“ auf „Giro '
+          'Alltag“ bleibt, wie es ist. Soll sie Einnahme sein, wähle in der Zeile selbst eine '
+          'Kategorie.');
+      expect(_nachKeinem(zu, 1), (6, 'Umbuchung (Zugang)', _haushalt));
+    });
+
+    test('Kein Übertrag, das Stichwort steht unter „Umbuchung“ ohne Konto: der Satz sagt, was '
+        'die Regel für Importzeilen danach bucht – Abbuchung und Eingang', () {
+      final ab = _eigeneLage([
+        _stichwort(1, 'Umbuchung intern')
+      ], [
+        _zeile(1, _giro, DateTime.utc(2026, 5, 3), -70, 'Umbuchung intern'),
+        _zeile(2, _tagesgeld, DateTime.utc(2026, 5, 4), 70, 'Gutschrift'),
+      ]);
+      expect(
+          _keinUebertragSatz(ab, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Umbuchung intern“ als '
+          'Umbuchung ohne Gegenkonto – sie zählt nicht als Ausgabe; „Gutschrift“ auf „Tagesgeld '
+          'Beispielbank“ bleibt, wie es ist. Soll sie Ausgabe sein, wähle in der Zeile selbst '
+          'eine Kategorie.');
+      expect(_nachKeinem(ab, 1), (7, 'Umbuchung (Abgang)', null));
+
+      final zu = _eigeneLage([
+        _stichwort(1, 'Umbuchung intern')
+      ], [
+        _zeile(1, _giro, DateTime.utc(2026, 5, 4), 70, 'Umbuchung intern'),
+        _zeile(2, _tagesgeld, DateTime.utc(2026, 5, 3), -70, 'Ueberweisung'),
+      ]);
+      expect(
+          _keinUebertragSatz(zu, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Umbuchung intern“ als '
+          'Umbuchung ohne Gegenkonto – sie zählt nicht als Einnahme; „Ueberweisung“ auf '
+          '„Tagesgeld Beispielbank“ bleibt, wie es ist. Soll sie Einnahme sein, wähle in der '
+          'Zeile selbst eine Kategorie.');
+      expect(_nachKeinem(zu, 1), (7, 'Umbuchung (Zugang)', null));
+    });
+
+    test('Kein Übertrag ohne Umbuchung des Stichworts: der bisherige Satz ohne Stichwort, mit '
+        'einer Ausgaben-Kategorie aufs eigene Konto, von Hand', () {
+      const bisher = '$_alterSatz; „Gutschrift“ auf „Tagesgeld Beispielbank“ bleibt, wie es ist.';
+      Uebertragslage paar(List<Stichwortkern> stichworte, String text, {int konto = _giro}) =>
+          _eigeneLage(stichworte, [
+            _zeile(1, konto, DateTime.utc(2026, 5, 3), -70, text),
+            _zeile(2, konto == _giro ? _tagesgeld : _giro, DateTime.utc(2026, 5, 4), 70,
+                'Gutschrift'),
+          ]);
+      expect(_keinUebertragSatz(paar(const [], 'Ueberweisung'), 1), bisher);
+      expect(
+          _keinUebertragSatz(
+              paar([_stichwort(1, 'Sparplan', kategorie: 'Sparen & Vorsorge', gegenkonto: _giro)],
+                  'Sparplan Rückbuchung'),
+              1),
+          bisher);
+
+      // Von Hand gewählt: Die Zeile wird nicht zurückgehalten, die Einordnung
+      // nennt keine Umbuchung des Stichworts, der Satz bleibt der bisherige.
+      final vonHand = _eigeneLage([
+        ruecklage
+      ], [
+        _zeile(1, _tagesgeld, DateTime.utc(2026, 3, 10), -100, 'Übertrag Rücklage zurück',
+            kategorieManuell: 'Umbuchung'),
+        _zeile(2, _giro, DateTime.utc(2026, 3, 11), 100, 'Gutschrift Rücklage'),
+      ]);
+      final z = _einordnen(vonHand)[1]!;
+      expect((z.stufe, z.halt), (1, Halt.keiner));
+      expect(
+          wirkungssatz(
+              vonHand,
+              _wirkung(Uebertragsziel.keinUebertrag,
+                  gegenkonto: null,
+                  kontoAndereSeite: _giro,
+                  textAndereSeite: 'Gutschrift Rücklage',
+                  stichwortumbuchung: stichwortumbuchungNachKeinemGegenkonto(vonHand, z))),
+          '$_alterSatz; „Gutschrift Rücklage“ auf „Giro Alltag“ bleibt, wie es ist.');
+    });
+
+    test('Kein Übertrag an einer Zeile, auf die zwei Stichwörter passen: es zählt das erste', () {
+      // Zuerst „Übertrag“ unter „Umbuchung“ mit dem eigenen Konto, danach
+      // „Rücklage“ unter „Umbuchung“ mit einem anderen Konto.
+      final zuerstEigenes = _eigeneLage([
+        _stichwort(1, 'Übertrag', gegenkonto: _tagesgeld),
+        _stichwort(2, 'Rücklage', gegenkonto: _haushalt),
+      ], [
+        _zeile(1, _tagesgeld, DateTime.utc(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+        _zeile(2, _giro, DateTime.utc(2026, 3, 11), 100, 'Gutschrift'),
+      ]);
+      expect(
+          _keinUebertragSatz(zuerstEigenes, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Übertrag“ als Umbuchung ohne '
+          'Gegenkonto – sie zählt nicht als Ausgabe; „Gutschrift“ auf „Giro Alltag“ bleibt, wie '
+          'es ist. Soll sie Ausgabe sein, wähle in der Zeile selbst eine Kategorie.');
+      expect(_nachKeinem(zuerstEigenes, 1), (5, 'Umbuchung (Abgang)', null));
+
+      // Dieselben Stichwörter in umgekehrter Reihenfolge: jetzt nennt das erste
+      // ein anderes Konto.
+      final zuerstAnderes = _eigeneLage([
+        _stichwort(1, 'Rücklage', gegenkonto: _haushalt),
+        _stichwort(2, 'Übertrag', gegenkonto: _tagesgeld),
+      ], zuerstEigenes.zeilen);
+      expect(
+          _keinUebertragSatz(zuerstAnderes, 1),
+          'Danach bucht die App diese Zeile wegen des Stichworts „Rücklage“ als Umbuchung auf '
+          '„Haushaltskonto“ – sie zählt nicht als Ausgabe; „Gutschrift“ auf „Giro Alltag“ '
+          'bleibt, wie es ist. Soll sie Ausgabe sein, wähle in der Zeile selbst eine Kategorie.');
+      expect(_nachKeinem(zuerstAnderes, 1), (6, 'Umbuchung (Abgang)', _haushalt));
+
+      // Zuerst ein Stichwort der Ausgaben mit dem eigenen Konto: Das spätere
+      // unter „Umbuchung“ zählt nicht, der Satz bleibt der bisherige.
+      final zuerstAusgabe = _eigeneLage([
+        _stichwort(1, 'Sparplan', kategorie: 'Sparen & Vorsorge', gegenkonto: _tagesgeld),
+        _stichwort(2, 'Übertrag', gegenkonto: _tagesgeld),
+      ], [
+        _zeile(1, _tagesgeld, DateTime.utc(2026, 3, 10), -100, 'Sparplan Übertrag'),
+        _zeile(2, _giro, DateTime.utc(2026, 3, 11), 100, 'Gutschrift'),
+      ]);
+      expect(_keinUebertragSatz(zuerstAusgabe, 1),
+          '$_alterSatz; „Gutschrift“ auf „Giro Alltag“ bleibt, wie es ist.');
+      expect(_nachKeinem(zuerstAusgabe, 1), (5, null, null));
+    });
+
     test('gleicher Umsatz: Frage, Antwort zum Umhängen mit Datumssatz und Nein', () {
       final z = _z(_abgang, halt: Halt.gleicherUmsatz, gleicherUmsatz: [_buchungK(22)]);
       expect(gleicherUmsatzFrage(_lage, z),
@@ -715,10 +1051,19 @@ void main() {
     });
 
     test('übersprungene Einträge in Einzahl und Mehrzahl', () {
-      expect(uebersprungenText(1),
-          '1 Eintrag wurde übersprungen, weil sich seine Lage geändert hat.');
-      expect(uebersprungenText(2),
-          '2 Einträge wurden übersprungen, weil sich ihre Lage geändert hat.');
+      expect(
+          uebersprungenText(1),
+          '1 Eintrag wurde nicht übernommen, weil ein früherer Schritt ihn verändert hat – '
+          'prüfe ihn und übernimm ihn dann.');
+      expect(
+          uebersprungenText(2),
+          '2 Einträge wurden nicht übernommen, weil frühere Schritte sie verändert haben – '
+          'prüfe sie und übernimm sie dann.');
+      // Große Zahlen tragen den Tausenderpunkt wie überall in der App.
+      expect(
+          uebersprungenText(1204),
+          '1.204 Einträge wurden nicht übernommen, weil frühere Schritte sie verändert haben – '
+          'prüfe sie und übernimm sie dann.');
     });
   });
 
@@ -728,7 +1073,8 @@ void main() {
           stichwortGegenkontoHilfe,
           'Das eigene Konto, auf das das Geld geht. Mit „Umbuchung“ zählt der Umsatz nicht als '
           'Ausgabe; mit einer Ausgaben-Kategorie bleibt er Ausgabe (Sparrate auf ein '
-          'Sparkonto).');
+          'Sparkonto). Auf diesem Konto selbst bucht die App mit „Umbuchung“ Eingänge und '
+          'Abbuchungen mit dem Stichwort als Umbuchung, auch ohne Gegenbuchung.');
       expect(stichwortHinweisErsterSatz,
           'Steht das Stichwort im Text einer Buchung, bekommt sie diese Kategorie.');
       expect(

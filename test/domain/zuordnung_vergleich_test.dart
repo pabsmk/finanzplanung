@@ -859,8 +859,8 @@ void main() {
     expect(zeilen.last, isEmpty, reason: 'Die Datei endet mit einem Zeilenumbruch.');
     expect(faelle, hasLength(kopf['faelle'] as int));
     expect(alleSchritte, kopf['schritte'] as int);
-    expect(faelle, hasLength(267));
-    expect(alleSchritte, 3659);
+    expect(faelle, hasLength(309));
+    expect(alleSchritte, 3858);
     expect([for (final f in faelle) f['nr']], [for (var nr = 1; nr <= faelle.length; nr++) nr]);
   });
 

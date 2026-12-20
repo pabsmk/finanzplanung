@@ -8,12 +8,13 @@ import '../../data/kontoimport_repository.dart' show ImportzeileFehlt;
 import '../../data/kredite_repository.dart';
 import '../../data/vertraege_repository.dart';
 import '../../data/zahlungsziel.dart';
+import '../../domain/konten/konten.dart' show gegenkontoKeines;
 import '../../domain/kontoimport/kontoauszug.dart';
 import '../../domain/kontoimport/kontoimport.dart';
 import '../../domain/kontoimport/uebertragswahl.dart' show gegenkontoBeimUebernehmen;
 import '../../domain/kontoimport/wiedererkennung.dart' show verlaufUebernommen;
 import '../../domain/kontoimport/zuordnung_konten.dart'
-    show Halt, Uebertragslage, anzeigetext, statuszeile;
+    show Halt, Uebertragslage, anzeigetext, statuszeile, stichwortumbuchungNachKeinemGegenkonto;
 import '../design/tokens.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
@@ -785,7 +786,7 @@ class _Importliste extends StatelessWidget {
             : stichworttext == null
                 ? 'kein Stichwort passt'
                 : 'Stichwort „$stichworttext“';
-        final woher = switch (regel.grund) {
+        final woherSonst = switch (regel.grund) {
           Kategoriegrund.kreditratenStichwort ||
           Kategoriegrund.kreditratenHandwahl =>
             'Eingang, keine Kreditrate',
@@ -802,6 +803,22 @@ class _Importliste extends StatelessWidget {
               ? kurzgrundUebertragMit(lage!, z)
               : woherBisher,
         };
+        // „Kein Übertrag“ ist gespeichert, das Stichwort bucht die Zeile aber
+        // trotzdem als Umbuchung. Das eigene Konto als gespeichertes Gegenkonto
+        // liest die Einordnung wie „keines“. Ob das Stichwort bucht, sagt die
+        // Einordnung selbst – gefragt wird nur an Zeilen mit dieser Wahl.
+        final gespeichert = b.zeile.gegenkontoManuell;
+        final trotzKeinUebertrag = z != null &&
+            stichworttext != null &&
+            gespeichert != null &&
+            (gespeichert == gegenkontoKeines || gespeichert == b.konto?.id) &&
+            stichwortumbuchungNachKeinemGegenkonto(lage!, z) != null;
+        final trotztext = trotzKeinUebertrag ? kurzgrundTrotzKeinUebertrag(stichworttext) : null;
+        final kategoriezelle = zweizeilig(
+          kategorie ?? 'zuordnen',
+          kategorie == null ? betont?.copyWith(color: AppFarben.statusWarnung) : normal,
+          trotztext ?? woherSonst,
+        );
         final statuszeilenwert = z == null ? null : statuszeile(z);
         final chip = statuszeilenwert == null
             ? StatusChip(typ: typ, text: status)
@@ -823,11 +840,12 @@ class _Importliste extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: betont,
             ),
-          zweizeilig(
-            kategorie ?? 'zuordnen',
-            kategorie == null ? betont?.copyWith(color: AppFarben.statusWarnung) : normal,
-            woher,
-          ),
+          // Der Hinweis endet in der schmalen Spalte vor dem Namen des Stichworts;
+          // ganz steht er, wenn man auf die Zelle zeigt.
+          if (trotztext == null)
+            kategoriezelle
+          else
+            Tooltip(message: trotztext, child: kategoriezelle),
           _zielzelle(b, zweizeilig, normal, warnung),
           Text(euroMitVorzeichen(u.betrag), style: normal),
           if (b.vorAnfang)

@@ -1,23 +1,30 @@
 // Die Checkliste zum Jahreswechsel mit Erkennen und Ausblenden: Marken, Fußzeile,
 // Fortschritt, Knöpfe der Aufgaben und das Laden.
+import 'dart:async';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/zaehler_repository.dart';
+import 'package:finanzplanung/domain/jahresabschluss/checklistenpruefung.dart';
+import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_screen.dart';
 import 'package:finanzplanung/ui/einstellungen/parameteruebersicht_dialog.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
+import 'package:finanzplanung/ui/jahresabschluss/checkliste_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_screen.dart';
+import 'package:finanzplanung/ui/jahresplan/prognose_anbieter.dart' show kontensummeAmProvider;
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/zaehler/zaehler_anbieter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_riverpod/misc.dart' show Override, ProviderBase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -128,6 +135,70 @@ Future<void> _abrechnung(
 Future<void> _nachDemAbschluss(AppDatenbank db) async {
   await db.setzeEinstellung(Einstellung.planjahr, '2027');
   await db.setzeEinstellung(Einstellung.checklisteJahr, '2026');
+}
+
+/// Das abgeschlossene Jahr 2026 mit dem Kontostand laut Auszug [kontostandIst].
+Future<void> _jahr2026(AppDatenbank db, double kontostandIst) =>
+    db.into(db.jahre).insert(JahreCompanion.insert(
+          jahr: const Value(2026),
+          einnahmen: 60000,
+          ausgaben: 50000,
+          gesamtvermoegen: 90000,
+          schulden: 0,
+          kontostandIst: Value(kontostandIst),
+          abgeschlossenAm: Value(DateTime.utc(2027, 1, 2)),
+        ));
+
+/// Vier Konten mit Anfangsstand am 01.01.2026: Giro 2.000, Haushaltskonto 500,
+/// Visa −300 und Tagesgeld 10.000. Zum 31.12.2026 laut Bank: Giro 17.250,
+/// Haushaltskonto 600 und Tagesgeld 13.600; die Visa hat keinen Abgleich und
+/// steht nach 70 im Dezember rechnerisch bei −370. Die Summe der Konten am
+/// 31.12.2026 ist damit 31.080 – ohne die Visa laut Bank. Abgeschlossen wurde
+/// ohne diese Summe: Der Kontostand laut Auszug ist der Stand der Girokonten
+/// im Vermögen, 18.000.
+Future<void> _kontenOhneVisaAbgleich(AppDatenbank db) async {
+  final am = DateTime.utc(2026);
+  final ende = DateTime.utc(2026, 12, 31);
+  final giro = (await (db.select(db.konten)..where((k) => k.bestand.equals(true))).getSingle()).id;
+  await (db.update(db.konten)..where((k) => k.id.equals(giro))).write(KontenCompanion(
+    name: const Value('Giro'),
+    anfangsstand: const Value(2000),
+    anfangsstandAm: Value(am),
+  ));
+  Future<int> konto(String name, String art, double stand, int position) =>
+      db.into(db.konten).insert(KontenCompanion.insert(
+            name: name,
+            art: art,
+            anfangsstand: Value(stand),
+            anfangsstandAm: Value(am),
+            position: Value(position),
+          ));
+  final haushalt = await konto('Haushaltskonto', kontoartGemeinschaftskonto, 500, 2);
+  final visa = await konto('Visa', kontoartKreditkarte, -300, 3);
+  final tagesgeld = await konto('Tagesgeld', kontoartTagesgeld, 10000, 4);
+  await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+        datum: DateTime.utc(2026, 12, 10),
+        beschreibung: 'Karte',
+        kategorie: 'Sonstiges',
+        typ: 'Ausgabe',
+        betrag: 70,
+        kontoId: Value(visa),
+      ));
+  for (final (k, stand) in [(giro, 17250.0), (haushalt, 600.0), (tagesgeld, 13600.0)]) {
+    await db.into(db.kontoabgleiche).insert(
+          KontoabgleicheCompanion.insert(kontoId: k, datum: ende, kontostand: stand),
+        );
+  }
+  await _jahr2026(db, 18000);
+}
+
+/// Beim ersten Aufbau der echte Strom, danach einer, der nie liefert: Nach
+/// `invalidate` lädt die Quelle neu und behält dabei ihren alten Wert.
+Override _neuLadenOhneEnde<T>(StreamProvider<T> p, Stream<T> Function(Ref ref) echt) {
+  var aufbauten = 0;
+  return p.overrideWith(
+    (ref) => aufbauten++ == 0 ? echt(ref) : Completer<T>().future.asStream(),
+  );
 }
 
 class _ZaehlerMitFehler extends ZaehlerRepository {
@@ -292,7 +363,10 @@ void main() {
     // Buchungen erst ab dem 01.01., Aufgaben nach dem Abschluss erst nach ihm.
     expect(find.text('Buchungen im Haushaltsbuch vervollständigen'), findsOneWidget);
     expect(find.text(_parameterHinweis), findsOneWidget);
-    expect(find.text('Tatsächlichen Kontostand vom 31.12. verwenden'), findsOneWidget);
+    // Der Anfangssaldo ist die Summe der geführten Konten, nicht mehr der Stand
+    // eines Girokontos; deshalb nennt der Hinweis die Summe.
+    expect(find.text('Summe deiner Konten laut Auszug vom 31.12. verwenden'), findsOneWidget);
+    expect(find.text('Tatsächlichen Kontostand vom 31.12. verwenden'), findsNothing);
     expect(find.text('1 Aufgabe ausgeblendet: keine Kredite'), findsOneWidget);
     // Ohne Abrechnung im Jahr der Liste führt der Knopf wie bisher in den Jahresplan.
     expect(_inZeile(_abrechnungen, find.widgetWithText(TextButton, 'Jahresplan')), findsOneWidget);
@@ -534,6 +608,167 @@ void main() {
       expect(find.byType(EinstellungenScreen), findsOneWidget);
       await beendeApp(tester);
     });
+  });
+
+  group('Aufgabe Anfangssaldo', () {
+    testWidgets('mit Konten: verglichen wird mit der Summe der Konten am 31.12. – offen mit '
+        'der Summe, nach dem Anpassen erkannt', (tester) async {
+      final db = await _starte(
+        tester,
+        uhr: () => _neujahr,
+        parameter: null,
+        vorbereiten: (db) async {
+          await _nachDemAbschluss(db);
+          await _kontenOhneVisaAbgleich(db);
+          // Gleich dem Kontostand laut Auszug – früher hieß das „erkannt“.
+          await db.setzeEinstellung(Einstellung.anfangssaldo, '18000');
+        },
+      );
+      await _oeffneCheckliste(tester);
+
+      expect(
+        _inZeile(
+          _anfangssaldo,
+          find.text('Weicht von der Summe deiner Konten ab (${euro(31080)})'),
+        ),
+        findsOneWidget,
+      );
+      expect(_erkannt(_anfangssaldo), isFalse);
+      expect(find.textContaining('Kontostand laut Auszug'), findsNothing);
+
+      // Der Nutzer übernimmt die Summe der Konten als Anfangssaldo.
+      await tester.runAsync(() => db.setzeEinstellung(Einstellung.anfangssaldo, '31080'));
+      await tester.pumpAndSettle();
+      expect(
+        _inZeile(_anfangssaldo, find.text('Gleich der Summe deiner Konten am 31.12.2026')),
+        findsOneWidget,
+      );
+      expect(_erkannt(_anfangssaldo), isTrue);
+      expect(find.textContaining('Kontostand laut Auszug'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Konto mit Anfangsstand wie bisher gegen den Kontostand laut Auszug',
+        (tester) async {
+      final db = await _starte(
+        tester,
+        uhr: () => _neujahr,
+        parameter: null,
+        vorbereiten: (db) async {
+          await _nachDemAbschluss(db);
+          await _jahr2026(db, 2480.30);
+          await db.setzeEinstellung(Einstellung.anfangssaldo, '2000');
+        },
+      );
+      await _oeffneCheckliste(tester);
+
+      expect(
+        _inZeile(
+          _anfangssaldo,
+          find.text('Weicht vom Kontostand laut Auszug ab (${euro(2480.30)})'),
+        ),
+        findsOneWidget,
+      );
+      expect(_erkannt(_anfangssaldo), isFalse);
+
+      await tester.runAsync(() => db.setzeEinstellung(Einstellung.anfangssaldo, '2480.3'));
+      await tester.pumpAndSettle();
+      expect(
+        _inZeile(_anfangssaldo, find.text('Gleich dem Kontostand laut Auszug vom 31.12.2026')),
+        findsOneWidget,
+      );
+      expect(_erkannt(_anfangssaldo), isTrue);
+      expect(find.textContaining('Summe deiner Konten'), findsNothing);
+      // Auch das Dashboard bekommt die Erkennung wie bisher.
+      final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+      final stand = container.read(checklistenstandProvider)!;
+      expect(stand.pruefungGeladen, isTrue);
+      expect(stand.pruefung.befunde['anfangssaldo']!.erkannt, isTrue);
+      await beendeApp(tester);
+    });
+
+    for (final (fall, strom, erwartet) in [
+      ('lädt', () => Completer<List<KontoabgleichZeile>>().future.asStream(), null),
+      (
+        'scheitert',
+        () => Stream<List<KontoabgleichZeile>>.error(StateError('kaputt')),
+        Checklistenpruefung.leer,
+      ),
+    ]) {
+      testWidgets('$fall die Summe der Konten, gilt das für die ganze Erkennung',
+          (tester) async {
+        await _starte(
+          tester,
+          uhr: () => _neujahr,
+          parameter: (anzahl: 67, vorlaeufig: 0),
+          vorbereiten: (db) async {
+            await _nachDemAbschluss(db);
+            await _jahr2026(db, 2480.30);
+            await db.setzeEinstellung(Einstellung.anfangssaldo, '2480.3');
+          },
+          ueberschreiben: [kontoabgleicheProvider.overrideWith((ref) => strom())],
+        );
+        final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+        expect(container.read(checklistenpruefungProvider), same(erwartet));
+        await beendeApp(tester);
+      });
+    }
+
+    // Die Summe der Konten behält beim Neuladen ihrer Quellen den alten Wert
+    // und meldet kein Laden – die Erkennung muss die Quellen selbst ansehen.
+    for (final (name, quelle, ueberschreiben) in <(String, ProviderBase<Object?>, Override)>[
+      (
+        'die Konten',
+        kontenProvider,
+        _neuLadenOhneEnde(
+          kontenProvider,
+          (ref) => ref.watch(kontenRepositoryProvider).beobachteKonten(),
+        ),
+      ),
+      (
+        'die Abgleiche',
+        kontoabgleicheProvider,
+        _neuLadenOhneEnde(
+          kontoabgleicheProvider,
+          (ref) => ref.watch(kontoabgleicheRepositoryProvider).beobachteAbgleiche(),
+        ),
+      ),
+      (
+        'die Zahlungen',
+        alleZahlungenProvider,
+        _neuLadenOhneEnde(alleZahlungenProvider, (ref) {
+          final db = ref.watch(datenbankProvider);
+          return db.select(db.zahlungen).watch();
+        }),
+      ),
+    ]) {
+      testWidgets('laden $name neu, ist die Erkennung noch nicht da', (tester) async {
+        await _starte(
+          tester,
+          uhr: () => _neujahr,
+          parameter: (anzahl: 67, vorlaeufig: 0),
+          vorbereiten: (db) async {
+            await _nachDemAbschluss(db);
+            await _kontenOhneVisaAbgleich(db);
+            await db.setzeEinstellung(Einstellung.anfangssaldo, '31080');
+          },
+          ueberschreiben: [ueberschreiben],
+        );
+        final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+        expect(container.read(checklistenpruefungProvider)!.befunde['anfangssaldo']!.text,
+            'Gleich der Summe deiner Konten am 31.12.2026');
+
+        container.invalidate(quelle);
+        await tester.pump();
+        final zustand = container.read(quelle) as AsyncValue<Object?>;
+        expect((zustand.isLoading, zustand.hasValue), (true, true));
+        // Die Summe selbst sieht davon nichts.
+        expect(container.read(kontensummeAmProvider(DateTime.utc(2026, 12, 31))).isLoading,
+            isFalse);
+        expect(container.read(checklistenpruefungProvider), isNull);
+        await beendeApp(tester);
+      });
+    }
   });
 
   testWidgets('scheitert eine Quelle der Erkennung, erscheint die Liste ohne Marken',

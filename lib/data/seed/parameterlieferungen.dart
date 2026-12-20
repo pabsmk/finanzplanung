@@ -1,6 +1,7 @@
 import 'parameter_seed.dart';
 import 'steuerparameter_2026.dart';
 import 'steuerparameter_2027.dart';
+import 'steuerparameter_2027_lieferung3.dart';
 
 /// Alle Parameterlieferungen, älteste zuerst. Eine ausgelieferte Lieferung
 /// ändert sich nie mehr – die App erkennt eigene Werte am Vergleich mit ihr.
@@ -15,6 +16,8 @@ final parameterlieferungen = <Parameterlieferung>[
     ],
   }),
   const Parameterlieferung(nummer: 2, jahre: {2027: steuerparameter2027}),
+  // Bestätigt nur Werte, die vorher vorläufig waren – ohne neue Zahl.
+  const Parameterlieferung(nummer: 3, jahre: {2027: steuerparameter2027Lieferung3}),
 ];
 
 /// Werte, die vom Haushalt abhängen: Eine Lieferung legt für sie keinen neuen

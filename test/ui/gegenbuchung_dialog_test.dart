@@ -233,6 +233,40 @@ _Lage _sparkonto({bool stichwortZuZahlungen = false}) {
 
 const _anlegenSparen = 'Das Geld kam von „Giro“ – Abbuchung dort eintragen';
 
+/// Eine Abbuchung vom Giro mit Gegenkonto Tagesgeld am 01.03.2026; auf dem
+/// Tagesgeld acht Tage später der Eingang, als Umbuchung ohne Gegenkonto
+/// gebucht. Mit [zweite] steht dort eine zweite solche Umbuchung, mit
+/// [mitEinnahme] neben ihr eine Einnahme, mit [nurEinnahme] statt der
+/// Umbuchung eine Einnahme.
+_Lage _ruecklage({bool zweite = false, bool mitEinnahme = false, bool nurEinnahme = false}) {
+  final lage = _Lage()
+    ..konto('Giro', kontoartGirokonto, 3000, _tag(2026, 1, 1))
+    ..konto('Tagesgeld', kontoartTagesgeld, 1000, _tag(2026, 1, 1))
+    ..abgang('Giro', _tag(2026, 3, 1), 'Uebertrag Ruecklage', 200, 'Tagesgeld');
+  if (nurEinnahme) {
+    return lage
+      ..buchung('Tagesgeld', _tag(2026, 3, 9), 'Gutschrift Ruecklage', buchungstypEinnahme,
+          'Sonstiges', 200);
+  }
+  lage.buchung('Tagesgeld', _tag(2026, 3, 9), 'Gutschrift Ruecklage', buchungstypUmbuchungZugang,
+      buchungskategorieUmbuchung, 200);
+  if (zweite) {
+    lage.buchung('Tagesgeld', _tag(2026, 3, 12), 'Gutschrift Ruecklage Nachtrag',
+        buchungstypUmbuchungZugang, buchungskategorieUmbuchung, 200);
+  }
+  if (mitEinnahme) {
+    lage.buchung('Tagesgeld', _tag(2026, 3, 10), 'Zinsgutschrift', buchungstypEinnahme,
+        'Sonstiges', 200);
+  }
+  return lage;
+}
+
+const _verbindenRuecklage = 'Das Geld steht schon auf „Tagesgeld“';
+const _anlegenRuecklage = 'Das Geld kam auf „Tagesgeld“ an – Eingang dort eintragen';
+
+int? _gewaehlterUmsatz(WidgetTester tester) =>
+    tester.widget<RadioGroup<int>>(_imDialog(find.byType(RadioGroup<int>))).groupValue;
+
 void main() {
   testWidgets('Kopf, Frage und drei Wege ohne Vorwahl, Übernehmen gesperrt', (tester) async {
     await _start(tester, _haushaltskonto());
@@ -633,8 +667,8 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('Liste der Umsätze: ein Eintrag vorgewählt, zwei ohne Vorwahl mit Hinweis',
-      (tester) async {
+  testWidgets('Liste der Umsätze: ein Eintrag vorgewählt; von zweien die einzige Umbuchung samt '
+      'Weg vorgewählt', (tester) async {
     final lage = _haushaltskonto()
       ..konto('Visa', kontoartKreditkarte, -200, _tag(2026, 4, 1))
       ..buchung('Haushaltskonto', _tag(2026, 7, 4), 'Gutschrift Jana', buchungstypEinnahme,
@@ -661,9 +695,10 @@ void main() {
     expect(_frei(tester), isTrue);
     await _tippe(tester, _imDialog(find.widgetWithText(TextButton, 'Abbrechen')));
 
-    // Zwei Umsätze: keiner vorgewählt, der nächste zuerst.
+    // Zwei Umsätze, der nächste zuerst; der einzige vom Typ Umbuchung ist mit
+    // dem Weg vorgewählt.
     await _oeffne(tester, 'Dauerauftrag Haushaltsgeld');
-    await _waehle(tester, 'Das Geld steht schon auf „Haushaltskonto“');
+    expect(_gewaehlterWeg(tester), Gegenbuchungsweg.verbinden);
     final eintraege = [
       for (final r in tester
           .widgetList<RadioListTile<int>>(_imDialog(find.byType(RadioListTile<int>))))
@@ -673,12 +708,13 @@ void main() {
       'Haushaltskonto · 04.07. · 500,00 € · „Gutschrift Jana“ · Einnahme Sonstiges',
       'Haushaltskonto · 11.07. · 500,00 € · „Einzahlung“ · Umbuchung (Zugang)',
     ]);
-    expect(tester.widget<RadioGroup<int>>(_imDialog(find.byType(RadioGroup<int>))).groupValue,
-        isNull);
-    expect(_text('Bitte wähle den Umsatz.'), findsOneWidget);
-    expect(_imDialog(find.textContaining('Danach')), findsNothing);
-    expect(_imDialog(find.byType(Kaestchenzeile)), findsNothing);
-    expect(_frei(tester), isFalse);
+    expect(tester.widget<RadioGroup<int>>(_imDialog(find.byType(RadioGroup<int>))).groupValue, 1);
+    expect(_text('Bitte wähle den Umsatz.'), findsNothing);
+    expect(
+        _text('Danach gehören „Einzahlung“ vom 11.07. auf „Haushaltskonto“ und diese Buchung '
+            'zusammen. Kontostände bleiben.'),
+        findsOneWidget);
+    expect(_frei(tester), isTrue);
 
     await _tippe(tester, _text(eintraege.first));
     expect(_text('Bitte wähle den Umsatz.'), findsNothing);
@@ -1121,6 +1157,176 @@ void main() {
     await _waehle(tester, 'Sparrate – bleibt Ausgabe');
     expect(_kategorieDerSparrate(tester), isNull);
     expect(_text('Bitte wähle eine Kategorie.'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('das Gegenstück steht schon als Umbuchung ohne Gegenkonto: „verbinden“ und diese '
+      'Umbuchung vorgewählt, Übernehmen verbindet ohne neue Buchung', (tester) async {
+    final lage = _ruecklage();
+    final db = await _start(tester, lage);
+    final vorher = await _buchungen(tester, db);
+    expect(vorher, hasLength(2));
+    final gutschrift = vorher.singleWhere((b) => b.beschreibung == 'Gutschrift Ruecklage');
+    expect(gutschrift.gegenkontoId, isNull);
+    expect(_container(tester).read(gegenbuchungslageProvider).requireValue.fehlend, hasLength(1));
+
+    await _oeffne(tester, 'Uebertrag Ruecklage');
+    expect(_gewaehlterWeg(tester), Gegenbuchungsweg.verbinden);
+    expect(_text('Welcher Umsatz auf „Tagesgeld“ ist es?'), findsOneWidget);
+    expect(
+        _text('Tagesgeld · 09.03. · 200,00 € · „Gutschrift Ruecklage“ · Umbuchung (Zugang)'),
+        findsOneWidget);
+    expect(_gewaehlterUmsatz(tester), 0);
+    expect(_text('Bitte wähle den Umsatz.'), findsNothing);
+    expect(
+        _text('Danach gehören „Gutschrift Ruecklage“ vom 09.03. auf „Tagesgeld“ und diese '
+            'Buchung zusammen. Kontostände bleiben.'),
+        findsOneWidget);
+    // Der Weg „anlegen“ steht weiter zur Wahl, nur nicht vorgewählt.
+    expect(_wege(tester), contains(Gegenbuchungsweg.anlegen));
+    expect(_frei(tester), isTrue);
+    // Geschrieben ist noch nichts.
+    expect(await _buchungen(tester, db), vorher);
+
+    await _tippe(tester, _imDialog(find.widgetWithText(FilledButton, 'Übernehmen')));
+    expect(find.byType(GegenbuchungFehltDialog), findsNothing);
+    expect(find.text('Verbunden.'), findsOneWidget);
+    final nachher = await _buchungen(tester, db);
+    expect(nachher, hasLength(2));
+    expect(nachher.singleWhere((b) => b.id == gutschrift.id).gegenkontoId, lage['Giro']);
+    final g = _container(tester).read(gegenbuchungslageProvider).requireValue;
+    expect(g.fehlend, isEmpty);
+    expect(g.paare, hasLength(1));
+    expect(find.text(_kennzeichen), findsNothing);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('zwei Umbuchungen oder keine: ohne Vorwahl wie bisher', (tester) async {
+    await _start(tester, _ruecklage(zweite: true));
+    await _oeffne(tester, 'Uebertrag Ruecklage');
+    expect(_gewaehlterWeg(tester), isNull);
+    expect(_frei(tester), isFalse);
+    await _waehle(tester, _verbindenRuecklage);
+    expect(_imDialog(find.byType(RadioListTile<int>)), findsNWidgets(2));
+    expect(_gewaehlterUmsatz(tester), isNull);
+    expect(_text('Bitte wähle den Umsatz.'), findsOneWidget);
+    expect(_imDialog(find.textContaining('Danach')), findsNothing);
+    expect(_imDialog(find.byType(Kaestchenzeile)), findsNothing);
+    expect(_frei(tester), isFalse);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Vorwahl geöffnet: wählt auch nicht vor, wenn nach neuen Daten nur noch eine '
+      'Umbuchung dasteht', (tester) async {
+    final db = await _start(tester, _ruecklage(zweite: true));
+    await _oeffne(tester, 'Uebertrag Ruecklage');
+    expect(_gewaehlterWeg(tester), isNull);
+
+    // Die zweite Umbuchung verschwindet; es bleibt genau eine.
+    final nachtrag = (await _buchungen(tester, db))
+        .singleWhere((b) => b.beschreibung == 'Gutschrift Ruecklage Nachtrag');
+    await tester.runAsync(
+        () => (db.delete(db.buchungen)..where((t) => t.id.equals(nachtrag.id))).go());
+    await tester.pumpAndSettle();
+    expect(find.byType(GegenbuchungFehltDialog), findsOneWidget);
+    expect(_gewaehlterWeg(tester), isNull);
+    expect(_frei(tester), isFalse);
+    await _waehle(tester, _verbindenRuecklage);
+    expect(_imDialog(find.byType(RadioListTile<int>)), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die vorgewählte Umbuchung verschwindet: kein anderer Umsatz rückt nach, '
+      'Übernehmen gesperrt', (tester) async {
+    final db = await _start(tester, _ruecklage(mitEinnahme: true));
+    await _oeffne(tester, 'Uebertrag Ruecklage');
+    expect(_gewaehlterWeg(tester), Gegenbuchungsweg.verbinden);
+    expect(_imDialog(find.byType(RadioListTile<int>)), findsNWidgets(2));
+    expect(_gewaehlterUmsatz(tester), 0);
+    expect(_frei(tester), isTrue);
+
+    final gutschrift = (await _buchungen(tester, db))
+        .singleWhere((b) => b.beschreibung == 'Gutschrift Ruecklage');
+    await tester.runAsync(
+        () => (db.delete(db.buchungen)..where((t) => t.id.equals(gutschrift.id))).go());
+    await tester.pumpAndSettle();
+    expect(find.byType(GegenbuchungFehltDialog), findsOneWidget);
+    expect(_imDialog(find.byType(RadioListTile<int>)), findsOneWidget);
+    expect(_gewaehlterUmsatz(tester), isNull);
+    expect(_text('Bitte wähle den Umsatz.'), findsOneWidget);
+    expect(_frei(tester), isFalse);
+    // Wählt der Nutzer den Umsatz selbst, geht es weiter wie bisher.
+    await _tippe(tester, _text('Tagesgeld · 10.03. · 200,00 € · „Zinsgutschrift“ · '
+        'Einnahme Sonstiges'));
+    expect(_gewaehlterUmsatz(tester), 0);
+    await beendeApp(tester);
+  });
+
+  testWidgets('hat der Nutzer die vorgewählte Umbuchung selbst wieder gewählt und verschwindet '
+      'sie: der einzige verbleibende Umsatz rückt nach wie bisher', (tester) async {
+    final db = await _start(tester, _ruecklage(mitEinnahme: true));
+    await _oeffne(tester, 'Uebertrag Ruecklage');
+    expect(_gewaehlterWeg(tester), Gegenbuchungsweg.verbinden);
+    expect(_gewaehlterUmsatz(tester), 0);
+
+    // Erst die Einnahme, dann wieder die Umbuchung: Beides wählt der Nutzer.
+    await _tippe(tester, _text('Tagesgeld · 10.03. · 200,00 € · „Zinsgutschrift“ · '
+        'Einnahme Sonstiges'));
+    expect(_gewaehlterUmsatz(tester), 1);
+    await _tippe(
+        tester,
+        _text('Tagesgeld · 09.03. · 200,00 € · „Gutschrift Ruecklage“ · Umbuchung (Zugang)'));
+    expect(_gewaehlterUmsatz(tester), 0);
+
+    final gutschrift = (await _buchungen(tester, db))
+        .singleWhere((b) => b.beschreibung == 'Gutschrift Ruecklage');
+    await tester.runAsync(
+        () => (db.delete(db.buchungen)..where((t) => t.id.equals(gutschrift.id))).go());
+    await tester.pumpAndSettle();
+    expect(find.byType(GegenbuchungFehltDialog), findsOneWidget);
+    expect(_imDialog(find.byType(RadioListTile<int>)), findsOneWidget);
+    expect(_gewaehlterUmsatz(tester), 0);
+    expect(_text('Bitte wähle den Umsatz.'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('nur eine Einnahme auf dem Gegenkonto: kein Weg vorgewählt, unter „verbinden“ steht '
+      'sie wie bisher als einziger Umsatz gewählt', (tester) async {
+    await _start(tester, _ruecklage(nurEinnahme: true));
+    await _oeffne(tester, 'Uebertrag Ruecklage');
+    expect(_wege(tester).first, Gegenbuchungsweg.verbinden);
+    expect(_gewaehlterWeg(tester), isNull);
+    expect(_frei(tester), isFalse);
+    await _waehle(tester, _verbindenRuecklage);
+    expect(_gewaehlterUmsatz(tester), 0);
+    await beendeApp(tester);
+  });
+
+  testWidgets('nach der Vorwahl „anlegen“ gewählt: bleibt, auch wenn die Daten neu laden',
+      (tester) async {
+    final lage = _ruecklage();
+    final db = await _start(tester, lage);
+    await _oeffne(tester, 'Uebertrag Ruecklage');
+    expect(_gewaehlterWeg(tester), Gegenbuchungsweg.verbinden);
+
+    await _waehle(tester, _anlegenRuecklage);
+    expect(_gewaehlterWeg(tester), Gegenbuchungsweg.anlegen);
+    expect(_imDialog(find.widgetWithText(TextFormField, 'Datum auf „Tagesgeld“')), findsOneWidget);
+
+    // Neue Daten: Der Dialog rechnet neu, wählt aber nicht noch einmal vor.
+    await tester.runAsync(() => db.into(db.buchungen).insert(BuchungenCompanion.insert(
+          datum: _tag(2026, 3, 20),
+          beschreibung: 'Wochenmarkt',
+          kategorie: 'Lebensmittel',
+          typ: buchungstypAusgabe,
+          betrag: 30,
+          kontoId: Value(lage['Giro']),
+        )));
+    await tester.pumpAndSettle();
+    expect(find.byType(GegenbuchungFehltDialog), findsOneWidget);
+    expect(_gewaehlterWeg(tester), Gegenbuchungsweg.anlegen);
+    expect(_imDialog(find.byType(RadioGroup<int>)), findsNothing);
     await beendeApp(tester);
   });
 }

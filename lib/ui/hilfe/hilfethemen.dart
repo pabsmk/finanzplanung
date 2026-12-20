@@ -48,7 +48,14 @@ const hilfethemen = [
         'zeigt die Liste, ob der letzte Eingang bzw. die letzte Abbuchung im Haushaltsbuch zum '
         'Plan passt; der Tooltip nennt bei Ausgaben die Buchung. Weicht der Betrag um 1 € oder '
         'mehr ab, steht die Zeile in Warnfarbe, und im Dialog übernimmst du ihn mit „Betrag ändern '
-        'ab …“. Bleibt ein Eingang oder eine Abbuchung aus, meldet die App nichts.',
+        'ab …“. Bleibt ein Eingang oder eine Abbuchung aus, meldet die App nichts.\n\n'
+        'Ab zwei Konten hat der Dialog einer Ausgabe wie der eines Vertrags das Feld '
+        '„Zielkonto (optional)“, sobald es ein offenes Konto der Art „Tagesgeld/Sparkonto“ '
+        'gibt. Wählen lässt sich ein solches Konto, wenn es einen Anfangsstand hat; in der Liste '
+        'der Ausgaben steht es dann unter der Kategorie. Eine Sparrate mit Zielkonto bleibt '
+        'Ausgabe in Saldo, Budget und Sparquote, senkt den geplanten Kontostand aber nicht – in '
+        'jedem Monat, an dessen Ende das Zielkonto mit seinem Anfangsstand zählt. Wird es '
+        'geschlossen, zählt der Monat des Schließens nur mit, wenn das am Monatsletzten geschah.',
     [Modul.posten, Modul.vertraege, Modul.kredite],
   ),
   Hilfethema(
@@ -204,7 +211,15 @@ const hilfethemen = [
         '„Stand festhalten“ im Vermögensverlauf hält Vermögen und Schulden zum Ende eines '
         'Monats fest, dazu – wenn du magst – die liquiden Mittel, den Kontostand der '
         'Girokonten und das in Sparzielen Angesparte. Die Schulden rechnet die App zum '
-        'gewählten Monatsende, aus den Zahlungen bis zu diesem Tag.',
+        'gewählten Monatsende, aus den Zahlungen bis zu diesem Tag.\n\n'
+        'Im Dialog einer Position verknüpfst du sie unter „Geführtes Konto“ mit einem offenen '
+        'Konto, das keine Kreditkarte ist – jedes Konto mit höchstens einer Position. Das Feld '
+        'steht da, sobald eines der Konten, die noch frei sind, einen Anfangsstand hat, und '
+        'immer bei einer Position, die schon verknüpft ist. Ist der Stand laut Bank des '
+        'Kontos neuer als „Stand per“ der Position, steht in der Tabelle „Kontostand neuer“. Im '
+        'Dialog bietet ein Band den Stand laut Bank an, auch wenn „Stand“ noch leer ist; „Stand '
+        'übernehmen“ trägt Stand und Datum ein. Von selbst schreibt die App den Stand nie in die '
+        'Position.',
     [Modul.vermoegen, Modul.baufinanzierung, Modul.zaehler, Modul.steuer, Modul.rente],
   ),
   Hilfethema(
@@ -266,17 +281,28 @@ const hilfethemen = [
         'Importzeilen zu einem Konto gehören, das es nicht gibt. Verweise auf gelöschte Konten, '
         'Abgleiche und Einlesevorgänge ohne Konto, halb eingetragene Anfangsstände und Buchungen '
         'mit einem eigenen Konto als Gegenkonto meldet es ebenfalls; dafür öffnet es sich nicht '
-        'von selbst. Zurück zu einer '
-        'älteren Version geht nur von Hand: Schließ die App, benenne finanzplanung.sqlite im '
-        'Datenordner um und gib der Kopie vom Stand vor dem Update (finanzplanung-vor-update-…) '
-        'den Namen finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. '
+        'von selbst. Seit 1.7.1 meldet es auch ein Konto, das mit mehreren '
+        'Vermögenspositionen verknüpft ist; „Verknüpfung entfernen“ lässt es an der ersten. '
+        'Auch dafür öffnet es sich nicht von selbst. Zurück zu einer '
+        'älteren Version: Hat das Update die Datenbank nicht umgestellt – so von 1.7.0 auf '
+        '1.7.1 –, öffnet die ältere Version deine Daten, wie sie sind; an der Datei ist nichts zu '
+        'tun. Führ in 1.7.0 dann unter „Daten prüfen“ keine geteilten Ausgaben zusammen: Es '
+        'beachtet ihre Zielkonten nicht, sie gingen verloren. Hat das Update umgestellt, geht es '
+        'nur von Hand: Schließ die App, benenne finanzplanung.sqlite im Datenordner um und gib der '
+        'Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…) den Namen '
+        'finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. Eine ältere '
+        'Kopie gehört zu einem früheren Update und enthält dessen Stand. '
         'Ein zweiter Start holt das offene Fenster nach vorn. Deinstallieren lässt die Daten '
         'liegen.\n\n'
         'Die Werte der Steuer- und Sozialparameter für ein neues Jahr bringt die App mit einem '
         'Update mit und trägt sie beim ersten Start von selbst ein. Eigene Werte – auch deinen '
         'Kirchensteuersatz und den Zusatzbeitrag deiner Krankenkasse – lässt sie stehen. Was '
         'eingetragen wurde, zeigt „Werte 2027 ansehen“ unter „Steuerparameter“; mitgelieferte '
-        'Werte, die du nicht geändert hast, berichtigt ein späteres Update.',
+        'Werte, die du nicht geändert hast, berichtigt ein späteres Update. Werte, deren '
+        'Rechtsgrundlage beim Erscheinen der Version noch nicht beschlossen war, trägt die App '
+        'als „vorläufig“ ein; ein späteres Update bestätigt oder berichtigt sie. Danach zeigt die '
+        'App die Übersicht der Werte einmal von selbst – mit dem, was jetzt feststeht, berichtigt '
+        'oder neu ist.',
     [Modul.einstellungen],
   ),
   Hilfethema(
@@ -307,12 +333,64 @@ const hilfeUebertraege = 'Geld zwischen deinen eigenen Konten steht in zwei Ausz
     'sucht das Gegenstück und fragt in „Überträge prüfen“: „Umschichten“ zählt nicht als Ausgabe, '
     '„Sparrate“ auf ein Sparkonto bleibt Ausgabe. Lies alle Konten ein, die du angelegt hast – bis '
     'dahin kann eine Abbuchung als Ausgabe stehen, die keine ist. „Gegenbuchung fehlt“ heißt: Auf '
-    'dem anderen Konto fehlt das Gegenstück.';
+    'dem anderen Konto fehlt das Gegenstück. Ein Stichwort unter „Umbuchung“, das das Konto der '
+    'Zeile selbst nennt, bucht Eingänge und Abbuchungen, zu denen die App kein Gegenstück findet, '
+    'ohne Nachfrage als Umbuchung – auch nach „Kein Übertrag“; „Gegenbuchung fehlt“ zeigt sich '
+    'dafür nicht. Liegt die andere Seite auf einem Konto, für das du keine Auszüge einliest, buch '
+    'sie dort von Hand – sonst stimmt dessen Kontostand nicht. Leg ein solches Stichwort nicht für '
+    'Texte an, die auch von fremden Konten, als Zinsen oder als Gebühr kommen.';
 
-/// Der Text eines Themas, wie die Kurzanleitung ihn zeigt: Ab zwei Konten steht unter
-/// dem Thema zum Buchen zusätzlich [hilfeUebertraege], mit einem Konto nur [Hilfethema.text].
-String hilfetext(Hilfethema t, {required bool mehrereKonten}) {
-  // Das Thema zum Buchen steht fest an dritter Stelle der Kurzanleitung.
-  if (!mehrereKonten || !identical(t, hilfethemen[2])) return t.text;
-  return '${t.text}\n\n$hilfeUebertraege';
+/// Der Absatz zum Kontostand über alle Konten im Jahresplan. Die Kurzanleitung hängt ihn an
+/// das Thema zum Auswerten, sobald ein Konto einen Anfangsstand hat.
+const hilfeKontenImPlan = 'Hat ein Konto einen Anfangsstand, gilt der Kontostand des '
+    'Jahresplans für alle geführten Konten zusammen, die Kreditkarte als Minus, und der '
+    'Anfangssaldo steht für die Summe deiner Konten am 01.01. Weicht er davon ab, sagt es ein '
+    'Band über den Kennzahlen; „Summe übernehmen …“ öffnet den Dialog „Anfangssaldo“ mit der '
+    'Summe im Feld. Fehlt einem Konto noch der Anfangsstand, nennt das Band es. Ausgaben mit '
+    'Zielkonto zählen im Saldo als Ausgabe, bleiben aber auf deinen Konten; was sie im Monat '
+    'ausmachen, zeigt die Zeile „Auf eigene Konten“. In der Tabelle „Ist“ nimmt „Kontostand '
+    '(Prognose)“ bis zum letzten vergangenen Monat die Summe deiner Konten und rechnet danach mit '
+    'dem Plan weiter; die Kennzahl „Kontostand am 31.12.“ nennt die Prognose zum Jahresende. '
+    'Für Monate, bevor dein erstes Konto zählt, zeigt die Prognose den Plan. '
+    'Weicht die Summe deiner Konten von dem ab, was das Haushaltsbuch erwarten lässt – meist '
+    'durch Umbuchungen auf oder von einem Konto, das die App nicht führt –, steht ein '
+    'geschlossenes Konto rechnerisch nicht auf null oder weichen deine Konten am Jahresbeginn '
+    'rechnerisch vom Stand laut Bank ab, erklärt es ein Band unter der Tabelle; ein Konto, das '
+    'im Jahr dazukommt, nennt es dort mit.';
+
+/// Der Absatz zum Kontostand über alle Konten beim Jahresabschluss. Die Kurzanleitung hängt
+/// ihn an das Thema zum Jahreswechsel, sobald ein Konto einen Anfangsstand hat.
+const hilfeKontenImAbschluss = 'Zählt zum 31.12. ein Konto mit seinem Anfangsstand, gilt der '
+    'Kontostand in „Jahr abschließen“ für alle Konten: Steht ihre Summe zum 31.12. ganz laut '
+    'Bank fest, ist „Laut Auszug“ damit vorbelegt. Sonst bietet – sobald der 31.12. vorbei ist – '
+    'ein Band sie mit „Übernehmen“ an und nennt die Konten, die nur rechnerisch darin stehen; '
+    'fehlt einem Konto der Anfangsstand, nennt das Band es. Rechnet „Laut Plan“ mit einem '
+    'Anfangssaldo, der nicht zur Summe deiner Konten am 01.01. passt, warnt ein Band; '
+    '„Anfangssaldo anpassen …“ öffnet den Dialog „Anfangssaldo“. Stammt der Kontostand aus den '
+    'Konten, steht im Jahresblatt unter „Kontostand“ „Summe der geführten Konten“. „Aus dem Ist '
+    'neu berechnen“ trägt einen fehlenden Kontostand aus den Konten nach, wenn ihre Summe zum '
+    '31.12. ganz laut Bank feststeht. Nach dem Jahreswechsel gleicht die Checkliste den '
+    'Anfangssaldo mit der Summe deiner Konten am 31.12. ab; wo ein Stand laut Bank fehlt, zählt '
+    'der rechnerische.';
+
+/// Der Text eines Themas, wie die Kurzanleitung ihn zeigt. Ab zwei Konten
+/// ([mehrereKonten]) steht unter dem Thema zum Buchen zusätzlich
+/// [hilfeUebertraege]. Hat ein Konto einen Anfangsstand ([kontoMitAnfangsstand]),
+/// steht unter dem Thema zum Auswerten [hilfeKontenImPlan] und unter dem zum
+/// Jahreswechsel [hilfeKontenImAbschluss] – erst dann rechnen Jahresplan und
+/// Abschluss mit den Konten. Sonst gilt nur [Hilfethema.text].
+String hilfetext(
+  Hilfethema t, {
+  required bool mehrereKonten,
+  bool kontoMitAnfangsstand = false,
+}) {
+  // Die Themen stehen fest an ihren Plätzen der Kurzanleitung: Buchen an
+  // dritter, Auswerten an fünfter, der Jahreswechsel an neunter Stelle.
+  final zusatz = switch (t) {
+    _ when identical(t, hilfethemen[2]) && mehrereKonten => hilfeUebertraege,
+    _ when identical(t, hilfethemen[4]) && kontoMitAnfangsstand => hilfeKontenImPlan,
+    _ when identical(t, hilfethemen[8]) && kontoMitAnfangsstand => hilfeKontenImAbschluss,
+    _ => null,
+  };
+  return zusatz == null ? t.text : '${t.text}\n\n$zusatz';
 }

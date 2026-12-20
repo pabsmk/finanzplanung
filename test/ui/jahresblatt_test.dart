@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresblatt_dialog.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
@@ -131,6 +132,10 @@ Finder _wert(String bezeichnung, String wert) => find.descendant(
       matching: find.text(wert),
     );
 
+/// [finder] nur im Jahresblatt, nicht im Bildschirm dahinter.
+Finder _imBlatt(Finder finder) =>
+    find.descendant(of: find.byType(JahresblattDialog), matching: finder);
+
 Future<JahrZeile> _zeile(WidgetTester tester, AppDatenbank db, int jahr) async =>
     (await tester.runAsync(
       () => (db.select(db.jahre)..where((j) => j.jahr.equals(jahr))).getSingle(),
@@ -154,10 +159,14 @@ void main() {
       findsNothing,
     );
 
+    // Der Abschnitt heißt „Kontostand“: Mit geführten Konten ist er nicht mehr
+    // der Stand eines Girokontos. Ohne die Quelle der Konten steht kein Zusatz.
+    expect(find.text('Kontostand Girokonto'), findsNothing);
+    expect(find.text('Summe der geführten Konten'), findsNothing);
     for (final titel in [
       'Plan und Ist',
       'Werte in der Mehrjahresübersicht',
-      'Kontostand Girokonto',
+      'Kontostand',
       'Vermögen zum 31.12.2026',
       'Kredite und Versicherungen',
       'Steuer und Nebenkosten',
@@ -238,7 +247,8 @@ void main() {
     );
     expect(find.textContaining('Abgeschlossen am'), findsNothing);
     expect(find.text('Plan und Ist'), findsNothing);
-    expect(find.text('Kontostand Girokonto'), findsNothing);
+    // Ohne Kontostand gibt es den Abschnitt nicht – er heißt jetzt „Kontostand“.
+    expect(_imBlatt(find.text('Kontostand')), findsNothing);
     expect(find.text('Vermögen'), findsOneWidget);
     expect(find.text('davon liquide'), findsNothing);
     expect(find.text('Auf Sparziele angespart'), findsNothing);
@@ -262,11 +272,61 @@ void main() {
     await _starte(tester, jahre: [_nachgetragen(kontostandIst: 3100)]);
     await _oeffnen(tester, 2025);
 
-    expect(find.text('Kontostand Girokonto'), findsOneWidget);
+    // Der Abschnitt heißt jetzt „Kontostand“; die Zeile hat keine Quelle.
+    expect(_imBlatt(find.text('Kontostand')), findsOneWidget);
+    expect(find.text('Summe der geführten Konten'), findsNothing);
     expect(_wert('Kontostand 31.12.2025 laut Auszug', euro(3100)), findsOneWidget);
     expect(_wert('Anfangssaldo 01.01.2025', 'nicht festgehalten'), findsOneWidget);
     expect(_wert('Kontostand 31.12.2025 laut Plan', 'nicht festgehalten'), findsOneWidget);
     expect(find.text('Abweichung'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('stammt der Kontostand aus den Konten, steht „Summe der geführten Konten“ darunter',
+      (tester) async {
+    await _starte(tester, jahre: [
+      _abgeschlossen().copyWith(kontostandQuelle: const Value('konten')),
+      _abgeschlossen(jahr: 2025).copyWith(kontostandQuelle: const Value('vermoegen')),
+    ]);
+    await _oeffnen(tester);
+
+    final titel = _imBlatt(find.text('Kontostand'));
+    final zusatz = _imBlatt(find.text('Summe der geführten Konten'));
+    expect(titel, findsOneWidget);
+    expect(zusatz, findsOneWidget);
+    // Klein und in der dritten Textfarbe, mit 2 Abstand direkt unter dem Titel
+    // und vor der ersten Zeile des Abschnitts.
+    final stil = tester.widget<Text>(zusatz).style!;
+    final theme = Theme.of(tester.element(zusatz)).textTheme;
+    expect((stil.color, stil.fontSize), (AppFarben.textTertiaer, theme.bodySmall!.fontSize));
+    expect(tester.getTopLeft(zusatz).dy - tester.getBottomLeft(titel).dy, 2);
+    expect(tester.getTopLeft(zusatz).dx, tester.getTopLeft(titel).dx);
+    expect(
+      tester.getBottomLeft(zusatz).dy,
+      lessThan(tester.getTopLeft(find.text('Anfangssaldo 01.01.2026')).dy),
+    );
+    expect(_wert('Kontostand 31.12.2026 laut Auszug', euro(13250)), findsOneWidget);
+    await _tippe(tester, 'Schließen');
+
+    // Eine andere Quelle ist nicht die Summe der Konten.
+    await _oeffnen(tester, 2025);
+    expect(_imBlatt(find.text('Kontostand')), findsOneWidget);
+    expect(find.text('Summe der geführten Konten'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Quelle der Konten, aber kein Kontostand laut Auszug: kein Zusatz', (tester) async {
+    await _starte(tester, jahre: [
+      _abgeschlossen().copyWith(
+        kontostandQuelle: const Value('konten'),
+        kontostandIst: const Value(null),
+      ),
+    ]);
+    await _oeffnen(tester);
+
+    expect(_imBlatt(find.text('Kontostand')), findsOneWidget);
+    expect(find.text('Summe der geführten Konten'), findsNothing);
+    expect(_wert('Kontostand 31.12.2026 laut Auszug', 'nicht festgehalten'), findsOneWidget);
     await beendeApp(tester);
   });
 

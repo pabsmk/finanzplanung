@@ -6,8 +6,10 @@ import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
 import '../../data/posten_repository.dart';
+import '../../domain/jahresplan/eigene_konten.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
@@ -21,8 +23,9 @@ final abrechnungenProvider = StreamProvider<List<AbrechnungZeile>>(
   (ref) => ref.watch(abrechnungenRepositoryProvider).beobachteAbrechnungen(),
 );
 
-/// Anfangssaldo des Girokontos am 01.01. des Planjahres; `null`, solange die
-/// Einstellungen laden.
+/// Anfangssaldo des Planjahres: die Summe der geführten Konten am 01.01., die
+/// Kreditkarte als Minus. Die App ändert ihn nie von selbst. `null`, solange
+/// die Einstellungen laden.
 final anfangssaldoProvider = Provider<double?>((ref) {
   final wert = ref.watch(einstellungenProvider).value?[Einstellung.anfangssaldo.schluessel];
   return wert == null ? null : double.tryParse(wert);
@@ -35,6 +38,7 @@ typedef _Planeingaben = ({
   List<PlanVertrag> vertraege,
   List<PlanKredit> kredite,
   List<Abrechnung> abrechnungen,
+  List<PlanPosten> aufEigeneKonten,
 });
 
 final _planeingabenProvider = Provider<AsyncValue<_Planeingaben>>((ref) {
@@ -43,8 +47,12 @@ final _planeingabenProvider = Provider<AsyncValue<_Planeingaben>>((ref) {
   final vertraege = ref.watch(vertragsuebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
   final abrechnungen = ref.watch(abrechnungenProvider);
+  final konten = ref.watch(kontenProvider);
 
-  final offen = nochNicht<_Planeingaben>([einnahmen, ausgaben, vertraege, kredite, abrechnungen]);
+  // Auch ein Fehler beim Lesen der Konten wird weitergereicht: Als „keine
+  // Konten“ gelesen, wäre der Kontostand still falsch.
+  final offen = nochNicht<_Planeingaben>(
+      [einnahmen, ausgaben, vertraege, kredite, abrechnungen, konten]);
   if (offen != null) return offen;
 
   return AsyncData((
@@ -71,10 +79,34 @@ final _planeingabenProvider = Provider<AsyncValue<_Planeingaben>>((ref) {
       for (final a in abrechnungen.requireValue)
         (faelligAm: a.faelligAm, betrag: a.betrag, beruecksichtigen: a.beruecksichtigen),
     ],
+    // Ausgaben und Verträge mit Zielkonto: Ein Vertrag, der nicht zählt, hat
+    // schon keine Abschnitte.
+    aufEigeneKonten: abschnitteAufEigeneKonten(
+      posten: [
+        for (final p in ausgaben.requireValue)
+          (
+            zielkontoId: p.posten.zielkontoId,
+            abschnitte: [
+              for (final a in p.abschnitte)
+                (monatlich: a.monatlich, beginn: a.beginn, ende: a.ende),
+            ],
+          ),
+      ],
+      vertraege: [
+        for (final v in vertraege.requireValue)
+          (zielkontoId: v.vertrag.zielkontoId, abschnitte: v.lauf.abschnitte),
+      ],
+      konten: [
+        for (final k in konten.requireValue)
+          (id: k.id, anfang: kontoanfangVon(k), geschlossenAm: k.geschlossenAm),
+      ],
+    ),
   ));
 });
 
-/// Der Jahresplan des Planjahres aus allen Eingabe-Modulen.
+/// Der Jahresplan des Planjahres aus allen Eingabe-Modulen. Ausgaben und
+/// Verträge mit Zielkonto zählen weiter als Ausgabe; der Kontostand sinkt um
+/// sie nur nicht, solange ihr Zielkonto zur Summe der Konten gehört.
 final jahresplanProvider = Provider<AsyncValue<Jahresplan>>((ref) {
   final eingaben = ref.watch(_planeingabenProvider);
   final buchungen = ref.watch(buchungenProvider);
@@ -97,6 +129,7 @@ final jahresplanProvider = Provider<AsyncValue<Jahresplan>>((ref) {
     abrechnungen: e.abrechnungen,
     buchungen: [for (final b in buchungen.requireValue) ?istbuchung(b)],
     zahlungen: [for (final z in zahlungen.requireValue) (datum: z.datum, betrag: z.betrag)],
+    aufEigeneKonten: e.aufEigeneKonten,
   ));
 });
 
@@ -117,6 +150,7 @@ final folgejahrplanProvider = Provider<AsyncValue<Jahresplan>>((ref) {
     vertraege: e.vertraege,
     kredite: e.kredite,
     abrechnungen: e.abrechnungen,
+    aufEigeneKonten: e.aufEigeneKonten,
   ));
 });
 

@@ -629,6 +629,41 @@ int? stichwortKonto(Uebertragslage lage, Stichwortkern? s) {
   return konto != null && lage.konto(konto) != null ? konto : null;
 }
 
+/// Das gespeicherte Gegenkonto der Zeile, wie die Einordnung es liest. Das
+/// Konto der Zeile selbst zählt wie „ausdrücklich keines“: Geld kann nicht vom
+/// Konto auf dasselbe Konto gehen. So ein Wert entsteht etwa, wenn die Zeile
+/// später einem anderen Konto zugeordnet wird; gespeichert bleibt er, wie er ist.
+int? _gewaehlt(Zeilenkern z) =>
+    z.gegenkontoManuell == z.kontoId ? gegenkontoKeines : z.gegenkontoManuell;
+
+/// Ob das Konto des Stichworts für Paar und Handwahl nicht zählt: bei Ziel
+/// Haushaltsbuch unter einer Kategorie, die weder „Umbuchung“ ist noch zu den
+/// Ausgaben gehört. Ein Gegenkonto bietet der Stichwortdialog nur unter
+/// „Umbuchung“ und den Ausgaben an; ein Konto aus einem älteren Stand unter
+/// einer anderen Kategorie soll keinen Übertrag erklären.
+bool _kontoOhneWirkung(Uebertragslage lage, Stichwortkern s) =>
+    s.ziel == Importziel.haushaltsbuch &&
+    s.kategorie != _kategorieUmbuchung &&
+    !lage.ausgaben.contains(s.kategorie);
+
+/// Das Konto des Stichworts, soweit es ein Paar erklären oder an der Handwahl
+/// Gegenkonto werden kann; die Stufen nach dem Paar lesen [stichwortKonto].
+int? _kontoMitWirkung(Uebertragslage lage, Stichwortkern? s) =>
+    s == null || _kontoOhneWirkung(lage, s) ? null : stichwortKonto(lage, s);
+
+/// Ob das erste Stichwort der Zeile Geld zwischen den eigenen Konten meint:
+/// Kategorie „Umbuchung“, Ziel Haushaltsbuch, und es nennt das Konto der
+/// Zeile selbst. So entsteht es, wenn ein Eingang als Umbuchung ohne anderes
+/// Konto gemerkt wird; derselbe Text in die Gegenrichtung ist dann ebenso
+/// eine Umbuchung.
+bool _umbuchungsstichwortDesKontos(Uebertragslage lage, Zeilenkern z) {
+  final s = _erstes(lage, z.text);
+  return s != null &&
+      s.kategorie == _kategorieUmbuchung &&
+      s.ziel == Importziel.haushaltsbuch &&
+      stichwortKonto(lage, s) == z.kontoId;
+}
+
 /// Ob die Seite ihre Beziehung zum Konto [anderesKonto] ausdrücklich nennt.
 bool erklaert(Uebertragslage lage, Knoten seite, int anderesKonto) {
   final i = _index(lage);
@@ -639,26 +674,29 @@ bool erklaert(Uebertragslage lage, Knoten seite, int anderesKonto) {
       return lage.vertraege[i.zahlungen[seite.id]!.vertrag]?.zielkontoId == anderesKonto;
     case Knotenart.zeile:
       final z = i.zeilen[seite.id]!;
-      final gewaehlt = z.gegenkontoManuell;
+      final gewaehlt = _gewaehlt(z);
       if (gewaehlt != null && gewaehlt != gegenkontoKeines) return gewaehlt == anderesKonto;
       final s = _erstes(lage, z.text);
-      final h = stichwortKonto(lage, s);
+      final h = _kontoMitWirkung(lage, s);
       if (h == null) return false;
-      if (z.betrag < 0) return h == anderesKonto;
+      // Eine Abbuchung mit einem Umbuchungs-Stichwort des eigenen Kontos geht
+      // an irgendeines der anderen Konten.
+      if (z.betrag < 0) return h == anderesKonto || _umbuchungsstichwortDesKontos(lage, z);
       return h == z.kontoId || (h == anderesKonto && s!.kategorie == _kategorieUmbuchung);
   }
 }
 
 /// Wie genau die Seite ihre Beziehung zum Konto [anderesKonto] nennt: 2 nennt
 /// genau dieses Konto, 1 nur allgemein „Geld von einem deiner Konten“ (Zugang
-/// mit einem Stichwort, das das eigene Konto nennt), 0 gar nicht.
+/// mit einem Stichwort, das das eigene Konto nennt, oder Abbuchung mit einem
+/// Umbuchungs-Stichwort, das das eigene Konto nennt), 0 gar nicht.
 int erklaerungsgrad(Uebertragslage lage, Knoten seite, int anderesKonto) {
   if (!erklaert(lage, seite, anderesKonto)) return 0;
   if (seite.art != Knotenart.zeile) return 2;
   final z = _zeile(lage, seite.id);
-  final gewaehlt = z.gegenkontoManuell;
+  final gewaehlt = _gewaehlt(z);
   if (gewaehlt != null && gewaehlt != gegenkontoKeines) return 2;
-  return stichwortKonto(lage, _erstes(lage, z.text)) == anderesKonto ? 2 : 1;
+  return _kontoMitWirkung(lage, _erstes(lage, z.text)) == anderesKonto ? 2 : 1;
 }
 
 /// Ob die Zeile ein Abgang ist, den die Handwahl oder (ohne Handwahl) das erste
@@ -745,7 +783,7 @@ Object _merkmal(Uebertragslage lage, Knoten n) {
   switch (n.art) {
     case Knotenart.zeile:
       final z = i.zeilen[n.id]!;
-      return ('zeile', _erstes(lage, z.text)?.id, z.kategorieManuell, z.gegenkontoManuell);
+      return ('zeile', _erstes(lage, z.text)?.id, z.kategorieManuell, _gewaehlt(z));
     case Knotenart.buchung:
       final b = i.buchungen[n.id]!;
       return ('buchung', b.typ, b.kategorie, b.gegenkontoId);
@@ -760,14 +798,14 @@ Object _merkmal(Uebertragslage lage, Knoten n) {
 /// zusammenhängen, bilden eine Gruppe: eine einzelne Kante wird zugeteilt,
 /// mehrere machen jede ihrer Zeilen mehrdeutig. Keine Seite gehört zwei
 /// Paaren. [bereitsErfasst] sind die Zeilen mit einem Zwilling; sie und
-/// Zeilen mit „ausdrücklich keinem“ Gegenkonto oder einer Kreditrate nehmen
-/// nicht teil.
+/// Zeilen mit „ausdrücklich keinem“ Gegenkonto (auch dem eigenen Konto als
+/// Gegenkonto) oder einer Kreditrate nehmen nicht teil.
 Map<int, Zuteilung> zuteilung(Uebertragslage lage,
     {required Set<int> bereitsErfasst, required Set<Knoten> engGepaart}) {
   final offen = {
     for (final z in lage.zeilen)
       if (!bereitsErfasst.contains(z.id) &&
-          z.gegenkontoManuell != gegenkontoKeines &&
+          _gewaehlt(z) != gegenkontoKeines &&
           !istKreditrateZeile(lage, z))
         z.id,
   };
@@ -935,22 +973,32 @@ bool paarStimmig(Uebertragslage lage, Knoten zeile, Knoten kandidat,
   final (:ab, :zu) = seitenVon(lage, zeile, kandidat);
   final kontoAb = _seite(lage, ab).konto;
   final kontoZu = _seite(lage, zu).konto;
-  if (erklaerungsgrad(lage, ab, kontoZu) == 0 && erklaerungsgrad(lage, zu, kontoAb) == 1) {
-    // Ist nur die Zugangsseite und nur allgemein erklärt, muss die Abgangsseite
-    // dasselbe erste Stichwort treffen.
-    final sZu = _erstes(lage, _seite(lage, zu).text);
-    if (sZu == null || _erstes(lage, _seite(lage, ab).text)?.id != sZu.id) return false;
+
+  // Ob die andere Seite dasselbe erste Stichwort trifft wie die Seite, die das
+  // Paar nur allgemein erklärt.
+  bool gleichesStichwort(Knoten allgemein, Knoten andere) {
+    final s = _erstes(lage, _seite(lage, allgemein).text);
+    return s != null && _erstes(lage, _seite(lage, andere).text)?.id == s.id;
   }
+
+  final gradAb = erklaerungsgrad(lage, ab, kontoZu);
+  final gradZu = erklaerungsgrad(lage, zu, kontoAb);
+  // Ist nur eine Seite und nur allgemein erklärt, muss die andere dasselbe
+  // erste Stichwort treffen: Ein „Geld von einem deiner Konten“ sagt nicht,
+  // von welchem.
+  if (gradAb == 0 && gradZu == 1 && !gleichesStichwort(zu, ab)) return false;
+  if (gradAb == 1 && gradZu == 0 && !gleichesStichwort(ab, zu)) return false;
 
   final sparziel = istSparkonto(lage.konto(kontoZu)?.art ?? '');
   if (sparziel && ab.art == Knotenart.buchung) {
     // Eine gebuchte Ausgabe ohne Gegenkonto war Sparrate oder Umschichten,
-    // außer ihr Stichwort nennt dieses Sparkonto.
+    // außer ihr Stichwort nennt dieses Sparkonto unter einer Kategorie, die
+    // ein Gegenkonto tragen darf.
     final b = i.buchungen[ab.id]!;
     final sAb = _erstes(lage, b.text);
     if (b.typ == _ausgabe &&
         b.gegenkontoId == null &&
-        (sAb == null || sAb.gegenkontoId != kontoZu)) {
+        (sAb == null || _kontoOhneWirkung(lage, sAb) || sAb.gegenkontoId != kontoZu)) {
       return false;
     }
   }
@@ -995,13 +1043,13 @@ Map<int, Knoten> fensterZwillinge(Uebertragslage lage,
   // Für „ohne Kandidat“ zählt nicht, ob eine Zeile bereits erfasst ist.
   final teilnehmend = {
     for (final z in lage.zeilen)
-      if (z.gegenkontoManuell != gegenkontoKeines && !istKreditrateZeile(lage, z)) z.id,
+      if (_gewaehlt(z) != gegenkontoKeines && !istKreditrateZeile(lage, z)) z.id,
   };
   final ohneKandidat = <int, bool>{};
   bool keinKandidat(Zeilenkern z) => ohneKandidat.putIfAbsent(
       z.id,
       () =>
-          z.gegenkontoManuell != gegenkontoKeines &&
+          _gewaehlt(z) != gegenkontoKeines &&
           kandidaten(lage, z, offeneZeilen: teilnehmend, engGepaart: engGepaart).isEmpty);
 
   int hoechstabstand(Buchungskern b, Zeilenkern z) {
@@ -1160,10 +1208,11 @@ _Stufe _offen(int stufe, Kategoriegrund grund, Uebertragsgrund anlass,
       ausStufe7: ausStufe7,
     );
 
-/// Ob ein Zugang, dessen Stichwort das eigene Konto nennt, einen Beleg für
-/// einen Übertrag hat: Ein anderes offenes Konto ist für den Tag noch nicht
-/// eingelesen (dort kann die Gegenseite liegen), und auf dem Konto ist schon
-/// eine gleich hohe Umbuchung gebucht, deren Text dasselbe Stichwort trifft.
+/// Ob ein Zugang, dessen Stichwort das eigene Konto nennt (außer unter
+/// „Umbuchung“, das braucht keinen Beleg), einen Beleg für einen Übertrag
+/// hat: Ein anderes offenes Konto ist für den Tag noch nicht eingelesen (dort
+/// kann die Gegenseite liegen), und auf dem Konto ist schon eine gleich hohe
+/// Umbuchung gebucht, deren Text dasselbe Stichwort trifft.
 bool _belegtDurchUmbuchung(Uebertragslage lage, Zeilenkern zeile, Stichwortkern s) {
   final tag = nurDatum(zeile.datum);
   final andererOhneAuszug = lage.konten.any((k) =>
@@ -1196,7 +1245,17 @@ _Stufe _stufenNachPaar(
   final k = zeile.kontoId;
   final zugang = zeile.betrag > 0;
   if (s != null && h != null && h == k) {
-    // Das Stichwort nennt das Konto der Datei.
+    // Das Stichwort nennt das Konto der Datei. Unter „Umbuchung“ meint es Geld
+    // zwischen den eigenen Konten, in beide Richtungen und ohne Beleg; das
+    // andere Konto nennt erst ein Paar. Ein gewähltes Gegenkonto zählt hier
+    // nicht, wie bei einem Stichwort, das ein anderes Konto nennt.
+    final umbuchung = _umbuchungsstichwortDesKontos(lage, zeile);
+    if (!zugang && umbuchung) {
+      return _gebucht(5, _umbuchungAbgang, _kategorieUmbuchung, null);
+    }
+    if (zugang && umbuchung) {
+      return _gebucht(5, _umbuchungZugang, _kategorieUmbuchung, null);
+    }
     if (!zugang) {
       return _offen(5, Kategoriegrund.stichwortWiderspricht,
           Uebertragsgrund.abgangMitZugangsstichwort);
@@ -1286,21 +1345,25 @@ Zuordnung zuordnungMitKonten({
   final _Stufe e;
   if (zeile.kategorieManuell.isNotEmpty) {
     // Handwahl: wie ohne Konten; ein Gegenkonto bleibt nur an einer Umbuchung oder
-    // an einer Ausgabe auf ein Sparkonto. „Ausdrücklich keines“ und ein Konto,
-    // das es nicht mehr gibt, ergeben kein Gegenkonto – eine neue Buchung soll
-    // auf kein unbekanntes Konto verweisen.
-    final gewaehlt = zeile.gegenkontoManuell;
+    // an einer Ausgabe unter einer Kategorie der Ausgaben auf ein Sparkonto –
+    // sonst würde etwa ein Vereinsbeitrag zur Sparrate. „Ausdrücklich keines“,
+    // das eigene Konto und ein Konto, das es nicht mehr gibt, ergeben kein
+    // Gegenkonto – eine neue Buchung soll auf kein unbekanntes Konto verweisen.
+    final gewaehlt = _gewaehlt(zeile);
+    final hw = _kontoMitWirkung(lage, s);
     int? gegenkonto;
     if (gewaehlt != null) {
       gegenkonto = gewaehlt == gegenkontoKeines || lage.konto(gewaehlt) == null ? null : gewaehlt;
     } else if (paarart == Paarart.stimmig) {
       gegenkonto = c;
-    } else if (h != null && h != k && s!.ziel == Importziel.haushaltsbuch) {
-      gegenkonto = h;
+    } else if (hw != null && hw != k && s!.ziel == Importziel.haushaltsbuch) {
+      gegenkonto = hw;
     }
     final behalten = basis.typ == _umbuchungAbgang ||
         basis.typ == _umbuchungZugang ||
-        (basis.typ == _ausgabe && _sparkonto(lage, gegenkonto));
+        (basis.typ == _ausgabe &&
+            lage.ausgaben.contains(basis.kategorie) &&
+            _sparkonto(lage, gegenkonto));
     e = _ausBasis(1, basis, gegenkonto: behalten ? gegenkonto : null);
   } else if (bereitsErfasst) {
     e = _ausBasis(2, basis);
@@ -1356,6 +1419,60 @@ Zuordnung zuordnungMitKonten({
     fensterZwilling: fensterZwilling,
     gleicherUmsatz: const [],
   );
+}
+
+/// Eine Umbuchung, die allein das Stichwort einer Zeile bucht: [stichwort] ist
+/// ihr erstes Stichwort, [zugang] ist wahr bei einem Eingang, [gegenkonto] ist
+/// das andere eigene Konto, das das Stichwort nennt, oder null für eine
+/// Umbuchung ohne Gegenkonto.
+typedef Stichwortumbuchung = ({Stichwortkern stichwort, bool zugang, int? gegenkonto});
+
+/// Wie die Einordnung die Zeile von [z] bucht, wenn an ihr „ausdrücklich kein
+/// Gegenkonto“ gespeichert ist und sonst alles bleibt – so steht es nach der
+/// Wahl „Kein Übertrag“: die Umbuchung, wenn die Zeile dann trotzdem ohne
+/// Nachfrage als Umbuchung gebucht wird, weil ihr Stichwort es so sagt; sonst
+/// null. So ist es, wenn das erste Stichwort unter „Umbuchung“ das Konto der
+/// Zeile selbst nennt (Umbuchung ohne Gegenkonto, in beiden Richtungen), ein
+/// anderes eigenes Konto (Umbuchung mit diesem Konto) oder kein Konto, das es
+/// gibt (Umbuchung ohne Gegenkonto, wie die Regel für Importzeilen sie bucht),
+/// und bei einem Eingang, dessen Stichwort das eigene Konto nennt, wenn eine
+/// frühere gleich hohe Umbuchung ihn belegt. Eine Kategorie von Hand, eine
+/// Zahlung auf einen Vertrag, ein Stichwort, das nach dem anderen Konto fragt,
+/// eine bereits erfasste Zeile und ein einzelnes Konto ergeben null.
+///
+/// Die Antwort gibt die Einordnung der Zeile selbst, in genau diesem Zustand;
+/// keine Bedingung der Stufen steht hier ein zweites Mal. Eine Zeile mit
+/// „ausdrücklich keinem“ Gegenkonto nimmt an der Zuteilung nicht teil, hat
+/// also kein Paar; ihre Regel für Importzeilen hängt vom gespeicherten
+/// Gegenkonto nicht ab und bleibt die von [z]. Die Halte danach ändern nur,
+/// ob die Zeile zurückgehalten wird, nicht wie sie gebucht wird.
+Stichwortumbuchung? stichwortumbuchungNachKeinemGegenkonto(Uebertragslage lage, Zuordnung z) {
+  final zeile = _index(lage).zeilen[z.zeileId];
+  // Mit einem Konto und auf einem unbekannten Konto gilt die Einordnung ohne Konten.
+  if (!lage.mehrereKonten || zeile == null || lage.konto(zeile.kontoId) == null) return null;
+  final nachher = zuordnungMitKonten(
+    lage: lage,
+    zeile: (
+      id: zeile.id,
+      kontoId: zeile.kontoId,
+      datum: zeile.datum,
+      betrag: zeile.betrag,
+      text: zeile.text,
+      kategorieManuell: zeile.kategorieManuell,
+      gegenkontoManuell: gegenkontoKeines,
+    ),
+    basis: z.basis,
+    zuteilung: null,
+    bereitsErfasst: z.stufe == 2,
+  );
+  final s = nachher.stichwort;
+  final typ = nachher.typ;
+  // Nur die Stufen, in denen das Stichwort bucht: Es nennt ein eigenes Konto,
+  // oder es passt sonst und die Regel für Importzeilen bucht mit ihm. Eine
+  // Umbuchung aus der Handwahl bucht nicht das Stichwort.
+  if (s == null || nachher.stufe < 5 || nachher.stufe > 7) return null;
+  if (typ != _umbuchungAbgang && typ != _umbuchungZugang) return null;
+  return (stichwort: s, zugang: typ == _umbuchungZugang, gegenkonto: nachher.gegenkontoId);
 }
 
 /// Die Einordnung wie ohne Konten: Handwahl, bereits erfasst, Stichwort passt oder
@@ -1472,7 +1589,7 @@ Map<int, Zuordnung> einordnen(
   for (final z in pruefbar) {
     final e = ergebnis[z.id]!;
     final s = e.stichwort;
-    if (s == null || !still(e) || z.gegenkontoManuell != null) continue;
+    if (s == null || !still(e) || _gewaehlt(z) != null) continue;
     final gleich = z.betrag > 0
         ? (e.typ == _erstattung || e.typ == _einnahme) && gehalten.contains((z.kontoId, s.id))
         : (e.typ == _ausgabe || e.ziel == Importziel.zahlungen) &&
@@ -1493,7 +1610,7 @@ Map<int, Zuordnung> einordnen(
   for (final z in pruefbar) {
     final e = ergebnis[z.id]!;
     final s = e.stichwort;
-    if (!still(e) || z.gegenkontoManuell != null || z.kategorieManuell.isNotEmpty) continue;
+    if (!still(e) || _gewaehlt(z) != null || z.kategorieManuell.isNotEmpty) continue;
     if (s == null || s.keinUebertrag) continue;
     final String typ;
     if (z.betrag < 0 && (e.typ == _ausgabe || e.ziel == Importziel.zahlungen)) {

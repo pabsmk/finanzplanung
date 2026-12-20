@@ -290,6 +290,7 @@ class _Kurzanleitung extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final text = Theme.of(context).textTheme;
     final mehrereKonten = ref.watch(mehrereKontenProvider);
+    final mitAnfangsstand = ref.watch(kontoMitAnfangsstandProvider);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -349,7 +350,11 @@ class _Kurzanleitung extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      hilfetext(thema, mehrereKonten: mehrereKonten),
+                      hilfetext(
+                        thema,
+                        mehrereKonten: mehrereKonten,
+                        kontoMitAnfangsstand: mitAnfangsstand,
+                      ),
                       style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
                     ),
                     const SizedBox(height: Mass.abstand8),

@@ -9,13 +9,18 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/jahresabschluss_repository.dart';
 import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/data/vermoegen_repository.dart';
+import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
+import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_dialoge.dart';
+import 'package:finanzplanung/ui/jahresplan/abrechnung_dialog.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -135,11 +140,18 @@ Future<void> _nurPlanjahr(AppDatenbank db) => db.setzeEinstellung(Einstellung.pl
 DateTime _uhr14022027() => DateTime(2027, 2, 14, 10);
 
 /// Ein Repository, dessen Neuberechnung und Rücknahme an der Datenbank scheitern.
+/// Der Dialog rechnet mit der Summe der Konten neu – also scheitert diese
+/// Methode, sonst prüfte der Fehlerfall nichts.
 class _ScheiterndesRepository extends JahresabschlussRepository {
   _ScheiterndesRepository(super.db);
 
   @override
-  Future<void> ausIstNeuBerechnen(int jahr, {required Istjahr ist, VermoegensstandZeile? stand}) =>
+  Future<void> ausIstNeuBerechnenMitKonten(
+    int jahr, {
+    required Istjahr ist,
+    VermoegensstandZeile? stand,
+    required Kontostandvorbelegung? kontostand,
+  }) =>
       Future.error(Exception('Datei gesperrt'));
 
   @override
@@ -148,6 +160,109 @@ class _ScheiterndesRepository extends JahresabschlussRepository {
 
 final _scheitert = jahresabschlussRepositoryProvider
     .overrideWith((ref) => _ScheiterndesRepository(ref.watch(datenbankProvider)));
+
+DateTime _tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
+
+DateTime _uhr08012028() => DateTime(2028, 1, 8, 10);
+
+/// Das Konto aus der Umstellung als „Giro“ mit [stand] als Anfangsstand am [am].
+Future<int> _giro(AppDatenbank db, double stand, DateTime am) async {
+  final id = (await (db.select(db.konten)..where((k) => k.bestand.equals(true))).getSingle()).id;
+  await (db.update(db.konten)..where((k) => k.id.equals(id))).write(KontenCompanion(
+    name: const Value('Giro'),
+    anfangsstand: Value(stand),
+    anfangsstandAm: Value(am),
+  ));
+  return id;
+}
+
+/// Ein weiteres Konto, hinten angehängt wie in der Kontenliste; ohne [stand]
+/// ohne Anfangsstand.
+Future<int> _konto(AppDatenbank db, String name, String art, double? stand, {DateTime? am}) async {
+  final bisher = await db.select(db.konten).get();
+  return db.into(db.konten).insert(KontenCompanion.insert(
+        name: name,
+        art: art,
+        anfangsstand: Value(stand),
+        anfangsstandAm: Value(stand == null ? null : am),
+        position: Value(bisher.length + 1),
+      ));
+}
+
+Future<void> _abgleich(AppDatenbank db, int konto, DateTime datum, double stand) =>
+    db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+          kontoId: konto,
+          datum: datum,
+          kontostand: stand,
+        ));
+
+/// Das Jahr 2027 des Beispiels vor dem Abschluss: Giro 2.000, Haushaltskonto
+/// 500, Visa −300 und Tagesgeld 10.000 ab 01.01.2027 – zusammen 12.200, so
+/// auch der Anfangssaldo. Der Plan: Gehalt 4.000, Ausgaben 2.400 und die
+/// Sparrate 300 aufs Tagesgeld, also laut Plan am 31.12.2027 12.200 + 12 ×
+/// 1.600 = 31.400. Die Visa hat im Dezember 70 ausgegeben (rechnerisch −370).
+/// Zum 31.12.2027 laut Bank: Giro 17.250, Haushaltskonto 600, Tagesgeld
+/// 13.600 und – mit [visaAbgleich] – Visa −350. Im Stand zum 31.12. stehen
+/// 18.000 auf den Girokonten.
+Future<void> _jahr2027(AppDatenbank db, {bool visaAbgleich = true}) async {
+  await db.setzeEinstellung(Einstellung.planjahr, '2027');
+  await db.setzeEinstellung(Einstellung.anfangssaldo, '12200');
+  final am = _tag(2027, 1, 1);
+  final giro = await _giro(db, 2000, am);
+  final haushalt = await _konto(db, 'Haushaltskonto', kontoartGemeinschaftskonto, 500, am: am);
+  final visa = await _konto(db, 'Visa', kontoartKreditkarte, -300, am: am);
+  final tagesgeld = await _konto(db, 'Tagesgeld', kontoartTagesgeld, 10000, am: am);
+  await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+        bezeichnung: 'Gehalt',
+        kategorie: 'Gehalt',
+        betrag: 4000,
+        intervall: 'monatlich',
+      ));
+  for (final (name, betrag, ziel) in [
+    ('Miete', 1200.0, null),
+    ('Lebensmittel', 700.0, null),
+    ('Sonstiges', 500.0, null),
+    ('Sparrate', 300.0, tagesgeld),
+  ]) {
+    await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+          bezeichnung: name,
+          kategorie: name == 'Sparrate' ? 'Sparen & Vorsorge' : 'Sonstiges',
+          art: 'Fix',
+          betrag: betrag,
+          intervall: 'monatlich',
+          zielkontoId: Value(ziel),
+        ));
+  }
+  await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+        datum: _tag(2027, 12, 10),
+        beschreibung: 'Karte',
+        kategorie: 'Sonstiges',
+        typ: 'Ausgabe',
+        betrag: 70,
+        kontoId: Value(visa),
+      ));
+  final ende = _tag(2027, 12, 31);
+  await _abgleich(db, giro, ende, 17250);
+  await _abgleich(db, haushalt, ende, 600);
+  await _abgleich(db, tagesgeld, ende, 13600);
+  if (visaAbgleich) await _abgleich(db, visa, ende, -350);
+  await VermoegenRepository(db).speichereStand(
+    monat: ende,
+    vermoegen: 90000,
+    schulden: 0,
+    kontostand: 18000,
+  );
+}
+
+String _wertLautPlan(WidgetTester tester) => tester
+    .widgetList<Kennzahlzeile>(_imDialog(find.byType(Kennzahlzeile)))
+    .singleWhere((z) => z.bezeichnung == 'Laut Plan')
+    .wert;
+
+String _abweichung(WidgetTester tester) =>
+    tester.widget<TextFormField>(_feld('Abweichung')).initialValue!;
+
+double _oben(WidgetTester tester, Finder finder) => tester.getTopLeft(finder.first).dy;
 
 void main() {
   group('Jahr abschließen', () {
@@ -666,6 +781,98 @@ void main() {
       expect(z.abgeschlossenAm, DateTime.utc(2026, 1, 10));
       await beendeApp(tester);
     });
+
+    const kontostand = 'Kontostand 31.12. laut Auszug';
+    const anfangssaldo = 'Anfangssaldo 01.01.';
+    const summe = 'Summe der geführten Konten';
+
+    String? hilfe(WidgetTester tester, String bezeichnung) => tester
+        .widget<TextField>(
+          find.descendant(of: _feld(bezeichnung).first, matching: find.byType(TextField)),
+        )
+        .decoration!
+        .helperText;
+
+    /// Das abgeschlossene Jahr 2026 mit Anfangssaldo 12.200 und Kontostand
+    /// [kontostandIst] aus der Quelle [quelle].
+    JahreCompanion abgeschlossen2026({required String? quelle, required double? kontostandIst}) =>
+        nachgetragen(2026).copyWith(
+          abgeschlossenAm: Value(DateTime.utc(2027, 1, 8)),
+          kontostandIst: Value(kontostandIst),
+          anfangssaldo: const Value(12200),
+          kontostandQuelle: Value(quelle),
+        );
+
+    Future<AppDatenbank> oeffne(WidgetTester tester, JahreCompanion? zeile) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: (db) async {
+          await _nurPlanjahr(db);
+          if (zeile != null) await db.into(db.jahre).insert(zeile);
+        },
+      );
+      final bisher = zeile == null ? null : (await _zeile(tester, db, zeile.jahr.value))!;
+      await _testseite(tester, (context, ref) => _oeffner(context, JahrDialog(bisher: bisher)));
+      await _tippe(tester, find.text('Öffnen'));
+      return db;
+    }
+
+    testWidgets('Kontostand aus den Konten: „Summe der geführten Konten“ darunter, beim '
+        'Anfangssaldo kein Hilfetext – auch nach einer Änderung im Feld', (tester) async {
+      final db = await oeffne(
+        tester,
+        abgeschlossen2026(quelle: kontostandQuelleKonten, kontostandIst: 31100),
+      );
+
+      expect(find.text('Jahr bearbeiten'), findsOneWidget);
+      expect(_text(tester, kontostand), '31.100,00');
+      expect(hilfe(tester, kontostand), summe);
+      expect(hilfe(tester, anfangssaldo), isNull);
+      expect(find.text(summe), findsOneWidget);
+      expect(find.text('Girokonto'), findsNothing);
+
+      // Der Hilfetext folgt der gespeicherten Zeile, nicht dem Feld.
+      await _eintragen(tester, kontostand, '30.500');
+      expect(hilfe(tester, kontostand), summe);
+      expect(hilfe(tester, anfangssaldo), isNull);
+      // Auch ein geleertes Feld ändert den Hilfetext nicht – auch dann nicht,
+      // wenn der Dialog neu aufbaut (etwa nach einer Meldung beim Speichern).
+      await _eintragen(tester, kontostand, '');
+      tester.element(find.byType(JahrDialog)).markNeedsBuild();
+      await tester.pump();
+      expect(hilfe(tester, kontostand), summe);
+      expect(hilfe(tester, anfangssaldo), isNull);
+      expect(find.text('Girokonto'), findsNothing);
+      await _eintragen(tester, kontostand, '30.500');
+
+      // Ein geänderter Kontostand verliert beim Speichern seine Quelle.
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern'));
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.kontostandIst, z.kontostandQuelle), (30500.0, null));
+      await beendeApp(tester);
+    });
+
+    for (final (fall, zeile) in <(String, JahreCompanion?)>[
+      ('ohne Quelle', abgeschlossen2026(quelle: null, kontostandIst: 31100)),
+      ('mit einer anderen Quelle', abgeschlossen2026(quelle: 'vermoegen', kontostandIst: 31100)),
+      (
+        'Quelle der Konten, aber leerer Kontostand',
+        abgeschlossen2026(quelle: kontostandQuelleKonten, kontostandIst: null),
+      ),
+      ('Jahr nachtragen', null),
+    ]) {
+      testWidgets('$fall: unter beiden Feldern „Girokonto“', (tester) async {
+        await oeffne(tester, zeile);
+
+        expect(find.text(zeile == null ? 'Jahr nachtragen' : 'Jahr bearbeiten'), findsOneWidget);
+        expect(hilfe(tester, kontostand), 'Girokonto');
+        expect(hilfe(tester, anfangssaldo), 'Girokonto');
+        expect(find.text('Girokonto'), findsNWidgets(2));
+        expect(find.text(summe), findsNothing);
+        await beendeApp(tester);
+      });
+    }
   });
 
   group('Aus dem Ist neu berechnen', () {
@@ -1078,5 +1285,607 @@ void main() {
       expect(await _einstellung(tester, db, Einstellung.jahresendstandJahr), '2026');
       await beendeApp(tester);
     });
+  });
+
+  group('Jahr abschließen mit geführten Konten', () {
+    testWidgets('Summe ganz laut Bank: alle Konten, Hilfetext, 31.100, Abweichung und 2028',
+        (tester) async {
+      final db = await starteApp(tester, uhr: _uhr08012028, vorbereiten: _jahr2027);
+      await _oeffneAbschluss(tester);
+
+      // Der Anfangssaldo stimmt mit den Konten, die Summe steht laut Bank fest.
+      expect(_imDialog(find.byType(Hinweisband)), findsNothing);
+      expect(find.text('Kontostand 31.12.2027 – alle Konten'), findsOneWidget);
+      expect(find.textContaining('Kontostand Girokonto'), findsNothing);
+      expect(_wertLautPlan(tester), euro(31400));
+      expect(_text(tester, 'Laut Auszug'), '31.100,00');
+      expect(find.text('Summe deiner Konten laut Bank zum 31.12.2027'), findsOneWidget);
+      expect(find.text('Aus dem Stand zum 31.12. – Summe deiner Girokonten'), findsNothing);
+      expect(_abweichung(tester), euroMitVorzeichen(-300));
+      expect(_text(tester, 'Anfangssaldo 2028'), '31.100,00');
+      expect(_feld('Anfangssaldo Girokonto 2028'), findsNothing);
+      expect(find.text('Vorbelegt mit dem Kontostand laut Auszug'), findsOneWidget);
+
+      await _tippe(tester, _abschliessen);
+      expect(find.byType(JahrAbschliessenDialog), findsNothing);
+      final z = (await _zeile(tester, db, 2027))!;
+      expect((z.kontostandIst, z.kontostandQuelle), (31100.0, kontostandQuelleKonten));
+      expect(z.kontostandPlan, closeTo(31400, 0.005));
+      expect(await _einstellung(tester, db, Einstellung.anfangssaldo), '31100.0');
+      expect(await _einstellung(tester, db, Einstellung.planjahr), '2028');
+      await beendeApp(tester);
+    });
+
+    testWidgets('Visa ohne Stand laut Bank: Vermögen vorbelegt, das Band bietet 31.080 an',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr08012028,
+        vorbereiten: (db) => _jahr2027(db, visaAbgleich: false),
+      );
+      await _oeffneAbschluss(tester);
+
+      final text = 'Summe deiner Konten übernehmen: ${euro(31080)} (Visa rechnerisch, ohne Stand '
+          'laut Bank zum 31.12.2027)';
+      final band = find.widgetWithText(Hinweisband, text);
+      expect(band, findsOneWidget);
+      expect(_imDialog(find.byType(Hinweisband)), findsOneWidget);
+      expect(
+        (tester.widget<Hinweisband>(band).typ, tester.widget<Hinweisband>(band).aktion),
+        (StatusTyp.info, 'Übernehmen'),
+      );
+      // Im Abschnitt zwischen „Laut Plan“ und den Feldern.
+      expect(_oben(tester, find.text('Laut Plan')), lessThan(_oben(tester, band)));
+      expect(_oben(tester, band), lessThan(_oben(tester, _feld('Laut Auszug'))));
+      expect(find.text('Kontostand 31.12.2027 – alle Konten'), findsOneWidget);
+      expect(_text(tester, 'Laut Auszug'), '18.000,00');
+      expect(find.text('Aus dem Stand zum 31.12. – Summe deiner Girokonten'), findsOneWidget);
+      expect(_abweichung(tester), euroMitVorzeichen(-13400));
+      expect(_text(tester, 'Anfangssaldo 2028'), '18.000,00');
+
+      await _tippe(tester, find.descendant(of: band, matching: find.text('Übernehmen')));
+      expect(_text(tester, 'Laut Auszug'), '31.080,00');
+      expect(_text(tester, 'Anfangssaldo 2028'), '31.080,00');
+      expect(_abweichung(tester), euroMitVorzeichen(-320));
+
+      // Übernommen ist wie eingetragen: Rechnet die Vorlage neu, bleibt das Feld.
+      await tester.runAsync(() => db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: _tag(2027, 12, 11),
+            beschreibung: 'Bäcker',
+            kategorie: 'Lebensmittel',
+            typ: 'Ausgabe',
+            betrag: 5,
+          )));
+      await tester.pumpAndSettle();
+      expect(_text(tester, 'Laut Auszug'), '31.080,00');
+
+      await _tippe(tester, _abschliessen);
+      final z = (await _zeile(tester, db, 2027))!;
+      expect((z.kontostandIst, z.kontostandQuelle), (31080.0, kontostandQuelleKonten));
+      expect(await _einstellung(tester, db, Einstellung.anfangssaldo), '31080.0');
+      await beendeApp(tester);
+    });
+
+    group('Hilfetext unter „Laut Auszug“ mit dem Angebot', () {
+      const ausDemStand = 'Aus dem Stand zum 31.12. – Summe deiner Girokonten';
+      const nichtLautBank = 'Summe deiner Konten zum 31.12.2027 – nicht ganz laut Bank';
+      Finder band() => find.widgetWithText(
+            Hinweisband,
+            'Summe deiner Konten übernehmen: ${euro(31080)} (Visa rechnerisch, ohne Stand '
+            'laut Bank zum 31.12.2027)',
+          );
+
+      void hilfetext(String erwartet) {
+        for (final text in [ausDemStand, nichtLautBank]) {
+          expect(find.text(text), text == erwartet ? findsOneWidget : findsNothing, reason: text);
+        }
+      }
+
+      testWidgets('folgt dem Feld: übernommen, anders getippt, von Hand die Summe getippt',
+          (tester) async {
+        final db = await starteApp(
+          tester,
+          uhr: _uhr08012028,
+          vorbereiten: (db) => _jahr2027(db, visaAbgleich: false),
+        );
+        await _oeffneAbschluss(tester);
+        expect(band(), findsOneWidget);
+        hilfetext(ausDemStand);
+
+        await _tippe(tester, find.descendant(of: band(), matching: find.text('Übernehmen')));
+        expect(_text(tester, 'Laut Auszug'), '31.080,00');
+        hilfetext(nichtLautBank);
+
+        // Ein Cent daneben ist nicht mehr die Summe der Konten.
+        await _eintragen(tester, 'Laut Auszug', '31.080,01');
+        hilfetext(ausDemStand);
+        await _eintragen(tester, 'Laut Auszug', '31.079,99');
+        hilfetext(ausDemStand);
+        await _eintragen(tester, 'Laut Auszug', '');
+        hilfetext(ausDemStand);
+
+        // Von Hand getippt zählt wie übernommen – auch für die Quelle.
+        await _eintragen(tester, 'Laut Auszug', '31080');
+        hilfetext(nichtLautBank);
+        expect(band(), findsOneWidget);
+
+        await _tippe(tester, _abschliessen);
+        final z = (await _zeile(tester, db, 2027))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (31080.0, kontostandQuelleKonten));
+        await beendeApp(tester);
+      });
+
+      testWidgets('nach dem Übernehmen ein anderer Betrag: der bisherige Text, keine Quelle',
+          (tester) async {
+        final db = await starteApp(
+          tester,
+          uhr: _uhr08012028,
+          vorbereiten: (db) => _jahr2027(db, visaAbgleich: false),
+        );
+        await _oeffneAbschluss(tester);
+        await _tippe(tester, find.descendant(of: band(), matching: find.text('Übernehmen')));
+        hilfetext(nichtLautBank);
+
+        await _eintragen(tester, 'Laut Auszug', '31.000');
+        hilfetext(ausDemStand);
+
+        await _tippe(tester, _abschliessen);
+        final z = (await _zeile(tester, db, 2027))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (31000.0, null));
+        await beendeApp(tester);
+      });
+
+      for (final (fall, uhr, visaAbgleich, erwartet) in [
+        (
+          'Summe ganz laut Bank',
+          _uhr08012028,
+          true,
+          'Summe deiner Konten laut Bank zum 31.12.2027',
+        ),
+        ('vor dem Jahresende', () => DateTime(2027, 12, 20, 10), false, ausDemStand),
+      ]) {
+        testWidgets('ohne Angebot ($fall) nie, auch nicht mit der Summe im Feld',
+            (tester) async {
+          await starteApp(
+            tester,
+            uhr: uhr,
+            vorbereiten: (db) => _jahr2027(db, visaAbgleich: visaAbgleich),
+          );
+          await _oeffneAbschluss(tester);
+          expect(find.textContaining('Summe deiner Konten übernehmen'), findsNothing);
+          expect(find.text(erwartet), findsOneWidget);
+
+          for (final betrag in ['31.080', '31.100', '18.000']) {
+            await _eintragen(tester, 'Laut Auszug', betrag);
+            expect(find.text(erwartet), findsOneWidget, reason: betrag);
+            expect(find.textContaining('nicht ganz laut Bank'), findsNothing, reason: betrag);
+          }
+          await beendeApp(tester);
+        });
+      }
+    });
+
+    testWidgets('ein von Hand geänderter Anfangssaldo 2028 bleibt beim Übernehmen stehen',
+        (tester) async {
+      await starteApp(
+        tester,
+        uhr: _uhr08012028,
+        vorbereiten: (db) => _jahr2027(db, visaAbgleich: false),
+      );
+      await _oeffneAbschluss(tester);
+      await _eintragen(tester, 'Anfangssaldo 2028', '30.000');
+      await _tippe(tester, find.widgetWithText(TextButton, 'Übernehmen'));
+
+      expect(_text(tester, 'Laut Auszug'), '31.080,00');
+      expect(_text(tester, 'Anfangssaldo 2028'), '30.000');
+      await beendeApp(tester);
+    });
+
+    testWidgets('vor dem Jahresende gibt es kein Angebot', (tester) async {
+      await starteApp(
+        tester,
+        uhr: () => DateTime(2027, 12, 20, 10),
+        vorbereiten: (db) => _jahr2027(db, visaAbgleich: false),
+      );
+      await _oeffneAbschluss(tester);
+
+      expect(find.textContaining('Summe deiner Konten übernehmen'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Übernehmen'), findsNothing);
+      expect(find.text('Kontostand 31.12.2027 – alle Konten'), findsOneWidget);
+      expect(_text(tester, 'Laut Auszug'), '18.000,00');
+      expect(_text(tester, 'Anfangssaldo 2028'), '18.000,00');
+      await beendeApp(tester);
+    });
+
+    testWidgets('fehlt einem Konto der Anfangsstand, nennt ein Band es mit „Konten öffnen“',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr08012028,
+        vorbereiten: (db) async {
+          await db.setzeEinstellung(Einstellung.planjahr, '2027');
+          await db.setzeEinstellung(Einstellung.anfangssaldo, '2000');
+          await _giro(db, 2000, _tag(2027, 1, 1));
+          await _konto(db, 'Tagesgeld', kontoartTagesgeld, null);
+        },
+      );
+      await _oeffneAbschluss(tester);
+
+      const text =
+          'Für die Summe deiner Konten zum 31.12.2027 fehlt noch der Anfangsstand bei: Tagesgeld.';
+      final band = find.widgetWithText(Hinweisband, text);
+      expect(band, findsOneWidget);
+      expect(
+        (tester.widget<Hinweisband>(band).typ, tester.widget<Hinweisband>(band).aktion),
+        (StatusTyp.info, 'Konten öffnen'),
+      );
+      expect(_oben(tester, find.text('Laut Plan')), lessThan(_oben(tester, band)));
+      expect(_oben(tester, band), lessThan(_oben(tester, _feld('Laut Auszug'))));
+      expect(find.textContaining('Summe deiner Konten übernehmen'), findsNothing);
+      // Ohne Anfangsstand fehlt auch der Vergleich mit dem Anfangssaldo.
+      expect(find.textContaining('rechnet mit dem Anfangssaldo'), findsNothing);
+      expect(find.text('Kontostand 31.12.2027 – alle Konten'), findsOneWidget);
+      expect(_text(tester, 'Laut Auszug'), '');
+      expect(find.text('Trag den Kontostand laut Auszug vom 31.12. ein'), findsOneWidget);
+
+      await _tippe(tester, find.descendant(of: band, matching: find.text('Konten öffnen')));
+      expect(find.byType(JahrAbschliessenDialog), findsNothing);
+      expect(find.text('Konto anlegen'), findsOneWidget);
+      expect(await _zeile(tester, db, 2027), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('weicht der Anfangssaldo ab, öffnet das Warnband den vorbelegten Dialog',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: (db) async {
+          await _nurPlanjahr(db);
+          await db.setzeEinstellung(Einstellung.anfangssaldo, '2000');
+          await _giro(db, 2000, _tag(2026, 1, 1));
+          await _konto(db, 'Tagesgeld', kontoartTagesgeld, 10000, am: _tag(2026, 1, 1));
+        },
+      );
+      await _oeffneAbschluss(tester);
+
+      final text = '„Laut Plan“ rechnet mit dem Anfangssaldo ${euro(2000)}, deine Konten standen '
+          'am 01.01.2026 bei ${euro(12000)}. Passe den Anfangssaldo an, bevor du abschließt.';
+      final band = find.widgetWithText(Hinweisband, text);
+      expect(band, findsOneWidget);
+      expect(
+        (tester.widget<Hinweisband>(band).typ, tester.widget<Hinweisband>(band).aktion),
+        (StatusTyp.warnung, 'Anfangssaldo anpassen …'),
+      );
+      // Oben bei den Hinweisen, vor den Einnahmen und Ausgaben.
+      expect(_oben(tester, band), lessThan(_oben(tester, find.text('Einnahmen und Ausgaben'))));
+      // Zum 31.12.2026 steht keine Summe laut Bank fest: das Angebot mit beiden Konten.
+      expect(
+        find.widgetWithText(
+          Hinweisband,
+          'Summe deiner Konten übernehmen: ${euro(12000)} (Giro und Tagesgeld rechnerisch, '
+              'ohne Stand laut Bank zum 31.12.2026)',
+        ),
+        findsOneWidget,
+      );
+      expect(_wertLautPlan(tester), euro(2000));
+      expect(_text(tester, 'Anfangssaldo 2027'), '2.000,00');
+      // Gesperrt ist nichts.
+      expect(tester.widget<FilledButton>(_abschliessen).onPressed, isNotNull);
+
+      final anpassen = find.text('Anfangssaldo anpassen …');
+      await _tippe(tester, find.descendant(of: band, matching: anpassen));
+      final dialog = find.byType(AnfangssaldoDialog);
+      expect(dialog, findsOneWidget);
+      final feld = find.descendant(of: dialog, matching: find.byType(TextFormField));
+      expect(tester.widget<TextFormField>(feld).controller!.text, '12.000,00');
+      // Erst „Speichern“ schreibt.
+      expect(await _einstellung(tester, db, Einstellung.anfangssaldo), '2000');
+      await _tippe(
+        tester,
+        find.descendant(of: dialog, matching: find.widgetWithText(FilledButton, 'Speichern')),
+      );
+
+      expect(dialog, findsNothing);
+      expect(find.byType(JahrAbschliessenDialog), findsOneWidget);
+      expect(await _einstellung(tester, db, Einstellung.anfangssaldo), '12000.0');
+      expect(find.textContaining('rechnet mit dem Anfangssaldo'), findsNothing);
+      expect(_wertLautPlan(tester), euro(12000));
+      expect(_text(tester, 'Anfangssaldo 2027'), '12.000,00');
+      await beendeApp(tester);
+    });
+
+    testWidgets('das Warnband geht nur, wenn der gespeicherte Anfangssaldo zur Summe passt',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: (db) async {
+          await _nurPlanjahr(db);
+          await db.setzeEinstellung(Einstellung.anfangssaldo, '2000');
+          await _giro(db, 2000, _tag(2026, 1, 1));
+          await _konto(db, 'Tagesgeld', kontoartTagesgeld, 10000, am: _tag(2026, 1, 1));
+        },
+      );
+      await _oeffneAbschluss(tester);
+      String text(double anfangssaldo) => '„Laut Plan“ rechnet mit dem Anfangssaldo '
+          '${euro(anfangssaldo)}, deine Konten standen am 01.01.2026 bei ${euro(12000)}. Passe '
+          'den Anfangssaldo an, bevor du abschließt.';
+      final dialog = find.byType(AnfangssaldoDialog);
+      Finder imAnfangssaldo(Finder f) => find.descendant(of: dialog, matching: f);
+
+      // Abbrechen ändert nichts: Das Band bleibt.
+      await _tippe(tester, find.text('Anfangssaldo anpassen …'));
+      await _tippe(tester, imAnfangssaldo(find.text('Abbrechen')));
+      expect(dialog, findsNothing);
+      expect(find.widgetWithText(Hinweisband, text(2000)), findsOneWidget);
+      expect(await _einstellung(tester, db, Einstellung.anfangssaldo), '2000');
+
+      // Ein anderer Betrag passt auch nicht: Das Band nennt ihn.
+      await _tippe(tester, find.text('Anfangssaldo anpassen …'));
+      await tester.enterText(imAnfangssaldo(find.byType(TextFormField)), '5.000');
+      await _tippe(tester, imAnfangssaldo(find.widgetWithText(FilledButton, 'Speichern')));
+      expect(dialog, findsNothing);
+      expect(await _einstellung(tester, db, Einstellung.anfangssaldo), '5000.0');
+      expect(find.widgetWithText(Hinweisband, text(2000)), findsNothing);
+      expect(find.widgetWithText(Hinweisband, text(5000)), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('während die Konten neu laden, übernimmt das Angebot nichts', (tester) async {
+      Stream<List<KontoZeile>>? kontenStrom;
+      final kontenNeu = StreamController<List<KontoZeile>>.broadcast();
+      addTearDown(kontenNeu.close);
+      await starteApp(
+        tester,
+        uhr: _uhr08012028,
+        vorbereiten: (db) => _jahr2027(db, visaAbgleich: false),
+        ueberschreiben: [
+          kontenProvider.overrideWith(
+              (ref) => kontenStrom ?? ref.watch(kontenRepositoryProvider).beobachteKonten()),
+        ],
+      );
+      await _oeffneAbschluss(tester);
+      final band = find.widgetWithText(Hinweisband, 'Summe deiner Konten übernehmen: '
+          '${euro(31080)} (Visa rechnerisch, ohne Stand laut Bank zum 31.12.2027)');
+      VoidCallback? aktion() => tester.widget<Hinweisband>(band).onAktion;
+      expect(aktion(), isNotNull);
+
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(JahrAbschliessenDialog)));
+      final bisher = container.read(kontenProvider).requireValue;
+      kontenStrom = kontenNeu.stream;
+      container.invalidate(kontenProvider);
+      await tester.pump();
+      expect(band, findsOneWidget);
+      expect(aktion(), isNull);
+      expect(_text(tester, 'Laut Auszug'), '18.000,00');
+
+      kontenNeu.add(bisher);
+      await tester.pumpAndSettle();
+      expect(aktion(), isNotNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im kleinsten Fenster laufen Bänder und Titel nicht über', (tester) async {
+      await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: (db) async {
+          await _nurPlanjahr(db);
+          await db.setzeEinstellung(Einstellung.anfangssaldo, '2000');
+          await _giro(db, 2000, _tag(2026, 1, 1));
+          await _konto(db, 'Tagesgeld mit einem sehr langen Namen für die Kontenliste',
+              kontoartTagesgeld, 10000, am: _tag(2026, 1, 1));
+        },
+      );
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneAbschluss(tester);
+
+      expect(find.textContaining('rechnet mit dem Anfangssaldo'), findsOneWidget);
+      expect(find.textContaining('Summe deiner Konten übernehmen'), findsOneWidget);
+      // Ein Überlauf ließe den Test scheitern – auch ganz unten im Dialog.
+      await tester.ensureVisible(find.text('Neues Jahr 2027'));
+      await tester.pumpAndSettle();
+      await beendeApp(tester);
+    });
+  });
+
+  group('Aus dem Ist neu berechnen mit geführten Konten', () {
+    /// Das archivierte Jahr 2026 ohne Kontostand laut Auszug; das Giro beginnt
+    /// am 01.01.2026, mit [abgleich] hat es zum 31.12.2026 einen Stand laut
+    /// Bank von 2.480,30. Mit [stand] gibt es einen Stand zum 31.12.2026 mit
+    /// einem anderen Kontostand (2.000) und den Haken dazu.
+    Future<AppDatenbank> starte(
+      WidgetTester tester, {
+      bool abgleich = true,
+      double? kontostand,
+      bool stand = false,
+    }) =>
+        starteApp(
+          tester,
+          uhr: _uhr14022027,
+          vorbereiten: (db) async {
+            final giro = await _giro(db, 2000, _tag(2026, 1, 1));
+            await _neunMonateBuchungen(db);
+            if (abgleich) await _abgleich(db, giro, _tag(2026, 12, 31), 2480.30);
+            if (stand) {
+              await VermoegenRepository(db).speichereStand(
+                monat: _tag(2026, 12, 31),
+                vermoegen: 71900,
+                schulden: 11320.15,
+                kontostand: 2000,
+              );
+            }
+            await db.into(db.jahre).insert(JahreCompanion.insert(
+                  jahr: const Value(2026),
+                  einnahmen: 58200,
+                  ausgaben: 51900,
+                  gesamtvermoegen: 71480,
+                  schulden: 11402.30,
+                  quelle: const Value('plan'),
+                  kontostandIst: Value(kontostand),
+                  abgeschlossenAm: Value(_tag(2027, 1, 10)),
+                ));
+          },
+        );
+
+    Future<void> oeffne(WidgetTester tester, AppDatenbank db) async {
+      final zeile = (await _zeile(tester, db, 2026))!;
+      await _testseite(
+        tester,
+        (context, ref) => _oeffner(context, JahrNeuBerechnenDialog(zeile: zeile)),
+      );
+      await _tippe(tester, find.text('Öffnen'));
+    }
+
+    Finder inTabelle(String text) =>
+        find.descendant(of: find.byType(Table), matching: find.text(text));
+
+    testWidgets('ein leerer Kontostand kommt aus den Konten – letzte Zeile, ohne Haken',
+        (tester) async {
+      final db = await starte(tester);
+      await oeffne(tester, db);
+
+      final bezeichnung = inTabelle('Kontostand laut Auszug');
+      expect(bezeichnung, findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      final hoehe = tester.getCenter(bezeichnung).dy;
+      expect(tester.getCenter(inTabelle(euro(2480.30))).dy, hoehe);
+      // Bisher stand kein Kontostand da.
+      final striche = inTabelle('–');
+      expect(
+        [for (var i = 0; i < striche.evaluate().length; i++) tester.getCenter(striche.at(i)).dy],
+        contains(hoehe),
+      );
+      // Die letzte Zeile der Tabelle.
+      expect(hoehe, greaterThan(tester.getCenter(inTabelle('Monate mit Ist-Daten')).dy));
+      expect(find.text('Die Werte stimmen schon mit dem Ist überein.'), findsNothing);
+
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Übernehmen'));
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.kontostandIst, z.kontostandQuelle), (2480.30, kontostandQuelleKonten));
+      await beendeApp(tester);
+    });
+
+    for (final haken in [true, false]) {
+      testWidgets(
+          'mit Stand zum 31.12., Haken ${haken ? 'an' : 'aus'}: Kontostand aus den Konten',
+          (tester) async {
+        final db = await starte(tester, stand: true);
+        await oeffne(tester, db);
+
+        final kasten = find.byType(CheckboxListTile);
+        expect(kasten, findsOneWidget);
+        expect(tester.widget<CheckboxListTile>(kasten).value, isTrue);
+        if (!haken) await _tippe(tester, kasten);
+        expect(tester.widget<CheckboxListTile>(kasten).value, haken);
+        expect(inTabelle('Gesamtvermögen'), haken ? findsOneWidget : findsNothing);
+        expect(inTabelle('Kontostand laut Auszug'), findsOneWidget);
+        expect(inTabelle(euro(2480.30)), findsOneWidget);
+        // Nicht der Kontostand aus dem Stand zum 31.12.
+        expect(inTabelle(euro(2000)), findsNothing);
+
+        await _tippe(tester, find.widgetWithText(FilledButton, 'Übernehmen'));
+        final z = (await _zeile(tester, db, 2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (2480.30, kontostandQuelleKonten));
+        expect(z.gesamtvermoegen, haken ? 71900 : 71480);
+        await beendeApp(tester);
+      });
+    }
+
+    for (final (abgleich, kontostand) in [(false, null), (true, 2500.0)]) {
+      testWidgets(
+          '${abgleich ? 'mit Kontostand' : 'ohne Summe laut Bank'} kommt keiner aus den Konten',
+          (tester) async {
+        final db = await starte(tester, abgleich: abgleich, kontostand: kontostand);
+        await oeffne(tester, db);
+        expect(inTabelle('Kontostand laut Auszug'), findsNothing);
+
+        await _tippe(tester, find.widgetWithText(FilledButton, 'Übernehmen'));
+        final z = (await _zeile(tester, db, 2026))!;
+        expect((z.kontostandIst, z.kontostandQuelle), (kontostand, null));
+        await beendeApp(tester);
+      });
+    }
+
+    for (final konten in [true, false]) {
+      testWidgets(
+          'während die ${konten ? 'Konten' : 'Abgleiche'} neu laden, ist „Übernehmen“ gesperrt',
+          (tester) async {
+        Stream<List<KontoZeile>>? kontenStrom;
+        Stream<List<KontoabgleichZeile>>? abgleicheStrom;
+        final kontenNeu = StreamController<List<KontoZeile>>.broadcast();
+        final abgleicheNeu = StreamController<List<KontoabgleichZeile>>.broadcast();
+        addTearDown(kontenNeu.close);
+        addTearDown(abgleicheNeu.close);
+        final db = await starteApp(
+          tester,
+          uhr: _uhr14022027,
+          ueberschreiben: [
+            kontenProvider.overrideWith((ref) =>
+                kontenStrom ?? ref.watch(kontenRepositoryProvider).beobachteKonten()),
+            kontoabgleicheProvider.overrideWith((ref) =>
+                abgleicheStrom ?? ref.watch(kontoabgleicheRepositoryProvider).beobachteAbgleiche()),
+          ],
+          vorbereiten: (db) async {
+            final giro = await _giro(db, 2000, _tag(2026, 1, 1));
+            await _neunMonateBuchungen(db);
+            await _abgleich(db, giro, _tag(2026, 12, 31), 2480.30);
+            await db.into(db.jahre).insert(JahreCompanion.insert(
+                  jahr: const Value(2026),
+                  einnahmen: 1,
+                  ausgaben: 2,
+                  gesamtvermoegen: 3,
+                  schulden: 4,
+                ));
+          },
+        );
+        await oeffne(tester, db);
+        VoidCallback? knopf() =>
+            tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Übernehmen')).onPressed;
+        expect(knopf(), isNotNull);
+
+        final container =
+            ProviderScope.containerOf(tester.element(find.byType(JahrNeuBerechnenDialog)));
+        final bisherKonten = container.read(kontenProvider).requireValue;
+        final bisherAbgleiche = container.read(kontoabgleicheProvider).requireValue;
+        if (konten) {
+          kontenStrom = kontenNeu.stream;
+          container.invalidate(kontenProvider);
+        } else {
+          abgleicheStrom = abgleicheNeu.stream;
+          container.invalidate(kontoabgleicheProvider);
+        }
+        await tester.pump();
+        expect(knopf(), isNull);
+        // Auch mit dem alten Wert bleibt die Zeile, übernommen wird aber nichts.
+        expect(inTabelle('Kontostand laut Auszug'), findsOneWidget);
+
+        if (konten) {
+          kontenNeu.add(bisherKonten);
+        } else {
+          abgleicheNeu.add(bisherAbgleiche);
+        }
+        await tester.pumpAndSettle();
+        expect(knopf(), isNotNull);
+
+        // Ein Fehler sperrt ebenso – und steht da, statt den Knopf still zu sperren.
+        expect(find.textContaining('kaputt'), findsNothing);
+        if (konten) {
+          kontenNeu.addError(StateError('kaputt'));
+        } else {
+          abgleicheNeu.addError(StateError('kaputt'));
+        }
+        await tester.pumpAndSettle();
+        expect(knopf(), isNull);
+        expect(
+          find.text('Das Ist für 2026 konnte nicht berechnet werden: Bad state: kaputt'),
+          findsOneWidget,
+        );
+        await beendeApp(tester);
+      });
+    }
   });
 }

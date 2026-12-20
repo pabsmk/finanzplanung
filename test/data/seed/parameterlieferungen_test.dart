@@ -6,6 +6,8 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/seed/parameter_seed.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2027.dart';
+import 'package:finanzplanung/data/seed/steuerparameter_2027_lieferung3.dart';
+import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Die jüngste Lieferung je Schlüssel und Jahr.
@@ -68,6 +70,143 @@ void main() {
     expect(identical(zweite.jahre[2027], steuerparameter2027), isTrue);
   });
 
+  group('Lieferung 3', () {
+    final dritte = parameterlieferungen[2];
+    final zweite = {for (final w in steuerparameter2027) w.schluessel: w};
+    // Was seit Lieferung 2 verkündet, beschlossen oder unverändert geltendes Recht ist.
+    const bestaetigt = [
+      'P_AVHoechst',
+      'P_FBAlleinerz',
+      'P_PVKinderlos',
+      'P_RBPaar',
+      'P_RBSingle',
+      'P_WoGFaktor',
+      'P_WoGHeizMehr',
+      'P_WoGKlimaMehr',
+      'P_WoGMin',
+    ];
+    // Der Tarif und was am Entwurf zur Einkommensteuer hängt, dazu der
+    // Kinderzuschlag: noch nicht beschlossen.
+    const weiterVorlaeufig = {
+      'P_A2', 'P_A3', 'P_ANPausch', 'P_B2', 'P_B3', 'P_C3', 'P_D4', 'P_D5', 'P_GFB',
+      'P_HWMax', 'P_HWQuote', 'P_KiG', 'P_KiZMax', 'P_R4', 'P_R5', 'P_Z2', 'P_Z3', 'P_Z4',
+    };
+
+    /// Der Bestand einer Datenbank mit Lieferung 1 und 2, ohne eigenen Wert.
+    List<Parameterzeile> bestand() => [
+          for (final l in parameterlieferungen.take(2))
+            for (final MapEntry(key: jahr, value: werte) in l.jahre.entries)
+              for (final w in werte)
+                (schluessel: w.schluessel, jahr: jahr, wert: w.wert, hinweis: w.hinweis),
+        ];
+
+    test('nennt genau neun Schlüssel für 2027, als Konstante', () {
+      expect(dritte.nummer, 3);
+      expect(dritte.jahre.keys, [2027]);
+      expect(identical(dritte.jahre[2027], steuerparameter2027Lieferung3), isTrue);
+      expect([for (final w in steuerparameter2027Lieferung3) w.schluessel], bestaetigt);
+    });
+
+    test('Wert und Hinweis wie in Lieferung 2, dort vorläufig, hier nicht', () {
+      for (final w in steuerparameter2027Lieferung3) {
+        final vorher = zweite[w.schluessel]!;
+        expect(w.wert, vorher.wert, reason: w.schluessel);
+        expect(w.hinweis, vorher.hinweis, reason: w.schluessel);
+        expect(w.vorlaeufig, isFalse, reason: w.schluessel);
+        expect(vorher.vorlaeufig, isTrue, reason: w.schluessel);
+        expect((w.bezeichnung, w.einheit), (null, null), reason: w.schluessel);
+      }
+    });
+
+    test('der jüngste gelieferte Wert: die neun geliefert, 18 weiter vorläufig', () {
+      for (final k in bestaetigt) {
+        final w = gelieferterWert(k, 2027, parameterlieferungen)!;
+        expect(identical(w, steuerparameter2027Lieferung3.singleWhere((x) => x.schluessel == k)),
+            isTrue,
+            reason: k);
+        expect(herkunft(schluessel: k, jahr: 2027, wert: w.wert, lieferungen: parameterlieferungen),
+            Parameterherkunft.geliefert,
+            reason: k);
+      }
+      // In Lieferung 2 vorläufig, ohne die neun.
+      expect(
+        {
+          for (final w in steuerparameter2027)
+            if (w.vorlaeufig && !bestaetigt.contains(w.schluessel)) w.schluessel,
+        },
+        weiterVorlaeufig,
+      );
+      for (final k in weiterVorlaeufig) {
+        expect(
+            herkunft(
+              schluessel: k,
+              jahr: 2027,
+              wert: zweite[k]!.wert,
+              lieferungen: parameterlieferungen,
+            ),
+            Parameterherkunft.vorlaeufig,
+            reason: k);
+      }
+      // Über alle Lieferungen gerechnet; in Lieferung 2 allein waren es 27.
+      expect(
+        {
+          for (final k in parameterkatalog.keys)
+            if (gelieferterWert(k, 2027, parameterlieferungen)?.vorlaeufig ?? false) k,
+        },
+        weiterVorlaeufig,
+      );
+      expect(steuerparameter2027.where((w) => w.vorlaeufig), hasLength(27));
+    });
+
+    test('auf einem Bestand mit Lieferung 2 plant sie nichts, nur die Marke 3', () {
+      final plan = planeLieferung(
+        bestand: bestand(),
+        lieferungen: parameterlieferungen,
+        eingespielt: 2,
+      );
+      expect(plan.neu, isEmpty);
+      expect(plan.ersetzt, isEmpty);
+      expect(plan.beibehalten, isEmpty);
+      expect(plan.stand, 3);
+    });
+
+    test('die Übersicht 2027 ohne eigenen Wert: 3 geändert, 18 vorläufig, 46 unverändert', () {
+      final uebersicht = berechneJahresuebersicht(
+        jahr: 2027,
+        bestand: bestand(),
+        lieferungen: parameterlieferungen,
+      );
+      expect(
+        {for (final s in Vergleichsstatus.values) s: uebersicht.anzahl(s)},
+        {
+          Vergleichsstatus.vorlaeufig: 18,
+          Vergleichsstatus.ohneStand: 0,
+          Vergleichsstatus.beibehalten: 0,
+          Vergleichsstatus.eigenerWert: 0,
+          Vergleichsstatus.geaendert: 3,
+          Vergleichsstatus.unveraendert: 46,
+        },
+      );
+      expect(
+        {
+          for (final z in uebersicht.zeilen)
+            if (z.status == Vergleichsstatus.geaendert) z.schluessel,
+        },
+        {'P_AVHoechst', 'P_PVKinderlos', 'P_WoGMin'},
+      );
+      expect(
+        {
+          for (final z in uebersicht.zeilen)
+            if (z.status == Vergleichsstatus.vorlaeufig) z.schluessel,
+        },
+        weiterVorlaeufig,
+      );
+      expect(uebersicht.aenderungen, hasLength(21));
+    });
+  });
+
+  // Eine Lieferung darf nur einzelne Werte bestätigen; deshalb zählt hier der
+  // jüngste gelieferte Wert je Schlüssel über alle Lieferungen.
   test('für jedes gelieferte Jahr hat jeder Schlüssel des Katalogs einen Wert', () {
     for (final MapEntry(key: jahr, value: werte) in _jeJahr().entries) {
       expect(werte.keys.toSet(), parameterkatalog.keys.toSet(), reason: '$jahr');

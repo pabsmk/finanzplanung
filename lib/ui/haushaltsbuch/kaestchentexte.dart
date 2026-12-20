@@ -59,8 +59,8 @@ String kaestchenUntertitel(Uebertragslage lage, Kaestchenangebot k, {required bo
     case Kaestchensatz.wirkungAenderung:
       final konto = _genannt(lage, k);
       if (_vertragsarten.contains(k.art)) {
-        return 'Künftig erkennt die App Eingänge auf „$konto“ als Teil dieser Sparrate. '
-            'Ab Version 1.7.1 senkt diese Sparrate dann den geplanten Kontostand nicht mehr.';
+        return 'Künftig erkennt die App Eingänge auf „$konto“ als Teil dieser Sparrate; sie '
+            'senkt den geplanten Kontostand dann nicht mehr.';
       }
       if (_merktKonto.contains(k.art) && _mitAusgabenkategorie(lage, k)) {
         return 'Künftig bucht die App Abbuchungen mit „$s“ als Sparrate auf „$konto“ '

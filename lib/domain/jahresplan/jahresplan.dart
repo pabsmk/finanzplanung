@@ -26,6 +26,7 @@ class JahresplanMonat {
     required this.vertraege,
     required this.kreditraten,
     required this.abrechnungen,
+    required this.aufEigeneKonten,
     required this.kontostand,
     required this.istEinnahmen,
     required this.istAusgaben,
@@ -43,7 +44,13 @@ class JahresplanMonat {
   /// Guthaben (+) und Nachzahlungen (–), die in diesem Monat fällig sind.
   final double abrechnungen;
 
-  /// Anfangssaldo plus alle Salden bis einschließlich dieses Monats.
+  /// Der Teil der Ausgaben dieses Monats, der auf eines der eigenen Konten
+  /// geht (etwa die Sparrate aufs Tagesgeld). Er steckt schon in den Ausgaben
+  /// und zählt dort weiter; das Geld bleibt aber in der Summe der Konten.
+  final double aufEigeneKonten;
+
+  /// Anfangssaldo plus alle Salden bis einschließlich dieses Monats; Ausgaben
+  /// auf eigene Konten senken ihn nicht.
   final double kontostand;
   final double istEinnahmen;
 
@@ -107,6 +114,12 @@ class Jahresplan {
 /// die Monate (Monatswerte). Abrechnungen zählen im Monat ihrer Fälligkeit –
 /// in jedem Monat; die Finanzmappe wertet sie wegen eines Formelfehlers nur
 /// im Januar, Juni und November aus.
+///
+/// [aufEigeneKonten] sind Abschnitte von Ausgaben und Verträgen, die zugleich
+/// in [ausgaben] bzw. [vertraege] stehen, deren Geld aber auf einem eigenen
+/// Konto bleibt (siehe `abschnitteAufEigeneKonten`). Sie zählen weiter als
+/// Ausgabe in Saldo und Sparquote; nur der Kontostand sinkt um sie nicht. Ohne
+/// solche Abschnitte ist jeder Wert genau derselbe wie ohne den Parameter.
 Jahresplan berechneJahresplan({
   required int planjahr,
   required double anfangssaldo,
@@ -117,6 +130,7 @@ Jahresplan berechneJahresplan({
   Iterable<Abrechnung> abrechnungen = const [],
   Iterable<Buchung> buchungen = const [],
   Iterable<Zahlung> zahlungen = const [],
+  Iterable<PlanPosten> aufEigeneKonten = const [],
 }) {
   double postenImMonat(Iterable<PlanPosten> posten, DateTime monat) => posten
       .where((p) => aktivImMonat(beginn: p.beginn, ende: p.ende, monat: monat))
@@ -150,7 +164,10 @@ Jahresplan berechneJahresplan({
     final planEinnahmen = postenImMonat(einnahmen, erster);
     final planAusgaben = postenImMonat(ausgaben, erster);
     final ausgabenGesamt = planAusgaben + vertragssumme + kreditsumme;
-    kontostand += planEinnahmen - ausgabenGesamt + abrechnungssumme;
+    final eigene = postenImMonat(aufEigeneKonten, erster);
+    // Die eigenen Konten kommen als letzter Summand dazu: Ohne sie ist eigene
+    // 0.0, und jeder Kontostand bleibt bis aufs letzte Bit derselbe.
+    kontostand += planEinnahmen - ausgabenGesamt + abrechnungssumme + eigene;
 
     monate.add(JahresplanMonat(
       monat: erster,
@@ -159,6 +176,7 @@ Jahresplan berechneJahresplan({
       vertraege: vertragssumme,
       kreditraten: kreditsumme,
       abrechnungen: abrechnungssumme,
+      aufEigeneKonten: eigene,
       kontostand: kontostand,
       istEinnahmen: ist.einnahmen,
       istAusgaben: ist.ausgaben,
@@ -171,7 +189,8 @@ Jahresplan berechneJahresplan({
 
 /// Vorschau auf das Jahr nach [plan]: beginnt mit dessen geplantem Kontostand
 /// am 31.12. und rechnet nur den Plan – Buchungen und Zahlungen gehören zu
-/// einem Jahr, das noch nicht geplant wird.
+/// einem Jahr, das noch nicht geplant wird. [aufEigeneKonten] wirkt wie in
+/// [berechneJahresplan].
 Jahresplan berechneFolgejahr({
   required Jahresplan plan,
   Iterable<PlanPosten> einnahmen = const [],
@@ -179,6 +198,7 @@ Jahresplan berechneFolgejahr({
   Iterable<PlanVertrag> vertraege = const [],
   Iterable<PlanKredit> kredite = const [],
   Iterable<Abrechnung> abrechnungen = const [],
+  Iterable<PlanPosten> aufEigeneKonten = const [],
 }) =>
     berechneJahresplan(
       planjahr: plan.jahr + 1,
@@ -188,4 +208,5 @@ Jahresplan berechneFolgejahr({
       vertraege: vertraege,
       kredite: kredite,
       abrechnungen: abrechnungen,
+      aufEigeneKonten: aufEigeneKonten,
     );

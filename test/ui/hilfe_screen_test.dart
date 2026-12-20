@@ -1,7 +1,9 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/app/aktualisierungsdienst.dart';
 import 'package:finanzplanung/app/system.dart';
 import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/app/version.dart';
+import 'package:finanzplanung/data/db/datenbank.dart' show AppDatenbank, KontenCompanion;
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/ui/hilfe/hilfethemen.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
@@ -132,6 +134,21 @@ const _uebertraege = 'Geld zwischen deinen eigenen Konten steht in zwei Auszüge
     'dahin kann eine Abbuchung als Ausgabe stehen, die keine ist. „Gegenbuchung fehlt“ heißt: Auf '
     'dem anderen Konto fehlt das Gegenstück.';
 
+// Mit den Regeln für Umbuchungs-Stichwörter kommen Sätze an den Absatz zu den
+// Überträgen; die Sätze davor bleiben Zeichen für Zeichen. Still gebucht werden nur
+// Zeilen ohne Gegenstück – Zeilen mit Gegenstück ordnet die App wie jeden anderen Übertrag
+// ein.
+const _umbuchungsstichwort = 'Ein Stichwort unter „Umbuchung“, das das Konto der Zeile selbst '
+    'nennt, bucht Eingänge und Abbuchungen, zu denen die App kein Gegenstück findet, ohne '
+    'Nachfrage als Umbuchung – auch nach „Kein Übertrag“; „Gegenbuchung fehlt“ zeigt sich dafür '
+    'nicht. $_kontoOhneAuszuege Leg ein solches Stichwort nicht für Texte an, die auch von fremden '
+    'Konten, als Zinsen oder als Gebühr kommen.';
+
+// Ein Konto, für das keine Auszüge eingelesen werden, erfährt von einer still gebuchten
+// Umbuchung nichts.
+const _kontoOhneAuszuege = 'Liegt die andere Seite auf einem Konto, für das du keine Auszüge '
+    'einliest, buch sie dort von Hand – sonst stimmt dessen Kontostand nicht.';
+
 const _umbuchungAlt = 'Eine Umbuchung verschiebt Geld zwischen eigenen Konten und zählt weder als '
     'Einnahme noch als Ausgabe; das andere Konto schreibst du in die Beschreibung.';
 
@@ -154,6 +171,21 @@ const _sicherungVorKonten = 'Eine Sicherung aus einer Version vor 1.7.0 kennt ke
     'stehen alle Buchungen und Zahlungen wieder bei einem Konto, und Konten, Anfangsstände, '
     'Abgleiche, gemerkte Spalten und der Importverlauf sind nicht mehr da.';
 
+const _verknuepfungen = 'Seit 1.7.1 meldet es auch ein Konto, das mit mehreren '
+    'Vermögenspositionen verknüpft ist; „Verknüpfung entfernen“ lässt es an der ersten. Auch '
+    'dafür öffnet es sich nicht von selbst.';
+
+// Der Weg zurück hängt daran, ob das Update die Datenbank umgestellt hat: Nur dann gibt es
+// eine Kopie vor dem Update, und nur die dieses Updates passt.
+const _wegZurueck = 'Zurück zu einer älteren Version: Hat das Update die Datenbank nicht '
+    'umgestellt – so von 1.7.0 auf 1.7.1 –, öffnet die ältere Version deine Daten, wie sie sind; '
+    'an der Datei ist nichts zu tun. Führ in 1.7.0 dann unter „Daten prüfen“ keine geteilten '
+    'Ausgaben zusammen: Es beachtet ihre Zielkonten nicht, sie gingen verloren. Hat das Update '
+    'umgestellt, geht es nur von Hand: Schließ die App, benenne finanzplanung.sqlite im '
+    'Datenordner um und gib der Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…) den '
+    'Namen finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. Eine ältere '
+    'Kopie gehört zu einem früheren Update und enthält dessen Stand.';
+
 const _neueMeldungen = 'Seit 1.6.0 meldet es auch Buchungen mit unbekanntem Typ, eine Kategorie '
     '„Umbuchung“ in deinen Listen und Stichwörter, deren gemerkter Vertrag oder Kredit fehlt, und '
     'es bietet an, Buchungen vom Typ „Einnahme“ unter einer Kategorie der Ausgaben als Erstattung '
@@ -163,6 +195,75 @@ const _neueMeldungen = 'Seit 1.6.0 meldet es auch Buchungen mit unbekanntem Typ,
     'Konten, Abgleiche und Einlesevorgänge ohne Konto, halb eingetragene Anfangsstände und '
     'Buchungen mit einem eigenen Konto als Gegenkonto meldet es ebenfalls; dafür öffnet es sich '
     'nicht von selbst.';
+
+// Was die Kurzanleitung erst mit einem Konto mit Anfangsstand sagt.
+
+const _kontenImPlan = 'Hat ein Konto einen Anfangsstand, gilt der Kontostand des Jahresplans '
+    'für alle geführten Konten zusammen, die Kreditkarte als Minus, und der Anfangssaldo steht '
+    'für die Summe deiner Konten am 01.01. Weicht er davon ab, sagt es ein Band über den '
+    'Kennzahlen; „Summe übernehmen …“ öffnet den Dialog „Anfangssaldo“ mit der Summe im Feld. '
+    'Fehlt einem Konto noch der Anfangsstand, nennt das Band es. Ausgaben mit Zielkonto zählen '
+    'im Saldo als Ausgabe, bleiben aber auf deinen Konten; was sie im Monat ausmachen, zeigt die '
+    'Zeile „Auf eigene Konten“. In der Tabelle „Ist“ nimmt „Kontostand (Prognose)“ bis zum '
+    'letzten vergangenen Monat die Summe deiner Konten und rechnet danach mit dem Plan weiter; '
+    'die Kennzahl „Kontostand am 31.12.“ nennt die Prognose zum Jahresende. $_prognoseVorKonto '
+    'Weicht die Summe '
+    'deiner Konten von dem ab, was das Haushaltsbuch erwarten lässt – meist durch Umbuchungen '
+    'auf oder von einem Konto, das die App nicht führt –, steht ein geschlossenes Konto '
+    'rechnerisch nicht auf null oder weichen deine Konten am Jahresbeginn rechnerisch vom Stand '
+    'laut Bank ab, erklärt es ein Band unter der Tabelle; ein Konto, das im Jahr dazukommt, '
+    'nennt es dort mit.';
+
+const _kontenImAbschluss = 'Zählt zum 31.12. ein Konto mit seinem Anfangsstand, gilt der '
+    'Kontostand in „Jahr abschließen“ für alle Konten: Steht ihre Summe zum 31.12. ganz laut '
+    'Bank fest, ist „Laut Auszug“ damit vorbelegt. Sonst bietet – sobald der 31.12. vorbei ist – '
+    'ein Band sie mit „Übernehmen“ an und nennt die Konten, die nur rechnerisch darin stehen; '
+    'fehlt einem Konto der Anfangsstand, nennt das Band es. Rechnet „Laut Plan“ mit einem '
+    'Anfangssaldo, der nicht zur Summe deiner Konten am 01.01. passt, warnt ein Band; '
+    '„Anfangssaldo anpassen …“ öffnet den Dialog „Anfangssaldo“. Stammt der Kontostand aus den '
+    'Konten, steht im Jahresblatt unter „Kontostand“ „Summe der geführten Konten“. „Aus dem Ist '
+    'neu berechnen“ trägt einen fehlenden Kontostand aus den Konten nach, wenn ihre Summe zum '
+    '31.12. ganz laut Bank feststeht. $_checkliste';
+
+// Vor dem ersten zählenden Konto gibt es keine Summe; dort zeigt die Prognose den Plan.
+const _prognoseVorKonto = 'Für Monate, bevor dein erstes Konto zählt, zeigt die Prognose den '
+    'Plan.';
+
+// Die Checkliste vergleicht wie das Band im Jahresplan mit der Summe der Konten – auch wenn
+// darin Konten nur rechnerisch stehen.
+const _checkliste = 'Nach dem Jahreswechsel gleicht die Checkliste den Anfangssaldo mit der '
+    'Summe deiner Konten am 31.12. ab; wo ein Stand laut Bank fehlt, zählt der rechnerische.';
+
+// Was die Kurzanleitung in jedem Haushalt sagt.
+
+const _zielkontoPlanen = 'Ab zwei Konten hat der Dialog einer Ausgabe wie der eines Vertrags '
+    'das Feld „Zielkonto (optional)“, sobald es ein offenes Konto der Art „Tagesgeld/Sparkonto“ '
+    'gibt. Wählen lässt sich ein solches Konto, wenn es einen Anfangsstand hat; in der Liste der '
+    'Ausgaben steht es dann unter der Kategorie. Eine Sparrate mit Zielkonto bleibt Ausgabe in '
+    'Saldo, Budget und Sparquote, senkt den geplanten Kontostand aber nicht – in jedem Monat, an '
+    'dessen Ende das Zielkonto mit seinem Anfangsstand zählt. Wird es geschlossen, zählt der '
+    'Monat des Schließens nur mit, wenn das am Monatsletzten geschah.';
+
+const _gefuehrtesKonto = 'Im Dialog einer Position verknüpfst du sie unter „Geführtes Konto“ '
+    'mit einem offenen Konto, das keine Kreditkarte ist – jedes Konto mit höchstens einer '
+    'Position. Das Feld steht da, sobald eines der Konten, die noch frei sind, einen '
+    'Anfangsstand hat, und immer bei einer Position, die schon verknüpft ist. Ist der Stand laut '
+    'Bank '
+    'des Kontos neuer als „Stand per“ der Position, steht in der Tabelle „Kontostand neuer“. Im '
+    'Dialog bietet ein Band den Stand laut Bank an, auch wenn „Stand“ noch leer ist; „Stand '
+    'übernehmen“ trägt Stand und Datum ein. Von selbst schreibt die App den Stand nie in die '
+    'Position.';
+
+const _vorlaeufigeWerte = 'Werte, deren Rechtsgrundlage beim Erscheinen der Version noch nicht '
+    'beschlossen war, trägt die App als „vorläufig“ ein; ein späteres Update bestätigt oder '
+    'berichtigt sie. Danach zeigt die App die Übersicht der Werte einmal von selbst – mit dem, was '
+    'jetzt feststeht, berichtigt oder neu ist.';
+
+/// Gibt dem einzigen Konto einer neuen Datenbank einen Anfangsstand.
+Future<void> _mitAnfangsstand(AppDatenbank db) => db.update(db.konten).write(KontenCompanion(
+      anfangsstand: const Value(1000),
+      anfangsstandAm: Value(DateTime.utc(2026, 1, 1)),
+    ));
 
 void main() {
   testWidgets('die Hilfe steht unter den Einstellungen in der Seitenleiste', (tester) async {
@@ -609,9 +710,9 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('${hilfethemen[2].text}\n\n$hilfeUebertraege'), findsOneWidget);
       expect(find.text(hilfethemen[2].text), findsNothing);
-      expect(hilfeUebertraege, _uebertraege);
+      expect(hilfeUebertraege, '$_uebertraege $_umbuchungsstichwort');
       expect(hilfetext(hilfethemen[2], mehrereKonten: true),
-          '${hilfethemen[2].text}\n\n$_uebertraege');
+          '${hilfethemen[2].text}\n\n$_uebertraege $_umbuchungsstichwort');
       for (final thema in hilfethemen.where((t) => !identical(t, hilfethemen[2]))) {
         expect(hilfetext(thema, mehrereKonten: true), thema.text, reason: thema.titel);
       }
@@ -631,7 +732,46 @@ void main() {
       );
       final daten = thema('Daten, Sicherung und Updates').text;
       expect(daten, contains('liegen. $_sicherungVorKonten\n\n'));
-      expect(daten, contains('nicht von selbst. $_neueMeldungen Zurück zu einer'));
+      // Die Meldung zu verknüpften Konten steht seitdem zwischen den Meldungen
+      // und dem Weg zurück zu einer älteren Version.
+      expect(daten, contains('nicht von selbst. $_neueMeldungen $_verknuepfungen Zurück zu einer'));
+      // Der Weg zurück steht an derselben Stelle, vor dem Satz zum zweiten Start.
+      expect(daten, contains('$_verknuepfungen $_wegZurueck Ein zweiter Start holt'));
+    });
+
+    test('der Weg zurück hängt daran, ob das Update die Datenbank umgestellt hat', () {
+      final daten = hilfethemen.singleWhere((t) => t.titel == 'Daten, Sicherung und Updates').text;
+      expect(daten, contains('Zurück zu einer älteren Version: Hat das Update die Datenbank nicht '
+          'umgestellt'));
+      expect(daten, contains('an der Datei ist nichts zu tun.'));
+      expect(daten, contains('Hat das Update umgestellt, geht es nur von Hand:'));
+      expect(daten, contains('Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…)'));
+      expect(daten, contains(' Eine ältere Kopie gehört zu einem früheren Update und enthält '
+          'dessen Stand. Ein zweiter Start'));
+      expect(daten, contains('keine geteilten Ausgaben zusammen: Es beachtet ihre Zielkonten '
+          'nicht, sie gingen verloren.'));
+      // Der bisherige Satz ohne Bedingung ist fort.
+      expect(daten, isNot(contains('Zurück zu einer älteren Version geht nur von Hand')));
+      expect(daten, isNot(contains('Kopie vom Stand vor dem Update')));
+    });
+
+    test('Überträge: still gebucht wird nur ohne Gegenstück, Konten ohne Auszüge von Hand', () {
+      expect(hilfeUebertraege, contains('bucht Eingänge und Abbuchungen, zu denen die App kein '
+          'Gegenstück findet, ohne Nachfrage als Umbuchung – auch nach „Kein Übertrag“;'));
+      expect(hilfeUebertraege, contains('zeigt sich dafür nicht. $_kontoOhneAuszuege Leg ein'));
+      expect(hilfeUebertraege, isNot(contains('auch wenn die Gegenbuchung fehlt')));
+      expect(hilfeUebertraege, endsWith('als Zinsen oder als Gebühr kommen.'));
+    });
+
+    test('Prognose vor dem ersten Konto und Checkliste mit der Summe der Konten', () {
+      expect(hilfeKontenImPlan, contains('nennt die Prognose zum Jahresende. $_prognoseVorKonto '
+          'Weicht die Summe'));
+      expect(hilfeKontenImAbschluss, endsWith('ganz laut Bank feststeht. $_checkliste'));
+      // Die Sätze stehen nur in den Absätzen zu den Konten, nicht in den Themen selbst.
+      for (final thema in hilfethemen) {
+        expect(thema.text, isNot(contains(_prognoseVorKonto)), reason: thema.titel);
+        expect(thema.text, isNot(contains(_checkliste)), reason: thema.titel);
+      }
     });
 
     test('die Plätze der Themen bleiben, und kein Thema spricht von Kennzeichen oder vom '
@@ -645,6 +785,99 @@ void main() {
           expect(text.toLowerCase(), isNot(contains(wort.toLowerCase())));
         }
       }
+    });
+
+    test('Planen, Vermögen und Daten nennen Zielkonto, geführtes Konto und vorläufige Werte', () {
+      Hilfethema thema(String titel) => hilfethemen.singleWhere((t) => t.titel == titel);
+      expect(
+        thema('Planen: Einnahmen, Ausgaben, Verträge und Kredite').text,
+        endsWith('meldet die App nichts.\n\n$_zielkontoPlanen'),
+      );
+      expect(
+        thema('Vermögen, Wohnen, Steuer und Vorsorge').text,
+        endsWith('bis zu diesem Tag.\n\n$_gefuehrtesKonto'),
+      );
+      expect(
+        thema('Daten, Sicherung und Updates').text,
+        endsWith('berichtigt ein späteres Update. $_vorlaeufigeWerte'),
+      );
+      // Eine Versionsnummer nennt die Kurzanleitung neu nur bei den Meldungen und beim
+      // Weg zurück zu einer älteren Version.
+      final alle = [...hilfethemen.map((t) => t.text), hilfeUebertraege, hilfeKontenImPlan,
+          hilfeKontenImAbschluss].join('\n\n');
+      expect('1.7.1'.allMatches(alle), hasLength(2));
+      expect(alle, contains('Seit 1.7.1 meldet es auch'));
+      expect(alle, contains('so von 1.7.0 auf 1.7.1 –,'));
+    });
+
+    test('mit Anfangsstand kommen zu Auswerten und Jahreswechsel je ein Absatz', () {
+      final auswerten = hilfethemen[4];
+      final jahreswechsel = hilfethemen[8];
+      expect(jahreswechsel.titel, 'Jahreswechsel und Archiv');
+      expect(hilfeKontenImPlan, _kontenImPlan);
+      expect(hilfeKontenImAbschluss, _kontenImAbschluss);
+      for (final mehrere in [false, true]) {
+        expect(hilfetext(auswerten, mehrereKonten: mehrere, kontoMitAnfangsstand: true),
+            '${auswerten.text}\n\n$_kontenImPlan');
+        expect(hilfetext(jahreswechsel, mehrereKonten: mehrere, kontoMitAnfangsstand: true),
+            '${jahreswechsel.text}\n\n$_kontenImAbschluss');
+        // Ohne Anfangsstand bleiben beide, wie sie waren.
+        expect(hilfetext(auswerten, mehrereKonten: mehrere), auswerten.text);
+        expect(hilfetext(jahreswechsel, mehrereKonten: mehrere, kontoMitAnfangsstand: false),
+            jahreswechsel.text);
+      }
+      // Die übrigen Themen kümmert der Anfangsstand nicht; Buchen folgt nur der Zahl der Konten.
+      for (final thema in hilfethemen.where(
+          (t) => !identical(t, auswerten) && !identical(t, jahreswechsel))) {
+        expect(
+          hilfetext(thema, mehrereKonten: false, kontoMitAnfangsstand: true),
+          thema.text,
+          reason: thema.titel,
+        );
+      }
+      expect(hilfetext(hilfethemen[2], mehrereKonten: true, kontoMitAnfangsstand: true),
+          '${hilfethemen[2].text}\n\n$hilfeUebertraege');
+      // Die Absätze der Konten stehen nicht schon in den Themen selbst.
+      expect(auswerten.text, isNot(contains('Summe übernehmen …')));
+      expect(jahreswechsel.text, isNot(contains('Summe der geführten Konten')));
+    });
+
+    testWidgets('ein Konto mit Anfangsstand: Auswerten und Jahreswechsel mit Absatz, in 1100 × 700',
+        (tester) async {
+      await starteApp(tester, vorbereiten: _mitAnfangsstand);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneHilfe(tester);
+
+      await _tippe(tester, find.text(hilfethemen[4].titel));
+      expect(tester.takeException(), isNull);
+      expect(find.text('${hilfethemen[4].text}\n\n$_kontenImPlan'), findsOneWidget);
+      expect(find.textContaining('„Summe übernehmen …“ öffnet den Dialog'), findsOneWidget);
+
+      await _tippe(tester, find.text(hilfethemen[8].titel));
+      expect(tester.takeException(), isNull);
+      expect(find.text('${hilfethemen[8].text}\n\n$_kontenImAbschluss'), findsOneWidget);
+      expect(find.textContaining('„Summe der geführten Konten“'), findsOneWidget);
+
+      // Mit einem Konto bleibt das Thema zum Buchen ohne den Absatz zu Überträgen.
+      await _tippe(tester, find.text(hilfethemen[2].titel));
+      expect(find.text(hilfethemen[2].text), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Anfangsstand: Auswerten und Jahreswechsel wie bisher', (tester) async {
+      await starteApp(tester);
+      await _oeffneHilfe(tester);
+      await _tippe(tester, find.text(hilfethemen[4].titel));
+      expect(find.text(hilfethemen[4].text), findsOneWidget);
+      expect(find.textContaining('Summe übernehmen'), findsNothing);
+      expect(find.textContaining('Kontostand (Prognose)'), findsNothing);
+
+      await _tippe(tester, find.text(hilfethemen[8].titel));
+      expect(find.text(hilfethemen[8].text), findsOneWidget);
+      expect(find.textContaining('Summe der geführten Konten'), findsNothing);
+      expect(find.textContaining('Anfangssaldo anpassen'), findsNothing);
+      await beendeApp(tester);
     });
   });
 

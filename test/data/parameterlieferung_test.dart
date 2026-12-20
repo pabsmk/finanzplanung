@@ -18,6 +18,9 @@ final _zweite = parameterlieferungen[1];
 final _jahr2 = _zweite.jahre.keys.single;
 final _werte2 = _zweite.jahre[_jahr2]!;
 
+/// Die jüngste Lieferung: Ihre Nummer steht nach dem Einspielen in den Marken.
+final _letzte = parameterlieferungen.last;
+
 Future<List<_Zeile>> _zeilen(AppDatenbank db) async => [
       for (final z in await db.customSelect('SELECT * FROM parameterwerte ORDER BY rowid').get())
         (
@@ -81,7 +84,8 @@ void main() {
         await db.einstellung(Einstellung.parameterLieferungGemeldet),
       );
 
-  test('eine neue Datenbank hat den Stand 2026 und die Lieferung 2, beide Marken auf 2', () async {
+  test('eine neue Datenbank hat den Stand 2026 und die Werte 2027, beide Marken auf der jüngsten '
+      'Lieferung', () async {
     final db = await oeffne();
     addTearDown(db.close);
     final zeilen = await _zeilen(db);
@@ -91,7 +95,9 @@ void main() {
     );
     expect({for (final z in zeilen) if (z.$2 == _jahr2) z}, _erwartet(_werte2, _jahr2));
     expect(zeilen, hasLength(steuerparameter2026.length + _werte2.length));
-    expect(await marken(db), ('${_zweite.nummer}', '${_zweite.nummer}'));
+    // Jeder Schlüssel genau einmal je Jahr – auch mit der Lieferung, die nur bestätigt.
+    expect({for (final z in zeilen) (z.$1, z.$2)}, hasLength(zeilen.length));
+    expect(await marken(db), ('${_letzte.nummer}', '${_letzte.nummer}'));
   });
 
   test('scheitert das erste Einspielen einer neuen Datenbank, kommt danach keine Übersicht',
@@ -124,7 +130,7 @@ void main() {
     // Der nächste Start holt die Lieferung nach – als wäre die Datenbank neu.
     final db = await oeffne();
     addTearDown(db.close);
-    expect(await marken(db), ('${_zweite.nummer}', '${_zweite.nummer}'));
+    expect(await marken(db), ('${_letzte.nummer}', '${_letzte.nummer}'));
     expect(await EinstellungenRepository(db).offeneParameteruebersicht(), isNull);
   });
 
@@ -140,7 +146,7 @@ void main() {
       expect(zeilen.take(vorher.length), vorher);
       expect(zeilen.skip(vorher.length).toSet(),
           _erwartet(_werte2.where((w) => w.schluessel != 'P_KiSt'), _jahr2));
-      expect(await marken(db), ('${_zweite.nummer}', '1'));
+      expect(await marken(db), ('${_letzte.nummer}', '1'));
       await db.close();
     });
   }
@@ -173,7 +179,8 @@ void main() {
         if (!persoenlicheParameter.contains(w.schluessel)) w,
     ];
     final (unveraendert, geaendert, geloescht) = (sachlich[0], sachlich[1], sachlich[2]);
-    final dritte = Parameterlieferung(nummer: _zweite.nummer + 1, jahre: {
+    // Hinter der jüngsten Lieferung der App, damit die Nummern lückenlos bleiben.
+    final dritte = Parameterlieferung(nummer: _letzte.nummer + 1, jahre: {
       _jahr2: [
         for (final w in [unveraendert, geaendert, geloescht])
           GelieferterWert(w.schluessel, w.wert + 1, 'berichtigt'),
@@ -196,7 +203,7 @@ void main() {
       for (final z in vorher)
         z.$1 == k && z.$2 == _jahr2 ? (k, _jahr2, unveraendert.wert + 1, z.$4, 'berichtigt') : z,
     ]);
-    expect(await marken(db), ('${dritte.nummer}', '${_zweite.nummer}'));
+    expect(await marken(db), ('${dritte.nummer}', '${_letzte.nummer}'));
 
     // Ein zweiter Lauf findet nichts mehr zu tun.
     await spieleParameterlieferungenEin(db, neu: false, lieferungen: lieferungen);
@@ -253,8 +260,69 @@ void main() {
 
     // Der nächste Start versucht es wieder.
     final wieder = await oeffne();
-    expect(await marken(wieder), ('${_zweite.nummer}', '1'));
+    expect(await marken(wieder), ('${_letzte.nummer}', '1'));
     expect((await _zeilen(wieder)).where((z) => z.$2 == _jahr2), isNotEmpty);
     await wieder.close();
+  });
+
+  group('die Lieferung, die nur Werte bestätigt', () {
+    final bestaetigt = {for (final w in _letzte.jahre[_jahr2]!) w.schluessel};
+
+    test('nennt Werte, die schon dastehen', () {
+      expect(_letzte.nummer, greaterThan(_zweite.nummer));
+      expect(_letzte.jahre.keys, [_jahr2]);
+      expect(bestaetigt, hasLength(9));
+      expect(_werte2.map((w) => w.schluessel), containsAll(bestaetigt));
+    });
+
+    test('auf einer Datenbank mit Lieferung 2 ändert sich außer der Marke keine Zeile', () async {
+      final vorher = await aendere([
+        "UPDATE einstellungen SET wert = '${_zweite.nummer}' WHERE schluessel IN "
+            "('${Einstellung.parameterLieferung.schluessel}', "
+            "'${Einstellung.parameterLieferungGemeldet.schluessel}')",
+      ]);
+      expect({for (final z in vorher) if (z.$2 == _jahr2) z}, _erwartet(_werte2, _jahr2));
+
+      final db = await oeffne();
+      addTearDown(db.close);
+      expect(await _zeilen(db), vorher);
+      expect(await marken(db), ('${_letzte.nummer}', '${_zweite.nummer}'));
+    });
+
+    test('ein eigener Wert und ein gelöschter Stand für einen der Werte bleiben', () async {
+      final [eigen, geloescht, ...] = bestaetigt.toList();
+      final vorher = await aendere([
+        "UPDATE einstellungen SET wert = '${_zweite.nummer}' WHERE schluessel IN "
+            "('${Einstellung.parameterLieferung.schluessel}', "
+            "'${Einstellung.parameterLieferungGemeldet.schluessel}')",
+        "UPDATE parameterwerte SET wert = 1234 WHERE schluessel = '$eigen' "
+            'AND gueltig_ab_jahr = $_jahr2',
+        "DELETE FROM parameterwerte WHERE schluessel = '$geloescht' AND gueltig_ab_jahr = $_jahr2",
+      ]);
+
+      final db = await oeffne();
+      addTearDown(db.close);
+      final zeilen = await _zeilen(db);
+      expect(zeilen, vorher);
+      expect(zeilen.singleWhere((z) => z.$1 == eigen && z.$2 == _jahr2).$3, 1234);
+      expect(zeilen.where((z) => z.$1 == geloescht && z.$2 == _jahr2), isEmpty);
+      expect(await marken(db), ('${_letzte.nummer}', '${_zweite.nummer}'));
+    });
+
+    test('vor Lieferung 2 kommen alle Werte ab 2027 wie bisher, jeder genau einmal', () async {
+      await aendere([
+        "UPDATE einstellungen SET wert = '1' WHERE schluessel IN "
+            "('${Einstellung.parameterLieferung.schluessel}', "
+            "'${Einstellung.parameterLieferungGemeldet.schluessel}')",
+        'DELETE FROM parameterwerte WHERE gueltig_ab_jahr <> 2026',
+      ]);
+
+      final db = await oeffne();
+      addTearDown(db.close);
+      final neu = [for (final z in await _zeilen(db)) if (z.$2 == _jahr2) z];
+      expect(neu, hasLength(_werte2.length));
+      expect(neu.toSet(), _erwartet(_werte2, _jahr2));
+      expect(await marken(db), ('${_letzte.nummer}', '1'));
+    });
   });
 }

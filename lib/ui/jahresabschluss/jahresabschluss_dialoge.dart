@@ -9,9 +9,14 @@ import '../../data/jahresabschluss_repository.dart';
 import '../../domain/jahresabschluss/abschlusswerte.dart';
 import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/konten/kontensumme.dart' show AnfangssaldoWeichtAb;
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellung_dialoge.dart' show aufzaehlung;
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
+import '../haushaltsbuch/konten_anbieter.dart' show kontenProvider, kontoabgleicheProvider;
+import '../jahresplan/abrechnung_dialog.dart' show AnfangssaldoDialog;
+import '../shell/app_shell.dart' show ausgewaehltesModulProvider;
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../vermoegen/vermoegen_dialoge.dart';
 import '../widgets/dialograhmen.dart';
@@ -200,6 +205,12 @@ class Monatsleiste extends StatelessWidget {
 /// Nebenkosten und der Anfangssaldo des neuen Jahres. Alles kommt aus der
 /// [Abschlussvorlage]; [abschluss] nennt nur das Jahr. Schließt mit dem
 /// [Abschlussergebnis].
+///
+/// Gehört zum 31.12. ein Konto zur Summe der Konten, spricht der Abschnitt
+/// Kontostand von allen Konten statt vom Girokonto. Ein Angebot aus den Konten
+/// setzt beim Übernehmen das Feld wie eine Eingabe; ein Anfangssaldo, der nicht
+/// zur Summe der Konten zum Jahresbeginn passt, steht als Warnung oben – beides
+/// sperrt nichts.
 class JahrAbschliessenDialog extends ConsumerStatefulWidget {
   const JahrAbschliessenDialog({super.key, required this.abschluss});
 
@@ -272,7 +283,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
     }
     _vorlage = v;
     if (!_werteSelbst) _werteAusQuelle(v);
-    if (!_kontostandSelbst) _kontostand.text = _text(v.jahresende.kontostandIst);
+    if (!_kontostandSelbst) _kontostand.text = _text(v.kontostandVorbelegung.wert);
     if (!_anfangssaldoSelbst) _anfangssaldoFolgen(v);
     if (!_steuerSelbst) _steuer.text = _text(v.abschluss.steuerErgebnis);
     if (!_nebenkostenSelbst) {
@@ -297,6 +308,22 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
         _werteAusQuelle(v);
       });
 
+  /// Übernimmt die angebotene Summe der Konten wie eine Eingabe: Das Feld
+  /// folgt der Vorlage danach nicht mehr, und der Anfangssaldo des neuen
+  /// Jahres folgt ihm, solange er nicht selbst geändert ist.
+  void _angebotUebernehmen(Abschlussvorlage v, double summe) => setState(() {
+        _kontostand.text = zahlText(summe);
+        _kontostandSelbst = true;
+        if (!_anfangssaldoSelbst) _anfangssaldoFolgen(v);
+      });
+
+  /// Schließt den Dialog ohne Abschluss und zeigt die Konten.
+  void _kontenOeffnen() {
+    final modul = ref.read(ausgewaehltesModulProvider.notifier);
+    Navigator.of(context).pop();
+    modul.oeffneKonten();
+  }
+
   Future<void> _abschliessen() async {
     final v = _vorlage;
     if (v == null || !_formular.currentState!.validate()) return;
@@ -309,7 +336,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       quelle: _quelle,
       einnahmen: _genau(_einnahmen, quelle.einnahmen)!,
       ausgaben: _genau(_ausgaben, quelle.ausgaben)!,
-      kontostandIst: _genau(_kontostand, v.jahresende.kontostandIst),
+      kontostandIst: _genau(_kontostand, v.kontostandVorbelegung.wert),
       steuer: _steuerStand == Ergebnisstand.entfaellt
           ? null
           : _genau(_steuer, v.abschluss.steuerErgebnis),
@@ -322,7 +349,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
     );
     final anfangssaldo = _genau(
       _anfangssaldo,
-      v.jahresende.kontostandIst ?? v.plan.kontostandJahresende,
+      v.kontostandVorbelegung.wert ?? v.plan.kontostandJahresende,
     )!;
     try {
       final ergebnis = await ref.read(jahresabschlussRepositoryProvider).jahrAbschliessen(
@@ -382,6 +409,8 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       ]);
     }
     final gesperrt = _speichert || v.laedtNeu || !vorlage.hasValue;
+    final anfangssaldo = v.anfangssaldoAbweichung;
+    final zaehlt = v.kontostandVorbelegung.zaehlt;
     return _rahmen(
       onSpeichern: gesperrt ? null : _abschliessen,
       kinder: [
@@ -395,7 +424,12 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
             padding: const EdgeInsets.only(bottom: Mass.abstand12),
             child: _warnband(v, w),
           ),
-        if (v.warnungen.isNotEmpty) const SizedBox(height: Mass.abstand8),
+        if (anfangssaldo != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand12),
+            child: _anfangssaldoband(v, anfangssaldo),
+          ),
+        if (v.warnungen.isNotEmpty || anfangssaldo != null) const SizedBox(height: Mass.abstand8),
         ..._einnahmenUndAusgaben(context, v),
         ..._jahresende(v),
         ..._kontostandTeil(v),
@@ -404,7 +438,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
         Formularzeile(felder: [
           _betragsfeld(
             _anfangssaldo,
-            'Anfangssaldo Girokonto ${_jahr + 1}',
+            zaehlt ? 'Anfangssaldo ${_jahr + 1}' : 'Anfangssaldo Girokonto ${_jahr + 1}',
             negativ: true,
             hilfe: _freiwillig(_kontostand) == null
                 ? 'Vorbelegt mit dem Kontostand laut Plan'
@@ -420,6 +454,28 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       ],
     );
   }
+
+  /// Warnt, dass der Plan mit einem anderen Anfangssaldo rechnet, als die
+  /// Konten zum Jahresbeginn hatten. Gesperrt wird nichts; die Aktion öffnet
+  /// den Dialog „Anfangssaldo“ mit der Summe im Feld.
+  Widget _anfangssaldoband(Abschlussvorlage v, AnfangssaldoWeichtAb a) => Hinweisband(
+        typ: StatusTyp.warnung,
+        text: '„Laut Plan“ rechnet mit dem Anfangssaldo ${euro(v.plan.anfangssaldo)}, deine '
+            'Konten standen am 01.01.$_jahr bei ${euro(a.summe)}. Passe den Anfangssaldo an, '
+            'bevor du abschließt.',
+        aktion: 'Anfangssaldo anpassen …',
+        // Beim Neuladen ist die Summe noch die alte; ins Feld kommt erst die neue.
+        onAktion: v.laedtNeu
+            ? null
+            : () => showDialog<void>(
+                  context: context,
+                  builder: (_) => AnfangssaldoDialog(
+                    planjahr: _jahr,
+                    bisher: v.plan.anfangssaldo,
+                    vorbelegung: a.summe,
+                  ),
+                ),
+      );
 
   Widget _warnband(Abschlussvorlage v, Abschlusswarnung w) {
     final j = _jahr;
@@ -572,19 +628,33 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
     final plan = v.plan.kontostandJahresende;
     final ist = _freiwillig(_kontostand);
     final abweichung = ist == null ? '–' : euroMitVorzeichen(_aufCent(ist - plan));
+    final k = v.kontostandVorbelegung;
+    final band = _kontenband(v);
+    // Steht die angebotene Summe im Feld, sagt der Hilfetext das – nach
+    // derselben Regel, mit der der Abschluss die Quelle festhält, und für den
+    // Betrag, der gespeichert würde. Sonst zählt nur die Vorbelegung.
+    final hilfe = kontensummenart(_genau(_kontostand, k.wert), k) == Kontensummenart.angebot
+        ? 'Summe deiner Konten zum 31.12.$_jahr – nicht ganz laut Bank'
+        : k.herkunft == Kontostandherkunft.konten
+            ? 'Summe deiner Konten laut Bank zum 31.12.$_jahr'
+            : k.wert == null
+                ? 'Trag den Kontostand laut Auszug vom 31.12. ein'
+                : 'Aus dem Stand zum 31.12. – Summe deiner Girokonten';
     return [
-      _Abschnitt('Kontostand Girokonto 31.12.$_jahr'),
+      _Abschnitt(
+        k.zaehlt ? 'Kontostand 31.12.$_jahr – alle Konten' : 'Kontostand Girokonto 31.12.$_jahr',
+      ),
       Kennzahlzeile(bezeichnung: 'Laut Plan', wert: euro(plan)),
       const SizedBox(height: Mass.abstand16),
+      if (band != null)
+        Padding(padding: const EdgeInsets.only(bottom: Mass.abstand16), child: band),
       Formularzeile(felder: [
         _betragsfeld(
           _kontostand,
           'Laut Auszug',
           pflicht: false,
           negativ: true,
-          hilfe: v.jahresende.kontostandIst == null
-              ? 'Trag den Kontostand laut Auszug vom 31.12. ein'
-              : 'Aus dem Stand zum 31.12. – Summe deiner Girokonten',
+          hilfe: hilfe,
           onChanged: (_) => setState(() {
             _kontostandSelbst = true;
             if (!_anfangssaldoSelbst) _anfangssaldoFolgen(v);
@@ -599,6 +669,34 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
         ),
       ]),
     ];
+  }
+
+  /// Das Band zwischen „Laut Plan“ und den Feldern: die Summe der Konten zum
+  /// Übernehmen, wenn sie nicht ganz laut Bank feststeht, oder die Konten,
+  /// denen für die Summe der Anfangsstand fehlt; `null` ohne beides. Ob ein
+  /// Konto zählt, sagt allein die Vorbelegung.
+  Widget? _kontenband(Abschlussvorlage v) {
+    final k = v.kontostandVorbelegung;
+    if (k.angebot case final angebot?) {
+      final rechnerisch = aufzaehlung([for (final konto in angebot.rechnerisch) konto.name]);
+      return Hinweisband(
+        typ: StatusTyp.info,
+        text: 'Summe deiner Konten übernehmen: ${euro(angebot.wert)} ($rechnerisch rechnerisch, '
+            'ohne Stand laut Bank zum 31.12.$_jahr)',
+        aktion: 'Übernehmen',
+        // Beim Neuladen ist der Betrag noch der alte – übernommen und damit
+        // festgeschrieben wird erst der neue.
+        onAktion: v.laedtNeu ? null : () => _angebotUebernehmen(v, angebot.wert),
+      );
+    }
+    if (k.ohneStand.isEmpty) return null;
+    return Hinweisband(
+      typ: StatusTyp.info,
+      text: 'Für die Summe deiner Konten zum 31.12.$_jahr fehlt noch der Anfangsstand bei: '
+          '${aufzaehlung([for (final konto in k.ohneStand) konto.name])}.',
+      aktion: 'Konten öffnen',
+      onAktion: _kontenOeffnen,
+    );
   }
 
   List<Widget> _steuerUndNebenkosten(Abschlussvorlage v) {
@@ -788,6 +886,13 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
     final neu = bisher == null;
     // Die Jahreszahl eines Abschlusses hängt am Merkwert und an der Archivkopie.
     final abgeschlossen = bisher?.abgeschlossenAm != null;
+    // Trägt die gespeicherte Zeile die Summe der Konten, sind beide Werte keine
+    // Girokontostände. Was gerade im Feld steht, ändert daran nichts.
+    final ausKonten = bisher != null &&
+        kontostandStammtAusKonten(
+          quelle: bisher.kontostandQuelle,
+          kontostand: bisher.kontostandIst,
+        );
     const minus = 'Nachzahlung mit Minus';
     return Dialograhmen(
       titel: neu ? 'Jahr nachtragen' : 'Jahr bearbeiten',
@@ -844,14 +949,14 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
             'Kontostand 31.12. laut Auszug',
             pflicht: false,
             negativ: true,
-            hilfe: 'Girokonto',
+            hilfe: ausKonten ? 'Summe der geführten Konten' : 'Girokonto',
           ),
           _betragsfeld(
             _anfangssaldo,
             'Anfangssaldo 01.01.',
             pflicht: false,
             negativ: true,
-            hilfe: 'Girokonto',
+            hilfe: ausKonten ? null : 'Girokonto',
           ),
         ]),
         Formularzeile(felder: [
@@ -867,7 +972,10 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
 
 /// Dialog „Aus dem Ist neu berechnen“ für die archivierte Zeile [zeile]:
 /// Einnahmen und Ausgaben aus Buchungen und Zahlungen, auf Wunsch Vermögen und
-/// Schulden aus dem Stand zum 31.12. Schließt nach dem Übernehmen mit `true`.
+/// Schulden aus dem Stand zum 31.12. Fehlt der Kontostand laut Auszug und
+/// steht die Summe der Konten zum 31.12. ganz laut Bank fest, kommt er aus ihr
+/// und steht als eigene Zeile in der Tabelle. Schließt nach dem Übernehmen mit
+/// `true`.
 class JahrNeuBerechnenDialog extends ConsumerStatefulWidget {
   const JahrNeuBerechnenDialog({super.key, required this.zeile});
 
@@ -887,13 +995,17 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
 
   int get _jahr => widget.zeile.jahr;
 
-  Future<void> _uebernehmen(Istjahr ist, VermoegensstandZeile? stand) async {
+  Future<void> _uebernehmen(
+    Istjahr ist,
+    VermoegensstandZeile? stand,
+    Kontostandvorbelegung? kontostand,
+  ) async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _fehler = null);
     try {
       await ref
           .read(jahresabschlussRepositoryProvider)
-          .ausIstNeuBerechnen(_jahr, ist: ist, stand: stand);
+          .ausIstNeuBerechnenMitKonten(_jahr, ist: ist, stand: stand, kontostand: kontostand);
       if (mounted) Navigator.of(context).pop(true);
     } on StateError {
       if (mounted) Navigator.of(context).pop();
@@ -924,13 +1036,20 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
   Widget build(BuildContext context) {
     final ist = ref.watch(istjahrProvider(_jahr));
     final staende = ref.watch(vermoegensstaendeProvider);
-    if (ist.hasError || staende.hasError) {
+    final konten = ref.watch(kontenProvider);
+    final abgleiche = ref.watch(kontoabgleicheProvider);
+    final vorbelegung = ref.watch(kontostandVorbelegungFuerProvider(_jahr));
+    // Auch ein Fehler der Konten steht da – sonst bliebe „Übernehmen“ ohne
+    // Erklärung gesperrt.
+    final fehler = [ist, staende, konten, abgleiche, vorbelegung]
+        .where((q) => q.hasError)
+        .firstOrNull
+        ?.error;
+    if (fehler != null) {
       return _rahmen([
         Padding(
           padding: const EdgeInsets.only(bottom: Mass.abstand20),
-          child: Text(
-            'Das Ist für $_jahr konnte nicht berechnet werden: ${ist.error ?? staende.error}',
-          ),
+          child: Text('Das Ist für $_jahr konnte nicht berechnet werden: $fehler'),
         ),
       ]);
     }
@@ -940,19 +1059,31 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
       ]);
     }
     // Lädt eine Quelle neu, steht noch ihr alter Wert da – übernommen wird erst
-    // der neue.
-    final laedtNeu = ref.watch(buchungenProvider).isLoading ||
-        ref.watch(alleZahlungenProvider).isLoading ||
-        staende.isLoading;
+    // der neue. Die Summe der Konten rechnet beim Neuladen mit dem alten Wert
+    // weiter; deshalb zählen ihre Quellen selbst.
+    final laedtNeu = <AsyncValue<Object?>>[
+          ref.watch(buchungenProvider),
+          ref.watch(alleZahlungenProvider),
+          staende,
+          konten,
+          abgleiche,
+          vorbelegung,
+        ].any((q) => q.isLoading || q.hasError) ||
+        !vorbelegung.hasValue;
     final neu = ist.requireValue;
     final z = widget.zeile;
     final ende = jahresende(_jahr);
     final stand = staende.requireValue.where((s) => s.monat == ende).firstOrNull;
     final hakenMoeglich = stand != null && z.standZum != ende;
     final mitStand = hakenMoeglich && _standUebernehmen;
+    // Ein fehlender Kontostand kommt aus den Konten, wenn ihre Summe ganz laut
+    // Bank feststeht – unabhängig vom Haken, denn er stammt nicht aus dem Stand.
+    final k = vorbelegung.value;
+    final ausKonten = kontostandNachtrag(bisher: z.kontostandIst, vorbelegung: k);
 
     final bisherQuelle = archivquelleAus(z.quelle)?.bezeichnung;
     final unveraendert = !mitStand &&
+        ausKonten == null &&
         (neu.einnahmen - z.einnahmen).abs() < _cent &&
         (neu.ausgaben - z.ausgaben).abs() < _cent &&
         neu.istMonate == z.istMonate &&
@@ -981,7 +1112,7 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
     return _rahmen(
       onSpeichern: laedtNeu || neu.istMonate == 0
           ? null
-          : () => _uebernehmen(neu, mitStand ? stand : null),
+          : () => _uebernehmen(neu, mitStand ? stand : null, k),
       [
         Dialoghinweis(
           'Einnahmen und Ausgaben kommen aus den Buchungen im Haushaltsbuch und den Zahlungen '
@@ -1018,6 +1149,7 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
               zeile('Gesamtvermögen', euro(z.gesamtvermoegen), euro(stand.vermoegen)),
               zeile('Schulden', euro(z.schulden), euro(stand.schulden)),
             ],
+            if (ausKonten != null) zeile('Kontostand laut Auszug', '–', euro(ausKonten)),
           ],
         ),
         const SizedBox(height: Mass.abstand12),

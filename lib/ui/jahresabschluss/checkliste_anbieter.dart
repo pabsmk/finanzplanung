@@ -6,10 +6,13 @@ import '../../data/db/datenbank.dart';
 import '../../domain/jahresabschluss/abrechnungsvorschlaege.dart';
 import '../../domain/jahresabschluss/checklistenpruefung.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/konten/kontensumme.dart';
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
+import '../haushaltsbuch/konten_anbieter.dart' show kontenProvider, kontoabgleicheProvider;
 import '../jahresplan/jahresplan_anbieter.dart';
+import '../jahresplan/prognose_anbieter.dart' show kontensummeAmProvider;
 import '../kredite/kredite_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../zaehler/zaehler_anbieter.dart';
@@ -104,6 +107,12 @@ AbrechnungVorlage _vorlage(AbrechnungZeile a) => (
 /// Marken, statt dass der Jahresabschluss für immer lädt. Die Parameter des
 /// Folgejahrs halten nichts auf: Solange sie fehlen, hat ihre Aufgabe keinen
 /// Befund.
+///
+/// Mit einem Anfangssaldo ist auch die Summe der geführten Konten am 31.12.
+/// des Jahres der Liste eine Quelle: Mit ihr vergleicht die Checkliste den
+/// Anfangssaldo wie das Band im Jahresplan (`anfangssaldoVergleich`). Ohne
+/// Konto mit Anfangsstand gibt es keinen Vergleich, und die Aufgabe prüft wie
+/// bisher gegen den Kontostand laut Auszug.
 final checklistenpruefungProvider = Provider<Checklistenpruefung?>((ref) {
   final einstellungen = ref.watch(einstellungenProvider);
   final archiv = ref.watch(archivjahreProvider);
@@ -130,6 +139,30 @@ final checklistenpruefungProvider = Provider<Checklistenpruefung?>((ref) {
   final jahr = _checklistenjahr(werte, planjahr);
   final dezemberAb = DateTime.utc(jahr, 12);
   final ende = jahresende(jahr);
+  final stichtag = ref.watch(stichtagProvider);
+  final anfangssaldo = double.tryParse(werte[Einstellung.anfangssaldo.schluessel] ?? '');
+
+  // Der Anfangssaldo wird mit der Summe der Konten am 31.12. des Jahres der
+  // Liste verglichen wie im Jahresplan. Die Summe ist eine Quelle wie die
+  // übrigen; mit ihr Konten, Abgleiche und Zahlungen, damit auch ihr Neuladen
+  // zählt.
+  Anfangssaldovergleich? kontenvergleich;
+  if (anfangssaldo != null) {
+    final summe = ref.watch(kontensummeAmProvider(ende));
+    final konten = <AsyncValue<Object?>>[
+      summe,
+      ref.watch(kontenProvider),
+      ref.watch(kontoabgleicheProvider),
+      ref.watch(alleZahlungenProvider),
+    ];
+    if (konten.any((q) => q.hasError)) return Checklistenpruefung.leer;
+    if (konten.any((q) => q.isLoading || !q.hasValue)) return null;
+    kontenvergleich = anfangssaldoVergleich(
+      anfangssaldo: anfangssaldo,
+      summe: summe.requireValue,
+      stichtag: stichtag,
+    );
+  }
   DateTime? letzteBuchung;
   for (final b in buchungen.requireValue) {
     final tag = nurDatum(b.datum);
@@ -142,7 +175,7 @@ final checklistenpruefungProvider = Provider<Checklistenpruefung?>((ref) {
   return pruefeCheckliste(
     jahr: jahr,
     planjahr: planjahr,
-    stichtag: ref.watch(stichtagProvider),
+    stichtag: stichtag,
     zaehler: [
       for (final z in zaehler.requireValue)
         (
@@ -161,10 +194,11 @@ final checklistenpruefungProvider = Provider<Checklistenpruefung?>((ref) {
     hatKredite: kredite.requireValue.isNotEmpty,
     dezemberstand: dezember == null ? null : (automatischAm: dezember.automatischAm),
     letzteBuchungImDezember: letzteBuchung,
-    anfangssaldo: double.tryParse(werte[Einstellung.anfangssaldo.schluessel] ?? ''),
+    anfangssaldo: anfangssaldo,
     kontostandIst: zeile?.kontostandIst,
     abrechnungen: [for (final a in abrechnungen.requireValue) _vorlage(a)],
     parameterFolgejahr: ref.watch(parameterjahresstandProvider(jahr + 1)),
+    kontenvergleich: kontenvergleich,
   );
 });
 

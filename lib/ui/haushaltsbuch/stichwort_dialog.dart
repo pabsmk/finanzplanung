@@ -385,6 +385,9 @@ class _StichwortDialogState extends ConsumerState<StichwortDialog> {
               angebot: gegenkontofeld.angebot,
               wert: gegenkontofeld.wert,
               hilfetext: stichwortGegenkontoHilfe,
+              // Der Hilfetext braucht in der Breite des Dialogs fünf Zeilen; die
+              // Grenze lässt Luft für eine breitere Schrift.
+              hilfezeilen: 8,
               onChanged: (k) => setState(() => _gegenkonto = k),
             ),
           ),

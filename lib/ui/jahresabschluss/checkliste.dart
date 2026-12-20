@@ -72,7 +72,7 @@ const checkliste = [
   Checklistenaufgabe(
     'anfangssaldo',
     'Anfangssaldo mit dem Kontoauszug abgleichen',
-    'Tatsächlichen Kontostand vom 31.12. verwenden',
+    'Summe deiner Konten laut Auszug vom 31.12. verwenden',
     modul: Modul.einstellungen,
     nachAbschluss: true,
   ),

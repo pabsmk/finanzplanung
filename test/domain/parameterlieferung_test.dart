@@ -1,4 +1,5 @@
 import 'package:finanzplanung/data/seed/parameter_seed.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
@@ -230,6 +231,159 @@ void main() {
       );
       expect(gelieferterWert('P_GFB', 2027, const [_eins, _zwei, _drei])!.wert, 12650);
       expect(gelieferterWert('P_GFB', 2028, const [_eins, _zwei]), isNull);
+    });
+  });
+
+  group('lieferaenderung', () {
+    // Als Map, damit die Listen Element für Element verglichen werden.
+    Map<String, Object> e({
+      bool erstmals = false,
+      List<String> bestaetigt = const [],
+      List<String> berichtigt = const [],
+      List<String> neu = const [],
+    }) =>
+        {'erstmals': erstmals, 'bestaetigt': bestaetigt, 'berichtigt': berichtigt, 'neu': neu};
+
+    Map<String, Object> a(
+      List<Parameterlieferung> lieferungen, {
+      required int gemeldet,
+      required int eingespielt,
+      int jahr = 2027,
+    }) {
+      final x = lieferaenderung(
+        jahr: jahr,
+        lieferungen: lieferungen,
+        gemeldet: gemeldet,
+        eingespielt: eingespielt,
+      );
+      return e(
+        erstmals: x.erstmals,
+        bestaetigt: x.bestaetigt,
+        berichtigt: x.berichtigt,
+        neu: x.neu,
+      );
+    }
+
+    // Der Grundfreibetrag der zweiten Lieferung, jetzt beschlossen.
+    const bestaetigt = Parameterlieferung(nummer: 3, jahre: {
+      2027: [GelieferterWert('P_GFB', 12600, '§ 32a EStG 2027')],
+    });
+
+    test('kannte keine frühere Lieferung das Jahr, ist es erstmals eingetragen', () {
+      expect(a(const [_eins, _zwei], gemeldet: 1, eingespielt: 2), e(erstmals: true));
+      expect(a(const [_eins, _zwei, _drei], gemeldet: 1, eingespielt: 3), e(erstmals: true));
+    });
+
+    test('nennt keine offene Lieferung das Jahr, ist nichts zu melden', () {
+      expect(a(const [_eins, _zwei], gemeldet: 2, eingespielt: 2), e());
+      expect(a(const [_eins, _zwei, _drei], gemeldet: 3, eingespielt: 2), e());
+      // Die offene Lieferung bringt nur 2027.
+      expect(a(const [_eins, _zwei], gemeldet: 1, eingespielt: 2, jahr: 2026), e());
+      // Eine Lieferung über der eingespielten zählt nicht.
+      expect(a(const [_eins, _zwei, _drei], gemeldet: 2, eingespielt: 2), e());
+    });
+
+    test('ein Schlüssel, den es im Jahr vorher nicht gab, ist neu', () {
+      const neu = Parameterlieferung(nummer: 3, jahre: {
+        2027: [
+          GelieferterWert('P_GFB', 12600, '§ 32a EStG 2027', vorlaeufig: true),
+          GelieferterWert('P_Neu', 5, 'ab 2027',
+              bezeichnung: 'Neu', einheit: Parametereinheit.euro),
+        ],
+      });
+      expect(a(const [_eins, _zwei, neu], gemeldet: 2, eingespielt: 3), e(neu: ['P_Neu']));
+    });
+
+    test('eine andere Zahl ist berichtigt, gleiche Zahl und Vorläufigkeit zählen nicht', () {
+      expect(a(const [_eins, _zwei, _drei], gemeldet: 2, eingespielt: 3),
+          e(berichtigt: ['P_GFB']));
+    });
+
+    test('dieselbe Zahl, nicht mehr vorläufig, ist bestätigt', () {
+      expect(a(const [_eins, _zwei, bestaetigt], gemeldet: 2, eingespielt: 3),
+          e(bestaetigt: ['P_GFB']));
+    });
+
+    test('jede Liste ist nach dem Schlüssel sortiert und nennt keinen doppelt', () {
+      const erste = Parameterlieferung(nummer: 3, jahre: {
+        2027: [
+          GelieferterWert('P_Zwei', 2, ''),
+          GelieferterWert('P_KVZusatz', 0.033, 'eigene Kasse prüfen'),
+          GelieferterWert('P_Eins', 1, ''),
+        ],
+      });
+      const zweite = Parameterlieferung(nummer: 4, jahre: {
+        2027: [
+          GelieferterWert('P_KiSt', 0.08, 'BY/BW: 8 %'),
+          GelieferterWert('P_Eins', 1, ''),
+          GelieferterWert('P_GFB', 12500, '§ 32a EStG 2027'),
+        ],
+      });
+      expect(a(const [_eins, _zwei, erste, zweite], gemeldet: 2, eingespielt: 4),
+          e(berichtigt: ['P_GFB', 'P_KVZusatz', 'P_KiSt'], neu: ['P_Eins', 'P_Zwei']));
+    });
+
+    test('nur ein anderer Hinweis zählt nirgends', () {
+      const hinweis = Parameterlieferung(nummer: 3, jahre: {
+        2027: [GelieferterWert('P_GFB', 12600, 'anderer Hinweis', vorlaeufig: true)],
+      });
+      expect(a(const [_eins, _zwei, hinweis], gemeldet: 2, eingespielt: 3), e());
+      // Vorläufig geworden ist auch nicht bestätigt.
+      const zurueck = Parameterlieferung(nummer: 3, jahre: {
+        2027: [GelieferterWert('P_KiSt', 0.09, 'BY/BW: 8 %', vorlaeufig: true)],
+      });
+      expect(a(const [_eins, _zwei, zurueck], gemeldet: 2, eingespielt: 3), e());
+    });
+
+    test('erst vorläufig berichtigt, dann bestätigt: zählt nur als berichtigt', () {
+      const vorlaeufigBerichtigt = Parameterlieferung(nummer: 3, jahre: {
+        2027: [GelieferterWert('P_GFB', 12650, '§ 32a EStG 2027', vorlaeufig: true)],
+      });
+      const dannBestaetigt = Parameterlieferung(nummer: 4, jahre: {
+        2027: [GelieferterWert('P_GFB', 12650, '§ 32a EStG 2027')],
+      });
+      const alle = [_eins, _zwei, vorlaeufigBerichtigt, dannBestaetigt];
+      expect(a(alle, gemeldet: 2, eingespielt: 4), e(berichtigt: ['P_GFB']));
+      // Gemeldet war die Berichtigung schon: Dann bleibt die Bestätigung.
+      expect(a(alle, gemeldet: 3, eingespielt: 4), e(bestaetigt: ['P_GFB']));
+      // Die vierte ist noch nicht eingespielt.
+      expect(a(alle, gemeldet: 2, eingespielt: 3), e(berichtigt: ['P_GFB']));
+    });
+
+    test('die Reihenfolge der Liste spielt keine Rolle', () {
+      const neu = Parameterlieferung(nummer: 4, jahre: {
+        2027: [
+          GelieferterWert('P_KVZusatz', 0.033, 'eigene Kasse prüfen'),
+          GelieferterWert('P_Neu', 5, 'ab 2027',
+              bezeichnung: 'Neu', einheit: Parametereinheit.euro),
+        ],
+      });
+      const sortiert = [_eins, _zwei, bestaetigt, neu];
+      final erwartet = e(bestaetigt: ['P_GFB'], berichtigt: ['P_KVZusatz'], neu: ['P_Neu']);
+      expect(a(sortiert, gemeldet: 2, eingespielt: 4), erwartet);
+      expect(a(sortiert.reversed.toList(), gemeldet: 2, eingespielt: 4), erwartet);
+      expect(a(const [neu, _zwei, bestaetigt, _eins], gemeldet: 2, eingespielt: 4), erwartet);
+      expect(a(const [neu, _zwei, bestaetigt, _eins], gemeldet: 1, eingespielt: 4),
+          e(erstmals: true));
+    });
+
+    test('die Lieferungen der App: die dritte bestätigt neun Werte für 2027', () {
+      expect(
+        a(parameterlieferungen, gemeldet: 2, eingespielt: 3),
+        e(bestaetigt: [
+          'P_AVHoechst',
+          'P_FBAlleinerz',
+          'P_PVKinderlos',
+          'P_RBPaar',
+          'P_RBSingle',
+          'P_WoGFaktor',
+          'P_WoGHeizMehr',
+          'P_WoGKlimaMehr',
+          'P_WoGMin',
+        ]),
+      );
+      expect(a(parameterlieferungen, gemeldet: 1, eingespielt: 3), e(erstmals: true));
+      expect(a(parameterlieferungen, gemeldet: 1, eingespielt: 2), e(erstmals: true));
     });
   });
 

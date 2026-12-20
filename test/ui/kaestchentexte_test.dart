@@ -257,9 +257,9 @@ void main() {
           umbuchungBauspar);
       expect(kaestchenUntertitel(umbuchungAlsAusgabe, wechseltUmbuchung, angehakt: false),
           umbuchungBauspar);
+      // Seit das Zielkonto im Plan wirkt, sagt der Satz das ohne Versionsnummer.
       const vertrag = 'Künftig erkennt die App Eingänge auf „Tagesgeld“ als Teil dieser '
-          'Sparrate. Ab Version 1.7.1 senkt diese Sparrate dann den geplanten Kontostand nicht '
-          'mehr.';
+          'Sparrate; sie senkt den geplanten Kontostand dann nicht mehr.';
       expect(_satz(vertragMerkt), vertrag);
       expect(_satz(vertragWechselt), vertrag);
     });

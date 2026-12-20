@@ -351,6 +351,77 @@ void main() {
     });
   });
 
+  group('verbindenVorwahl', () {
+    VerbindbareBewegung? vorwahl(Fehlbuchung b, List<Fehlbuchung> buchungen,
+        {List<Fehlzahlung> zahlungen = const []}) {
+      final bewegungen = _bewegungen(b, buchungen, zahlungen: zahlungen);
+      return verbindenVorwahl(bewegungen, buchungen: buchungen);
+    }
+
+    final uebertrag = _buchung(1, giro, tag(2026, 3, 1), _abgang, 200, gegenkonto: tagesgeld);
+
+    test('genau eine Umbuchung ohne Gegenkonto: sie', () {
+      final gutschrift = _buchung(2, tagesgeld, tag(2026, 3, 9), _zugang, 200);
+      expect(vorwahl(uebertrag, [uebertrag, gutschrift]), (zahlung: false, id: 2, abstand: 8));
+      // Auch als einziger Abgang, wenn die Buchung ein Zugang ist.
+      final eingang = _buchung(3, tagesgeld, tag(2026, 5, 2), _zugang, 150, gegenkonto: giro);
+      final entnahme = _buchung(4, giro, tag(2026, 5, 4), _abgang, 150);
+      expect(vorwahl(eingang, [eingang, entnahme]), (zahlung: false, id: 4, abstand: 2));
+    });
+
+    test('keine Umbuchung: keine Vorwahl, auch nicht bei einer einzigen Bewegung', () {
+      final zinsen =
+          _buchung(2, tagesgeld, tag(2026, 3, 9), _einnahme, 200, kategorie: 'Sonstiges');
+      expect(_bewegungen(uebertrag, [uebertrag, zinsen]), hasLength(1));
+      expect(vorwahl(uebertrag, [uebertrag, zinsen]), isNull);
+      expect(vorwahl(uebertrag, [uebertrag]), isNull);
+    });
+
+    test('zwei Umbuchungen: keine Vorwahl', () {
+      final buchungen = [
+        uebertrag,
+        _buchung(2, tagesgeld, tag(2026, 3, 9), _zugang, 200),
+        _buchung(3, tagesgeld, tag(2026, 3, 12), _zugang, 200),
+      ];
+      expect(_bewegungen(uebertrag, buchungen), hasLength(2));
+      expect(vorwahl(uebertrag, buchungen), isNull);
+    });
+
+    test('eine Umbuchung neben einer Ausgabe und einer Zahlung: die Umbuchung', () {
+      final eingang = _buchung(1, tagesgeld, tag(2026, 5, 2), _zugang, 150, gegenkonto: giro);
+      final buchungen = [
+        eingang,
+        _buchung(2, giro, tag(2026, 5, 1), _ausgabe, 150, kategorie: _sparen),
+        _buchung(3, giro, tag(2026, 5, 6), _abgang, 150),
+      ];
+      final zahlungen = [_zahlung(4, giro, tag(2026, 5, 3), 150)];
+      expect(_bewegungen(eingang, buchungen, zahlungen: zahlungen), [
+        (zahlung: false, id: 2, abstand: 1),
+        (zahlung: true, id: 4, abstand: 1),
+        (zahlung: false, id: 3, abstand: 4),
+      ]);
+      expect(vorwahl(eingang, buchungen, zahlungen: zahlungen),
+          (zahlung: false, id: 3, abstand: 4));
+    });
+
+    test('nur Ausgabe und Zahlung: keine Vorwahl; eine Zahlung zählt nie als Umbuchung, auch '
+        'wenn eine Umbuchung dieselbe id trägt', () {
+      final eingang = _buchung(1, tagesgeld, tag(2026, 5, 2), _zugang, 150, gegenkonto: giro);
+      final buchungen = [
+        eingang,
+        _buchung(2, giro, tag(2026, 5, 1), _ausgabe, 150, kategorie: _sparen),
+        // Mit Gegenkonto nicht verbindbar; ihre id trägt auch die Zahlung.
+        _buchung(5, giro, tag(2026, 5, 2), _abgang, 150, gegenkonto: visa),
+      ];
+      final zahlungen = [_zahlung(5, giro, tag(2026, 5, 3), 150)];
+      expect(_bewegungen(eingang, buchungen, zahlungen: zahlungen), [
+        (zahlung: false, id: 2, abstand: 1),
+        (zahlung: true, id: 5, abstand: 1),
+      ]);
+      expect(vorwahl(eingang, buchungen, zahlungen: zahlungen), isNull);
+    });
+  });
+
   group('verbindungsangebot', () {
     final gutschrift = _buchung(1, tagesgeld, tag(2026, 5, 2), _zugang, 150, gegenkonto: giro);
 

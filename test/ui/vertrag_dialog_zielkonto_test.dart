@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/posten_repository.dart' show Postenart;
 import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
+import 'package:finanzplanung/ui/posten/posten_dialog.dart';
 import 'package:finanzplanung/ui/vertraege/vertrag_dialog.dart';
+import 'package:finanzplanung/ui/widgets/zielkontofeld.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,8 +16,25 @@ import 'package:material_ui/material_ui.dart';
 import 'beispielhaushalt.dart';
 import 'test_app.dart';
 
+// Seit das Zielkonto im Plan wirkt, sagt der Hilfetext auch das.
 const _hilfe = 'Das Sparkonto, auf das dieser Vertrag einzahlt. Dann erkennt die App die '
-    'Gutschrift dort als Teil der Sparrate.';
+    'Gutschrift dort als Teil der Sparrate. Sie bleibt Ausgabe in Budget und Sparquote, senkt '
+    'den geplanten Kontostand aber nicht.';
+
+/// Der Satz unter dem Feld im Dialog einer Ausgabe – er bleibt, wie er ist.
+const _hilfeAusgabe = 'Nur für Sparraten auf eines deiner Konten: zählt als Ausgabe in Budget '
+    'und Sparquote, senkt den geplanten Kontostand aber nicht.';
+
+/// Wie viele Zeilen der Hilfetext unter dem Feld höchstens belegen darf.
+int? _hilfezeilen(WidgetTester tester) => tester
+    .widget<InputDecorator>(
+        find.descendant(of: _zielkonto(), matching: find.byType(InputDecorator)))
+    .decoration
+    .helperMaxLines;
+
+/// Ob der Hilfetext [text] ganz zu sehen ist: nicht mit „…“ gekürzt.
+bool _ganz(WidgetTester tester, String text) =>
+    !tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines;
 
 Finder _zielkonto() =>
     find.widgetWithText(DropdownButtonFormField<int?>, 'Zielkonto (optional)');
@@ -318,5 +339,44 @@ void main() {
     await _speichern(tester);
     expect((await _vertrag(tester, db, 'Hausrat')).zielkontoId, isNull);
     await beendeApp(tester);
+  });
+
+  group('Hilfetext unter dem Feld', () {
+    for (final (breite, hoehe) in [(1440, 900), (1100, 700)]) {
+      testWidgets('im Vertragsdialog zwei Sätze, ganz zu lesen bei $breite × $hoehe',
+          (tester) async {
+        final (db, _) = await starteBeispielhaushalt(tester);
+        tester.view.physicalSize = Size(breite.toDouble(), hoehe.toDouble());
+        await tester.pumpAndSettle();
+        await _oeffne(tester, db, 'Hausrat');
+        expect(tester.takeException(), isNull);
+        expect(find.text(_hilfe), findsOneWidget);
+        expect(_hilfezeilen(tester), 3);
+        expect(_ganz(tester, _hilfe), isTrue);
+        // Das Feld steht ganz im Dialog, der Satz darunter auch.
+        final dialog = tester.getRect(find.byType(Dialog));
+        final satz = tester.getRect(find.text(_hilfe));
+        expect(dialog.contains(satz.topLeft) && dialog.contains(satz.bottomRight), isTrue);
+        await _tippe(tester, find.text('Abbrechen'));
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('im Dialog einer Ausgabe bleibt der Satz mit zwei Zeilen', (tester) async {
+      await _starte(tester);
+      unawaited(showDialog<Object?>(
+        context: tester.element(find.byType(Scaffold).first),
+        builder: (_) => const PostenDialog(art: Postenart.ausgabe),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Neue Ausgabe'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(find.text(_hilfeAusgabe), findsOneWidget);
+      expect(tester.widget<Zielkontofeld>(find.byType(Zielkontofeld)).hilfezeilen, 2);
+      expect(_hilfezeilen(tester), 2);
+      expect(_ganz(tester, _hilfeAusgabe), isTrue);
+      await _tippe(tester, find.text('Abbrechen'));
+      await beendeApp(tester);
+    });
   });
 }

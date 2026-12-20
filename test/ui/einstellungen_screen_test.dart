@@ -18,6 +18,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'beispielhaushalt.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
 
@@ -136,7 +137,14 @@ const _vergebenUmbuchung = '„Umbuchung“ ist fest vergeben – wähle einen a
 /// Das jüngste Jahr mit gelieferten Parametern und der Grundfreibetrag darin –
 /// aus dem Code, damit ein Tausch der Werte die Tests nicht bricht.
 final _n = neuestesParameterjahr;
-final _gfb = parameterlieferungen.last.jahre[_n]!.singleWhere((w) => w.schluessel == 'P_GFB');
+
+/// Je Schlüssel der jüngste gelieferte Wert für [_n]: Eine spätere Lieferung
+/// darf nur einzelne Werte bestätigen.
+final _geliefert = {
+  for (final l in parameterlieferungen)
+    for (final w in l.jahre[_n] ?? const <GelieferterWert>[]) w.schluessel: w,
+}.values.toList();
+final _gfb = _geliefert.singleWhere((w) => w.schluessel == 'P_GFB');
 
 String _euro(double wert) => parameterText(wert, Parametereinheit.euro);
 
@@ -145,7 +153,7 @@ List<Parameterlieferung> _lieferungen(Set<String> vorlaeufig) => [
       parameterlieferungen.first,
       Parameterlieferung(nummer: parameterlieferungen.last.nummer, jahre: {
         _n: [
-          for (final w in parameterlieferungen.last.jahre[_n]!)
+          for (final w in _geliefert)
             GelieferterWert(
               w.schluessel,
               w.wert,
@@ -1150,5 +1158,62 @@ void main() {
     await _tippe(tester, find.widgetWithText(TextButton, 'Haushaltsbuch'));
     expect(find.text('Noch keine Buchungen'), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  group('Anfangssaldo mit Konten', () {
+    const titel = 'Anfangssaldo';
+    const beschreibung = 'Summe deiner geführten Konten am 01.01. des Planjahres';
+
+    /// Die Zeile zum Anfangssaldo und ihre Nachbarin.
+    (Detailzeile, Detailzeile) zeile(WidgetTester tester) {
+      final zeilen = tester.widgetList<Detailzeile>(find.byType(Detailzeile)).toList();
+      final i = zeilen.indexWhere((z) => z.titel.startsWith('Anfangssaldo'));
+      return (zeilen[i], zeilen[i + 1]);
+    }
+
+    testWidgets('ein Konto mit Anfangsstand macht aus „Anfangssaldo Girokonto“ die Summe der '
+        'Konten; ohne Anfangsstand steht wieder der alte Text', (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) => db.update(db.konten).write(KontenCompanion(
+              anfangsstand: const Value(1000),
+              anfangsstandAm: Value(DateTime.utc(2026, 1, 1)),
+            )),
+      );
+      await _oeffne(tester);
+      var (saldo, naechste) = zeile(tester);
+      expect((saldo.titel, saldo.beschreibung), (titel, beschreibung));
+      expect(naechste.titel, 'Konten');
+      expect(find.text('Anfangssaldo Girokonto'), findsNothing);
+      expect(find.text('Kontostand am 01.01. des Planjahres'), findsNothing);
+
+      // Ohne Datum gilt der Anfangsstand nicht – die Zeile ist wieder die alte.
+      await tester.runAsync(() => db
+          .update(db.konten)
+          .write(const KontenCompanion(anfangsstandAm: Value(null))));
+      await tester.pumpAndSettle();
+      (saldo, naechste) = zeile(tester);
+      expect((saldo.titel, saldo.beschreibung),
+          ('Anfangssaldo Girokonto', 'Kontostand am 01.01. des Planjahres'));
+      expect(find.text(beschreibung), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im Beispielhaushalt öffnet „Anfangssaldo“ den Dialog mit der Summe der Konten',
+        (tester) async {
+      await starteBeispielhaushalt(tester);
+      await _oeffne(tester);
+      final (saldo, naechste) = zeile(tester);
+      expect((saldo.titel, saldo.beschreibung), (titel, beschreibung));
+      expect(naechste.titel, 'Konten');
+
+      await _tippe(tester, find.widgetWithText(Detailzeile, titel));
+      expect(_imDialog(find.text(titel)), findsWidgets);
+      expect(_imDialog(find.textContaining('Summe deiner geführten Konten am 01.01.')),
+          findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.byType(Dialog), findsNothing);
+      await beendeApp(tester);
+    });
   });
 }

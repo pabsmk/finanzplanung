@@ -26,7 +26,12 @@ void main() {
   late AppDatenbank db;
   ProviderContainer? container;
   final n = neuestesParameterjahr;
-  final geliefert = parameterlieferungen.last.jahre[n]!;
+  // Je Schlüssel der jüngste gelieferte Wert: Eine spätere Lieferung darf nur
+  // einzelne Werte bestätigen.
+  final geliefert = {
+    for (final l in parameterlieferungen)
+      for (final w in l.jahre[n] ?? const <GelieferterWert>[]) w.schluessel: w,
+  }.values.toList();
   final vorlaeufig = geliefert.where((w) => w.vorlaeufig).length;
 
   setUp(() => db = AppDatenbank(NativeDatabase.memory()));

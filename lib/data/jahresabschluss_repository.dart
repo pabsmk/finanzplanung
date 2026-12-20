@@ -6,6 +6,7 @@ import 'package:drift/drift.dart';
 import '../core/excel/datum.dart';
 import '../domain/jahresabschluss/abschlusswerte.dart';
 import '../domain/jahresabschluss/archivquelle.dart';
+import '../domain/konten/kontostand.dart' show centVon;
 import '../domain/vermoegen/jahresendstand.dart';
 import 'db/datenbank.dart';
 
@@ -159,18 +160,28 @@ class JahresabschlussRepository {
   /// schon in einer anderen Zeile, gibt es [JahrVergeben].
   ///
   /// Geändert wird nur, was in [daten] steht; alle übrigen Spalten bleiben –
-  /// auch wenn die Zeile ein anderes Jahr bekommt.
+  /// auch wenn die Zeile ein anderes Jahr bekommt. Nur die Quelle des
+  /// Kontostands laut Auszug wird leer, wenn sich der Kontostand um
+  /// mindestens einen Cent ändert oder die Zeile ein anderes Jahr bekommt:
+  /// Dann ist er nicht mehr die Summe der Konten zum 31.12. dieses Jahres.
+  /// Nennt [daten] die Quelle selbst, gilt diese.
   Future<void> speichereJahr(JahreCompanion daten, {int? bisherigesJahr}) =>
       _db.transaction(() async {
         final jahr = daten.jahr.value;
         if (jahr != bisherigesJahr && await _zeile(jahr) != null) throw JahrVergeben(jahr);
         if (bisherigesJahr != null) {
+          final bisher = await _zeile(bisherigesJahr);
+          final werte = bisher != null &&
+                  !daten.kontostandQuelle.present &&
+                  (jahr != bisherigesJahr || _kontostandGeaendert(bisher, daten))
+              ? daten.copyWith(kontostandQuelle: const Value(null))
+              : daten;
           if (jahr != bisherigesJahr) {
             await (_db.update(_db.jahre)..where((j) => j.jahr.equals(bisherigesJahr)))
                 .write(JahreCompanion(jahr: Value(jahr)));
           }
           final geaendert =
-              await (_db.update(_db.jahre)..where((j) => j.jahr.equals(jahr))).write(daten);
+              await (_db.update(_db.jahre)..where((j) => j.jahr.equals(jahr))).write(werte);
           if (geaendert > 0) return;
         }
         // Neu – oder die Zeile ist inzwischen verschwunden: dann wie bisher neu anlegen.
@@ -179,6 +190,14 @@ class JahresabschlussRepository {
 
   Future<JahrZeile?> _zeile(int jahr) =>
       (_db.select(_db.jahre)..where((j) => j.jahr.equals(jahr))).getSingleOrNull();
+
+  /// Ob [daten] den Kontostand laut Auszug von [bisher] um mindestens einen
+  /// Cent ändert – auch von leer auf einen Wert und zurück.
+  static bool _kontostandGeaendert(JahrZeile bisher, JahreCompanion daten) {
+    if (!daten.kontostandIst.present) return false;
+    int? cent(double? euro) => euro == null ? null : centVon(euro);
+    return cent(daten.kontostandIst.value) != cent(bisher.kontostandIst);
+  }
 
   Future<void> loescheJahr(int jahr) =>
       (_db.delete(_db.jahre)..where((j) => j.jahr.equals(jahr))).go();
@@ -410,12 +429,38 @@ class JahresabschlussRepository {
   /// Sparziele von dort, der Kontostand laut Auszug nur, wenn er fehlt. Alles
   /// Übrige bleibt. Steht das Jahr nicht in der Mehrjahresübersicht, gibt es
   /// einen [StateError].
+  ///
+  /// Wie [ausIstNeuBerechnenMitKonten] ohne die Summe der Konten.
   Future<void> ausIstNeuBerechnen(int jahr, {required Istjahr ist, VermoegensstandZeile? stand}) =>
+      ausIstNeuBerechnenMitKonten(jahr, ist: ist, stand: stand, kontostand: null);
+
+  /// Wie [ausIstNeuBerechnen], dazu mit [kontostand], der Vorbelegung des
+  /// Kontostands laut Auszug zum 31.12. des Jahres aus den Konten
+  /// (`kontostandVorbelegung`). Gerechnet wird hier nichts; es zählt nur, was
+  /// die Vorbelegung sagt.
+  ///
+  /// Ein fehlender Kontostand laut Auszug wird so gefüllt: Gehört zum 31.12.
+  /// mindestens ein Konto zur Summe, nur mit der Summe der Konten ganz laut
+  /// Bank – dann mit der Quelle „Konten“ und auch ohne [stand], denn der Wert
+  /// kommt nicht aus dem Vermögen. Steht die Summe nicht ganz laut Bank fest,
+  /// bleibt er leer: Der Stand im Vermögen ist dann nicht die Summe der Konten,
+  /// und ein rechnerischer Stand ist kein Kontoauszug. Gehört kein Konto zur
+  /// Summe oder fehlt [kontostand], kommt er wie bisher aus dem [stand] – ohne
+  /// Quelle, auch wenn an der Zeile noch „Konten“ stand. Ein vorhandener
+  /// Kontostand bleibt samt seiner Quelle.
+  Future<void> ausIstNeuBerechnenMitKonten(
+    int jahr, {
+    required Istjahr ist,
+    VermoegensstandZeile? stand,
+    required Kontostandvorbelegung? kontostand,
+  }) =>
       _db.transaction(() async {
         final zeile = await _zeile(jahr);
         if (zeile == null) {
           throw StateError('Das Jahr $jahr steht nicht in der Mehrjahresübersicht.');
         }
+        final leer = zeile.kontostandIst == null;
+        final kontenZaehlen = kontostand?.zaehlt ?? false;
         var werte = JahreCompanion(
           einnahmen: Value(ist.einnahmen),
           ausgaben: Value(ist.ausgaben),
@@ -434,7 +479,18 @@ class JahresabschlussRepository {
             liquide: Value(stand.liquide),
             sparzieleAngespart: Value(stand.sparziele),
             standZum: Value(jahresende(jahr)),
-            kontostandIst: zeile.kontostandIst == null ? Value(stand.kontostand) : null,
+            kontostandIst: leer && !kontenZaehlen ? Value(stand.kontostand) : null,
+            // Der Wert aus dem Vermögen ist nicht die Summe der Konten: Eine
+            // stehen gebliebene Quelle „Konten“ fällt mit ihm weg.
+            kontostandQuelle: leer && !kontenZaehlen ? const Value(null) : null,
+          );
+        }
+        final ausKonten =
+            kontostandNachtrag(bisher: zeile.kontostandIst, vorbelegung: kontostand);
+        if (ausKonten != null) {
+          werte = werte.copyWith(
+            kontostandIst: Value(ausKonten),
+            kontostandQuelle: const Value(kontostandQuelleKonten),
           );
         }
         await (_db.update(_db.jahre)..where((j) => j.jahr.equals(jahr))).write(werte);

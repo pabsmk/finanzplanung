@@ -2,11 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../data/db/datenbank.dart' show KontoZeile;
 import '../../data/posten_repository.dart';
 import '../../domain/posten/abbuchungscheck.dart';
 import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/modulkopf.dart';
@@ -96,6 +98,12 @@ class _PostenScreenState extends ConsumerState<PostenScreen> {
     final Map<int, Eingang> eingaenge = istAusgabe
         ? ref.watch(ausgabenabgleichProvider).value ?? const <int, Abbuchung>{}
         : ref.watch(einnahmenabgleichProvider).value ?? const <int, Eingang>{};
+    // Das Zielkonto einer Ausgabe steht wie das Feld im Dialog erst ab zwei
+    // Konten unter ihrer Kategorie. Auch die Konten halten die Liste nicht
+    // auf: Bis sie da sind, steht dort nur die Kategorie.
+    final konten = istAusgabe && ref.watch(mehrereKontenProvider)
+        ? ref.watch(kontenProvider).value
+        : null;
     final suchtext = _suche.text.trim().toLowerCase();
     final sichtbar = [
       for (final p in alle)
@@ -181,6 +189,7 @@ class _PostenScreenState extends ConsumerState<PostenScreen> {
                     posten: sichtbar,
                     mitKostenart: istAusgabe,
                     eingaenge: eingaenge,
+                    konten: konten,
                     onTap: (p) => _oeffnen(p.posten),
                   ),
           ),
@@ -198,6 +207,7 @@ class _Postentabelle extends StatelessWidget {
     required this.posten,
     required this.mitKostenart,
     required this.eingaenge,
+    required this.konten,
     required this.onTap,
   });
 
@@ -208,6 +218,10 @@ class _Postentabelle extends StatelessWidget {
   /// Abbuchung ([Abbuchung]) je fester Ausgabe; er steht statt der Notiz unter
   /// der Bezeichnung.
   final Map<int, Eingang> eingaenge;
+
+  /// Die Konten für das Zielkonto unter der Kategorie; `null` mit weniger als
+  /// zwei Konten und solange sie laden – dann steht nur die Kategorie da.
+  final List<KontoZeile>? konten;
   final ValueChanged<PostenMitStand> onTap;
 
   @override
@@ -267,7 +281,17 @@ class _Postentabelle extends StatelessWidget {
                 zeile,
             ],
           ),
-          Text(p.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
+          if ((p.zielkontoId, konten) case (final ziel?, final konten?))
+            // Die Kategorie bleibt wie in den übrigen Zeilen, darunter das
+            // Konto, auf dem das Geld liegen bleibt.
+            Zweizeilig(
+              p.kategorie,
+              '→ ${kontoAnzeigeZuId(ziel, konten)}',
+              obenNormal: true,
+              obenFarbe: AppFarben.textSekundaer,
+            )
+          else
+            Text(p.kategorie, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
           if (mitKostenart) Text(p.kostenart ?? '', style: sekundaer),
           if (naechster == null)
             Text(betrag, style: betont)

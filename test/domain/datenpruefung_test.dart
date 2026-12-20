@@ -9,7 +9,8 @@ import 'package:finanzplanung/data/buchungen_repository.dart'
         buchungstypUmbuchungZugang;
 import 'package:finanzplanung/data/seed/listen.dart' as listen;
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
-import 'package:finanzplanung/domain/konten/konten.dart' show kontoartGirokonto, kontoartTagesgeld;
+import 'package:finanzplanung/domain/konten/konten.dart'
+    show kontoartGirokonto, kontoartKreditkarte, kontoartTagesgeld;
 import 'package:finanzplanung/domain/posten/zusammenfuehren.dart';
 import 'package:finanzplanung/domain/szenarien/szenarien.dart' show kategorieGehalt;
 import 'package:finanzplanung/domain/versicherungen/versicherungscheck.dart'
@@ -51,6 +52,7 @@ void main() {
     List<Pruefkontoverweis> kontoverweise = const [],
     List<Pruefbewegung> ohneKontoId = const [],
     Map<int, String> stichwortziele = const {},
+    Map<int, int> zielkontenAusgaben = const {},
   }) =>
       Datenbestand(
         vertraege: vertraege,
@@ -69,6 +71,7 @@ void main() {
         kontoverweise: kontoverweise,
         ohneKontoId: ohneKontoId,
         stichwortziele: stichwortziele,
+        zielkontenAusgaben: zielkontenAusgaben,
       );
 
   /// Eine Buchung, die keine Umbuchung ist; ab Werk eine Einnahme.
@@ -593,6 +596,10 @@ void main() {
         verweis(Prueftabelle.stichworte, 6, 9),
         verweis(Prueftabelle.kontoabgleiche, 7, 9, eigenes: true),
         verweis(Prueftabelle.buchungen, 8, 2, typ: buchungstypAusgabe),
+        // Ein Konto an zwei Vermögenspositionen, damit auch diese Befundart
+        // einmal vorkommt; die Erwartung bleibt die Reihenfolge der Befundarten.
+        verweis(Prueftabelle.vermoegenspositionen, 2, 1),
+        verweis(Prueftabelle.vermoegenspositionen, 1, 1),
       ],
     ));
 
@@ -661,6 +668,58 @@ void main() {
     expect(befunde.first.zeilen.map((z) => (z.tabelle, z.kennung)), [
       (Prueftabelle.einnahmen, '1'),
       (Prueftabelle.einnahmen, '2'),
+    ]);
+  });
+
+  test('geteilte Ausgaben bilden nur mit demselben Zielkonto eine Kette', () {
+    List<String> ketten(Map<int, int> zielkonten) => [
+          for (final b in pruefeDaten(bestand(
+            posten: [
+              glied(Prueftabelle.ausgaben, 1, 'Sparrate', 100, DateTime.utc(2025),
+                  ende: DateTime.utc(2025, 12, 31)),
+              glied(Prueftabelle.ausgaben, 2, 'Sparrate', 150, DateTime.utc(2026)),
+            ],
+            zielkontenAusgaben: zielkonten,
+          )))
+            '${b.art.name} ${kennungen(b).join(', ')}',
+        ];
+
+    // Verschiedene Zielkonten oder nur eines mit Zielkonto: Das Zusammenführen
+    // lehnte die Kette ab, also bietet die Prüfung sie nicht an.
+    expect(ketten({1: 4, 2: 5}), isEmpty);
+    expect(ketten({1: 4}), isEmpty);
+    expect(ketten({2: 4}), isEmpty);
+    // Dasselbe Zielkonto oder keines: eine Kette.
+    expect(ketten({1: 4, 2: 4}), ['postenGeteilt ausgaben 1, ausgaben 2']);
+    expect(ketten(const {}), ['postenGeteilt ausgaben 1, ausgaben 2']);
+  });
+
+  test('Zielkonten zählen nur bei Ausgaben; die Ketten stehen über alle Zielkonten nach '
+      'Bezeichnung', () {
+    final befunde = pruefeDaten(bestand(
+      posten: [
+        glied(Prueftabelle.ausgaben, 7, 'Bausparen', 50, DateTime.utc(2025),
+            ende: DateTime.utc(2025, 12, 31)),
+        glied(Prueftabelle.ausgaben, 8, 'Bausparen', 60, DateTime.utc(2026)),
+        glied(Prueftabelle.ausgaben, 1, 'Warmmiete', 1050, DateTime.utc(2025),
+            ende: DateTime.utc(2025, 12, 31)),
+        glied(Prueftabelle.ausgaben, 2, 'Warmmiete', 1100, DateTime.utc(2026)),
+        glied(Prueftabelle.ausgaben, 3, 'Bausparen', 40, DateTime.utc(2025),
+            ende: DateTime.utc(2025, 12, 31)),
+        glied(Prueftabelle.ausgaben, 4, 'Bausparen', 45, DateTime.utc(2026)),
+        // Dieselben ids wie die Ausgaben 1 und 2 – Einnahmen haben kein Zielkonto.
+        glied(Prueftabelle.einnahmen, 1, 'Zinsen', 10, DateTime.utc(2025),
+            ende: DateTime.utc(2025, 12, 31), kategorie: 'Kapitalerträge'),
+        glied(Prueftabelle.einnahmen, 2, 'Zinsen', 12, DateTime.utc(2026),
+            kategorie: 'Kapitalerträge'),
+      ],
+      zielkontenAusgaben: {7: 4, 8: 4, 3: 5, 4: 5, 1: 4},
+    ));
+
+    expect(befunde.map((b) => (b.art, b.einnahmen, b.bezug, kennungen(b).join(', '))), [
+      (Befundart.postenGeteilt, true, 'Zinsen', 'einnahmen 1, einnahmen 2'),
+      (Befundart.postenGeteilt, false, 'Bausparen', 'ausgaben 3, ausgaben 4'),
+      (Befundart.postenGeteilt, false, 'Bausparen', 'ausgaben 7, ausgaben 8'),
     ]);
   });
 
@@ -1210,6 +1269,85 @@ void main() {
       expect(befund.abhilfen, {Abhilfe.wiederAnlegen, Abhilfe.zuordnen});
     });
 
+    test('ein Konto an mehreren Vermögenspositionen: je Konto ein Befund, nach (position, id) '
+        'der Konten, die Positionen nach id', () {
+      final befunde = pruefeDaten(bestand(
+        konten: [
+          _girokonto,
+          konto(3, 'Tagesgeld', art: kontoartTagesgeld, position: 2),
+          konto(2, 'Sparplan', art: kontoartTagesgeld, position: 3),
+          konto(5, 'Tagesgeld alt',
+              art: kontoartTagesgeld, geschlossenAm: DateTime.utc(2026, 6, 30)),
+        ],
+        kontoverweise: [
+          verweis(Prueftabelle.vermoegenspositionen, 7, 3, bezeichnung: 'Tagesgeld Reserve'),
+          verweis(Prueftabelle.vermoegenspositionen, 4, 3, bezeichnung: 'Tagesgeld Notgroschen'),
+          verweis(Prueftabelle.vermoegenspositionen, 8, 2),
+          verweis(Prueftabelle.vermoegenspositionen, 5, 2),
+          verweis(Prueftabelle.vermoegenspositionen, 6, 2),
+          // Auch ein geschlossenes Konto gehört zu genau einer Position.
+          verweis(Prueftabelle.vermoegenspositionen, 10, 5),
+          verweis(Prueftabelle.vermoegenspositionen, 9, 5),
+          // Eine Position allein ist in Ordnung.
+          verweis(Prueftabelle.vermoegenspositionen, 11, 1),
+          // Zielkonten an Ausgaben und Verträgen zählen nicht mit.
+          verweis(Prueftabelle.ausgaben, 4, 1),
+          verweis(Prueftabelle.vertraege, 4, 1),
+        ],
+      ));
+
+      expect(befunde.map((b) => (b.art, b.bezug, b.kontoId, kennungen(b).join(', '))), [
+        (
+          Befundart.kontoAnMehrerenPositionen,
+          'Tagesgeld',
+          3,
+          'vermoegenspositionen 4, vermoegenspositionen 7',
+        ),
+        (
+          Befundart.kontoAnMehrerenPositionen,
+          'Sparplan',
+          2,
+          'vermoegenspositionen 5, vermoegenspositionen 6, vermoegenspositionen 8',
+        ),
+        (
+          Befundart.kontoAnMehrerenPositionen,
+          'Tagesgeld alt',
+          5,
+          'vermoegenspositionen 9, vermoegenspositionen 10',
+        ),
+      ]);
+      expect(befunde.map((b) => b.abhilfen), everyElement({Abhilfe.loeschen}));
+      expect(
+        befunde.first.zeilen.map((z) => z.bezeichnung),
+        ['Tagesgeld Notgroschen', 'Tagesgeld Reserve'],
+      );
+    });
+
+    test('Positionen mit einem Konto, das es nicht gibt, stehen nur bei den Verweisen ins Leere; '
+        'die Befundarten in ihrer Reihenfolge', () {
+      final befunde = pruefeDaten(bestand(kontoverweise: [
+        verweis(Prueftabelle.kontoabgleiche, 5, 9, eigenes: true),
+        verweis(Prueftabelle.vermoegenspositionen, 4, 1),
+        verweis(Prueftabelle.vermoegenspositionen, 3, 1),
+        verweis(Prueftabelle.vermoegenspositionen, 2, 9),
+        verweis(Prueftabelle.vermoegenspositionen, 1, 9),
+      ]));
+
+      expect(befunde.map((b) => (b.art, b.bezug, kennungen(b).join(', '))), [
+        (
+          Befundart.kontoverweisUnbekannt,
+          '9',
+          'vermoegenspositionen 1, vermoegenspositionen 2',
+        ),
+        (
+          Befundart.kontoAnMehrerenPositionen,
+          'Girokonto',
+          'vermoegenspositionen 3, vermoegenspositionen 4',
+        ),
+        (Befundart.kontozeileOhneKonto, Prueftabelle.kontoabgleiche, 'kontoabgleiche 5'),
+      ]);
+    });
+
     group('welche Konten „Zuordnen …“ anbietet', () {
       final konten = [
         konto(1, 'Girokonto', bestand: true, hauptkonto: true),
@@ -1399,6 +1537,50 @@ void main() {
             verweis(Prueftabelle.importzeilen, 1, 9, datum: mai),
           ]),
           [1, 3, 2, 4],
+        );
+      });
+
+      test('Vermögensposition: wie das Feld „Geführtes Konto“ – keine Kreditkarte, kein Konto '
+          'einer anderen Position –, und nur bei genau einer Position', () {
+        final mitKarte = [
+          ...konten,
+          konto(6, 'Visa', art: kontoartKreditkarte, position: 4),
+        ];
+        // Ohne Anfangsstand bleibt ein Konto wählbar; das geschlossene nicht.
+        expect(
+          angeboten(mitKonten: mitKarte, [verweis(Prueftabelle.vermoegenspositionen, 1, 9)]),
+          [1, 3, 2, 4],
+        );
+        // „Giro Alltag“ hängt schon an einer anderen Position.
+        expect(
+          angeboten(mitKonten: mitKarte, [
+            verweis(Prueftabelle.vermoegenspositionen, 1, 9),
+            verweis(Prueftabelle.vermoegenspositionen, 2, 3),
+          ]),
+          [1, 2, 4],
+        );
+        // Mehrere Positionen bekämen alle dasselbe Konto: keines.
+        expect(
+          angeboten(mitKonten: mitKarte, [
+            verweis(Prueftabelle.vermoegenspositionen, 1, 9),
+            verweis(Prueftabelle.vermoegenspositionen, 2, 9),
+          ]),
+          isEmpty,
+        );
+        // Bei Ausgaben bleiben mehrere Zeilen zuordenbar.
+        final sparplan = [
+          for (final k in konten)
+            k.id == 4
+                ? konto(4, 'Sparplan',
+                    art: kontoartTagesgeld, anfangsstand: 0, anfangsstandAm: DateTime.utc(2026))
+                : k,
+        ];
+        expect(
+          angeboten(mitKonten: sparplan, [
+            verweis(Prueftabelle.ausgaben, 1, 9),
+            verweis(Prueftabelle.ausgaben, 2, 9),
+          ]),
+          [4],
         );
       });
 

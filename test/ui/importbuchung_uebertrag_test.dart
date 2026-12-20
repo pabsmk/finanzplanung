@@ -172,6 +172,16 @@ Future<void> _datenFelder(AppDatenbank db) async {
   }
 }
 
+/// Wie [_datenFelder], aber das Stichwort „Sparuebertrag“ merkt eine Sparrate
+/// statt einer Umbuchung. Unter „Umbuchung“ würde der Eingang auf dem
+/// Tagesgeld, dessen Konto das Stichwort selbst nennt, still als Umbuchung
+/// gebucht; als Sparrate fehlt ihm die Kategorie, und der Dialog fragt.
+Future<void> _datenFelderEingangOhneKategorie(AppDatenbank db) async {
+  await _datenFelder(db);
+  await (db.update(db.stichworte)..where((s) => s.stichwort.equals('Sparuebertrag')))
+      .write(const StichworteCompanion(kategorie: Value('Sparen & Vorsorge')));
+}
+
 /// Wie [_datenFelder], dazu zwei Abbuchungen vom Giro, die schon als
 /// Umbuchung von Hand mit dem Haushaltskonto gespeichert sind: eine mit dem
 /// Stichwort einer Umbuchung, eine ohne Stichwort.
@@ -896,20 +906,21 @@ final _faelle = <String, List<_Fall>>{
         text: 'Supermarkt Nord', betrag: -25, schritte: [_zielWahl('Haushaltsbuch')],
         feld: null, spalten: ('', null), liste: null),
     // Unter einer Kategorie, die keine Wahl zulässt, nennt das gesperrte Feld
-    // das Konto, mit dem die Einordnung trotzdem bucht.
+    // kein Konto: Die Einordnung behält ein Sparkonto nur unter einer Kategorie
+    // der Ausgaben.
     _Fall('gespeicherte „Kreditraten“ im Haushaltsbuch, Sparkonto aus dem Stichwort',
         text: 'Sparrate Maerz', betrag: -97, k0: buchungskategorieKreditraten,
         z0: 'Haushaltsbuch', gesperrt: true,
-        feld: 'Tagesgeld', spalten: (buchungskategorieKreditraten, null), liste: 'Tagesgeld'),
+        feld: null, spalten: (buchungskategorieKreditraten, null), liste: null),
     _Fall('gespeicherte Kategorie, die in keiner Liste steht, mit Sparkonto',
         text: 'Einkauf Markt', betrag: -18, k0: 'Hobby', g0: 'Tagesgeld', gesperrt: true,
-        feld: 'Tagesgeld', spalten: ('Hobby', 'Tagesgeld'), liste: 'Tagesgeld'),
+        feld: null, spalten: ('Hobby', 'Tagesgeld'), liste: null),
     _Fall('gespeicherte Kategorie, die in keiner Liste steht, mit einem Konto ohne Sparkonto',
         text: 'Einkauf Markt', betrag: -19, k0: 'Hobby', g0: 'Haushaltskonto', gesperrt: true,
         feld: null, spalten: ('Hobby', 'Haushaltskonto'), liste: null),
     _Fall('gespeicherte Kategorie, die in keiner Liste steht, Sparkonto aus der Gegenseite',
         text: 'Ueberweisung Juli', betrag: -300, k0: 'Hobby', paar: true, gesperrt: true,
-        feld: 'Tagesgeld', spalten: ('Hobby', null), liste: 'Tagesgeld'),
+        feld: null, spalten: ('Hobby', null), liste: null),
     // Aus einem Stichwort bucht die Einordnung unter einer solchen Kategorie
     // ohne Gegenkonto.
     _Fall('Stichwort mit Sparkonto und einer Kategorie, die in keiner Liste steht: kein Konto',
@@ -1203,13 +1214,13 @@ final _merkfaelle = <String, List<_Merkfall>>{
         spalten: ('', 'Haushaltskonto'), liste: 'Tagesgeld', danach: 'Tagesgeld', gleich: true),
     _Merkfall('gespeicherte Kategorie, die in keiner Liste steht, mit Sparkonto',
         text: 'Einkauf Markt', betrag: -18, k0: 'Hobby', g0: 'Tagesgeld', wort: 'Markt',
-        gesperrt: true, feld: 'Tagesgeld', stichwort: ('Hobby', _hb, 'Tagesgeld'),
-        spalten: ('Hobby', 'Tagesgeld'), liste: 'Tagesgeld', danach: 'Tagesgeld', gleich: true),
+        gesperrt: true, feld: null, stichwort: ('Hobby', _hb, null),
+        spalten: ('Hobby', 'Tagesgeld'), liste: null, danach: null, gleich: true),
     _Merkfall('gespeicherte „Kreditraten“ im Haushaltsbuch, Sparkonto aus dem Stichwort',
         text: 'Sparrate Maerz', betrag: -97, k0: buchungskategorieKreditraten, z0: _hb,
-        wort: 'Maerz', gesperrt: true, feld: 'Tagesgeld',
-        stichwort: (buchungskategorieKreditraten, _hb, 'Tagesgeld'),
-        spalten: (buchungskategorieKreditraten, null), liste: 'Tagesgeld', danach: 'Tagesgeld',
+        wort: 'Maerz', gesperrt: true, feld: null,
+        stichwort: (buchungskategorieKreditraten, _hb, null),
+        spalten: (buchungskategorieKreditraten, null), liste: null, danach: null,
         gleich: true),
   ],
   'Feld geändert': [
@@ -1919,7 +1930,8 @@ void main() {
 
   testWidgets('Kategorie fehlt am Eingang: Band nach dem Grund, Umbuchung von Hand fragt nach '
       'dem Konto, ein Kästchen', (tester) async {
-    final (db, container) = await _start(tester, vorbereiten: _datenFelder);
+    final (db, container) =
+        await _start(tester, vorbereiten: _datenFelderEingangOhneKategorie);
     final id = await _zeileId(tester, db, 'Sparuebertrag Dezember');
     await _oeffne(tester, 'Sparuebertrag Dezember');
     final (:lage, :alle) = _stand(container);
@@ -1961,7 +1973,7 @@ void main() {
 
   testWidgets('zurück auf „Automatisch“ nach Umbuchung mit Konto: Speichern gibt das Gegenkonto '
       'wieder frei', (tester) async {
-    final (db, _) = await _start(tester, vorbereiten: _datenFelder);
+    final (db, _) = await _start(tester, vorbereiten: _datenFelderEingangOhneKategorie);
     final id = await _zeileId(tester, db, 'Sparuebertrag Dezember');
     await _oeffne(tester, 'Sparuebertrag Dezember');
     expect(_feld(tester).angebot.gesperrt, isTrue);

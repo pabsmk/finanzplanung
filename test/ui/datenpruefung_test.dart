@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
+import 'package:drift/drift.dart' show BooleanExpressionOperators, OrderingTerm, Value;
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/app/datenbankstart.dart';
 import 'package:finanzplanung/app/datendateien.dart';
@@ -18,7 +18,7 @@ import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
 import 'package:finanzplanung/domain/konten/konten.dart'
-    show kontoartGirokonto, kontoartTagesgeld;
+    show kontoartGirokonto, kontoartKreditkarte, kontoartTagesgeld;
 import 'package:finanzplanung/ui/einstellungen/datenpruefung_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/datenpruefung_dialog.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart'
@@ -3957,8 +3957,225 @@ void main() {
       await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
       await beendeApp(tester);
     });
+
+    test('ein Konto an mehreren Vermögenspositionen: Titel und Erklärung', () {
+      Befundzeile position(int id, String name) => Befundzeile(
+            tabelle: Prueftabelle.vermoegenspositionen,
+            kennung: '$id',
+            bezeichnung: name,
+          );
+      ({String titel, String erklaerung}) text(List<Befundzeile> zeilen) => befundText(Befund(
+            art: Befundart.kontoAnMehrerenPositionen,
+            bezug: 'Tagesgeld',
+            kontoId: 3,
+            zeilen: zeilen,
+            abhilfen: const {Abhilfe.loeschen},
+          ));
+
+      expect(
+        text([position(4, 'Tagesgeld Notgroschen'), position(7, 'Tagesgeld Reserve')]),
+        (
+          titel: 'Konto „Tagesgeld“ an 2 Vermögenspositionen',
+          erklaerung: 'Verknüpft mit „Tagesgeld Notgroschen“ und „Tagesgeld Reserve“. Ein Konto '
+              'gehört zu genau einer Position. „Verknüpfung entfernen“ lässt es an „Tagesgeld '
+              'Notgroschen“; Stände und Arten der Positionen bleiben.',
+        ),
+      );
+      expect(
+        text([
+          position(4, 'Tagesgeld Notgroschen'),
+          position(7, 'Tagesgeld Reserve'),
+          position(9, 'Urlaubskasse'),
+        ]),
+        (
+          titel: 'Konto „Tagesgeld“ an 3 Vermögenspositionen',
+          erklaerung: 'Verknüpft mit „Tagesgeld Notgroschen“, „Tagesgeld Reserve“ und '
+              '„Urlaubskasse“. Ein Konto gehört zu genau einer Position. „Verknüpfung '
+              'entfernen“ lässt es an „Tagesgeld Notgroschen“; Stände und Arten der Positionen '
+              'bleiben.',
+        ),
+      );
+    });
+
+    testWidgets('ein Konto an mehreren Vermögenspositionen: „Verknüpfung entfernen“ ohne '
+        'Rückfrage, die Meldung als positives Band', (tester) async {
+      late int tagesgeld, sparkonto;
+      late List<int> positionen;
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          tagesgeld = await _konto(db, 'Tagesgeld', art: kontoartTagesgeld);
+          sparkonto = await _konto(db, 'Sparkonto', art: kontoartTagesgeld, position: 3);
+          positionen = [
+            await _position(db, 'Tagesgeld Notgroschen', tagesgeld),
+            await _position(db, 'Spar A', sparkonto),
+            await _position(db, 'Tagesgeld Reserve', tagesgeld),
+            await _position(db, 'Spar B', sparkonto),
+            await _position(db, 'Spar C', sparkonto),
+          ];
+        },
+      );
+      Future<List<int?>> verknuepft() async => [
+            for (final p in (await tester.runAsync(
+              () => (db.select(db.vermoegenspositionen)
+                    ..orderBy([(p) => OrderingTerm(expression: p.id)]))
+                  .get(),
+            ))!)
+              p.kontoId,
+          ];
+      Finder band(String text) => find.widgetWithText(Hinweisband, text);
+      const einer = '1 Verknüpfung entfernt – „Tagesgeld“ bleibt an „Tagesgeld Notgroschen“.';
+      const zwei = '2 Verknüpfungen entfernt – „Sparkonto“ bleibt an „Spar A“.';
+
+      await _oeffne(tester);
+      expect(find.text('2 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(find.text('Konto „Tagesgeld“ an 2 Vermögenspositionen'), findsOneWidget);
+      expect(find.text('Konto „Sparkonto“ an 3 Vermögenspositionen'), findsOneWidget);
+      expect(_kartenknoepfe(tester), ['Verknüpfung entfernen', 'Verknüpfung entfernen']);
+
+      await _tippe(tester, _knopf('Verknüpfung entfernen').first);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(band(einer), findsOneWidget);
+      expect(tester.widget<Hinweisband>(band(einer)).typ, StatusTyp.positiv);
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      // Das Band steht unter dem Ergebnis, über der Liste.
+      expect(
+        tester.getTopLeft(find.text('1 Auffälligkeit gefunden')).dy,
+        lessThan(tester.getTopLeft(band(einer)).dy),
+      );
+      expect(
+        tester.getTopLeft(band(einer)).dy,
+        lessThan(tester.getTopLeft(find.text('Konto „Sparkonto“ an 3 Vermögenspositionen')).dy),
+      );
+      expect(await verknuepft(), [tagesgeld, sparkonto, null, sparkonto, sparkonto]);
+
+      await _tippe(tester, _knopf('Verknüpfung entfernen'));
+      expect(band(einer), findsNothing);
+      expect(band(zwei), findsOneWidget);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(await verknuepft(), [tagesgeld, sparkonto, null, null, null]);
+
+      // „Erneut prüfen“ nimmt die Meldung weg.
+      await _tippe(tester, _knopf('Erneut prüfen'));
+      expect(band(zwei), findsNothing);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Eine veraltete Karte: Es wird nichts entfernt, kein Band meldet einen
+      // Erfolg, und die neue Prüfung zeigt den Stand.
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.kontoAnMehrerenPositionen,
+          bezug: 'Tagesgeld',
+          kontoId: tagesgeld,
+          zeilen: [
+            for (final (id, name) in [
+              (positionen[0], 'Tagesgeld Notgroschen'),
+              (positionen[2], 'Tagesgeld Reserve'),
+            ])
+              Befundzeile(
+                tabelle: Prueftabelle.vermoegenspositionen,
+                kennung: '$id',
+                bezeichnung: name,
+              ),
+          ],
+          abhilfen: const {Abhilfe.loeschen},
+        ),
+      ]);
+      expect(find.text('Konto „Tagesgeld“ an 2 Vermögenspositionen'), findsOneWidget);
+      await _tippe(tester, _knopf('Verknüpfung entfernen'));
+      expect(find.byType(Hinweisband), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Konto „Tagesgeld“ an 2 Vermögenspositionen'), findsNothing);
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      expect(await verknuepft(), [tagesgeld, sparkonto, null, null, null]);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Konto an mehreren Vermögenspositionen öffnet nach einem Update nichts von '
+        'selbst', (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          final tagesgeld = await _konto(db, 'Tagesgeld', art: kontoartTagesgeld);
+          await _position(db, 'Tagesgeld Notgroschen', tagesgeld);
+          await _position(db, 'Tagesgeld Reserve', tagesgeld);
+        },
+        datenpruefung: true,
+      );
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(
+        await tester.runAsync(() => db.einstellung(Einstellung.datenGeprueftStand)),
+        '${AppDatenbank.schema}',
+      );
+      // Geöffnet zeigt der Dialog den Befund.
+      await _oeffne(tester);
+      expect(find.text('Konto „Tagesgeld“ an 2 Vermögenspositionen'), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Zuordnen …“ an einer Vermögensposition: keine Kreditkarte, kein schon '
+        'verknüpftes Konto; bei mehreren Positionen nur „Verweis entfernen“', (tester) async {
+      late int depot, reserve;
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          final tagesgeld = await _konto(db, 'Tagesgeld', art: kontoartTagesgeld);
+          await _konto(db, 'Visa', art: kontoartKreditkarte, position: 3);
+          await _konto(db, 'Sparkonto', art: kontoartTagesgeld, position: 4);
+          await _position(db, 'Tagesgeld Notgroschen', tagesgeld);
+          depot = await _position(db, 'Depot alt', 77);
+          reserve = await _position(db, 'Reserve alt', 78);
+        },
+      );
+
+      await _oeffne(tester);
+      expect(find.text('1 Vermögensposition nennt ein Konto, das es nicht gibt'), findsNWidgets(2));
+      expect(
+        _kartenknoepfe(tester),
+        ['Zuordnen …', 'Verweis entfernen', 'Zuordnen …', 'Verweis entfernen'],
+      );
+      await _tippe(tester, _knopf('Zuordnen …').first);
+      expect(_kontenZurWahl(tester), ['Girokonto', 'Sparkonto']);
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+
+      // Zwei Positionen in einem Befund bekämen dasselbe Konto: kein „Zuordnen …“.
+      await _oeffne(tester, befunde: [
+        Befund(
+          art: Befundart.kontoverweisUnbekannt,
+          bezug: '77',
+          zeilen: [
+            _zeile(Prueftabelle.vermoegenspositionen, kennung: '$depot'),
+            _zeile(Prueftabelle.vermoegenspositionen, kennung: '$reserve'),
+          ],
+          abhilfen: const {Abhilfe.zuordnen, Abhilfe.loeschen},
+        ),
+      ]);
+      expect(
+        find.text('2 Vermögenspositionen nennen ein Konto, das es nicht gibt'),
+        findsOneWidget,
+      );
+      expect(_kartenknoepfe(tester), ['Verweis entfernen']);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Schließen'));
+      await beendeApp(tester);
+    });
   });
 }
+
+/// Eine Vermögensposition, mit [konto] verknüpft.
+Future<int> _position(AppDatenbank db, String bezeichnung, int? konto) =>
+    db.into(db.vermoegenspositionen).insert(VermoegenspositionenCompanion.insert(
+          bezeichnung: bezeichnung,
+          art: 'Tagesgeld',
+          stand: 1000,
+          kontoId: Value(konto),
+        ));
 
 Befundzeile _kontozeile(int id, String name, {DateTime? datum, double? betrag}) => Befundzeile(
       tabelle: Prueftabelle.konten,

@@ -1307,6 +1307,94 @@ void main() {
       await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, 'x');
       expect(await eigene.offeneParameteruebersicht(), 2028);
     });
+
+    test('die Meldung nennt das offene Jahr und was die Lieferungen dort ändern', () async {
+      // Als Map, damit die Listen Element für Element verglichen werden.
+      Map<String, Object> e(
+        int jahr, {
+        bool erstmals = false,
+        List<String> bestaetigt = const [],
+      }) =>
+          {
+            'jahr': jahr,
+            'erstmals': erstmals,
+            'bestaetigt': bestaetigt,
+            'berichtigt': const <String>[],
+            'neu': const <String>[],
+          };
+
+      Future<Map<String, Object>?> meldung() async {
+        final m = await repo.offeneParametermeldung();
+        if (m == null) return null;
+        final a = m.aenderung;
+        return {
+          'jahr': m.jahr,
+          'erstmals': a.erstmals,
+          'bestaetigt': a.bestaetigt,
+          'berichtigt': a.berichtigt,
+          'neu': a.neu,
+        };
+      }
+
+      Future<void> marken(String eingespielt, String gemeldet) async {
+        await db.setzeEinstellung(Einstellung.parameterLieferung, eingespielt);
+        await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, gemeldet);
+      }
+
+      // Eine neue Datenbank hat nichts zu melden.
+      expect(await meldung(), isNull);
+      await marken('2', '2');
+      expect(await meldung(), isNull);
+      expect(await repo.offeneParameteruebersicht(), isNull);
+
+      // Die dritte Lieferung bestätigt nur Werte, die vorläufig waren.
+      await marken('3', '2');
+      expect(
+        await meldung(),
+        e(2027, bestaetigt: [
+          'P_AVHoechst',
+          'P_FBAlleinerz',
+          'P_PVKinderlos',
+          'P_RBPaar',
+          'P_RBSingle',
+          'P_WoGFaktor',
+          'P_WoGHeizMehr',
+          'P_WoGKlimaMehr',
+          'P_WoGMin',
+        ]),
+      );
+      expect(await repo.offeneParameteruebersicht(), 2027);
+
+      // Wer die Werte 2027 noch nie gemeldet bekam, sieht sie erstmals.
+      await marken('3', '1');
+      expect(await meldung(), e(2027, erstmals: true));
+      // Unlesbare Marken zählen als 1.
+      await marken('3', 'x');
+      expect(await meldung(), e(2027, erstmals: true));
+    });
+
+    test('die Meldung zählt mit den Lieferungen des Repositorys', () async {
+      const lieferungen = [
+        Parameterlieferung(nummer: 1, jahre: {
+          2026: [GelieferterWert('P_GFB', 12348, '')],
+        }),
+        Parameterlieferung(nummer: 2, jahre: {
+          2027: [GelieferterWert('P_GFB', 12600, '', vorlaeufig: true)],
+        }),
+        Parameterlieferung(nummer: 3, jahre: {
+          2027: [GelieferterWert('P_GFB', 12650, '')],
+          2028: [GelieferterWert('P_GFB', 12900, '')],
+        }),
+      ];
+      final eigene = EinstellungenRepository(db, lieferungen: lieferungen);
+      await db.setzeEinstellung(Einstellung.parameterLieferung, '3');
+      await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, '2');
+      // Das jüngste Jahr ist 2028, für das es vorher nichts gab.
+      final m = (await eigene.offeneParametermeldung())!;
+      expect((m.jahr, m.aenderung.erstmals), (2028, true));
+      await db.setzeEinstellung(Einstellung.parameterLieferungGemeldet, '3');
+      expect(await eigene.offeneParametermeldung(), isNull);
+    });
   });
 
   test('Personen: Name, Geburtsdatum, Status und Kirchensteuer lassen sich ändern', () async {

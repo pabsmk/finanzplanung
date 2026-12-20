@@ -133,6 +133,9 @@ const _oeffnetNichtVonSelbst = {
   Befundart.einnahmeUnterAusgaben,
   Befundart.postenGeteilt,
   Befundart.kontoverweisUnbekannt,
+  // Eine doppelte Verknüpfung entsteht nicht durch das Update; sie zeigt der
+  // Dialog, wenn der Nutzer ihn öffnet.
+  Befundart.kontoAnMehrerenPositionen,
   Befundart.kontozeileOhneKonto,
   Befundart.anfangsstandHalb,
   Befundart.bewegungAnEigenesKonto,
@@ -571,6 +574,15 @@ bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
         erklaerung: 'Hier ist ein Gegenkonto, ein Zielkonto oder ein verknüpftes Konto '
             'eingetragen, das es nicht mehr gibt.',
       );
+    case Befundart.kontoAnMehrerenPositionen:
+      final erste = b.zeilen.isEmpty ? '' : b.zeilen.first.bezeichnung;
+      return (
+        titel: 'Konto „${b.bezug}“ an ${ganzzahlText(n)} Vermögenspositionen',
+        erklaerung:
+            'Verknüpft mit ${aufzaehlung([for (final z in b.zeilen) '„${z.bezeichnung}“'])}. '
+            'Ein Konto gehört zu genau einer Position. „Verknüpfung entfernen“ lässt es an '
+            '„$erste“; Stände und Arten der Positionen bleiben.',
+      );
     case Befundart.kontozeileOhneKonto:
       final worte = _kontozeilen(b.bezug);
       return (
@@ -637,6 +649,10 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
   /// Warum die letzte Abhilfe gescheitert ist. Steht, bis eine Abhilfe
   /// gelingt oder der Nutzer neu prüfen lässt.
   String? _abhilfeFehler;
+
+  /// Was die letzte Abhilfe gemeldet hat, die ihre Meldung im Dialog zeigt.
+  /// Steht, bis die nächste Abhilfe beginnt oder der Nutzer neu prüfen lässt.
+  String? _meldung;
 
   /// Eine Abhilfe läuft; so lange lässt sich keine zweite anstoßen.
   bool _beschaeftigt = false;
@@ -726,23 +742,36 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     setState(() {
       _befunde = null;
       _abhilfeFehler = null;
+      _meldung = null;
     });
     _pruefen();
   }
 
   /// Führt eine Abhilfe aus, meldet ihr Ergebnis und prüft neu. Die Liste
   /// bleibt währenddessen stehen – sonst spränge der Dialog zwischen Ladekreis
-  /// und Liste. Ein Erfolg erscheint als SnackBar, ein Fehlschlag im Dialog:
-  /// Die SnackBar läge unter dem abgedunkelten Hintergrund.
-  Future<void> _abhelfen(Future<String> Function() abhilfe) async {
+  /// und Liste. Ein Erfolg erscheint als SnackBar, mit [imDialog] als
+  /// positives Band im Dialog; ein Fehlschlag immer im Dialog: Die SnackBar
+  /// läge unter dem abgedunkelten Hintergrund. Liefert die Abhilfe `null`, gibt
+  /// es nichts zu melden, und nur die neue Prüfung zeigt den Stand.
+  Future<void> _abhelfen(Future<String?> Function() abhilfe, {bool imDialog = false}) async {
     final melder = ScaffoldMessenger.of(context);
-    setState(() => _beschaeftigt = true);
+    setState(() {
+      _beschaeftigt = true;
+      _meldung = null;
+    });
     String? fehlschlag;
+    String? imBand;
     try {
       final meldung = await abhilfe();
-      melder
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(meldung)));
+      if (meldung == null) {
+        // Nichts zu melden.
+      } else if (imDialog) {
+        imBand = meldung;
+      } else {
+        melder
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(meldung)));
+      }
     } on ZahlungszielFehlt catch (fehler) {
       // Der Vertrag oder Kredit ist verschwunden, seit er zur Wahl stand.
       fehlschlag = '$fehler Es wurde nichts zugeordnet.';
@@ -754,14 +783,18 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     }
     if (!mounted) {
       // Ist der Dialog inzwischen zu, bleibt nur die SnackBar.
-      if (fehlschlag != null) {
+      final spaet = fehlschlag == null ? imBand : 'Das hat nicht geklappt: $fehlschlag';
+      if (spaet != null) {
         melder
           ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('Das hat nicht geklappt: $fehlschlag')));
+          ..showSnackBar(SnackBar(content: Text(spaet)));
       }
       return;
     }
-    setState(() => _abhilfeFehler = fehlschlag);
+    setState(() {
+      _abhilfeFehler = fehlschlag;
+      _meldung = imBand;
+    });
     await _pruefen();
   }
 
@@ -1096,6 +1129,24 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
         return '${_anzahl(n, 'Verweis', 'Verweise')} entfernt.';
       });
 
+  // Ohne Rückfrage wie „Verweis entfernen“: Die Verknüpfung lässt sich im
+  // Positionsdialog jederzeit neu setzen. Die erste Position behält das Konto.
+  Future<void> _verknuepfungenEntfernen(Befund b) async {
+    final konto = b.kontoId;
+    if (konto == null || b.zeilen.length < 2) return;
+    final erste = b.zeilen.first.bezeichnung;
+    await _abhelfen(imDialog: true, () async {
+      final n = await ref
+          .read(datenpruefungRepositoryProvider)
+          .verknuepfungenEntfernen(_ids(b), konto);
+      // Ist die Karte veraltet, ist nichts gelungen, das ein positives Band
+      // melden könnte; die neue Prüfung zeigt, wie es jetzt steht.
+      if (n == 0) return null;
+      return '${_anzahl(n, 'Verknüpfung', 'Verknüpfungen')} entfernt – „${b.bezug}“ bleibt an '
+          '„$erste“.';
+    });
+  }
+
   Future<void> _kontozeilenLoeschen(Befund b) async {
     final n = b.zeilen.length;
     final worte = _kontozeilen(b.bezug);
@@ -1212,6 +1263,10 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
           if (mit(Abhilfe.loeschen))
             knopf('Verweis entfernen', () => _kontoverweiseEntfernen(b)),
         ],
+      Befundart.kontoAnMehrerenPositionen => [
+          if (mit(Abhilfe.loeschen) && b.kontoId != null && b.zeilen.length > 1)
+            knopf('Verknüpfung entfernen', () => _verknuepfungenEntfernen(b)),
+        ],
       Befundart.kontozeileOhneKonto => [
           if (mit(Abhilfe.loeschen)) knopf('Löschen', () => _kontozeilenLoeschen(b), rot: true),
         ],
@@ -1235,6 +1290,7 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     final befunde = _befunde;
     final nichtLesbar = _nichtLesbar;
     final abhilfeFehler = _abhilfeFehler;
+    final meldung = _meldung;
     // Die Rückfrage „Als Erstattung führen?“ liest die archivierten Jahre; so
     // stehen sie bereit, wenn der Nutzer den Knopf drückt.
     ref.watch(festgehaltenProvider);
@@ -1329,6 +1385,10 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
                     titel: 'Das hat nicht geklappt',
                     zusatz: abhilfeFehler,
                   ),
+                ],
+                if (meldung != null) ...[
+                  const SizedBox(height: Mass.abstand12),
+                  Hinweisband(typ: StatusTyp.positiv, text: meldung),
                 ],
                 if (befunde.isNotEmpty) ...[
                   const SizedBox(height: Mass.abstand20),

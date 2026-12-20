@@ -100,6 +100,7 @@ class Jahresblatt {
     this.anfangssaldo,
     this.kontostandPlan,
     this.kontostandIst,
+    this.kontostandAusKonten = false,
     this.standZum,
     this.abgeschlossenAm,
     this.steuerSchaetzung,
@@ -139,7 +140,8 @@ class Jahresblatt {
   final double? liquide;
   final double? sparzieleAngespart;
 
-  /// Anfangssaldo des Girokontos am 01.01.
+  /// Anfangssaldo des Jahresplans am 01.01. – vor den geführten Konten der
+  /// Stand des Girokontos, mit ihnen die Summe der Konten.
   final double? anfangssaldo;
 
   /// Kontostand am 31.12. laut Plan.
@@ -147,6 +149,11 @@ class Jahresblatt {
 
   /// Kontostand am 31.12. laut Auszug.
   final double? kontostandIst;
+
+  /// Der Kontostand laut Auszug ist die Summe der geführten Konten, so wie
+  /// der Abschluss sie vorbelegt oder angeboten hat. Sonst kommt er aus dem
+  /// Vermögen oder ist von Hand eingetragen.
+  final bool kontostandAusKonten;
 
   /// Tag, zu dem Gesamtvermögen, liquide Mittel und Sparziele gelten.
   final DateTime? standZum;

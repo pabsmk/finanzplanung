@@ -444,6 +444,10 @@ class DatenpruefungRepository {
                 bezeichnung: p.bezeichnung),
       ],
       stichwortziele: {for (final s in stichworte) s.id: s.ziel},
+      // Roh wie im Repository der Posten, das beim Zusammenführen danach trennt.
+      zielkontenAusgaben: {
+        for (final a in ausgaben) a.id: ?a.zielkontoId,
+      },
       ohneKontoId: [
         for (final b in alleBuchungen)
           if (b.kontoId == null) (datum: b.datum, wirkung: kontobewegungAusBuchung(b).betrag),
@@ -801,6 +805,26 @@ class DatenpruefungRepository {
     final s = _verweisspalte(tabelle);
     return s.schreiben(_verweisInsLeere(tabelle, s, ids), null);
   }
+
+  /// kontoAnMehrerenPositionen, „Verknüpfung entfernen“: Die erste der
+  /// Vermögenspositionen [positionIds] behält das Konto [kontoId]; an den
+  /// übrigen löst es die Verknüpfung (`konto_id` auf NULL) – nur dort, wo sie
+  /// noch auf dieses Konto zeigt. Wer inzwischen ein anderes oder kein Konto
+  /// nennt, bleibt, wie er ist; Stand, Art und alle übrigen Spalten bleiben
+  /// ohnehin. Nennt die erste das Konto nicht mehr, ändert es nichts: Sonst
+  /// hinge das Konto danach an keiner Position. Liefert die Zahl der gelösten
+  /// Verknüpfungen.
+  Future<int> verknuepfungenEntfernen(List<int> positionIds, int kontoId) =>
+      _db.transaction(() async {
+        if (positionIds.isEmpty) return 0;
+        final erste = await (_db.select(_db.vermoegenspositionen)
+              ..where((p) => p.id.equals(positionIds.first) & p.kontoId.equals(kontoId)))
+            .getSingleOrNull();
+        if (erste == null) return 0;
+        return (_db.update(_db.vermoegenspositionen)
+              ..where((p) => p.id.isIn(positionIds.skip(1)) & p.kontoId.equals(kontoId)))
+            .write(const VermoegenspositionenCompanion(kontoId: Value(null)));
+      });
 
   /// kontozeileOhneKonto: löscht die Zeilen, deren `konto_id` noch auf kein Konto zeigt.
   Future<int> kontozeilenLoeschen(String tabelle, Iterable<int> ids) {

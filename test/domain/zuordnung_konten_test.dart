@@ -1,6 +1,7 @@
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
+import 'package:finanzplanung/domain/konten/umbuchungspaare.dart';
 import 'package:finanzplanung/domain/kontoimport/kontoimport.dart';
 import 'package:finanzplanung/domain/kontoimport/uebertragswahl.dart';
 import 'package:finanzplanung/domain/kontoimport/zuordnung_konten.dart';
@@ -232,9 +233,10 @@ StichwortZeile _stichwortzeile(Stichwortkern s) => StichwortZeile(
     );
 
 /// Die Regel für Importzeilen wie im Kontoimport, mit den Verträgen der Lage
-/// und zusätzlich [ziele].
+/// und zusätzlich [ziele]; [zielVonHand] nennt das von Hand gewählte Ziel je
+/// Zeile.
 Grundregel Function(Zeilenkern, Stichwortkern?, bool) _regel(Uebertragslage lage,
-    {List<Zahlungsziel> ziele = const []}) {
+    {List<Zahlungsziel> ziele = const [], Map<int, Importziel> zielVonHand = const {}}) {
   final zeilen = {for (final s in lage.stichworte) s.id: _stichwortzeile(s)};
   final alleZiele = [
     ...ziele,
@@ -246,6 +248,7 @@ Grundregel Function(Zeilenkern, Stichwortkern?, bool) _regel(Uebertragslage lage
       text: zeile.text,
       betrag: zeile.betrag,
       kategorieManuell: zeile.kategorieManuell,
+      zielManuell: zielVonHand[zeile.id],
     );
     final stichwort = s == null ? null : zeilen[s.id];
     final regel = importregel(
@@ -276,8 +279,13 @@ Grundregel Function(Zeilenkern, Stichwortkern?, bool) _regel(Uebertragslage lage
 }
 
 Map<int, Zuordnung> _einordnen(Uebertragslage lage,
-        {Set<int> genau = const {}, Set<int> ausgenommen = const {}}) =>
-    einordnen(lage, genauErfasst: genau, grundregel: _regel(lage), ausgenommen: ausgenommen);
+        {Set<int> genau = const {},
+        Set<int> ausgenommen = const {},
+        Map<int, Importziel> zielVonHand = const {}}) =>
+    einordnen(lage,
+        genauErfasst: genau,
+        grundregel: _regel(lage, zielVonHand: zielVonHand),
+        ausgenommen: ausgenommen);
 
 /// Prüft Stufe, Status, Typ, Kategorie, Gegenkonto, Halt, Grund und Anlass
 /// des Grunds einer Einordnung.
@@ -726,7 +734,8 @@ void main() {
         ],
       );
       expect(erklaerungsgrad(lage, zeileN(1), giro), 1);
-      // Ein Abgang ist nur erklärt, wenn das Stichwort das andere Konto nennt.
+      // Ein Abgang ist nur erklärt, wenn das Stichwort das andere Konto nennt,
+      // außer bei einem Umbuchungs-Stichwort aufs eigene Konto.
       expect(erklaerungsgrad(lage, zeileN(2), tagesgeld), 2);
       expect(erklaerungsgrad(lage, zeileN(2), visa), 0);
     });
@@ -2042,6 +2051,659 @@ void main() {
         Halt.wieFrueher: Statuszeile.wieFrueher,
         Halt.gleicherUmsatz: Statuszeile.gleicherUmsatz,
       });
+    });
+  });
+
+  group('eigenes Konto als Gegenkonto, Umbuchungs-Stichwort und Konto des Stichworts', () {
+    final tagesgeldB = _konto(6, 'Tagesgeld B', kontoartTagesgeld);
+    final zweiKonten = [_giro, _tagesgeld];
+
+    // „Übertrag Rücklage“ unter „Umbuchung“ mit dem Tagesgeld: so gemerkt an
+    // einem Eingang auf dem Tagesgeld ohne gewähltes Gegenkonto.
+    final ruecklage = _stichwort(1, 'Übertrag Rücklage', 'Umbuchung', gegenkonto: tagesgeld);
+    final verein = _stichwort(4, 'Vereinskasse', 'Hobby', gegenkonto: tagesgeld);
+
+    /// Jedes Konto ist für den ganzen Monat eingelesen, damit es keinen Beleg
+    /// für einen Übertrag gibt.
+    List<Einlesezeitraum> monat(List<Kontoangabe> konten, int m) => [
+          for (final k in konten)
+            (kontoId: k.id, von: tag(2026, m, 1), bis: DateTime.utc(2026, m + 1, 0)),
+        ];
+
+    Uebertragslage lage({
+      List<Kontoangabe>? konten,
+      int m = 3,
+      List<Einlesezeitraum>? eingelesen,
+      List<Stichwortkern> stichworte = const [],
+      Map<String, Vertragskern> vertraege = const {},
+      List<Buchungskern> buchungen = const [],
+      Set<Knoten> belegt = const {},
+      List<Zeilenkern> zeilen = const [],
+    }) {
+      final k = konten ?? zweiKonten;
+      return _lage(
+        konten: k,
+        stichworte: stichworte,
+        vertraege: vertraege,
+        buchungen: buchungen,
+        belegt: belegt,
+        zeilen: zeilen,
+        einlesezeitraeume: eingelesen ?? monat(k, m),
+        stichtag: tag(2026, 12, 31),
+      );
+    }
+
+    void ohnePaar(Zuordnung z) =>
+        expect((z.zuteilung, z.paarart), (null, null), reason: 'Zeile ${z.zeileId}');
+
+    test('Umbuchung von Hand mit dem eigenen Konto als Gegenkonto: ohne Gegenkonto', () {
+      final z = _einordnen(lage(zeilen: [
+        _zeile(1, giro, tag(2026, 3, 5), -200, 'Übertrag Rücklage',
+            kategorieManuell: 'Umbuchung', gegenkontoManuell: giro),
+      ]))[1]!;
+      _pruefe(z, stufe: '1', typ: _abgang, kategorie: 'Umbuchung');
+      ohnePaar(z);
+    });
+
+    test('Ausgabe von Hand mit dem eigenen Sparkonto als Gegenkonto: ohne Gegenkonto', () {
+      final z = _einordnen(lage(zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 12), -50, 'Sparen Kinder',
+            kategorieManuell: 'Sparen & Vorsorge', gegenkontoManuell: tagesgeld),
+      ]))[1]!;
+      _pruefe(z, stufe: '1', typ: _ausgabe, kategorie: 'Sparen & Vorsorge');
+    });
+
+    test('mit dem eigenen Konto als Gegenkonto nimmt die Zeile nicht an der Paarsuche teil', () {
+      final l = lage(m: 4, zeilen: [
+        _zeile(1, giro, tag(2026, 4, 3), -300, 'Überweisung Sparen', gegenkontoManuell: giro),
+        _zeile(2, tagesgeld, tag(2026, 4, 4), 300, 'Gutschrift'),
+      ]);
+      final alle = _einordnen(l);
+      for (final id in [1, 2]) {
+        _pruefe(alle[id]!, stufe: '8', status: Importstatus.kategorieFehlt);
+        ohnePaar(alle[id]!);
+      }
+      expect(_zuteilung(l), isEmpty);
+      expect(offeneUebertraege(l, alle).eintraege, 0);
+      // Ohne Stichwort zählt die Zeile wie mit „ausdrücklich keinem“ Gegenkonto.
+      expect(erklaerungsgrad(l, zeileN(1), tagesgeld), 0);
+
+      // Gegenprobe: Ein anderes eigenes Konto als Gegenkonto wirkt wie bisher.
+      final anders = lage(m: 4, zeilen: [
+        _zeile(1, giro, tag(2026, 4, 3), -300, 'Überweisung Sparen', gegenkontoManuell: tagesgeld),
+        _zeile(2, tagesgeld, tag(2026, 4, 4), 300, 'Gutschrift'),
+      ]);
+      expect(erklaerungsgrad(anders, zeileN(1), tagesgeld), 2);
+      expect(_zuteilung(anders)[2]!.kandidat, zeileN(1));
+    });
+
+    test('mit dem eigenen Konto als Gegenkonto erklärt das Stichwort die Zeile', () {
+      final l = lage(m: 6, stichworte: [ruecklage], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 6, 4), 100, 'Übertrag Rücklage Juni',
+            gegenkontoManuell: tagesgeld),
+      ]);
+      expect(erklaert(l, zeileN(1), giro), isTrue);
+      expect(erklaerungsgrad(l, zeileN(1), giro), 1);
+    });
+
+    test('mit dem eigenen Konto als Gegenkonto bleibt der Halt wegen gleichen Stichworts aus',
+        () {
+      List<Zeilenkern> zeilen(int? g0) => [
+            _zeile(1, giro, tag(2026, 5, 2), -30, 'Bäckerei Müller', gegenkontoManuell: g0),
+            _zeile(3, giro, tag(2026, 5, 10), -80, 'Bäckerei Müller Torte'),
+            _zeile(4, tagesgeld, tag(2026, 5, 11), 80, 'Gutschrift'),
+          ];
+      final baecker = [_stichwort(1, 'Bäckerei', 'Lebensmittel')];
+      final alle = _einordnen(lage(m: 5, stichworte: baecker, zeilen: zeilen(giro)));
+      _pruefe(alle[3]!,
+          stufe: '4→7', typ: _ausgabe, kategorie: 'Lebensmittel', halt: Halt.moeglich);
+      _pruefe(alle[4]!, stufe: '4→8', status: Importstatus.kategorieFehlt, halt: Halt.moeglich);
+      _pruefe(alle[1]!, stufe: '7', typ: _ausgabe, kategorie: 'Lebensmittel');
+      // Gegenprobe: Ohne gespeichertes Gegenkonto wird die Zeile zurückgehalten.
+      final ohne = _einordnen(lage(m: 5, stichworte: baecker, zeilen: zeilen(null)));
+      _pruefe(ohne[1]!,
+          stufe: '7', typ: _ausgabe, kategorie: 'Lebensmittel', halt: Halt.gleichesStichwort);
+    });
+
+    test('ohne Paar wird eine andere Zeile über das weite Fenster bereits erfasst', () {
+      final l = lage(
+        buchungen: [
+          _buchung(5, giro, tag(2026, 3, 20), -200, _abgang,
+              gegenkonto: tagesgeld, text: 'Umbuchung'),
+          _buchung(6, tagesgeld, tag(2026, 3, 20), 200, _zugang,
+              gegenkonto: giro, text: 'Umbuchung'),
+        ],
+        zeilen: [
+          _zeile(5, giro, tag(2026, 3, 5), -200, 'Überweisung'),
+          _zeile(6, tagesgeld, tag(2026, 3, 6), 200, 'Gutschrift', gegenkontoManuell: tagesgeld),
+        ],
+      );
+      final alle = _einordnen(l);
+      _pruefe(alle[5]!, stufe: '2', status: Importstatus.bereitsErfasst);
+      expect(alle[5]!.fensterZwilling, buchungN(5));
+      _pruefe(alle[6]!, stufe: '8', status: Importstatus.kategorieFehlt);
+      expect(alle[6]!.fensterZwilling, isNull);
+    });
+
+    test('Umbuchungs-Stichwort des eigenen Kontos am Eingang ohne Beleg: still Umbuchung', () {
+      final z = _einordnen(lage(stichworte: [ruecklage], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 5), 100, 'Übertrag Rücklage März'),
+      ]))[1]!;
+      _pruefe(z, stufe: '5', typ: _zugang, kategorie: 'Umbuchung');
+      ohnePaar(z);
+    });
+
+    test('Umbuchungs-Stichwort des eigenen Kontos am Eingang mit Beleg: wie bisher Umbuchung', () {
+      final z = _einordnen(lage(
+        eingelesen: [
+          (kontoId: giro, von: tag(2026, 2, 1), bis: tag(2026, 2, 28)),
+          (kontoId: tagesgeld, von: tag(2026, 3, 1), bis: tag(2026, 3, 31)),
+        ],
+        stichworte: [ruecklage],
+        buchungen: [
+          _buchung(1, tagesgeld, tag(2026, 1, 5), 100, _zugang, text: 'Übertrag Rücklage Januar'),
+        ],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 3, 5), 100, 'Übertrag Rücklage März')],
+      ))[1]!;
+      _pruefe(z, stufe: '5', typ: _zugang, kategorie: 'Umbuchung');
+      expect(z.fensterZwilling, isNull);
+    });
+
+    test('Umbuchungs-Stichwort des eigenen Kontos an einer Abbuchung: still Umbuchung', () {
+      final l = lage(stichworte: [ruecklage], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+      ]);
+      _pruefe(_einordnen(l)[1]!, stufe: '5', typ: _abgang, kategorie: 'Umbuchung');
+      // Die Abbuchung ist gegenüber jedem anderen Konto allgemein erklärt.
+      expect(erklaert(l, zeileN(1), giro), isTrue);
+      expect(erklaerungsgrad(l, zeileN(1), giro), 1);
+      expect(erklaerungsgrad(l, zeileN(1), visa), 1);
+    });
+
+    test('Abbuchung mit Umbuchungs-Stichwort des eigenen Kontos, Gegenseite ohne Stichwort', () {
+      List<Zeilenkern> zeilen(int? g0) => [
+            _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück',
+                gegenkontoManuell: g0),
+            _zeile(2, giro, tag(2026, 3, 11), 100, 'Eingang vom Tagesgeld'),
+          ];
+      final l = lage(stichworte: [ruecklage], zeilen: zeilen(null));
+      final z = _zuteilung(l)[1]!;
+      expect((z.kandidat, z.grad, z.erklaert, z.eindeutig), (zeileN(2), 1, true, true));
+      // Die Gegenseite trifft das Stichwort nicht: nur möglich.
+      expect(_stimmig(l, 1), isFalse);
+      var alle = _einordnen(l);
+      _pruefe(alle[1]!, stufe: '4→5', typ: _abgang, kategorie: 'Umbuchung', halt: Halt.moeglich);
+      _pruefe(alle[2]!, stufe: '4→8', status: Importstatus.kategorieFehlt, halt: Halt.moeglich);
+
+      // „Kein Übertrag“: Die Zeile verlässt die Paarsuche und bucht still.
+      alle = _einordnen(lage(stichworte: [ruecklage], zeilen: zeilen(gegenkontoKeines)));
+      _pruefe(alle[1]!, stufe: '5', typ: _abgang, kategorie: 'Umbuchung');
+      ohnePaar(alle[1]!);
+      _pruefe(alle[2]!, stufe: '8', status: Importstatus.kategorieFehlt);
+    });
+
+    test('Abbuchung mit Umbuchungs-Stichwort des eigenen Kontos, Gegenseite trifft es ebenso',
+        () {
+      final l = lage(stichworte: [ruecklage], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+        _zeile(2, giro, tag(2026, 3, 11), 100, 'Übertrag Rücklage zurück'),
+      ]);
+      expect(_zuteilung(l)[1]!.grad, 3);
+      final alle = _einordnen(l);
+      _pruefe(alle[1]!, stufe: '3', typ: _abgang, kategorie: 'Umbuchung', gegenkonto: giro);
+      _pruefe(alle[2]!, stufe: '3', typ: _zugang, kategorie: 'Umbuchung', gegenkonto: tagesgeld);
+    });
+
+    test('erst das Tagesgeld, dann das Giro: die gebuchte Umbuchung bekommt ihr Gegenkonto', () {
+      final februarGiro = (kontoId: giro, von: tag(2026, 2, 1), bis: tag(2026, 2, 28));
+      final maerzTagesgeld = (kontoId: tagesgeld, von: tag(2026, 3, 1), bis: tag(2026, 3, 31));
+      final schritt1 = _einordnen(lage(
+        eingelesen: [februarGiro, maerzTagesgeld],
+        stichworte: [ruecklage],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück')],
+      ))[1]!;
+      _pruefe(schritt1, stufe: '5', typ: _abgang, kategorie: 'Umbuchung');
+      expect(zuordnungUebernehmbar(schritt1), isTrue);
+
+      final schritt2 = lage(
+        stichworte: [ruecklage],
+        buchungen: [
+          _buchung(1, tagesgeld, tag(2026, 3, 10), -100, _abgang,
+              text: 'Übertrag Rücklage zurück'),
+        ],
+        zeilen: [_zeile(2, giro, tag(2026, 3, 11), 100, 'Übertrag Rücklage zurück')],
+      );
+      expect(erklaerungsgrad(schritt2, zeileN(2), tagesgeld), 2);
+      expect(erklaerungsgrad(schritt2, buchungN(1), giro), 0);
+      final z = _einordnen(schritt2)[2]!;
+      _pruefe(z, stufe: '3', typ: _zugang, kategorie: 'Umbuchung', gegenkonto: tagesgeld);
+      expect(gegenkontoBeimUebernehmen(schritt2, z), (
+        seite: buchungN(1),
+        art: Aenderungsart.nurGegenkonto,
+        typ: null,
+        kategorie: null,
+        gegenkontoId: giro,
+        vorherSchreiben: false,
+      ));
+    });
+
+    test('erst das Giro, dann das Tagesgeld: wie bisher, mit höherem Grad', () {
+      final schritt1 = _einordnen(lage(
+        eingelesen: [
+          (kontoId: giro, von: tag(2026, 3, 1), bis: tag(2026, 3, 31)),
+          (kontoId: tagesgeld, von: tag(2026, 2, 1), bis: tag(2026, 2, 28)),
+        ],
+        stichworte: [ruecklage],
+        zeilen: [_zeile(2, giro, tag(2026, 3, 11), 100, 'Übertrag Rücklage zurück')],
+      ))[2]!;
+      _pruefe(schritt1, stufe: '6', typ: _zugang, kategorie: 'Umbuchung', gegenkonto: tagesgeld);
+
+      final schritt2 = lage(
+        stichworte: [ruecklage],
+        buchungen: [
+          _buchung(2, giro, tag(2026, 3, 11), 100, _zugang,
+              gegenkonto: tagesgeld, text: 'Übertrag Rücklage zurück'),
+        ],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück')],
+      );
+      expect(_zuteilung(schritt2)[1]!.grad, 3);
+      _pruefe(_einordnen(schritt2)[1]!,
+          stufe: '3', typ: _abgang, kategorie: 'Umbuchung', gegenkonto: giro);
+    });
+
+    test('Umbuchungs-Stichwort des eigenen Kontos an einer Abbuchung aufs Sparkonto: Frage bleibt',
+        () {
+      final sparplan = _stichwort(2, 'Sparplan', 'Umbuchung', gegenkonto: giro);
+      final l = lage(m: 4, stichworte: [sparplan], zeilen: [
+        _zeile(1, giro, tag(2026, 4, 3), -300, 'Dauerauftrag Sparplan'),
+        _zeile(2, tagesgeld, tag(2026, 4, 4), 300, 'Gutschrift', gegenkontoManuell: giro),
+      ]);
+      expect(_zuteilung(l)[1]!.grad, 3);
+      final alle = _einordnen(l);
+      _pruefe(alle[1]!,
+          stufe: '3',
+          status: Importstatus.kategorieFehlt,
+          gegenkonto: tagesgeld,
+          grund: Kategoriegrund.gegenseiteUnklar,
+          anlass: Uebertragsgrund.abgangAufSparkonto);
+      _pruefe(alle[2]!, stufe: '3', typ: _zugang, kategorie: 'Umbuchung', gegenkonto: giro);
+
+      // Ohne den Auszug des Tagesgelds: still Umbuchung ohne Gegenkonto.
+      final allein = _einordnen(lage(
+        eingelesen: [(kontoId: giro, von: tag(2026, 4, 1), bis: tag(2026, 4, 30))],
+        stichworte: [sparplan],
+        zeilen: [_zeile(1, giro, tag(2026, 4, 3), -300, 'Dauerauftrag Sparplan')],
+      ))[1]!;
+      _pruefe(allein, stufe: '5', typ: _abgang, kategorie: 'Umbuchung');
+    });
+
+    test('nur die Abgangsseite allgemein erklärt: stimmig nur, wenn der Zugang dasselbe '
+        'Stichwort trifft', () {
+      Uebertragslage l(String textZugang) => lage(
+            m: 4,
+            stichworte: [ruecklage],
+            buchungen: [_buchung(3, giro, tag(2026, 4, 15), 150, _zugang, text: textZugang)],
+            zeilen: [_zeile(1, tagesgeld, tag(2026, 4, 14), -150, 'Übertrag Rücklage April')],
+          );
+      final trifft = l('Übertrag Rücklage April');
+      final z = _einordnen(trifft)[1]!;
+      _pruefe(z, stufe: '3', typ: _abgang, kategorie: 'Umbuchung', gegenkonto: giro);
+      expect(gegenkontoBeimUebernehmen(trifft, z), (
+        seite: buchungN(3),
+        art: Aenderungsart.nurGegenkonto,
+        typ: null,
+        kategorie: null,
+        gegenkontoId: tagesgeld,
+        vorherSchreiben: false,
+      ));
+
+      final verfehlt = _einordnen(l('Einzahlung'))[1]!;
+      _pruefe(verfehlt,
+          stufe: '4→5', typ: _abgang, kategorie: 'Umbuchung', halt: Halt.moeglich);
+    });
+
+    test('ein Sparraten-Stichwort des eigenen Kontos fragt weiter nach', () {
+      final l = lage(m: 2, stichworte: [
+        _stichwort(1, 'Sparplan', 'Sparen & Vorsorge', gegenkonto: tagesgeld),
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 2, 5), 300, 'Sparplan Eingang'),
+        _zeile(2, tagesgeld, tag(2026, 2, 6), -50, 'Sparplan Rückbuchung'),
+      ]);
+      final alle = _einordnen(l);
+      _pruefe(alle[1]!,
+          stufe: '5',
+          status: Importstatus.kategorieFehlt,
+          grund: Kategoriegrund.gegenseiteUnklar,
+          anlass: Uebertragsgrund.zugangOhneBeleg);
+      _pruefe(alle[2]!,
+          stufe: '5',
+          status: Importstatus.kategorieFehlt,
+          grund: Kategoriegrund.stichwortWiderspricht,
+          anlass: Uebertragsgrund.abgangMitZugangsstichwort);
+      expect(erklaerungsgrad(l, zeileN(2), giro), 0);
+    });
+
+    test('ein Stichwort auf Zahlungen, dessen Vertrag aufs eigene Konto zahlt, fragt weiter nach',
+        () {
+      final l = lage(
+        m: 2,
+        vertraege: {
+          'Bausparvertrag': (name: 'Bausparvertrag', kategorie: 'Sparen & Vorsorge',
+              zielkontoId: tagesgeld),
+        },
+        stichworte: [
+          _stichwort(1, 'Bausparen', 'Umbuchung',
+              ziel: Importziel.zahlungen, vertrag: 'Bausparvertrag'),
+        ],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 2, 6), -50, 'Bausparen Rückbuchung')],
+      );
+      _pruefe(_einordnen(l)[1]!,
+          stufe: '5',
+          status: Importstatus.kategorieFehlt,
+          grund: Kategoriegrund.stichwortWiderspricht,
+          anlass: Uebertragsgrund.abgangMitZugangsstichwort);
+      expect(erklaerungsgrad(l, zeileN(1), giro), 0);
+    });
+
+    test('still als Umbuchung gebucht, mit gleichem Umsatz auf einem anderen Konto', () {
+      final z = _einordnen(lage(
+        m: 5,
+        stichworte: [ruecklage],
+        buchungen: [
+          _buchung(7, giro, tag(2026, 5, 4), 120, _einnahme,
+              kategorie: 'Sonstiges', text: 'Rückzahlung Verein'),
+        ],
+        zeilen: [_zeile(1, tagesgeld, tag(2026, 5, 5), 120, 'Übertrag Rücklage Mai')],
+      ))[1]!;
+      _pruefe(z, stufe: '5', typ: _zugang, kategorie: 'Umbuchung', halt: Halt.gleicherUmsatz);
+      expect(z.gleicherUmsatz, [buchungN(7)]);
+    });
+
+    test('„Kreditraten“ von Hand im Haushaltsbuch behält kein Sparkonto', () {
+      final ausWahl = _einordnen(
+          lage(zeilen: [
+            _zeile(1, giro, tag(2026, 3, 1), -97, 'Rate Maerz',
+                kategorieManuell: 'Kreditraten', gegenkontoManuell: tagesgeld),
+          ]),
+          zielVonHand: {1: Importziel.haushaltsbuch})[1]!;
+      _pruefe(ausWahl, stufe: '1', typ: _ausgabe, kategorie: 'Kreditraten');
+      ohnePaar(ausWahl);
+
+      final ausStichwort = _einordnen(
+          lage(stichworte: [
+            _stichwort(1, 'Sparrate', 'Sparen & Vorsorge', gegenkonto: tagesgeld),
+          ], zeilen: [
+            _zeile(1, giro, tag(2026, 3, 1), -97, 'Sparrate Maerz',
+                kategorieManuell: 'Kreditraten'),
+          ]),
+          zielVonHand: {1: Importziel.haushaltsbuch})[1]!;
+      _pruefe(ausStichwort, stufe: '1', typ: _ausgabe, kategorie: 'Kreditraten');
+    });
+
+    test('eine Kategorie von Hand in keiner Liste behält kein Sparkonto aus der Wahl', () {
+      final z = _einordnen(lage(m: 6, zeilen: [
+        _zeile(1, giro, tag(2026, 6, 7), -18, 'Einkauf Markt',
+            kategorieManuell: 'Hobby', gegenkontoManuell: tagesgeld),
+      ]))[1]!;
+      _pruefe(z, stufe: '1', typ: _ausgabe, kategorie: 'Hobby');
+    });
+
+    test('eine Kategorie von Hand in keiner Liste behält kein Sparkonto aus der Gegenseite', () {
+      final l = lage(m: 7, zeilen: [
+        _zeile(1, giro, tag(2026, 7, 10), -300, 'Ueberweisung Juli', kategorieManuell: 'Hobby'),
+        _zeile(2, tagesgeld, tag(2026, 7, 11), 300, 'Gutschrift Juli', gegenkontoManuell: giro),
+      ]);
+      final alle = _einordnen(l);
+      _pruefe(alle[1]!, stufe: '1', typ: _ausgabe, kategorie: 'Hobby');
+      expect(alle[1]!.paarart, Paarart.stimmig);
+      _pruefe(alle[2]!, stufe: '3', typ: _zugang, kategorie: 'Umbuchung', gegenkonto: giro);
+
+      // Übernommen: Die Ausgabe ohne Gegenkonto ist keine Gegenbuchung der
+      // Umbuchung aufs Tagesgeld; nach dem Fenster fehlt sie dort.
+      final gebucht = <Fehlbuchung>[
+        (id: 1, kontoId: giro, gegenkontoId: null, typ: _ausgabe, vorzeichen: -1,
+            datum: tag(2026, 7, 10), cent: 30000, kategorie: 'Hobby', text: 'Ueberweisung Juli'),
+        (id: 2, kontoId: tagesgeld, gegenkontoId: giro, typ: _zugang, vorzeichen: 1,
+            datum: tag(2026, 7, 11), cent: 30000, kategorie: 'Umbuchung', text: 'Gutschrift Juli'),
+      ];
+      final paare = paareDerLage(lage(m: 7, buchungen: [
+        _buchung(1, giro, tag(2026, 7, 10), -300, _ausgabe, kategorie: 'Hobby'),
+        _buchung(2, tagesgeld, tag(2026, 7, 11), 300, _zugang, gegenkonto: giro),
+      ]));
+      expect(paare, isEmpty);
+      final konten = <int, Fehlkonto>{
+        for (final k in zweiKonten)
+          k.id: (
+            id: k.id,
+            art: k.art,
+            anfangsstandAm: k.anfangsstandAm,
+            geschlossenAm: k.geschlossenAm,
+            zielkontoWaehlbar: istSparkonto(k.art),
+          ),
+      };
+      List<int> fehlt(DateTime stichtag) =>
+          gegenbuchungFehlt(buchungen: gebucht, paare: paare, konten: konten, stichtag: stichtag);
+      expect(fehlt(tag(2026, 7, 16)), isEmpty);
+      expect(fehlt(tag(2026, 7, 17)), [2]);
+    });
+
+    test('eine Kategorie von Hand in keiner Liste gibt der gebuchten Gegenseite kein Konto', () {
+      final l = lage(
+        m: 7,
+        buchungen: [
+          _buchung(7, tagesgeld, tag(2026, 7, 11), 300, _zugang, text: 'Gutschrift Juli'),
+        ],
+        zeilen: [
+          _zeile(1, giro, tag(2026, 7, 10), -300, 'Ueberweisung Juli',
+              kategorieManuell: 'Hobby', gegenkontoManuell: tagesgeld),
+        ],
+      );
+      final z = _einordnen(l)[1]!;
+      _pruefe(z, stufe: '1', typ: _ausgabe, kategorie: 'Hobby');
+      expect(z.paarart, Paarart.stimmig);
+      expect(gegenkontoBeimUebernehmen(l, z), isNull);
+    });
+
+    test('Ausgaben-Kategorien, „Sonstiges“ und Umbuchung von Hand behalten das Sparkonto', () {
+      final alle = _einordnen(lage(m: 8, zeilen: [
+        _zeile(1, giro, tag(2026, 8, 3), -60, 'Sparen Extra',
+            kategorieManuell: 'Sparen & Vorsorge', gegenkontoManuell: tagesgeld),
+        _zeile(2, giro, tag(2026, 8, 4), -20, 'Diverses',
+            kategorieManuell: 'Sonstiges', gegenkontoManuell: tagesgeld),
+        _zeile(3, giro, tag(2026, 8, 5), -40, 'Umbuchung Rest',
+            kategorieManuell: 'Umbuchung', gegenkontoManuell: tagesgeld),
+      ]));
+      _pruefe(alle[1]!,
+          stufe: '1', typ: _ausgabe, kategorie: 'Sparen & Vorsorge', gegenkonto: tagesgeld);
+      _pruefe(alle[2]!, stufe: '1', typ: _ausgabe, kategorie: 'Sonstiges', gegenkonto: tagesgeld);
+      _pruefe(alle[3]!, stufe: '1', typ: _abgang, kategorie: 'Umbuchung', gegenkonto: tagesgeld);
+    });
+
+    test('Umbuchung von Hand: ein Stichwort außerhalb der Ausgaben gibt kein Gegenkonto', () {
+      final l = lage(m: 8, stichworte: [verein], zeilen: [
+        _zeile(1, giro, tag(2026, 8, 5), -40, 'Vereinskasse Umlage', kategorieManuell: 'Umbuchung'),
+        _zeile(2, giro, tag(2026, 8, 6), -21, 'Vereinskasse Beitrag'),
+      ]);
+      final alle = _einordnen(l);
+      _pruefe(alle[1]!, stufe: '1', typ: _abgang, kategorie: 'Umbuchung');
+      // Die Stufe nach dem Stichwort liest sein Konto weiter.
+      _pruefe(alle[2]!, stufe: '6', typ: _ausgabe, kategorie: 'Hobby');
+      expect(stichwortKonto(l, verein), tagesgeld);
+    });
+
+    test('ein Stichwort unter einer Kategorie nur der Einnahmen erklärt kein Paar', () {
+      final l = lage(stichworte: [
+        _stichwort(5, 'Zinsen Tagesgeld', 'Kapitalerträge', gegenkonto: tagesgeld),
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 3, 31), 5, 'Zinsen Tagesgeld Q1'),
+        _zeile(2, giro, tag(2026, 3, 31), -5, 'Zinsen Tagesgeld Korrektur'),
+      ]);
+      expect(erklaerungsgrad(l, zeileN(1), giro), 0);
+      expect(erklaerungsgrad(l, zeileN(2), tagesgeld), 0);
+      final z = _zuteilung(l)[1]!;
+      expect((z.kandidat, z.grad, z.erklaert), (zeileN(2), 0, false));
+      final alle = _einordnen(l);
+      _pruefe(alle[1]!,
+          stufe: '4→5',
+          status: Importstatus.kategorieFehlt,
+          halt: Halt.moeglich,
+          grund: Kategoriegrund.gegenseiteUnklar,
+          anlass: Uebertragsgrund.zugangOhneBeleg);
+      _pruefe(alle[2]!,
+          stufe: '4→6', typ: _ausgabe, kategorie: 'Kapitalerträge', halt: Halt.moeglich);
+    });
+
+    test('gebuchte Ausgabe aufs Sparkonto: ein Stichwort außerhalb der Ausgaben macht sie nicht '
+        'stimmig', () {
+      final l = lage(
+        m: 8,
+        stichworte: [verein],
+        buchungen: [
+          _buchung(4, giro, tag(2026, 8, 5), -40, _ausgabe,
+              kategorie: 'Hobby', text: 'Vereinskasse August'),
+        ],
+        zeilen: [
+          _zeile(1, tagesgeld, tag(2026, 8, 6), 40, 'Gutschrift', gegenkontoManuell: giro),
+        ],
+      );
+      final z = _einordnen(l)[1]!;
+      _pruefe(z, stufe: '4→8', status: Importstatus.kategorieFehlt, halt: Halt.moeglich);
+      expect(z.zuteilung!.kandidat, buchungN(4));
+      expect(z.paarart, Paarart.moeglich);
+    });
+
+    test('Stichwort auf Zahlungen mit Zielkonto des Vertrags erklärt weiter', () {
+      final alle = _einordnen(lage(
+        m: 2,
+        vertraege: {
+          'Bausparvertrag': (name: 'Bausparvertrag', kategorie: 'Sparen & Vorsorge',
+              zielkontoId: tagesgeld),
+        },
+        stichworte: [
+          _stichwort(1, 'Bausparen', 'Sparen & Vorsorge',
+              ziel: Importziel.zahlungen, vertrag: 'Bausparvertrag'),
+        ],
+        zeilen: [
+          _zeile(1, giro, tag(2026, 2, 3), -100, 'Bausparen Februar'),
+          _zeile(2, tagesgeld, tag(2026, 2, 4), 100, 'Eingang'),
+        ],
+      ));
+      _pruefe(alle[1]!,
+          stufe: '3', status: Importstatus.neuZahlungen, kategorie: 'Sparen & Vorsorge');
+      expect((alle[1]!.vertrag, alle[1]!.paarart), ('Bausparvertrag', Paarart.stimmig));
+      _pruefe(alle[2]!, stufe: '3', typ: _zugang, kategorie: 'Umbuchung', gegenkonto: giro);
+    });
+
+    test('mit nur einem Konto wie bisher', () {
+      final alle = _einordnen(_lage(
+        konten: [_giro],
+        stichworte: [_stichwort(6, 'Übertrag', 'Umbuchung', gegenkonto: giro)],
+        zeilen: [
+          _zeile(1, giro, tag(2026, 5, 4), 500, 'Übertrag Tagesgeld'),
+          _zeile(2, giro, tag(2026, 5, 6), -500, 'Übertrag Tagesgeld'),
+          _zeile(3, giro, tag(2026, 5, 7), -40, 'Vereinskasse',
+              kategorieManuell: 'Hobby', gegenkontoManuell: giro),
+        ],
+      ));
+      _pruefe(alle[1]!, stufe: '7', typ: _zugang, kategorie: 'Umbuchung');
+      _pruefe(alle[2]!, stufe: '7', typ: _abgang, kategorie: 'Umbuchung');
+      _pruefe(alle[3]!, stufe: '1', typ: _ausgabe, kategorie: 'Hobby');
+      for (final z in alle.values) {
+        ohnePaar(z);
+      }
+    });
+
+    test('eigenes Konto als Gegenkonto und Umbuchungs-Stichwort zugleich', () {
+      final alle = _einordnen(lage(m: 6, stichworte: [ruecklage], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 6, 4), 100, 'Übertrag Rücklage Juni',
+            gegenkontoManuell: tagesgeld),
+        _zeile(2, giro, tag(2026, 6, 3), -100, 'Dauerauftrag'),
+      ]));
+      _pruefe(alle[1]!, stufe: '5', typ: _zugang, kategorie: 'Umbuchung');
+      ohnePaar(alle[1]!);
+      _pruefe(alle[2]!, stufe: '8', status: Importstatus.kategorieFehlt);
+      ohnePaar(alle[2]!);
+    });
+
+    test('Zinsen, die ein Umbuchungs-Stichwort des eigenen Kontos treffen: still Umbuchung', () {
+      final z = _einordnen(lage(m: 12, stichworte: [
+        _stichwort(8, 'Tagesgeld', 'Umbuchung', gegenkonto: tagesgeld),
+      ], zeilen: [
+        _zeile(1, tagesgeld, tag(2026, 12, 31), 18.40, 'Zinsen Tagesgeld 2026'),
+      ]))[1]!;
+      _pruefe(z, stufe: '5', typ: _zugang, kategorie: 'Umbuchung');
+    });
+
+    test('Eingang auf dem Gemeinschaftskonto mit Umbuchungs-Stichwort: still Umbuchung', () {
+      final konten = [_giro, _haushalt];
+      final z = _einordnen(lage(
+        konten: konten,
+        m: 5,
+        stichworte: [_stichwort(10, 'Haushaltsgeld', 'Umbuchung', gegenkonto: haushalt)],
+        buchungen: [
+          _buchung(8, giro, tag(2026, 5, 1), -400, _abgang, gegenkonto: haushalt),
+          _buchung(9, haushalt, tag(2026, 5, 1), 400, _zugang, gegenkonto: giro),
+        ],
+        belegt: {buchungN(8), buchungN(9)},
+        zeilen: [_zeile(7, haushalt, tag(2026, 5, 3), 400, 'Dauerauftrag Haushaltsgeld')],
+      ))[7]!;
+      _pruefe(z, stufe: '5', typ: _zugang, kategorie: 'Umbuchung');
+      ohnePaar(z);
+      expect(z.fensterZwilling, isNull);
+    });
+
+    test('der höhere Grad der Abbuchung nimmt einer anderen Zeile das Paar', () {
+      final alle = _einordnen(lage(
+        konten: [_giro, _tagesgeld, _haushalt],
+        stichworte: [ruecklage, _stichwort(2, 'Bäckerei', 'Lebensmittel')],
+        zeilen: [
+          _zeile(1, tagesgeld, tag(2026, 3, 10), -100, 'Übertrag Rücklage zurück'),
+          _zeile(4, haushalt, tag(2026, 3, 10), -100, 'Bäckerei Müller'),
+          _zeile(2, giro, tag(2026, 3, 11), 100, 'Eingang'),
+        ],
+      ));
+      _pruefe(alle[1]!, stufe: '4→5', typ: _abgang, kategorie: 'Umbuchung', halt: Halt.moeglich);
+      _pruefe(alle[2]!, stufe: '4→8', status: Importstatus.kategorieFehlt, halt: Halt.moeglich);
+      expect(alle[2]!.zuteilung!.kandidat, zeileN(1));
+      _pruefe(alle[4]!, stufe: '7', typ: _ausgabe, kategorie: 'Lebensmittel');
+      ohnePaar(alle[4]!);
+      expect(zuordnungUebernehmbar(alle[4]!), isTrue);
+    });
+
+    test('ein Stichwort außerhalb der Ausgaben ändert die Frage aufs Sparkonto nicht', () {
+      final konten = [_giro, _tagesgeld, tagesgeldB];
+      final l = lage(
+        konten: konten,
+        m: 10,
+        stichworte: [_stichwort(9, 'Zinsgutschrift', 'Kapitalerträge', gegenkonto: tagesgeld)],
+        zeilen: [
+          _zeile(1, tagesgeld, tag(2026, 10, 10), -500, 'Zinsgutschrift Umbuchung'),
+          _zeile(2, tagesgeldB.id, tag(2026, 10, 11), 500, 'Eingang', gegenkontoManuell: tagesgeld),
+        ],
+      );
+      final alle = _einordnen(l);
+      _pruefe(alle[1]!,
+          stufe: '3',
+          status: Importstatus.kategorieFehlt,
+          gegenkonto: tagesgeldB.id,
+          grund: Kategoriegrund.gegenseiteUnklar,
+          anlass: Uebertragsgrund.abgangAufSparkonto);
+      _pruefe(alle[2]!, stufe: '3', typ: _zugang, kategorie: 'Umbuchung', gegenkonto: tagesgeld);
+    });
+
+    test('eine Gebühr auf der Karte, deren Text das Stichwort der Abrechnung trifft, wird still '
+        'Umbuchung', () {
+      // Das Stichwort für die Abrechnung auf dem Giro nennt die Karte selbst.
+      // Eine Gebühr auf der Karte mit demselben Wort gilt deshalb als Geld
+      // zwischen den eigenen Konten und zählt nicht als Ausgabe.
+      final karte = _stichwort(1, 'VISA', 'Umbuchung', gegenkonto: visa);
+      final l = lage(konten: [_giro, _visa], m: 5, stichworte: [karte], zeilen: [
+        _zeile(1, visa, tag(2026, 5, 20), -30, 'Visa Jahresgebuehr'),
+      ]);
+      final z = _einordnen(l)[1]!;
+      _pruefe(z, stufe: '5', typ: _abgang, kategorie: 'Umbuchung');
+      ohnePaar(z);
+      expect(z.stichwort?.id, karte.id);
     });
   });
 }

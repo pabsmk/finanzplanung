@@ -28,6 +28,7 @@ class Posten {
     this.beginn,
     this.ende,
     this.notiz = '',
+    this.zielkontoId,
   });
 
   /// `null`, solange der Posten noch nicht gespeichert ist.
@@ -43,6 +44,11 @@ class Posten {
   final DateTime? beginn;
   final DateTime? ende;
   final String notiz;
+
+  /// Nur bei Ausgaben: das eigene Konto, auf dem das Geld liegen bleibt (etwa
+  /// eine Sparrate aufs Tagesgeld), sonst `null`. Es gilt für den ganzen
+  /// Betragsverlauf. Einnahmen haben nie eines.
+  final int? zielkontoId;
 }
 
 /// Lesen und Ändern der wiederkehrenden Einnahmen und Ausgaben.
@@ -119,12 +125,19 @@ class PostenRepository {
                       beginn: z.beginn,
                       ende: z.ende,
                       notiz: z.notiz,
+                      zielkontoId: z.zielkontoId,
                     ),
                 ]),
       };
 
   /// Legt den Posten an (ohne [Posten.id]) oder ändert den vorhandenen.
-  Future<void> speichern(Posten p) async {
+  ///
+  /// Das Zielkonto einer Ausgabe schreibt es nur mit [mitZielkonto] – dann
+  /// genau den Wert aus [Posten.zielkontoId], auch `null` zum Entfernen.
+  /// Sonst bleibt die Spalte, wie sie ist (beim Anlegen leer): So verliert
+  /// kein Aufrufer, der das Zielkonto nicht kennt, ein gespeichertes still.
+  /// Bei Einnahmen schreibt es nie eines.
+  Future<void> speichern(Posten p, {bool mitZielkonto = false}) async {
     final id = p.id;
     switch (p.art) {
       case Postenart.einnahme:
@@ -152,6 +165,7 @@ class PostenRepository {
           beginn: Value(p.beginn),
           ende: Value(p.ende),
           notiz: Value(p.notiz),
+          zielkontoId: mitZielkonto ? Value(p.zielkontoId) : const Value.absent(),
         );
         if (id == null) {
           await _db.into(_db.ausgaben).insert(daten);
@@ -288,11 +302,22 @@ class PostenRepository {
   /// Rechnung genau dieselbe bleibt –, seine eigenen Betragsänderungen hängen
   /// am ersten. Sind die Einträge keine zusammenführbare Kette mehr, wirft es
   /// [PostenketteGeaendert] und ändert nichts.
+  ///
+  /// Eine Kette bilden nur Ausgaben mit demselben Zielkonto (oder alle ohne):
+  /// Das Zielkonto gilt für den ganzen Verlauf, also bleibt es nach dem
+  /// Zusammenführen eindeutig dasjenige aller Glieder.
   Future<int> zusammenfuehren(Postenart art, List<int> ids) => _db.transaction(() async {
         final (posten, staende) = await _postenMitStaenden(art);
-        final ketten = zusammenfuehrbareKetten([
-          for (final p in posten) _pruefposten(p, staende[p.id] ?? const []),
-        ]);
+        final jeZielkonto = <int?, List<Posten>>{};
+        for (final p in posten) {
+          (jeZielkonto[p.zielkontoId] ??= []).add(p);
+        }
+        final ketten = [
+          for (final gruppe in jeZielkonto.values)
+            ...zusammenfuehrbareKetten([
+              for (final p in gruppe) _pruefposten(p, staende[p.id] ?? const []),
+            ]),
+        ];
         bool gleich(List<Pruefposten> kette) =>
             kette.length == ids.length &&
             [for (final (i, g) in kette.indexed) g.id == ids[i]].every((ja) => ja);
@@ -396,6 +421,7 @@ class PostenRepository {
                 beginn: z.beginn,
                 ende: z.ende,
                 notiz: z.notiz,
+                zielkontoId: z.zielkontoId,
               ),
           ],
           staende,

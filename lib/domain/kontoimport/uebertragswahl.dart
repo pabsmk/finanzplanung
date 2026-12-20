@@ -467,6 +467,9 @@ Bewegungsaenderung? gegenkontoBeimUebernehmen(Uebertragslage lage, Zuordnung z) 
 /// Zugangsseite.
 /// [kategorie]: bei Umschichten die der gebuchten Abgangsseite, bei Sparrate
 /// die der Sparrate, sonst null.
+/// [stichwortumbuchung]: bei „Kein Übertrag“ die Umbuchung, die die
+/// Einordnung danach trotzdem bucht, weil das Stichwort der Zeile es so sagt;
+/// sonst null.
 typedef Wirkungszeile = ({
   Uebertragsziel ziel,
   bool ohneAndereSeite,
@@ -480,10 +483,13 @@ typedef Wirkungszeile = ({
   String? textAndereSeite,
   ({String typ, String kategorie, String text})? zugangGebucht,
   bool zahlungWirdUmbuchung,
+  Stichwortumbuchung? stichwortumbuchung,
 });
 
 /// Die Bausteine des Satzes zur Wahl [w]; null, solange sie nicht vollständig
-/// ist.
+/// ist. Merkt sich „Kein Übertrag“ die Zeile von [z] selbst, sagt die
+/// Einordnung dieser Zeile mit „ausdrücklich keinem“ Gegenkonto, ob sie
+/// danach wegen ihres Stichworts doch als Umbuchung gebucht wird.
 Wirkungszeile? wirkungszeile(Uebertragslage lage, Zuordnung z, Wahl w) {
   if (!wahlVollstaendig(lage, z, w)) return null;
   final zeile = _alsKnoten(z.zeileId);
@@ -525,6 +531,10 @@ Wirkungszeile? wirkungszeile(Uebertragslage lage, Zuordnung z, Wahl w) {
         : null,
     zahlungWirdUmbuchung:
         w.ziel == Uebertragsziel.umschichten && ab != null && ab.art == Knotenart.zahlung,
+    stichwortumbuchung:
+        w.ziel == Uebertragsziel.keinUebertrag && (w.keinUebertragAn ?? z.zeileId) == z.zeileId
+            ? stichwortumbuchungNachKeinemGegenkonto(lage, z)
+            : null,
   );
 }
 

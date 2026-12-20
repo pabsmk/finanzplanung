@@ -43,6 +43,104 @@ int? abweichungCent(
       centVon(kontostandAm(anfang, bewegungen, abgleich.datum)!);
 }
 
+/// Wie ein Konto am Ende eines Tags zur Summe der Konten steht.
+enum Kontozustand {
+  /// Das Konto hat noch keinen Anfangsstand; über seinen Stand ist nichts bekannt.
+  ohneStand,
+
+  /// Der Anfangsstand gilt erst nach dem Folgetag des Tags.
+  beginntSpaeter,
+
+  /// Das Konto hat am Ende des Tags einen Stand und gehört zur Summe –
+  /// auch wenn es geschlossen ist.
+  zaehlt,
+}
+
+/// Der Zustand des Kontos am Ende von [tag]. Ohne Anfang steht es ohne
+/// Stand. Der Anfangsstand ist zugleich der Stand am Ende des Vortags des
+/// Anfangsdatums; das Konto zählt deshalb, sobald das Anfangsdatum höchstens
+/// der Folgetag von [tag] ist, sonst beginnt es später. Das passt genau dazu,
+/// wann [kontostandAm] einen Stand liefert. Ob das Konto geschlossen ist,
+/// ändert nichts.
+Kontozustand kontozustandAm(Kontoanfang? anfang, DateTime tag) {
+  if (anfang == null) return Kontozustand.ohneStand;
+  return nurDatum(anfang.am).isAfter(plusTage(nurDatum(tag), 1))
+      ? Kontozustand.beginntSpaeter
+      : Kontozustand.zaehlt;
+}
+
+/// Ob ein Konto am Ende von [tag] geschlossen ist: Es wurde an diesem Tag oder
+/// früher geschlossen. Ohne [geschlossenAm] ist es offen.
+bool geschlossenAmTag(DateTime? geschlossenAm, DateTime tag) =>
+    geschlossenAm != null && !nurDatum(geschlossenAm).isAfter(nurDatum(tag));
+
+/// Der Stand laut Bank am Ende von [tag], in Cent; `null`, wenn es keinen gibt.
+///
+/// Nur ein Konto, das an diesem Tag zählt, hat einen. Belegt wird er durch
+/// einen Abgleich an genau diesem Tag (bei mehreren der mit der größeren id),
+/// sonst durch den Anfangsstand, wenn [tag] der Vortag des Anfangsdatums ist.
+/// Ein Abgleich am selben Tag geht dem Anfangsstand vor, weil er der spätere
+/// Eintrag des Nutzers ist.
+///
+/// Ist das Konto am [tag] oder früher geschlossen ([geschlossenAm]), gilt
+/// stattdessen: Bei einem rechnerischen Stand von 0 ([rechnerischCent]) ist
+/// der Stand laut Bank 0 – ein aufgelöstes Konto hat bei der Bank nichts
+/// mehr. Bei jedem anderen rechnerischen Stand, und wenn er nicht übergeben
+/// ist, gibt es keinen Stand laut Bank; dann fehlt im Haushaltsbuch noch eine
+/// Bewegung, und das Konto muss gemeldet werden.
+int? standLautBankAm(
+  Kontoanfang? anfang,
+  Iterable<Kontoabgleich> abgleiche,
+  DateTime tag, {
+  DateTime? geschlossenAm,
+  int? rechnerischCent,
+}) {
+  if (kontozustandAm(anfang, tag) != Kontozustand.zaehlt) return null;
+  final t = nurDatum(tag);
+  if (geschlossenAmTag(geschlossenAm, t)) return rechnerischCent == 0 ? 0 : null;
+  Kontoabgleich? treffer;
+  for (final a in abgleiche) {
+    if (nurDatum(a.datum) == t && (treffer == null || a.id > treffer.id)) treffer = a;
+  }
+  if (treffer != null) return centVon(treffer.kontostand);
+  return nurDatum(anfang!.am) == plusTage(t, 1) ? centVon(anfang.stand) : null;
+}
+
+/// Der jüngste Stand laut Bank eines Kontos mit seinem Tag; `null` ohne
+/// Anfang und wenn bis [bis] (einschließlich) keiner vorliegt.
+///
+/// In Frage kommen der Anfangsstand mit dem Vortag des Anfangsdatums als Tag
+/// und die Abgleiche ab diesem Vortag; ältere Abgleiche gehören zu einer Zeit,
+/// in der das Konto noch nicht zählt, wie bei [standLautBankAm]. Es gilt der
+/// mit dem spätesten Tag; am selben Tag geht ein Abgleich dem Anfangsstand vor
+/// und unter Abgleichen der mit der größeren id – dieselbe Reihenfolge wie bei
+/// [standLautBankAm]. Stände nach [bis] zählen nicht, damit ein künftiger
+/// Anfangsstand oder ein im Voraus eingetragener Abgleich keinen Stand
+/// vortäuscht, den es noch nicht gibt.
+({DateTime tag, double stand})? letzterStandLautBank(
+  Kontoanfang? anfang,
+  Iterable<Kontoabgleich> abgleiche, {
+  DateTime? bis,
+}) {
+  if (anfang == null) return null;
+  final grenze = bis == null ? null : nurDatum(bis);
+  bool erlaubt(DateTime d) => grenze == null || !d.isAfter(grenze);
+
+  final vortag = plusTage(nurDatum(anfang.am), -1);
+  if (!erlaubt(vortag)) return null;
+  Kontoabgleich? bester;
+  for (final a in abgleiche) {
+    final d = nurDatum(a.datum);
+    if (d.isBefore(vortag) || !erlaubt(d)) continue;
+    if (bester == null || _vergleicheAbgleiche(a, bester) > 0) bester = a;
+  }
+  // Jeder verbliebene Abgleich liegt am Vortag oder später und geht damit dem
+  // Anfangsstand vor.
+  return bester == null
+      ? (tag: vortag, stand: anfang.stand)
+      : (tag: nurDatum(bester.datum), stand: bester.kontostand);
+}
+
 /// Eine Bewegung mit dem Stand nach ihr; [stand] ist `null` ohne Anfang.
 typedef Verlaufszeile = ({Kontobewegung bewegung, double? stand});
 

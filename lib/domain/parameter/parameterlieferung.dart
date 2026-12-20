@@ -209,6 +209,96 @@ Parameterherkunft herkunft({
   return geliefert.vorlaeufig ? Parameterherkunft.vorlaeufig : Parameterherkunft.geliefert;
 }
 
+/// Die Lieferungen, die eingespielt, aber noch nicht gemeldet sind: mit einer
+/// Nummer über [gemeldet] bis einschließlich [eingespielt].
+Iterable<Parameterlieferung> offeneLieferungen(
+  List<Parameterlieferung> lieferungen, {
+  required int gemeldet,
+  required int eingespielt,
+}) =>
+    lieferungen.where((l) => l.nummer > gemeldet && l.nummer <= eingespielt);
+
+/// Was die Lieferungen mit einer Nummer über [gemeldet] bis einschließlich
+/// [eingespielt] für [jahr] gegenüber dem Stand der früheren Lieferungen ändern.
+/// Jede Liste ist nach dem Schlüssel sortiert; ein Schlüssel steht in höchstens
+/// einer von ihnen.
+class Lieferaenderung {
+  const Lieferaenderung({
+    required this.erstmals,
+    required this.bestaetigt,
+    required this.berichtigt,
+    required this.neu,
+  });
+
+  /// Keine frühere Lieferung kannte das Jahr: Alle seine Werte sind neu
+  /// eingetragen, die Listen bleiben dann leer.
+  final bool erstmals;
+
+  /// Schlüssel, deren Wert gleich geblieben ist und nicht mehr vorläufig ist.
+  final List<String> bestaetigt;
+
+  /// Schlüssel, deren gelieferter Wert sich geändert hat.
+  final List<String> berichtigt;
+
+  /// Schlüssel, für die es im Jahr vorher keinen gelieferten Wert gab.
+  final List<String> neu;
+}
+
+/// Vergleicht je Schlüssel, den eine noch nicht gemeldete Lieferung für
+/// [jahr] nennt, den jüngsten gelieferten Wert bis zur Lieferung [gemeldet]
+/// mit dem bis zur Lieferung [eingespielt]. Nennt keine Lieferung dazwischen
+/// das Jahr, ist nichts zu melden; kannte keine frühere Lieferung das Jahr,
+/// ist es erstmals eingetragen. Sonst steht jeder Schlüssel höchstens einmal
+/// da: als neu, als berichtigt (andere Zahl) oder als bestätigt (gleiche Zahl,
+/// nicht mehr vorläufig). Die Reihenfolge von [lieferungen] spielt keine Rolle.
+Lieferaenderung lieferaenderung({
+  required int jahr,
+  required List<Parameterlieferung> lieferungen,
+  required int gemeldet,
+  required int eingespielt,
+}) {
+  const nichts = Lieferaenderung(erstmals: false, bestaetigt: [], berichtigt: [], neu: []);
+  final offen = [
+    for (final l in offeneLieferungen(lieferungen, gemeldet: gemeldet, eingespielt: eingespielt))
+      if (l.jahre.containsKey(jahr)) l,
+  ];
+  if (offen.isEmpty) return nichts;
+  final vorher = [
+    for (final l in lieferungen)
+      if (l.nummer <= gemeldet) l,
+  ];
+  if (!vorher.any((l) => l.jahre.containsKey(jahr))) {
+    return const Lieferaenderung(erstmals: true, bestaetigt: [], berichtigt: [], neu: []);
+  }
+  final nachher = [
+    for (final l in lieferungen)
+      if (l.nummer <= eingespielt) l,
+  ];
+  final schluessel = {
+    for (final l in offen)
+      for (final w in l.jahre[jahr]!) w.schluessel,
+  }.toList()
+    ..sort();
+  final bestaetigt = <String>[], berichtigt = <String>[], neu = <String>[];
+  for (final k in schluessel) {
+    final alt = gelieferterWert(k, jahr, vorher);
+    final jetzt = gelieferterWert(k, jahr, nachher)!;
+    if (alt == null) {
+      neu.add(k);
+    } else if (!gleicherParameterwert(alt.wert, jetzt.wert)) {
+      berichtigt.add(k);
+    } else if (alt.vorlaeufig && !jetzt.vorlaeufig) {
+      bestaetigt.add(k);
+    }
+  }
+  return Lieferaenderung(
+    erstmals: false,
+    bestaetigt: bestaetigt,
+    berichtigt: berichtigt,
+    neu: neu,
+  );
+}
+
 /// Wie ein Parameter in einem Jahr gegenüber dem Vorjahr steht – in der
 /// Reihenfolge, in der die Übersicht die Zeilen zeigt.
 enum Vergleichsstatus { vorlaeufig, ohneStand, beibehalten, eigenerWert, geaendert, unveraendert }

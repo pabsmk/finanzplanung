@@ -180,7 +180,12 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
         ),
       ]),
       ..._bereichswahl(),
-      _Positionstabelle(positionen: positionen, onTap: (p) => _zeige(PositionDialog(bisher: p))),
+      _Positionstabelle(
+        positionen: positionen,
+        // Solange die Konten laden, steht die Tabelle ohne Hinweis da.
+        neuer: ref.watch(kontostandNeuerProvider).value ?? const {},
+        onTap: (p) => _zeige(PositionDialog(bisher: p)),
+      ),
       const SizedBox(height: Mass.abstand24),
       Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -273,11 +278,16 @@ class _VermoegenScreenState extends ConsumerState<VermoegenScreen> {
   }
 }
 
-/// Tabelle nach dem Figma-Baustein „Tabelle/Vermögenszeile“.
+/// Tabelle nach dem Figma-Baustein „Tabelle/Vermögenszeile“. Kennt das
+/// verknüpfte Konto einer Position einen neueren Stand laut Bank, steht unter
+/// „Stand per“ „Kontostand neuer“ mit diesem Stand als Tooltip.
 class _Positionstabelle extends StatelessWidget {
-  const _Positionstabelle({required this.positionen, required this.onTap});
+  const _Positionstabelle({required this.positionen, required this.neuer, required this.onTap});
 
   final List<VermoegenZeile> positionen;
+
+  /// Je Positions-id der neuere Stand laut Bank (siehe [kontostandNeuerProvider]).
+  final Map<int, StandLautBank> neuer;
   final ValueChanged<VermoegenZeile> onTap;
 
   @override
@@ -290,28 +300,51 @@ class _Positionstabelle extends StatelessWidget {
       zeilenhoehe: 56,
       mindestbreite: 960,
       leerText: 'Noch keine Vermögenspositionen erfasst.',
-      spalten: const [
-        Tabellenspalte('Position'),
-        Tabellenspalte('Art', breite: 150),
-        Tabellenspalte('Stand', breite: 120, rechts: true),
-        Tabellenspalte('Stand per', breite: 96),
-        Tabellenspalte('Liquide', breite: 90),
-        Tabellenspalte('Notiz', breite: 220),
-        Tabellenspalte('', breite: 20),
+      spalten: [
+        const Tabellenspalte('Position'),
+        const Tabellenspalte('Art', breite: 150),
+        const Tabellenspalte('Stand', breite: 120, rechts: true),
+        // Nur mit dem Hinweis „Kontostand neuer“ breiter, denn in 96 passt er
+        // nicht ganz; ohne ihn bleibt die Tabelle, wie sie war.
+        Tabellenspalte('Stand per', breite: neuer.isEmpty ? 96 : 112),
+        const Tabellenspalte('Liquide', breite: 90),
+        const Tabellenspalte('Notiz', breite: 220),
+        const Tabellenspalte('', breite: 20),
       ],
       zeilen: positionen.length,
       onTap: (i) => onTap(positionen[i]),
       zellen: (context, i) {
         final p = positionen[i];
         final standPer = p.standPer;
+        final datum = Text(
+          standPer == null ? '–' : datumText(standPer),
+          style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+        );
+        final bank = neuer[p.id];
         return [
           Zweizeilig(p.bezeichnung, p.institut),
           Text(p.art, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
           Text(euro(p.stand), style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer)),
-          Text(
-            standPer == null ? '–' : datumText(standPer),
-            style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
-          ),
+          if (bank == null)
+            datum
+          else
+            // Wie eine zweizeilige Zelle; der Tooltip gehört nur zum Hinweis.
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                datum,
+                Tooltip(
+                  message: standLautBankText(bank),
+                  child: Text(
+                    'Kontostand neuer',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodySmall?.copyWith(color: AppFarben.statusWarnung),
+                  ),
+                ),
+              ],
+            ),
           StatusChip(
             typ: p.liquide ? StatusTyp.positiv : StatusTyp.neutral,
             text: p.liquide ? 'Ja' : 'Nein',
@@ -376,7 +409,11 @@ class _Sparzieltabelle extends StatelessWidget {
               const SizedBox(width: Mass.abstand8),
               SizedBox(
                 width: 44,
-                child: Text(prozent(stand.fortschritt), textAlign: TextAlign.right, style: sekundaer),
+                child: Text(
+                  prozent(stand.fortschritt),
+                  textAlign: TextAlign.right,
+                  style: sekundaer,
+                ),
               ),
             ],
           ),

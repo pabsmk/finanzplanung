@@ -47,7 +47,8 @@ Gegenkontoangebot gegenkontoangebot({
 /// [angebot]s. Ein [wert] außerhalb des Angebots steht trotzdem als gewählter
 /// Eintrag da, ein unbekannter als „unbekanntes Konto“. Mit [hinweis] ist das
 /// Feld Pflicht: Es hat kein „–“, zeigt leer „Bitte wählen“ und darunter
-/// klein den Hinweis. [hilfetext] steht wie bei jedem Feld darunter.
+/// klein den Hinweis. [hilfetext] steht wie bei jedem Feld darunter, auf
+/// höchstens [hilfezeilen] Zeilen.
 class Gegenkontofeld extends StatelessWidget {
   const Gegenkontofeld({
     super.key,
@@ -56,6 +57,7 @@ class Gegenkontofeld extends StatelessWidget {
     required this.onChanged,
     this.hilfetext,
     this.hinweis,
+    this.hilfezeilen = 3,
   });
 
   final Gegenkontoangebot angebot;
@@ -64,6 +66,7 @@ class Gegenkontofeld extends StatelessWidget {
   final int? wert;
   final ValueChanged<int?> onChanged;
   final String? hilfetext, hinweis;
+  final int hilfezeilen;
 
   @override
   Widget build(BuildContext context) {
@@ -83,7 +86,7 @@ class Gegenkontofeld extends StatelessWidget {
       decoration: InputDecoration(
         labelText: 'Gegenkonto',
         helperText: leer ? hinweis : hilfetext,
-        helperMaxLines: 3,
+        helperMaxLines: hilfezeilen,
         helperStyle: leer
             ? Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer)
             : null,

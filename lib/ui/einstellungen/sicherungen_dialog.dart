@@ -78,7 +78,9 @@ String sicherungsbeschreibung(Sicherung s) {
 /// Text des Info-Bands für eine ältere Sicherung mit dem Stand [stand];
 /// null, wenn die Sicherung nicht älter ist. Eine Sicherung aus der Zeit vor
 /// den Konten nennt das Konto, das die Umstellung anlegt, bei dem Namen, den
-/// sie ihm gibt – nicht beim heutigen Namen dieses Kontos.
+/// sie ihm gibt – nicht beim heutigen Namen dieses Kontos – und sagt, dass mit
+/// den Konten auch die Zielkonten der Sparraten und die Konten an den
+/// Vermögenspositionen verloren gehen.
 @visibleForTesting
 String? umstellungsband(int stand, {int schema = AppDatenbank.schema}) {
   if (stand <= 0 || stand >= schema) return null;
@@ -88,7 +90,8 @@ String? umstellungsband(int stand, {int schema = AppDatenbank.schema}) {
         'und Zahlungen stehen dann bei einem einzigen Konto „$bestandskontoName“. Deine '
         'Konten, Anfangsstände, Abgleiche, gemerkten Spalten und der Importverlauf sind '
         'nicht mehr da – schon Übernommenes erscheint beim nächsten Einlesen wieder als '
-        '„bereits erfasst“.';
+        '„bereits erfasst“. Zielkonten von Sparraten und Verknüpfungen von '
+        'Vermögenspositionen fehlen danach.';
   }
   return 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
       'Wiederherstellen stellt die App sie auf den heutigen Stand um.';

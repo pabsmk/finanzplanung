@@ -7,7 +7,6 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
-import '../../domain/konten/konten.dart' show istSparkonto;
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../design/tokens.dart';
 import '../haushaltsbuch/konten_anbieter.dart';
@@ -22,6 +21,7 @@ import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/verlaufstexte.dart';
+import '../widgets/zielkontofeld.dart';
 import '../zahlungen/zahlungshinweise.dart' show kontosatzLoeschen;
 import 'vertraege_anbieter.dart';
 
@@ -402,81 +402,22 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
   Widget? _zielkontofeldBauen({
     required bool mehrere,
     required List<KontoZeile>? konten,
-    required TextTheme text,
   }) {
-    if (!mehrere || konten == null) return null;
     final gespeichert = widget.bisher?.zielkontoId;
-    final offen = [
-      for (final k in konten)
-        if (istSparkonto(k.art) && k.geschlossenAm == null) k,
-    ];
-    if (offen.isEmpty && gespeichert == null) return null;
-    bool mitAnfangsstand(KontoZeile k) => k.anfangsstand != null && k.anfangsstandAm != null;
-    final angeboten = {
-      for (final k in offen)
-        if (mitAnfangsstand(k)) k.id,
-    };
-    // Ein gespeichertes Zielkonto, das nicht angeboten würde, bleibt als
-    // letzter Eintrag stehen.
-    final bleibt = gespeichert != null && !angeboten.contains(gespeichert) ? gespeichert : null;
-    final grau = text.bodyMedium?.copyWith(color: AppFarben.textTertiaer);
-    final eintraege = <(String, DropdownMenuItem<int?>)>[
-      ('–', const DropdownMenuItem(value: null, child: Text('–'))),
-      for (final k in offen)
-        if (mitAnfangsstand(k))
-          (
-            k.name,
-            DropdownMenuItem(
-                value: k.id, child: Text(k.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
-          )
-        else if (k.id != bleibt)
-          (
-            k.name,
-            DropdownMenuItem(
-              value: k.id,
-              enabled: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(k.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: grau),
-                  Text(
-                    'Trag zuerst einen Anfangsstand ein',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodySmall?.copyWith(color: AppFarben.textTertiaer),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      if (bleibt != null)
-        (
-          kontoAnzeigeZuId(bleibt, konten),
-          DropdownMenuItem(
-            value: bleibt,
-            child: Text(kontoAnzeigeZuId(bleibt, konten),
-                maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-        ),
-    ];
+    if (konten == null ||
+        !zielkontofeldSichtbar(mehrere: mehrere, konten: konten, gespeichert: gespeichert)) {
+      return null;
+    }
     return Formularzeile(felder: [
-      DropdownButtonFormField<int?>(
-        isExpanded: true,
-        icon: const Icon(Icons.keyboard_arrow_down, size: 20),
-        initialValue: _zielkonto,
-        decoration: const InputDecoration(
-          labelText: 'Zielkonto (optional)',
-          helperText: 'Das Sparkonto, auf das dieser Vertrag einzahlt. Dann erkennt die App die '
-              'Gutschrift dort als Teil der Sparrate.',
-          helperMaxLines: 2,
-        ),
-        items: [for (final (_, eintrag) in eintraege) eintrag],
-        // Im Feld steht der Name einzeilig, auch für einen grauen Eintrag.
-        selectedItemBuilder: (_) => [
-          for (final (name, _) in eintraege)
-            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        ],
+      Zielkontofeld(
+        konten: konten,
+        gespeichert: gespeichert,
+        wert: _zielkonto,
+        hilfetext: 'Das Sparkonto, auf das dieser Vertrag einzahlt. Dann erkennt die App die '
+            'Gutschrift dort als Teil der Sparrate. Sie bleibt Ausgabe in Budget und '
+            'Sparquote, senkt den geplanten Kontostand aber nicht.',
+        // Zwei Sätze brauchen im schmalen Fenster drei Zeilen.
+        hilfezeilen: 3,
         onChanged: (id) => _zielkonto = id,
       ),
     ]);
@@ -516,7 +457,6 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     final zielkontofeld = _zielkontofeldBauen(
       mehrere: mehrere,
       konten: kontenWert.isLoading || kontenWert.hasError ? null : kontenWert.value,
-      text: text,
     );
     _zielkontofeld = zielkontofeld != null;
     final mitBeitraegen = eintrag != null && eintrag.beitraege.isNotEmpty;

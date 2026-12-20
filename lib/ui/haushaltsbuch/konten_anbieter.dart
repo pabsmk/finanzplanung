@@ -45,12 +45,47 @@ final mehrereKontenProvider = Provider<bool>((ref) {
   return (konten.value?.length ?? 0) >= 2;
 });
 
+/// Der Anfangsstand eines Kontos für die Rechnungen; `null`, solange Betrag
+/// oder Datum fehlen – ein halber Anfangsstand gilt wie keiner.
+Kontoanfang? kontoanfangVon(KontoZeile k) => k.anfangsstand == null || k.anfangsstandAm == null
+    ? null
+    : (stand: k.anfangsstand!, am: nurDatum(k.anfangsstandAm!));
+
+/// Ob mindestens ein Konto, offen oder geschlossen, einen Anfangsstand mit
+/// Betrag und Datum hat. Erst dann erscheint, was Konten voraussetzt. Solange
+/// die Konten laden oder nicht lesbar sind: false – wie bei
+/// [mehrereKontenProvider] zählt ein alter Wert dann nicht.
+final kontoMitAnfangsstandProvider = Provider<bool>((ref) {
+  final konten = ref.watch(kontenProvider);
+  if (konten.isLoading || konten.hasError) return false;
+  return (konten.value ?? const <KontoZeile>[]).any((k) => kontoanfangVon(k) != null);
+});
+
 final kontoabgleicheRepositoryProvider = Provider<KontoabgleicheRepository>(
     (ref) => KontoabgleicheRepository(ref.watch(datenbankProvider)));
 
 /// Alle Abgleiche nach (konto_id, datum).
 final kontoabgleicheProvider = StreamProvider<List<KontoabgleichZeile>>(
     (ref) => ref.watch(kontoabgleicheRepositoryProvider).beobachteAbgleiche());
+
+/// Je Konto-id seine Abgleiche in der Reihenfolge von [abgleiche], mit dem
+/// Tag ohne Uhrzeit; ein Konto ohne Abgleich fehlt. Jeder Aufruf liefert neue
+/// Listen.
+Map<int, List<Kontoabgleich>> abgleicheNachKonto(Iterable<KontoabgleichZeile> abgleiche) {
+  final ergebnis = <int, List<Kontoabgleich>>{};
+  for (final a in abgleiche) {
+    ergebnis
+        .putIfAbsent(a.kontoId, () => [])
+        .add((id: a.id, datum: nurDatum(a.datum), kontostand: a.kontostand));
+  }
+  return ergebnis;
+}
+
+/// Das eigene Konto einer Buchung oder Zahlung mit der Kontospalte [kontoId]:
+/// Eine leere Kontospalte gehört zum Konto aus der Umstellung [bestand]; ohne
+/// dieses hat sie kein Konto.
+int? eigenesKonto(int? kontoId, int? bestand) =>
+    bestand == null ? kontoId : kontoVon(kontoId, bestand);
 
 /// Alle Einlesevorgänge nach id.
 final importlaeufeProvider = StreamProvider<List<ImportlaufZeile>>((ref) {
@@ -72,12 +107,11 @@ Map<int, List<Kontobewegung>> bewegungenJeKonto(
 ) {
   final bestand = bestandskontoId(_kerne(konten));
   final ergebnis = <int, List<Kontobewegung>>{for (final k in konten) k.id: []};
-  int? kontoDer(int? kontoId) => bestand == null ? kontoId : kontoVon(kontoId, bestand);
   for (final b in buchungen) {
-    ergebnis[kontoDer(b.kontoId)]?.add(kontobewegungAusBuchung(b));
+    ergebnis[eigenesKonto(b.kontoId, bestand)]?.add(kontobewegungAusBuchung(b));
   }
   for (final z in zahlungen) {
-    ergebnis[kontoDer(z.kontoId)]?.add(kontobewegungAusZahlung(z));
+    ergebnis[eigenesKonto(z.kontoId, bestand)]?.add(kontobewegungAusZahlung(z));
   }
   return ergebnis;
 }
@@ -149,12 +183,7 @@ final kontostaendeProvider = Provider<AsyncValue<Map<int, Kontostandinfo>>>((ref
 
   final liste = konten.requireValue;
   final bewegungen = bewegungenJeKonto(liste, buchungen.requireValue, zahlungen.requireValue);
-  final abgleicheJeKonto = <int, List<Kontoabgleich>>{};
-  for (final a in abgleiche.requireValue) {
-    abgleicheJeKonto
-        .putIfAbsent(a.kontoId, () => [])
-        .add((id: a.id, datum: nurDatum(a.datum), kontostand: a.kontostand));
-  }
+  final abgleicheJeKonto = abgleicheNachKonto(abgleiche.requireValue);
   final eingelesen = <int, ImportlaufZeile>{};
   for (final l in laeufe.requireValue) {
     final bisher = eingelesen[l.kontoId];
@@ -168,9 +197,7 @@ final kontostaendeProvider = Provider<AsyncValue<Map<int, Kontostandinfo>>>((ref
     for (final k in liste)
       k.id: () {
         final eigene = bewegungen[k.id]!;
-        final anfang = k.anfangsstand == null || k.anfangsstandAm == null
-            ? null
-            : (stand: k.anfangsstand!, am: nurDatum(k.anfangsstandAm!));
+        final anfang = kontoanfangVon(k);
         final kontoabgleiche = (abgleicheJeKonto[k.id] ?? <Kontoabgleich>[])
           ..sort((a, b) {
             final tag = a.datum.compareTo(b.datum);

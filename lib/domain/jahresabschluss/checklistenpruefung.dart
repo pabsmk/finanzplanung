@@ -1,5 +1,6 @@
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
+import '../konten/kontensumme.dart';
 import 'abrechnungsvorschlaege.dart';
 
 /// Ein Zähler, so wie die Checkliste ihn braucht.
@@ -45,6 +46,14 @@ class Checklistenpruefung {
 /// der Kontostand laut Auszug der Zeile [jahr] der Mehrjahresübersicht und
 /// [parameterFolgejahr] der Stand der Parameter für [jahr] + 1 – `null`, wenn
 /// er nicht bekannt ist; dann bekommt die Aufgabe keinen Befund.
+///
+/// [kontenvergleich] ist der Vergleich des [anfangssaldo] mit der Summe der
+/// geführten Konten am 31.12. von [jahr] (`anfangssaldoVergleich`). Steht die
+/// Summe fest, gilt für den Anfangssaldo derselbe Vergleich wie im Jahresplan:
+/// gleich heißt erkannt, eine Abweichung lässt die Aufgabe offen und nennt die
+/// Summe der Konten. Sonst – kein Vergleich, fehlende Anfangsstände oder
+/// `null` – vergleicht die Checkliste ihn mit [kontostandIst]; fehlt einer der
+/// beiden, hat die Aufgabe keinen Befund.
 Checklistenpruefung pruefeCheckliste({
   required int jahr,
   required int planjahr,
@@ -59,6 +68,7 @@ Checklistenpruefung pruefeCheckliste({
   required double? kontostandIst,
   required List<AbrechnungVorlage> abrechnungen,
   required ({int anzahl, int vorlaeufig})? parameterFolgejahr,
+  Anfangssaldovergleich? kontenvergleich,
 }) {
   final heute = nurDatum(stichtag);
   final folgejahr = jahr + 1;
@@ -139,7 +149,14 @@ Checklistenpruefung pruefeCheckliste({
   }
 
   if (nachAbschluss) {
-    if (anfangssaldo != null && kontostandIst != null) {
+    if (kontenvergleich is AnfangssaldoGleich) {
+      erkannt('anfangssaldo', 'Gleich der Summe deiner Konten am 31.12.$jahr');
+    } else if (kontenvergleich is AnfangssaldoWeichtAb) {
+      offen(
+        'anfangssaldo',
+        'Weicht von der Summe deiner Konten ab (${euro(kontenvergleich.summe)})',
+      );
+    } else if (anfangssaldo != null && kontostandIst != null) {
       if ((anfangssaldo - kontostandIst).abs() < 0.005) {
         erkannt('anfangssaldo', 'Gleich dem Kontostand laut Auszug vom 31.12.$jahr');
       } else {

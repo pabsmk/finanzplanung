@@ -80,6 +80,10 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
   /// Die gewählte Bewegung unter „verbinden“; null ohne Wahl.
   _Bewegungswahl? _bewegung;
 
+  /// Die Bewegung, die der Dialog beim ersten Aufbau selbst vorgewählt hat;
+  /// null, sobald der Nutzer einen Umsatz gewählt hat.
+  _Bewegungswahl? _vorwahl;
+
   /// „Was war es?“ unter „verbinden“; eigener Wert, damit ein Wegwechsel die
   /// Antwort des anderen Wegs nicht mitnimmt.
   bool? _sparrateVerbinden;
@@ -87,7 +91,8 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
   /// Haken des Kästchens unter „verbinden“; null heißt: wie vorgewählt.
   bool? _kaestchen;
 
-  /// Die Felder unter „anlegen“ sind einmal vorbelegt.
+  /// Die Felder unter „anlegen“ sind einmal vorbelegt und die Vorwahl unter
+  /// „verbinden“ ist einmal gesetzt; danach wählt der Dialog nie neu vor.
   bool _anlegenVorbelegt = false;
 
   /// Der Satz, wenn das Schreiben gescheitert ist.
@@ -233,6 +238,13 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
       _datum.addListener(_datumGeaendert);
       final vorbelegt = angebot.anlegenKategorieVorbelegt;
       if (vorbelegt != null && ausgaben.contains(vorbelegt)) _kategorie = vorbelegt;
+      // Steht das Gegenstück schon als Umbuchung ohne Gegenkonto da, verdoppelte
+      // „anlegen“ es: Dann sind „verbinden“ und diese Umbuchung vorgewählt.
+      final vorwahl = verbindenVorwahl(bewegungen, buchungen: g.buchungen);
+      if (vorwahl != null) {
+        _weg = Gegenbuchungsweg.verbinden;
+        _bewegung = _vorwahl = (zahlung: vorwahl.zahlung, id: vorwahl.id);
+      }
     }
 
     // --- anlegen ---
@@ -540,6 +552,8 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
             if (neu == _bewegung) return;
             setState(() {
               _bewegung = neu;
+              // Ab hier hat der Nutzer gewählt, nicht mehr der Dialog.
+              _vorwahl = null;
               _sparrateVerbinden = null;
               _kaestchen = null;
             });
@@ -712,13 +726,16 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
   }
 
   /// Die gewählte Bewegung, soweit sie noch in [bewegungen] steht; bei genau
-  /// einer Bewegung ist sie vorgewählt.
+  /// einer Bewegung ist sie vorgewählt. Ist die Bewegung verschwunden, die der
+  /// Dialog selbst vorgewählt hat, wählt er keine andere: Sonst stünden Weg und
+  /// Umsatz da, ohne dass der Nutzer einen von beiden gewählt hat.
   VerbindbareBewegung? _gewaehlteBewegung(List<VerbindbareBewegung> bewegungen) {
     final wahl = _bewegung;
     if (wahl != null) {
       for (final v in bewegungen) {
         if (v.zahlung == wahl.zahlung && v.id == wahl.id) return v;
       }
+      if (wahl == _vorwahl) return null;
     }
     return bewegungen.length == 1 ? bewegungen.single : null;
   }

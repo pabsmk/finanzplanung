@@ -1,13 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/anbieter.dart';
+import '../../core/excel/datum.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
 import '../../data/seed/listen.dart' as listen;
 import '../../data/vermoegen_repository.dart';
+import '../../domain/konten/kontostand.dart';
 import '../../domain/vermoegen/jahresendstand.dart';
+import '../../domain/vermoegen/kontoverknuepfung.dart';
 import '../../domain/vermoegen/sparziele.dart';
 import '../../domain/vermoegen/vermoegen.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 
@@ -27,6 +31,75 @@ final vermoegensstaendeProvider = StreamProvider<List<VermoegensstandZeile>>(
 final _sparzielzeilenProvider = StreamProvider<List<SparzielZeile>>(
   (ref) => ref.watch(vermoegenRepositoryProvider).beobachteSparziele(),
 );
+
+/// Ein Konto, wie es die Verknüpfung mit einer Position braucht; einen Anfang
+/// hat es nur, wenn Anfangsstand und Anfangsdatum gesetzt sind.
+Positionskonto positionskontoAus(KontoZeile k) => (
+      id: k.id,
+      art: k.art,
+      position: k.position,
+      geschlossenAm: k.geschlossenAm,
+      anfang: _anfang(k),
+    );
+
+Kontoanfang? _anfang(KontoZeile k) => k.anfangsstand == null || k.anfangsstandAm == null
+    ? null
+    : (stand: k.anfangsstand!, am: nurDatum(k.anfangsstandAm!));
+
+/// Ein Stand laut Bank mit seinem Tag.
+typedef StandLautBank = ({DateTime tag, double stand});
+
+/// Je Konto-id der jüngste Stand laut Bank bis einschließlich zum Stichtag
+/// (siehe [letzterStandLautBank]); Konten ohne einen solchen Stand fehlen.
+///
+/// Ein Stand nach dem Stichtag – ein im Voraus eingetragener Abgleich oder
+/// ein künftiger Anfangsstand – zählt nicht: Es gibt ihn noch nicht.
+///
+/// Lädt eine Quelle oder hat sie einen Fehler, lädt er bzw. reicht den Fehler
+/// weiter – auch wenn die Quelle einen alten Wert behält. Der Positionsdialog
+/// bietet sonst einen Stand an, der nicht mehr gilt.
+final standLautBankJeKontoProvider = Provider<AsyncValue<Map<int, StandLautBank>>>((ref) {
+  final konten = ref.watch(kontenProvider);
+  final abgleiche = ref.watch(kontoabgleicheProvider);
+  final stichtag = ref.watch(stichtagProvider);
+  for (final quelle in <AsyncValue<Object?>>[konten, abgleiche]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (quelle.isLoading || !quelle.hasValue) return const AsyncLoading();
+  }
+
+  final jeKonto = <int, List<Kontoabgleich>>{};
+  for (final a in abgleiche.requireValue) {
+    jeKonto
+        .putIfAbsent(a.kontoId, () => [])
+        .add((id: a.id, datum: nurDatum(a.datum), kontostand: a.kontostand));
+  }
+  return AsyncData({
+    for (final k in konten.requireValue)
+      k.id: ?letzterStandLautBank(_anfang(k), jeKonto[k.id] ?? const [], bis: stichtag),
+  });
+});
+
+/// Je Positions-id der Stand laut Bank des verknüpften Kontos, wenn er neuer
+/// ist als „Stand per“ der Position (siehe [kontostandNeuer]); Positionen ohne
+/// Konto oder ohne neueren Stand fehlen. Die Tabelle markiert sie; fortgeschrieben
+/// wird nichts.
+///
+/// Laden und Fehler wie bei [standLautBankJeKontoProvider].
+final kontostandNeuerProvider = Provider<AsyncValue<Map<int, StandLautBank>>>((ref) {
+  final positionen = ref.watch(vermoegenspositionenProvider);
+  final staende = ref.watch(standLautBankJeKontoProvider);
+  for (final quelle in <AsyncValue<Object?>>[positionen, staende]) {
+    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
+    if (quelle.isLoading || !quelle.hasValue) return const AsyncLoading();
+  }
+
+  final jeKonto = staende.requireValue;
+  return AsyncData({
+    for (final p in positionen.requireValue)
+      if (p.kontoId case final konto?)
+        if (jeKonto[konto] case final stand? when kontostandNeuer(p.standPer, stand)) p.id: stand,
+  });
+});
 
 /// Gesamt- und Nettovermögen, Notgroschen und Vermögen nach Art.
 final vermoegensuebersichtProvider = Provider<AsyncValue<Vermoegensuebersicht>>((ref) {

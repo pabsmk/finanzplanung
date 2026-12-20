@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
+import '../../domain/jahresabschluss/abschlusswerte.dart' show kontostandStammtAusKonten;
 import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart' show istMonateVollstaendig;
 import '../../domain/jahresabschluss/jahresblatt.dart';
@@ -22,7 +23,9 @@ const _strich = '–';
 const _nichtFestgehalten = 'nicht festgehalten';
 
 /// Das Jahresblatt einer Zeile der Mehrjahresübersicht. Die Kennzeichen
-/// gelten ohne Wert als „nein“.
+/// gelten ohne Wert als „nein“. Der Kontostand laut Auszug gilt nur dann als
+/// Summe der geführten Konten, wenn die Zeile diese Quelle nennt und einen
+/// Kontostand hat.
 Jahresblatt jahresblattAus(JahrZeile z) => Jahresblatt(
       jahr: z.jahr,
       einnahmen: z.einnahmen,
@@ -49,6 +52,8 @@ Jahresblatt jahresblattAus(JahrZeile z) => Jahresblatt(
       anfangssaldo: z.anfangssaldo,
       kontostandPlan: z.kontostandPlan,
       kontostandIst: z.kontostandIst,
+      kontostandAusKonten:
+          kontostandStammtAusKonten(quelle: z.kontostandQuelle, kontostand: z.kontostandIst),
       standZum: z.standZum,
       abgeschlossenAm: z.abgeschlossenAm,
       steuerSchaetzung: z.steuerSchaetzung,
@@ -222,22 +227,27 @@ class _Blatt extends ConsumerWidget {
           ),
         ]),
         if (b.hatKontostand)
-          ..._abschnitt(context, 'Kontostand Girokonto', [
-            Kennzahlzeile(bezeichnung: 'Anfangssaldo 01.01.$j', wert: _betrag(b.anfangssaldo)),
-            Kennzahlzeile(
-              bezeichnung: 'Kontostand 31.12.$j laut Plan',
-              wert: _betrag(b.kontostandPlan),
-            ),
-            Kennzahlzeile(
-              bezeichnung: 'Kontostand 31.12.$j laut Auszug',
-              wert: _betrag(b.kontostandIst),
-            ),
-            if (b.kontostandAbweichung case final abweichung?)
+          ..._abschnitt(
+            context,
+            'Kontostand',
+            [
+              Kennzahlzeile(bezeichnung: 'Anfangssaldo 01.01.$j', wert: _betrag(b.anfangssaldo)),
               Kennzahlzeile(
-                bezeichnung: 'Abweichung',
-                wert: euroMitVorzeichen(_aufCent(abweichung)),
+                bezeichnung: 'Kontostand 31.12.$j laut Plan',
+                wert: _betrag(b.kontostandPlan),
               ),
-          ]),
+              Kennzahlzeile(
+                bezeichnung: 'Kontostand 31.12.$j laut Auszug',
+                wert: _betrag(b.kontostandIst),
+              ),
+              if (b.kontostandAbweichung case final abweichung?)
+                Kennzahlzeile(
+                  bezeichnung: 'Abweichung',
+                  wert: euroMitVorzeichen(_aufCent(abweichung)),
+                ),
+            ],
+            untertitel: b.kontostandAusKonten ? 'Summe der geführten Konten' : null,
+          ),
         ..._vermoegen(context, ref),
         ..._abschnitt(context, 'Kredite und Versicherungen', [
           Kennzahlzeile(bezeichnung: 'Zinskosten Kredite (laut Plan)', wert: euro(b.zinskosten)),
@@ -387,16 +397,26 @@ class _Blatt extends ConsumerWidget {
   }
 }
 
-/// Titel eines Abschnitts mit seinen Zeilen.
-List<Widget> _abschnitt(BuildContext context, String titel, List<Widget> zeilen) => [
-      const SizedBox(height: Mass.abstand16),
-      Text(
-        titel,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: AppFarben.textSekundaer),
-      ),
-      const SizedBox(height: Mass.abstand8),
-      ...zeilen,
-    ];
+/// Titel eines Abschnitts mit seinen Zeilen; ein [untertitel] steht klein
+/// direkt unter dem Titel.
+List<Widget> _abschnitt(
+  BuildContext context,
+  String titel,
+  List<Widget> zeilen, {
+  String? untertitel,
+}) {
+  final text = Theme.of(context).textTheme;
+  return [
+    const SizedBox(height: Mass.abstand16),
+    Text(titel, style: text.labelMedium?.copyWith(color: AppFarben.textSekundaer)),
+    if (untertitel != null) ...[
+      const SizedBox(height: 2),
+      Text(untertitel, style: text.bodySmall?.copyWith(color: AppFarben.textTertiaer)),
+    ],
+    const SizedBox(height: Mass.abstand8),
+    ...zeilen,
+  ];
+}
 
 String _betrag(double? wert) => wert == null ? _nichtFestgehalten : euro(wert);
 

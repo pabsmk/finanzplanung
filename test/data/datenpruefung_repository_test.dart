@@ -7,6 +7,7 @@ import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/einstellungen_repository.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/data/zahlungsziel.dart';
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
@@ -1914,6 +1915,124 @@ void main() {
       // Abgleiche bleiben.
       expect((await db.select(db.kontoabgleiche).getSingle()).id, abgleichId);
       expect(await repo.pruefe(), isEmpty);
+    });
+
+    test('Verknüpfung entfernen löst nur die übrigen genannten Positionen, die noch dieses Konto '
+        'nennen; die erste behält es', () async {
+      final giro = await girokonto();
+      final tagesgeld = await konto('Tagesgeld Beispielbank', art: kontoartTagesgeld);
+      final erste = await positionMit(tagesgeld);
+      final zweite = await positionMit(tagesgeld);
+      final dritte = await positionMit(tagesgeld);
+      final andere = await positionMit(giro);
+      final ohne = await positionMit(null);
+
+      final befund = (await repo.pruefe()).single;
+      expect(
+        (befund.art, befund.bezug, befund.kontoId),
+        (Befundart.kontoAnMehrerenPositionen, 'Tagesgeld Beispielbank', tagesgeld),
+      );
+      expect(ids(befund), [erste, zweite, dritte]);
+
+      // Seit der Prüfung nennt die dritte ein anderes Konto: Sie bleibt dabei.
+      await (db.update(db.vermoegenspositionen)..where((p) => p.id.equals(dritte)))
+          .write(VermoegenspositionenCompanion(kontoId: Value(giro)));
+      expect(
+        await repo.verknuepfungenEntfernen([erste, zweite, dritte, andere, ohne], tagesgeld),
+        1,
+      );
+      expect(await repo.verknuepfungenEntfernen([erste, zweite, dritte], tagesgeld), 0);
+      expect(
+        {
+          for (final p in await db.select(db.vermoegenspositionen).get())
+            p.id: (p.kontoId, p.bezeichnung, p.art, p.stand),
+        },
+        {
+          erste: (tagesgeld, 'Tagesgeld', 'Tagesgeld', 1000.0),
+          zweite: (null, 'Tagesgeld', 'Tagesgeld', 1000.0),
+          dritte: (giro, 'Tagesgeld', 'Tagesgeld', 1000.0),
+          andere: (giro, 'Tagesgeld', 'Tagesgeld', 1000.0),
+          ohne: (null, 'Tagesgeld', 'Tagesgeld', 1000.0),
+        },
+      );
+      // Jetzt hängt das Girokonto an zwei Positionen.
+      expect(
+        (await repo.pruefe()).map((b) => (b.art, b.bezug, ids(b).join(', '))),
+        [(Befundart.kontoAnMehrerenPositionen, 'Girokonto', '$dritte, $andere')],
+      );
+    });
+
+    test('Verknüpfung entfernen ändert nichts, wenn die erste Position das Konto nicht mehr '
+        'nennt', () async {
+      final giro = await girokonto();
+      final tagesgeld = await konto('Tagesgeld Beispielbank', art: kontoartTagesgeld);
+      final erste = await positionMit(tagesgeld);
+      final zweite = await positionMit(tagesgeld);
+      final dritte = await positionMit(tagesgeld);
+      Future<List<int?>> verknuepft() async => [
+            for (final id in [erste, zweite, dritte])
+              (await (db.select(db.vermoegenspositionen)..where((p) => p.id.equals(id)))
+                      .getSingle())
+                  .kontoId,
+          ];
+
+      // Seit der Prüfung nennt die erste ein anderes Konto, dann keines: Das
+      // Tagesgeld hinge sonst an keiner Position mehr.
+      for (final neu in [giro, null]) {
+        await (db.update(db.vermoegenspositionen)..where((p) => p.id.equals(erste)))
+            .write(VermoegenspositionenCompanion(kontoId: Value(neu)));
+        expect(await repo.verknuepfungenEntfernen([erste, zweite, dritte], tagesgeld), 0);
+        expect(await verknuepft(), [neu, tagesgeld, tagesgeld]);
+      }
+      // Ohne Positionen geschieht nichts.
+      expect(await repo.verknuepfungenEntfernen(const [], tagesgeld), 0);
+      expect(await verknuepft(), [null, tagesgeld, tagesgeld]);
+    });
+
+    test('der Bestand kennt die Zielkonten der Ausgaben; eine geteilte Ausgabe mit '
+        'verschiedenen Zielkonten bietet die Prüfung nicht an, mit gleichen schon', () async {
+      final giro = await girokonto();
+      final tagesgeld = await konto(
+        'Tagesgeld Beispielbank',
+        art: kontoartTagesgeld,
+        anfangsstand: 0,
+        anfangsstandAm: tag(1, 1),
+      );
+      Future<int> sparrate(DateTime beginn, DateTime? ende, int? zielkonto) =>
+          db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+                bezeichnung: 'Bausparen',
+                kategorie: 'Sonstiges',
+                art: 'Fix',
+                betrag: 100,
+                intervall: 'monatlich',
+                beginn: Value(beginn),
+                ende: Value(ende),
+                zielkontoId: Value(zielkonto),
+              ));
+      final erste = await sparrate(DateTime.utc(2025), DateTime.utc(2025, 12, 31), tagesgeld);
+      final zweite = await sparrate(DateTime.utc(2026), null, giro);
+      final ohne = await ausgabeMit(null);
+      final keines = await ausgabeMit(gegenkontoKeines);
+
+      final bestand = await repo.ladeBestand();
+      expect(bestand.zielkontenAusgaben, {erste: tagesgeld, zweite: giro, keines: 0});
+      expect(bestand.zielkontenAusgaben.containsKey(ohne), isFalse);
+      // Das Zusammenführen lehnte diese Kette ab – also bietet die Prüfung sie nicht an.
+      expect(await repo.pruefe(), isEmpty);
+      final posten = PostenRepository(db);
+      await expectLater(
+        posten.zusammenfuehren(Postenart.ausgabe, [erste, zweite]),
+        throwsA(isA<PostenketteGeaendert>()),
+      );
+
+      await (db.update(db.ausgaben)..where((a) => a.id.equals(zweite)))
+          .write(AusgabenCompanion(zielkontoId: Value(tagesgeld)));
+      final befund = (await repo.pruefe()).single;
+      expect(befund.art, Befundart.postenGeteilt);
+      expect(ids(befund), [erste, zweite]);
+      expect(await posten.zusammenfuehren(Postenart.ausgabe, ids(befund)), 1);
+      final bleibt = await (db.select(db.ausgaben)..where((a) => a.id.equals(erste))).getSingle();
+      expect(bleibt.zielkontoId, tagesgeld);
     });
 
     test('als Erstattung führen lässt Buchungen mit Gegenkonto stehen', () async {

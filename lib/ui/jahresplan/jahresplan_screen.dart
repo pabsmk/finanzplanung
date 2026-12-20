@@ -1,10 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/jahresplan/jahresplan.dart';
+import '../../domain/jahresplan/prognose.dart';
+import '../../domain/konten/kontensumme.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellung_dialoge.dart' show aufzaehlung;
+import '../haushaltsbuch/konten_anbieter.dart';
+import '../shell/app_shell.dart';
 import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
@@ -14,6 +20,7 @@ import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import 'abrechnung_dialog.dart';
 import 'jahresplan_anbieter.dart';
+import 'prognose_anbieter.dart';
 
 const _monate = [
   'Jan', 'Feb', 'Mrz', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez',
@@ -54,6 +61,11 @@ bool _positiv(double wert) => wert > 0;
 /// Negativ erst, wenn der angezeigte, auf ganze Euro gerundete Wert unter 0
 /// liegt – ein „–“ steht nie in Rot.
 bool _negativGerundet(double wert) => wert.roundToDouble() < 0;
+
+/// Der Wert eines Anbieters zu den Konten; `null` bei einem Fehler. Beim
+/// Neuladen bleibt der alte Wert stehen, bis der neue da ist – der Screen
+/// zeigt nur an und schreibt nichts.
+T? _wert<T>(AsyncValue<T> wert) => wert.hasError ? null : wert.value;
 
 /// Modul Jahresplan nach dem gleichnamigen Figma-Screen: Kennzahlen, Plan
 /// und Ist je Monat sowie die einmaligen Abrechnungen. Solange das Planjahr
@@ -114,6 +126,59 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
     final einnahmen = plan.summe((m) => m.einnahmen);
     final ausgaben = plan.summe((m) => m.ausgabenGesamt);
     final saldo = plan.summe((m) => m.saldo);
+    final aufEigeneKonten = plan.monate.any((m) => m.aufEigeneKonten != 0);
+    final mitAnfangsstand = ref.watch(kontoMitAnfangsstandProvider);
+
+    // Was die Konten zum Planjahr sagen, kommt fertig aus den Anbietern; die
+    // Vorschau rechnet nur mit dem Plan.
+    final imPlanjahr = vorschau == null;
+    final vergleich = imPlanjahr ? _wert(ref.watch(anfangssaldoVergleichProvider)) : null;
+    final prognose = imPlanjahr ? _wert(ref.watch(kontostandprognoseProvider)) : null;
+    final ueberleitung = imPlanjahr ? _wert(ref.watch(ueberleitungProvider)) : null;
+    final summen = imPlanjahr ? _wert(ref.watch(kontenjahrProvider)) : null;
+    // Lädt eine Quelle der Summe neu, steht ihr alter Betrag noch im Band;
+    // ins Feld des Dialogs kommt er erst wieder, wenn der neue da ist.
+    final summeVeraltet = imPlanjahr && kontenLadenNeu(ref);
+    final anfangssaldoband = switch (vergleich) {
+      final AnfangssaldoWeichtAb v => Hinweisband(
+          typ: StatusTyp.info,
+          text: _abweichungstext(planjahr, v),
+          aktion: 'Summe übernehmen …',
+          onAktion: summeVeraltet
+              ? null
+              : () => showDialog<void>(
+                    context: context,
+                    builder: (_) => AnfangssaldoDialog(
+                      planjahr: planjahr.jahr,
+                      bisher: planjahr.anfangssaldo,
+                      vorbelegung: v.summe,
+                    ),
+                  ),
+        ),
+      FehlendeAnfangsstaende(:final konten) => Hinweisband(
+          typ: StatusTyp.info,
+          text: 'Für Prognose und Vergleich mit dem Anfangssaldo fehlt noch der Anfangsstand '
+              'bei: ${aufzaehlung([for (final k in konten) k.name])}.',
+          aktion: 'Konten öffnen',
+          onAktion: _kontenOeffnen,
+        ),
+      _ => null,
+    };
+    final ueberleitungsband = switch (ueberleitung) {
+      final u? when u.zeigen => Hinweisband(
+          typ: StatusTyp.info,
+          text: _ueberleitungstext(planjahr.jahr, u),
+          // Nur die Startdifferenz lässt sich in den Konten nachsehen.
+          aktion: u.startdifferenzCent == null ? null : 'Konten öffnen',
+          onAktion: u.startdifferenzCent == null ? null : _kontenOeffnen,
+        ),
+      _ => null,
+    };
+    final prognosetext = switch (summen) {
+      final k? when k.jahr == planjahr.jahr =>
+        prognoseerklaerung(planjahr.jahr, ref.watch(stichtagProvider), k.summen),
+      _ => null,
+    };
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
@@ -173,6 +238,10 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
               text: _vorschauhinweis(planjahr: planjahr.jahr, abrechnungen: abrechnungen),
             ),
           ],
+          if (anfangssaldoband != null) ...[
+            const SizedBox(height: Mass.abstand16),
+            anfangssaldoband,
+          ],
           const SizedBox(height: Mass.abstand24),
           Row(
             children: [
@@ -195,7 +264,13 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
                 ),
               ].indexed) ...[
                 if (i > 0) const SizedBox(width: Mass.abstand16),
-                Expanded(child: KpiKarte(bezeichnung: bezeichnung, wert: wert, zusatz: zusatz)),
+                Expanded(
+                  child: switch (prognose) {
+                    final p? when i == 3 =>
+                      _KarteMitPrognose(bezeichnung: bezeichnung, wert: wert, prognose: p.last),
+                    _ => KpiKarte(bezeichnung: bezeichnung, wert: wert, zusatz: zusatz),
+                  },
+                ),
               ],
             ],
           ),
@@ -214,8 +289,27 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
               _Zeile('Abrechnungen', (m) => m.abrechnungen, plan.summe((m) => m.abrechnungen)),
               _Zeile('Saldo (frei verfügbar)', (m) => m.saldo, saldo,
                   summe: true, warnenWenn: _negativ),
-              _Zeile('Kontostand', (m) => m.kontostand, plan.kontostandJahresende,
-                  summe: true, warnenWenn: _negativ),
+              if (aufEigeneKonten)
+                _Zeile(
+                  'Auf eigene Konten',
+                  (m) => m.aufEigeneKonten,
+                  plan.summe((m) => m.aufEigeneKonten),
+                  erklaerung: 'Geplante Ausgaben mit Zielkonto (z. B. Sparrate aufs Tagesgeld). '
+                      'Sie zählen im Saldo und in der Sparquote als Ausgabe, bleiben aber auf '
+                      'deinen Konten: Der Kontostand sinkt um sie nicht.',
+                ),
+              _Zeile(
+                'Kontostand',
+                (m) => m.kontostand,
+                plan.kontostandJahresende,
+                summe: true,
+                warnenWenn: _negativ,
+                // Ohne Konten bleibt die Zeile, wie sie immer war.
+                erklaerung: aufEigeneKonten || mitAnfangsstand
+                    ? 'Summe deiner Konten laut Plan: Anfangssaldo plus Saldo plus Ausgaben auf '
+                        'eigene Konten.'
+                    : null,
+              ),
             ],
           ),
           // Ist-Werte des Folgejahrs zeigen Haushaltsbuch und Budget.
@@ -252,8 +346,21 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
                   erklaerung: 'Ist-Ausgaben minus geplante Ausgaben gesamt, nur in Monaten mit '
                       'Buchungen (ohne Umbuchungen). Mehr als geplant steht in Rot.',
                 ),
+                if (prognose != null)
+                  _Zeile(
+                    'Kontostand (Prognose)',
+                    (m) => prognose[m.monat.month - 1],
+                    prognose.last,
+                    summe: true,
+                    warnenWenn: _negativ,
+                    erklaerung: prognosetext,
+                  ),
               ],
             ),
+            if (ueberleitungsband != null) ...[
+              const SizedBox(height: Mass.abstand16),
+              ueberleitungsband,
+            ],
           ],
           const SizedBox(height: Mass.abstand24),
           _Abrechnungstabelle(
@@ -267,6 +374,116 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
         ],
       ),
     );
+  }
+
+  void _kontenOeffnen() => ref.read(ausgewaehltesModulProvider.notifier).oeffneKonten();
+}
+
+/// Der Satz des Bands, wenn der Anfangssaldo von [planjahr] von der Summe der
+/// Konten am Jahresbeginn abweicht, samt den Konten, die erst später beginnen.
+String _abweichungstext(Jahresplan planjahr, AnfangssaldoWeichtAb v) {
+  final jahr = planjahr.jahr;
+  return [
+    'Der Anfangssaldo $jahr (${euro(planjahr.anfangssaldo)}) weicht von der Summe deiner '
+        'Konten am 01.01.$jahr ab: ${euro(v.summe)} (${summenherkunft(v)}).',
+    for (final k in v.beginnenSpaeter) beginntErstText(k),
+  ].join(' ');
+}
+
+/// Was das Überleitungsband sagt, jede Aussage in einer eigenen Zeile: der
+/// Rest bis zum Ende des maßgeblichen Monats, hinzugekommene und geschlossene
+/// Konten, zuletzt die Startdifferenz zum 31.12. des Vorjahres von
+/// [planjahr]. Ein Rest von 0 bleibt ungenannt.
+String _ueberleitungstext(int planjahr, Ueberleitung u) => [
+      if ((u.restmonat, u.rest) case (final monat?, final rest?) when u.restCent != 0)
+        'Bis Ende ${_monatsname(monat)} weicht die Summe deiner Konten um '
+            '${euroMitVorzeichen(rest)} von dem ab, was das Haushaltsbuch erwarten lässt. '
+            'Das sind meist Umbuchungen auf oder von Konten, die die App nicht führt (etwa '
+            'ein Depot), Umbuchungen ohne Gegenbuchung oder Sparbuchungen ohne Gegenkonto im '
+            'Haushaltsbuch. Der Plan kennt diese Bewegungen nicht.',
+      for (final k in u.begonnen)
+        '${k.name} zählt ab ${datumText(k.am)} mit (${euro(k.anfangsstandCent / 100)}); '
+            'die Prognose springt dort.',
+      for (final k in u.geschlossenMitStand)
+        '${k.name} ist seit ${datumText(k.geschlossenAm)} geschlossen, sein rechnerischer '
+            'Stand ist aber ${euro(k.rechnerischCent / 100)}.',
+      if (u.startdifferenz case final differenz?)
+        'Am ${datumText(DateTime.utc(planjahr - 1, 12, 31))} weichen deine Konten rechnerisch '
+            'um ${euro(differenz.abs())} vom Stand laut Bank ab'
+            '${_inKlammern([for (final k in u.startdifferenzKonten) k.name])}. Diese '
+            'Differenz trägt die Prognose das ganze Jahr mit.',
+    ].join('\n');
+
+/// „ (A und B)“ mit führendem Leerzeichen; leer ohne [namen].
+String _inKlammern(List<String> namen) => namen.isEmpty ? '' : ' (${aufzaehlung(namen)})';
+
+/// Die Erklärung der Zeile „Kontostand (Prognose)“ im [planjahr] am
+/// [stichtag]; [summen] sind die zwölf rechnerischen Summen der Konten an den
+/// Monatsenden. `null`, wenn kein vorbeigegangener Monat eine Summe hat.
+///
+/// Sie nennt den ersten und den letzten vorbeigegangenen Monat mit Summe: In
+/// diesen Monaten nimmt die Prognose die Summe der Konten, danach schreibt sie
+/// mit dem Plan fort – ist der letzte schon der Dezember, gibt es nichts
+/// fortzuschreiben. Beginnt die Summe erst nach dem Januar, weil das erste
+/// Konto erst im Planjahr zählt, steht in den Monaten davor der Plan vom
+/// Anfangssaldo aus; das sagt ein Satzteil vorneweg. Die Monate mit Summe
+/// hängen zusammen: Ein Konto, das einmal zählt, zählt weiter.
+@visibleForTesting
+String? prognoseerklaerung(int planjahr, DateTime stichtag, List<double?> summen) {
+  final ist = anzahlIstMonate(planjahr, stichtag);
+  final mitSumme = [for (var i = 0; i < ist; i++) if (summen[i] != null) i + 1];
+  if (mitSumme.isEmpty) return null;
+  final (erster, letzter) = (mitSumme.first, mitSumme.last);
+  String name(int monat) => _monatsname(DateTime.utc(planjahr, monat));
+  const konten = 'die Summe deiner Konten (rechnerisch, Kreditkarte als Minus)';
+  const fortgeschrieben =
+      ', danach fortgeschrieben mit dem Plan: Saldo plus Ausgaben auf eigene Konten.';
+
+  if (erster == 1) {
+    return letzter == 12
+        ? 'Je Monatsende $konten.'
+        : 'Bis Ende ${name(letzter)} $konten$fortgeschrieben';
+  }
+  final summenteil = switch ((erster == letzter, letzter == 12)) {
+    (false, false) => 'von ${name(erster)} bis ${name(letzter)} $konten$fortgeschrieben',
+    (true, false) => 'Ende ${name(erster)} $konten$fortgeschrieben',
+    (false, true) => 'ab ${name(erster)} je Monatsende $konten.',
+    (true, true) => 'Ende ${name(erster)} $konten.',
+  };
+  return 'Bis Ende ${name(erster - 1)} wie der Plan, vom Anfangssaldo aus gerechnet; '
+      '$summenteil';
+}
+
+/// Der Name des Monats von [monat] ohne Jahr, z. B. „Juni“.
+String _monatsname(DateTime monat) => monatLang(monat).split(' ').first;
+
+/// Die Kennzahl „Kontostand am 31.12.“ mit der [prognose] für den Dezember.
+/// Der Zusatz „nach Plan · Prognose …“ steht nur, wenn er in eine Zeile der
+/// Karte passt; in einem schmalen Fenster steht nur „Prognose …“ – gekürzt
+/// sagte er nichts mehr.
+class _KarteMitPrognose extends StatelessWidget {
+  const _KarteMitPrognose({required this.bezeichnung, required this.wert, required this.prognose});
+
+  final String bezeichnung;
+  final String wert;
+  final double prognose;
+
+  @override
+  Widget build(BuildContext context) {
+    final kurz = 'Prognose ${euro(prognose)}';
+    final lang = 'nach Plan · $kurz';
+    return LayoutBuilder(builder: (context, grenzen) {
+      // Schrift und Innenabstand wie im Zusatz der KpiKarte.
+      final maler = TextPainter(
+        text: TextSpan(text: lang, style: Theme.of(context).textTheme.bodySmall),
+        maxLines: 1,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: grenzen.maxWidth - 2 * Mass.abstand20);
+      final passt = !maler.didExceedMaxLines;
+      maler.dispose();
+      return KpiKarte(bezeichnung: bezeichnung, wert: wert, zusatz: passt ? lang : kurz);
+    });
   }
 }
 

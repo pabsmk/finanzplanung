@@ -13,7 +13,9 @@ import 'package:finanzplanung/data/vermoegen_repository.dart';
 import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/jahresabschluss/jahresabschluss.dart';
+import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
@@ -322,6 +324,8 @@ void main() {
       expect((z.quelle.value, z.istMaske.value, z.werteVonHand.value), ('plan', 0, false));
       expect(z.kontostandPlan.value, v.plan.kontostandJahresende);
       expect(z.kontostandIst.value, 2480.30);
+      // Ohne Konto mit Anfangsstand kommt der Kontostand aus dem Vermögen: keine Quelle.
+      expect(z.kontostandQuelle, const Value<String?>(null));
       // Den Anfangssaldo setzt das Repository aus den Einstellungen.
       expect(z.anfangssaldo, const Value<double?>(null));
       expect(z.abgeschlossenAm.value, DateTime.utc(2027, 2, 14));
@@ -365,7 +369,261 @@ void main() {
       );
       expect((z.nebenkostenErgebnis.value, z.nebenkostenVorlaeufig.value), (null, true));
       expect(z.kontostandIst, const Value<double?>(null));
+      expect(z.kontostandQuelle, const Value<String?>(null));
       expect((z.quelle.value, z.istMaske.value), ('ist', 4095));
+    });
+  });
+
+  group('Kontostand aus den Konten', () {
+    late int giro, haushalt, visa, tagesgeld;
+
+    /// Ein Konto mit Anfangsstand am 01.01.2027; ohne [stand] ohne Anfangsstand.
+    Future<int> konto(String name, String art, double? stand) =>
+        db.into(db.konten).insert(KontenCompanion.insert(
+              name: name,
+              art: art,
+              anfangsstand: Value(stand),
+              anfangsstandAm: Value(stand == null ? null : DateTime.utc(2027)),
+            ));
+
+    Future<void> buchung(int konto, String typ, double betrag) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2027, 6, 10),
+              beschreibung: typ,
+              kategorie: typ == buchungstypEinnahme ? 'Gehalt' : 'Sonstiges',
+              typ: typ,
+              betrag: betrag,
+              kontoId: Value(konto),
+            ));
+
+    Future<void> abgleich(int konto, double stand) =>
+        db.into(db.kontoabgleiche).insert(KontoabgleicheCompanion.insert(
+              kontoId: konto,
+              datum: DateTime.utc(2027, 12, 31),
+              kontostand: stand,
+            ));
+
+    /// Planjahr 2027 mit dem [anfangssaldo]. Giro (das Konto der neuen
+    /// Datenbank) 2.000, Haushaltskonto 500, Visa −300 und Tagesgeld 10.000 am
+    /// 01.01.2027 – zusammen 12.200 laut Bank am 31.12.2026. Im Jahr kommen
+    /// 15.290, 100 und 3.600 dazu, die Visa geht um 70 weiter ins Minus:
+    /// rechnerisch am 31.12.2027 17.290 / 600 / −370 / 13.600 = 31.120. Laut
+    /// Bank stehen dort Giro 17.250, Haushaltskonto 600, Visa −350 (ohne
+    /// [visaAbgleich] fehlt er) und Tagesgeld 13.600. Im Vermögen steht zum
+    /// 31.12.2027 ein Kontostand von 18.000. Ohne [mitTagesgeldstand] fehlt
+    /// dem Tagesgeld der Anfangsstand.
+    Future<void> konten2027({
+      double anfangssaldo = 12200,
+      bool visaAbgleich = true,
+      bool mitTagesgeldstand = true,
+    }) async {
+      await db.setzeEinstellung(Einstellung.planjahr, '2027');
+      await db.setzeEinstellung(Einstellung.anfangssaldo, '$anfangssaldo');
+      giro = (await (db.select(db.konten)..where((k) => k.bestand.equals(true))).getSingle()).id;
+      await (db.update(db.konten)..where((k) => k.id.equals(giro))).write(KontenCompanion(
+        anfangsstand: const Value(2000),
+        anfangsstandAm: Value(DateTime.utc(2027)),
+      ));
+      haushalt = await konto('Haushaltskonto', kontoartGemeinschaftskonto, 500);
+      visa = await konto('Visa', kontoartKreditkarte, -300);
+      tagesgeld = await konto('Tagesgeld', kontoartTagesgeld, mitTagesgeldstand ? 10000 : null);
+      await buchung(giro, buchungstypEinnahme, 15290);
+      await buchung(haushalt, buchungstypEinnahme, 100);
+      await buchung(visa, buchungstypAusgabe, 70);
+      await buchung(tagesgeld, buchungstypEinnahme, 3600);
+      await abgleich(giro, 17250);
+      await abgleich(haushalt, 600);
+      if (visaAbgleich) await abgleich(visa, -350);
+      await abgleich(tagesgeld, 13600);
+      await vermoegen.speichereStand(
+        monat: DateTime.utc(2027, 12, 31),
+        vermoegen: 50000,
+        schulden: 0,
+        kontostand: 18000,
+      );
+    }
+
+    JahreCompanion zeileMit(Abschlussvorlage v, double? kontostand) => abschlusszeile(
+          v,
+          Abschlusseingabe(
+            quelle: Archivquelle.plan,
+            einnahmen: 0,
+            ausgaben: 0,
+            kontostandIst: kontostand,
+            steuerStand: Ergebnisstand.entfaellt,
+            nebenkostenStand: Ergebnisstand.entfaellt,
+          ),
+        );
+
+    String? quelleBei(Abschlussvorlage v, double? kontostand) =>
+        zeileMit(v, kontostand).kontostandQuelle.value;
+
+    test('ohne Konto mit Anfangsstand: der Stand aus dem Vermögen, kein Vergleich', () async {
+      await position(19310);
+      await standZumJahresende();
+      anbieter(DateTime.utc(2027, 2, 14));
+
+      final v = await vorlage();
+      final k = v.kontostandVorbelegung;
+      expect((k.herkunft, k.wert, k.angebot, k.zaehlt),
+          (Kontostandherkunft.vermoegen, 2480.30, null, false));
+      expect(k.ohneStand, isEmpty);
+      expect(v.anfangssaldoAbweichung, isNull);
+      expect(quelleBei(v, 2480.30), isNull);
+    });
+
+    test('ganz laut Bank: vorbelegt 31.100 aus den Konten, übernommen mit Quelle', () async {
+      await konten2027();
+      anbieter(DateTime.utc(2028, 1, 8));
+
+      final v = await vorlage();
+      final k = v.kontostandVorbelegung;
+      expect(k.herkunft, Kontostandherkunft.konten);
+      expect(k.wert, closeTo(31100, 0.001));
+      expect((k.angebot, k.zaehlt), (null, true));
+      expect(k.ohneStand, isEmpty);
+      // Der Anfangssaldo 12.200 ist die Summe am 31.12.2026.
+      expect(v.anfangssaldoAbweichung, isNull);
+
+      expect(quelleBei(v, 31100), 'konten');
+      expect(zeileMit(v, 31100).kontostandIst.value, 31100);
+      // Auf den Cent: um einen Cent geändert ist es ein Wert von Hand.
+      expect(quelleBei(v, 31100.01), isNull);
+      expect(quelleBei(v, 31099.99), isNull);
+      expect(quelleBei(v, 31100.004), 'konten');
+      expect(quelleBei(v, null), isNull);
+      // Der Stand im Vermögen ist hier nicht die Summe der Konten.
+      expect(quelleBei(v, 18000), isNull);
+    });
+
+    test('nicht ganz laut Bank: vorbelegt 18.000 aus dem Vermögen, Angebot 31.080', () async {
+      await konten2027(visaAbgleich: false);
+      anbieter(DateTime.utc(2028, 1, 8));
+
+      final v = await vorlage();
+      final k = v.kontostandVorbelegung;
+      expect((k.herkunft, k.wert, k.zaehlt), (Kontostandherkunft.vermoegen, 18000.0, true));
+      expect(k.angebot!.wert, closeTo(31080, 0.001));
+      expect(k.angebot!.rechnerisch, [(id: visa, name: 'Visa')]);
+      expect(k.ohneStand, isEmpty);
+
+      expect(quelleBei(v, 31080), 'konten');
+      expect(quelleBei(v, 31080.01), isNull);
+      expect(quelleBei(v, 18000), isNull);
+      // Die rechnerische Summe ist weder Vorbelegung noch Angebot.
+      expect(quelleBei(v, 31120), isNull);
+    });
+
+    test('vor dem Jahresende gibt es kein Angebot', () async {
+      await konten2027(visaAbgleich: false);
+      anbieter(DateTime.utc(2027, 12, 20));
+
+      final v = await vorlage();
+      final k = v.kontostandVorbelegung;
+      expect((k.herkunft, k.wert, k.angebot, k.zaehlt),
+          (Kontostandherkunft.vermoegen, 18000.0, null, true));
+      expect(quelleBei(v, 31080), isNull);
+    });
+
+    test('fehlt einem Konto der Anfangsstand: die Konten statt eines Angebots', () async {
+      await konten2027(mitTagesgeldstand: false);
+      anbieter(DateTime.utc(2028, 1, 8));
+
+      final v = await vorlage();
+      final k = v.kontostandVorbelegung;
+      expect((k.herkunft, k.wert, k.angebot, k.zaehlt),
+          (Kontostandherkunft.vermoegen, 18000.0, null, true));
+      expect(k.ohneStand, [(id: tagesgeld, name: 'Tagesgeld')]);
+      // Auch der Anfangssaldo lässt sich dann nicht vergleichen.
+      expect(v.anfangssaldoAbweichung, isNull);
+      expect(quelleBei(v, 18000), isNull);
+    });
+
+    test('der Anfangssaldo weicht von der Summe am 31.12. des Vorjahres ab', () async {
+      await konten2027(anfangssaldo: 2000);
+      anbieter(DateTime.utc(2028, 1, 8));
+
+      final a = (await vorlage()).anfangssaldoAbweichung!;
+      expect((a.summeCent, a.abweichungCent, a.lautBank), (1220000, 1020000, true));
+      expect(a.summe, closeTo(12200, 0.001));
+      expect(a.beginnenSpaeter, isEmpty);
+    });
+
+    test('um einen Cent daneben ist schon eine Abweichung', () async {
+      await konten2027(anfangssaldo: 12199.99);
+      anbieter(DateTime.utc(2028, 1, 8));
+      expect((await vorlage()).anfangssaldoAbweichung!.abweichungCent, 1);
+    });
+
+    test('je Jahr: auch für ein Jahr vor dem Planjahr', () async {
+      await konten2027();
+      await db.setzeEinstellung(Einstellung.planjahr, '2028');
+      anbieter(DateTime.utc(2028, 3, 1));
+
+      final k = (await sobald(kontostandVorbelegungFuerProvider(2027), (k) => k.hasValue))
+          .requireValue;
+      expect((k.herkunft, k.zaehlt), (Kontostandherkunft.konten, true));
+      expect(k.wert, closeTo(31100, 0.001));
+      // Ein Jahr, an dessen Ende noch kein Konto zählt: wie vor den Konten, ohne Stand leer.
+      final frueher = (await sobald(kontostandVorbelegungFuerProvider(2025), (k) => k.hasValue))
+          .requireValue;
+      expect((frueher.herkunft, frueher.wert, frueher.zaehlt),
+          (Kontostandherkunft.vermoegen, null, false));
+    });
+
+    for (final quelle in ['Konten', 'Abgleiche']) {
+      test('lädt, solange die $quelle laden, und meldet laedtNeu beim Neuladen', () async {
+        final konten = StreamController<List<KontoZeile>>.broadcast();
+        final abgleiche = StreamController<List<KontoabgleichZeile>>.broadcast();
+        addTearDown(konten.close);
+        addTearDown(abgleiche.close);
+        final ausKonten = quelle == 'Konten';
+        await konten2027();
+        final kontenJetzt = await db.select(db.konten).get();
+        final abgleicheJetzt = await db.select(db.kontoabgleiche).get();
+        anbieter(DateTime.utc(2028, 1, 8), dazu: [
+          if (ausKonten) kontenProvider.overrideWith((ref) => konten.stream),
+          if (!ausKonten) kontoabgleicheProvider.overrideWith((ref) => abgleiche.stream),
+        ]);
+        container!.listen(abschlussvorlageProvider, (_, _) {});
+        await sobald(archivjahreProvider, (a) => a.hasValue);
+        await sobald(vermoegensstaendeProvider, (a) => a.hasValue);
+        await sobald(buchungenProvider, (a) => a.hasValue);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(container!.read(abschlussvorlageProvider).hasValue, isFalse);
+
+        void senden() =>
+            ausKonten ? konten.add(kontenJetzt) : abgleiche.add(abgleicheJetzt);
+        final fertig = sobald(abschlussvorlageProvider, (v) => v.hasValue);
+        senden();
+        final v = (await fertig).requireValue;
+        expect(v.laedtNeu, isFalse);
+        expect(v.kontostandVorbelegung.wert, closeTo(31100, 0.001));
+
+        container!.invalidate(ausKonten ? kontenProvider : kontoabgleicheProvider);
+        final neu = await sobald(abschlussvorlageProvider, (v) => v.value?.laedtNeu ?? false);
+        expect(neu.requireValue.kontostandVorbelegung.herkunft, Kontostandherkunft.konten);
+
+        final wieder = sobald(abschlussvorlageProvider, (v) => v.value?.laedtNeu == false);
+        senden();
+        await wieder;
+      });
+    }
+
+    test('ein Fehler beim Lesen der Konten ist ein Fehler der Vorlage', () async {
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        kontenProvider.overrideWith((ref) => Stream.error(StateError('kaputt'))),
+      ]);
+      final v = await sobald(abschlussvorlageProvider, (v) => v.hasError);
+      expect(v.error, isA<StateError>());
+    });
+
+    test('ein Fehler beim Lesen der Abgleiche ist ein Fehler der Vorlage', () async {
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        kontoabgleicheProvider.overrideWith((ref) => Stream.error(StateError('kaputt'))),
+      ]);
+      final v = await sobald(abschlussvorlageProvider, (v) => v.hasError);
+      expect(v.error, isA<StateError>());
     });
   });
 

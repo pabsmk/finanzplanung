@@ -10,6 +10,7 @@ import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
 import '../../domain/verlauf/verlauf.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../jahresabschluss/jahresabschluss_anbieter.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
@@ -20,6 +21,7 @@ import '../widgets/status_chip.dart';
 import '../widgets/verlaufskarte.dart';
 import '../widgets/verlaufsstand_dialog.dart';
 import '../widgets/verlaufstexte.dart';
+import '../widgets/zielkontofeld.dart';
 import 'posten_anbieter.dart';
 
 /// Dialog zum Anlegen und Bearbeiten einer wiederkehrenden Einnahme oder
@@ -58,6 +60,12 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
   late String? _kostenart = widget.bisher?.kostenart;
   final _betragFokus = FocusNode();
   bool _speichert = false;
+
+  /// Das eigene Konto, auf dem das Geld einer Ausgabe liegen bleibt;
+  /// geschrieben wird es nur, wenn der letzte Aufbau das Feld „Zielkonto
+  /// (optional)“ gezeigt hat.
+  late int? _zielkonto = widget.bisher?.zielkontoId;
+  bool _zielkontofeld = false;
   String? _fehler;
 
   /// Betrag, Intervall, Beginn oder Ende weichen vom gespeicherten Posten ab.
@@ -134,8 +142,13 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
     return uebersicht.value?.where((p) => p.posten.id == id).firstOrNull;
   }
 
-  /// Zeigt beim Ausfüllen den Monatswert und ab wann bzw. bis wann er zählt.
-  String _vorschau(Map<String, int> intervalle, {required bool mitAenderungen}) {
+  /// Zeigt beim Ausfüllen den Monatswert und ab wann bzw. bis wann er zählt,
+  /// mit gewähltem Zielkonto am Ende, auf welchem Konto das Geld bleibt.
+  String _vorschau(
+    Map<String, int> intervalle, {
+    required bool mitAenderungen,
+    required String? zielkonto,
+  }) {
     final betrag = zahlAusText(_betrag.text);
     if (betrag == null) return 'Betrag und Intervall ergeben den Monatswert.';
     final beginn = datumAusFeld(ref, _beginn.text);
@@ -147,7 +160,8 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
       (final b?, final e?) => 'zählt vom ${datumText(b)} bis ${datumText(e)}',
     };
     final wert = euro(monatswert(betrag, intervalle[_intervall]));
-    return '${mitAenderungen ? 'Monatswert ab Beginn' : 'Monatswert'} $wert · $zeitraum';
+    final bleibt = zielkonto == null ? '' : ' · bleibt auf $zielkonto';
+    return '${mitAenderungen ? 'Monatswert ab Beginn' : 'Monatswert'} $wert · $zeitraum$bleibt';
   }
 
   /// Fragt nach, wenn der neue Beginn oder das neue Ende Betragsänderungen aus
@@ -190,7 +204,10 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
             beginn: datumAusFeld(ref, _beginn.text),
             ende: datumAusFeld(ref, _ende.text),
             notiz: _notiz.text.trim(),
-          ));
+            // Ohne Feld bleibt das gespeicherte Zielkonto, wie es ist.
+            zielkontoId: _zielkontofeld ? _zielkonto : widget.bisher?.zielkontoId,
+          ),
+          mitZielkonto: _zielkontofeld);
     } catch (fehler) {
       // Der Dialog bleibt offen, nennt den Fehler und gibt die Knöpfe frei.
       if (!mounted) return;
@@ -304,6 +321,9 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
     // Ein neuer Posten wartet nicht auf die Betragsänderungen.
     final uebersicht = bisher == null ? null : ref.watch(postenuebersichtProvider(widget.art));
     if (bisher != null) ref.watch(archivjahreProvider);
+    // Das Feld „Zielkonto“ wartet nicht auf die Konten; bis sie da sind, fehlt es.
+    final kontenWert = _istAusgabe ? ref.watch(kontenProvider) : null;
+    final mehrere = _istAusgabe && ref.watch(mehrereKontenProvider);
 
     if (kategorien == null ||
         kostenarten == null ||
@@ -333,6 +353,19 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
       controller: _notiz,
       decoration: const InputDecoration(labelText: 'Notiz'),
     );
+    // Riverpod behält beim Neuladen und bei einem Fehler den alten Wert; der
+    // zählt hier nicht.
+    final konten = kontenWert == null || kontenWert.isLoading || kontenWert.hasError
+        ? null
+        : kontenWert.value;
+    _zielkontofeld = zielkontofeldSichtbar(
+      mehrere: mehrere,
+      konten: konten,
+      gespeichert: bisher?.zielkontoId,
+    );
+    final zielkonto = _zielkontofeld
+        ? konten!.where((k) => k.id == _zielkonto).firstOrNull
+        : null;
 
     return Dialograhmen(
       titel: widget.bisher == null ? 'Neue $was' : '$was bearbeiten',
@@ -442,10 +475,24 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
             ),
           notiz,
         ]),
+        if (_zielkontofeld)
+          Formularzeile(felder: [
+            Zielkontofeld(
+              konten: konten!,
+              gespeichert: bisher?.zielkontoId,
+              wert: _zielkonto,
+              hilfetext: zielkonto?.geschlossenAm != null
+                  ? 'Auf ein geschlossenes Konto geht nichts mehr – wähle ein anderes oder keines.'
+                  : 'Nur für Sparraten auf eines deiner Konten: zählt als Ausgabe in Budget und '
+                      'Sparquote, senkt den geplanten Kontostand aber nicht.',
+              // Vorschau und Satz unter dem Feld folgen der Wahl.
+              onChanged: (id) => setState(() => _zielkonto = id),
+            ),
+          ]),
         ListenableBuilder(
           listenable: Listenable.merge([_betrag, _beginn, _ende]),
           builder: (context, _) => Text(
-            _vorschau(intervalle, mitAenderungen: mitAenderungen),
+            _vorschau(intervalle, mitAenderungen: mitAenderungen, zielkonto: zielkonto?.name),
             style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
           ),
         ),

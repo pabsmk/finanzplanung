@@ -11,6 +11,7 @@ import '../../domain/parameter/parameterlieferung.dart';
 import '../../domain/sicherung/sicherungshinweis.dart';
 import '../../domain/termine/erinnerungen.dart';
 import '../design/tokens.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../jahresplan/abrechnung_dialog.dart';
 import '../shell/app_shell.dart';
 import '../shell/modulkuerzel.dart';
@@ -285,11 +286,16 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
     final juengste = sicherungen?.where((s) => s.art == Dateiart.sicherung).firstOrNull;
     final jetzt = ref.watch(uhrProvider)();
     final zweitordner = ref.watch(zweitordnerstandProvider);
+    // Mit einem Konto mit Anfangsstand ist der Anfangssaldo die Summe der
+    // Konten; ohne bleibt er, was er immer war.
+    final mitKonten = ref.watch(kontoMitAnfangsstandProvider);
     return _schmaleKarte([
       zeile(_Vorgabe.planjahr),
       Detailzeile(
-        titel: 'Anfangssaldo Girokonto',
-        beschreibung: 'Kontostand am 01.01. des Planjahres',
+        titel: mitKonten ? 'Anfangssaldo' : 'Anfangssaldo Girokonto',
+        beschreibung: mitKonten
+            ? 'Summe deiner geführten Konten am 01.01. des Planjahres'
+            : 'Kontostand am 01.01. des Planjahres',
         wert: euro(anfangssaldo),
         onTap: () => showDialog<void>(
           context: context,

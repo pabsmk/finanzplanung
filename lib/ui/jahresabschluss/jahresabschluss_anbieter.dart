@@ -13,11 +13,14 @@ import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/jahresabschluss/kategorienjahre.dart';
 import '../../domain/jahresplan/jahresplan.dart';
+import '../../domain/konten/kontensumme.dart';
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../../domain/versicherungen/versicherungscheck.dart';
 import '../budget/budget_anbieter.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
+import '../haushaltsbuch/konten_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
+import '../jahresplan/prognose_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
 import '../steuer/steuer_anbieter.dart';
@@ -113,6 +116,8 @@ class Abschlussvorlage {
     required this.warnungen,
     required this.stichtag,
     required this.laedtNeu,
+    required this.kontostandVorbelegung,
+    required this.anfangssaldoAbweichung,
   });
 
   /// Plan und Ist des Planjahrs, live gerechnet.
@@ -138,6 +143,17 @@ class Abschlussvorlage {
   /// Eine Quelle lädt neu (Riverpod 3 lässt ihr dabei den alten Wert): Der
   /// Hauptknopf ist so lange gesperrt.
   final bool laedtNeu;
+
+  /// Womit der Kontostand laut Auszug vorbelegt ist und woher der Wert kommt:
+  /// die Summe der Konten zum 31.12. ganz laut Bank, sonst der Stand im
+  /// Vermögen, dann mit einem Angebot aus den Konten oder den Konten, denen
+  /// der Anfangsstand fehlt.
+  final Kontostandvorbelegung kontostandVorbelegung;
+
+  /// Weicht der Anfangssaldo des Plans von der Summe der Konten am 31.12. des
+  /// Vorjahres ab, die Summe und die Abweichung; sonst `null` – auch, solange
+  /// die Summe nicht feststeht oder kein Konto zählt.
+  final AnfangssaldoWeichtAb? anfangssaldoAbweichung;
 }
 
 /// Was im Dialog „Jahr abschließen“ eingetragen oder gewählt ist.
@@ -171,7 +187,9 @@ class Abschlusseingabe {
 /// Quelle einen Wert hat – auch die Steuer, die der Jahresabschluss sonst ohne
 /// sie rechnet: Öffnet der Dialog vorher, fehlte sonst still ein Wert.
 /// Scheitert die Steuer, bleibt ihr Wert leer; scheitert eine andere Quelle,
-/// die ganze Vorlage.
+/// die ganze Vorlage. Das gilt auch für Konten, Abgleiche, Buchungen und
+/// Zahlungen, aus denen die Summe der Konten kommt: Ein Fehler darin ist nie
+/// „keine Konten“.
 final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final stichtag = ref.watch(stichtagProvider);
   final planjahr = ref.watch(planjahrProvider);
@@ -188,10 +206,16 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final sparziele = ref.watch(sparzieluebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
   final steuer = ref.watch(steueruebersichtFuerProvider(planjahr));
+  final konten = ref.watch(kontenProvider);
+  final abgleiche = ref.watch(kontoabgleicheProvider);
+  final buchungen = ref.watch(buchungenProvider);
+  final zahlungen = ref.watch(alleZahlungenProvider);
+  final vorbelegung = ref.watch(kontostandVorbelegungFuerProvider(planjahr));
+  final vorjahresende = ref.watch(kontensummeAmProvider(jahresende(planjahr - 1)));
 
   final pflicht = <AsyncValue<Object?>>[
     abschluss, plan, staende, heute, schulden, nebenkosten, archiv, positionen, sparziele,
-    kredite,
+    kredite, konten, abgleiche, buchungen, zahlungen, vorbelegung, vorjahresende,
   ];
   for (final quelle in pflicht) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
@@ -233,14 +257,23 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     staende,
     archiv,
     positionen,
-    ref.watch(buchungenProvider),
-    ref.watch(alleZahlungenProvider),
+    buchungen,
+    zahlungen,
     ref.watch(abrechnungenProvider),
     steuer,
     ref.watch(betragsstaendeProvider(Postenart.einnahme)),
     ref.watch(betragsstaendeProvider(Postenart.ausgabe)),
     ref.watch(beitragsaenderungenProvider),
+    // Zielkonten wirken im Plan nur, solange ihr Konto zählt.
+    konten,
+    // Aus ihnen kommt mit den Konten der Stand laut Bank zum 31.12.
+    abgleiche,
   ];
+  final vergleich = anfangssaldoVergleich(
+    anfangssaldo: p.anfangssaldo,
+    summe: vorjahresende.requireValue,
+    stichtag: stichtag,
+  );
 
   return AsyncData(Abschlussvorlage(
     abschluss: a,
@@ -267,18 +300,56 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     ),
     stichtag: stichtag,
     laedtNeu: ref.watch(kreditdatenLadenProvider) || neuLaden.any((q) => q.isLoading),
+    kontostandVorbelegung: vorbelegung.requireValue,
+    anfangssaldoAbweichung: vergleich is AnfangssaldoWeichtAb ? vergleich : null,
+  ));
+});
+
+/// Die Vorbelegung des Kontostands laut Auszug zum 31.12. von [jahr]
+/// (`kontostandVorbelegung`): aus der Summe der Konten an diesem Tag und dem
+/// Kontostand des Stands zum 31.12. im Vermögen, wenn es ihn gibt. Für den
+/// Abschluss des Planjahrs und für „Aus dem Ist neu berechnen“ eines
+/// archivierten Jahres.
+///
+/// Lädt, solange eine Quelle noch keinen Wert hatte, und reicht den ersten
+/// Fehler weiter. Lädt eine Quelle mit altem Wert neu, rechnet er mit dem
+/// alten weiter – wer daraus schreibt, wartet selbst auf Konten, Abgleiche,
+/// Buchungen, Zahlungen und Stände.
+final kontostandVorbelegungFuerProvider =
+    Provider.family<AsyncValue<Kontostandvorbelegung>, int>((ref, jahr) {
+  final stichtag = ref.watch(stichtagProvider);
+  final ende = jahresende(jahr);
+  final summe = ref.watch(kontensummeAmProvider(ende));
+  final staende = ref.watch(vermoegensstaendeProvider);
+  final offen = nochNicht<Kontostandvorbelegung>([summe, staende]);
+  if (offen != null) return offen;
+
+  final dezember = staende.requireValue.where((s) => s.monat == ende).firstOrNull;
+  return AsyncData(kontostandVorbelegung(
+    jahr: jahr,
+    stichtag: stichtag,
+    k: summe.requireValue,
+    dezemberKontostand: dezember?.kontostand,
   ));
 });
 
 /// Die Zeile, die der Abschluss in die Mehrjahresübersicht schreibt – jede
 /// Spalte ausdrücklich, damit von einer früheren Zeile nichts übrig bleibt.
 /// Den Anfangssaldo des Jahres setzt das Repository.
+///
+/// Der Kontostand laut Auszug gilt als Summe der Konten, wenn er auf den Cent
+/// der Vorbelegung aus den Konten (ganz laut Bank) oder dem Angebot aus den
+/// Konten entspricht (`kontensummenart`, dieselbe Regel wie der Hilfetext im
+/// Dialog); sonst ist er ein Wert aus dem Vermögen oder von Hand, und die
+/// Quelle bleibt leer.
 JahreCompanion abschlusszeile(Abschlussvorlage v, Abschlusseingabe e) {
   final a = v.abschluss;
   final quelle = werteNachQuelle(e.quelle, v.plan);
   final steuer = ergebniswerte(e.steuerStand, e.steuer);
   final nebenkosten = ergebniswerte(e.nebenkostenStand, e.nebenkosten);
   bool weicht(double feld, double wert) => (feld - wert).abs() >= 0.005;
+  final summeDerKonten =
+      kontensummenart(e.kontostandIst, v.kontostandVorbelegung) != Kontensummenart.keine;
   return JahreCompanion(
     jahr: Value(a.jahr),
     einnahmen: Value(e.einnahmen),
@@ -313,8 +384,8 @@ JahreCompanion abschlusszeile(Abschlussvorlage v, Abschlusseingabe e) {
     nebenkostenSchaetzung: Value(nebenkosten.schaetzung),
     nebenkostenVorlaeufig: Value(nebenkosten.vorlaeufig),
     // Ein wiederholter Abschluss ersetzt die ganze Zeile; so bleibt kein
-    // alter Wert stehen.
-    kontostandQuelle: const Value(null),
+    // alter Wert stehen – auch keine alte Quelle.
+    kontostandQuelle: Value(summeDerKonten ? kontostandQuelleKonten : null),
   );
 }
 

@@ -507,12 +507,42 @@ class EinstellungenRepository {
 
   /// Das jüngste Jahr der Lieferungen, die eingespielt, aber noch nicht
   /// gemeldet sind – sonst `null`.
-  Future<int?> offeneParameteruebersicht() async {
-    final eingespielt = _marke(await _db.einstellung(Einstellung.parameterLieferung));
-    final gemeldet = _marke(await _db.einstellung(Einstellung.parameterLieferungGemeldet));
+  Future<int?> offeneParameteruebersicht() async => _offenesJahr(await _marken());
+
+  /// Das Jahr der noch nicht gemeldeten Lieferungen und was sie dort geändert
+  /// haben – sonst `null`. Das Jahr ist dasselbe wie bei
+  /// [offeneParameteruebersicht]; die Änderung vergleicht die Lieferungen bis
+  /// zur gemeldeten mit denen bis zur eingespielten.
+  Future<({int jahr, Lieferaenderung aenderung})?> offeneParametermeldung() async {
+    final marken = await _marken();
+    final jahr = _offenesJahr(marken);
+    if (jahr == null) return null;
+    return (
+      jahr: jahr,
+      aenderung: lieferaenderung(
+        jahr: jahr,
+        lieferungen: _lieferungen,
+        gemeldet: marken.gemeldet,
+        eingespielt: marken.eingespielt,
+      ),
+    );
+  }
+
+  /// Die Marken der eingespielten und der gemeldeten Lieferung.
+  Future<({int eingespielt, int gemeldet})> _marken() async => (
+        eingespielt: _marke(await _db.einstellung(Einstellung.parameterLieferung)),
+        gemeldet: _marke(await _db.einstellung(Einstellung.parameterLieferungGemeldet)),
+      );
+
+  /// Das jüngste Jahr der Lieferungen über der gemeldeten bis einschließlich
+  /// der eingespielten – sonst `null`.
+  int? _offenesJahr(({int eingespielt, int gemeldet}) marken) {
     int? jahr;
-    for (final l in _lieferungen) {
-      if (l.nummer <= gemeldet || l.nummer > eingespielt) continue;
+    for (final l in offeneLieferungen(
+      _lieferungen,
+      gemeldet: marken.gemeldet,
+      eingespielt: marken.eingespielt,
+    )) {
       for (final j in l.jahre.keys) {
         if (jahr == null || j > jahr) jahr = j;
       }

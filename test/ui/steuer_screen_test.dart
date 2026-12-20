@@ -919,10 +919,15 @@ void main() {
 
   testWidgets('vorläufige Werte des Steuerjahres stehen in der Zusatzzeile', (tester) async {
     final jahr = neuestesParameterjahr;
-    // Eine Lieferung, in der genau zwei Werte vorläufig sind.
-    final werte = parameterlieferungen.last.jahre[jahr]!;
+    // Eine Lieferung, in der genau zwei Werte vorläufig sind – statt aller
+    // Lieferungen für das Jahr, denn eine spätere darf nur einzelne Werte
+    // bestätigen. Je Schlüssel gilt der jüngste gelieferte Wert.
+    final werte = {
+      for (final l in parameterlieferungen)
+        for (final w in l.jahre[jahr] ?? const <GelieferterWert>[]) w.schluessel: w,
+    }.values;
     final eigene = [
-      ...parameterlieferungen.take(parameterlieferungen.length - 1),
+      ...parameterlieferungen.where((l) => !l.jahre.containsKey(jahr)),
       Parameterlieferung(nummer: parameterlieferungen.last.nummer, jahre: {
         jahr: [
           for (final (i, w) in werte.indexed)

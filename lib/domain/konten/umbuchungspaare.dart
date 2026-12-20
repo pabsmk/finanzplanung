@@ -408,6 +408,26 @@ List<VerbindbareBewegung> verbindbareBewegungen(
     });
 }
 
+/// Die Bewegung, die der Dialog unter „verbinden“ vorwählt. Steht unter den
+/// verbindbaren Bewegungen [bewegungen] genau eine Buchung vom Typ Umbuchung
+/// (Abgang oder Zugang), ist sie es: Dann ist das Gegenstück schon als
+/// Umbuchung gebucht, nur ohne Gegenkonto, und eine neu angelegte
+/// Gegenbuchung stünde doppelt auf dem Konto. Ausgaben, Einnahmen,
+/// Erstattungen und Zahlungen zählen dabei nicht mit und verhindern die
+/// Vorwahl nicht. Ohne Umbuchung oder mit mehreren ist das Ergebnis null –
+/// dann wählt der Nutzer selbst. Den Typ einer Buchung nennt [buchungen].
+VerbindbareBewegung? verbindenVorwahl(
+  List<VerbindbareBewegung> bewegungen, {
+  required List<Fehlbuchung> buchungen,
+}) {
+  final typen = {for (final x in buchungen) x.id: x.typ};
+  final umbuchungen = [
+    for (final v in bewegungen)
+      if (!v.zahlung && (typen[v.id] == _umbuchungAbgang || typen[v.id] == _umbuchungZugang)) v,
+  ];
+  return umbuchungen.length == 1 ? umbuchungen.single : null;
+}
+
 /// Was beim Verbinden mit einer Bewegung gefragt und angeboten wird:
 /// [fragtSparrate], ob Sparrate oder Umschichten zu wählen ist,
 /// [sparrateWaehlbar], ob Sparrate geht, [bietetZielkontoKaestchen], ob der

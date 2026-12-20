@@ -511,8 +511,10 @@ void main() {
       expect(_kaestchen(tester), {kaestchen: true});
       await _tippe(tester, _imSammeldialog(find.widgetWithText(FilledButton, 'Übernehmen')));
       expect(_baender(tester), [uebersprungenText(2)]);
-      expect(uebersprungenText(2),
-          '2 Einträge wurden übersprungen, weil sich ihre Lage geändert hat.');
+      expect(
+          uebersprungenText(2),
+          '2 Einträge wurden nicht übernommen, weil frühere Schritte sie verändert haben – '
+          'prüfe sie und übernimm sie dann.');
       expect(_imSammeldialog(find.widgetWithText(FilledButton, 'Übernehmen')), findsOneWidget);
       await _tippe(tester, _imSammeldialog(find.text(schliessenText)));
       expect(find.byType(UebertraegeDialog), findsNothing);
@@ -1986,6 +1988,84 @@ void main() {
       expect(await _verlauf(tester, app),
           ['Giro | Stadtwerke Abschlag Juni | übernommen | Buchung']);
       _pruefeStaende(app, {'Giro': 1800, 'Tagesgeld': 5000});
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Kein Übertrag an einer Abbuchung, deren Stichwort unter „Umbuchung“ ihr eigenes Konto '
+      'nennt', () {
+    const satz = 'Danach bucht die App diese Zeile wegen des Stichworts „Übertrag Rücklage“ als '
+        'Umbuchung ohne Gegenkonto – sie zählt nicht als Ausgabe; „Gutschrift Rücklage“ auf '
+        '„Giro“ bleibt, wie es ist. Soll sie Ausgabe sein, wähle in der Zeile selbst eine '
+        'Kategorie.';
+
+    /// Giro und Tagesgeld, das Stichwort „Übertrag Rücklage“ unter „Umbuchung“
+    /// mit dem Tagesgeld; auf dem Tagesgeld die Abbuchung, auf dem Giro einen
+    /// Tag später der gleich hohe Eingang ohne Stichwort. Liefert die id der
+    /// Abbuchung.
+    Future<(_App, int)> starte(WidgetTester tester) async {
+      final lage = _Lage()
+        ..konto('Giro', kontoartGirokonto, 2000, _tag(2026, 1, 1))
+        ..konto('Tagesgeld', kontoartTagesgeld, 5000, _tag(2026, 1, 1))
+        ..stichwort('Übertrag Rücklage', buchungskategorieUmbuchung, gegenkonto: 'Tagesgeld');
+      final app = await _start(tester, lage);
+      await _lies(
+          tester, app, 'Tagesgeld', [(_tag(2026, 3, 10), 'Übertrag Rücklage zurück', -100)]);
+      await _lies(tester, app, 'Giro', [(_tag(2026, 3, 11), 'Gutschrift Rücklage', 100)]);
+      final id = (await _offen(tester, app))['Übertrag Rücklage zurück']!;
+      final z = _stand(app).alle[id]!;
+      expect((z.typ, z.gegenkontoId, z.halt), (buchungstypUmbuchungAbgang, null, Halt.moeglich));
+      return (app, id);
+    }
+
+    /// Nach „Kein Übertrag“: Die Zeile merkt sich „ausdrücklich kein
+    /// Gegenkonto“, die Einordnung bucht sie still als Umbuchung ohne
+    /// Gegenkonto, und „1 übernehmen“ legt genau diese Buchung an.
+    Future<void> pruefeUebernahme(WidgetTester tester, _App app, int id) async {
+      expect((await _zeile(tester, app, 'Übertrag Rücklage zurück')).gegenkontoManuell,
+          gegenkontoKeines);
+      final z = _stand(app).alle[id]!;
+      expect((z.stufe, z.typ, z.gegenkontoId, z.halt),
+          (5, buchungstypUmbuchungAbgang, null, Halt.keiner));
+      await _alleUebernehmen(tester, 1);
+      expect(await _buchungen(tester, app), [
+        'Tagesgeld | 10.3. | Übertrag Rücklage zurück | Umbuchung (Abgang) | Umbuchung | 100.0 '
+            '| null',
+      ]);
+      expect((await _offen(tester, app)).keys, ['Gutschrift Rücklage']);
+      _pruefeStaende(app, {'Giro': 2000, 'Tagesgeld': 4900});
+    }
+
+    testWidgets('im Zeilendialog: der Satz unter der Wahl sagt die Umbuchung, übernommen steht '
+        'sie ohne Gegenkonto im Haushaltsbuch', (tester) async {
+      final (app, id) = await starte(tester);
+      await _oeffne(tester, 'Übertrag Rücklage zurück');
+      await _ziel(tester, Uebertragsziel.keinUebertrag);
+      expect(_gewaehlt(tester), Uebertragsziel.keinUebertrag);
+      expect(_imDialog(find.text(satz)), findsOneWidget);
+      expect(
+          _imDialog(find.textContaining('wie eine normale Einnahme oder Ausgabe')), findsNothing);
+      // Der Text der Wahl bleibt.
+      expect(_imDialog(find.text('Kein Übertrag – normal buchen')), findsOneWidget);
+      await _uebernimm(tester);
+      await pruefeUebernahme(tester, app, id);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('in „Überträge prüfen“: derselbe Satz am Eintrag, übernommen steht die Umbuchung '
+        'ohne Gegenkonto im Haushaltsbuch', (tester) async {
+      final (app, id) = await starte(tester);
+      await _sammeldialog(tester);
+      await _sammelziel(tester, id, Uebertragsziel.keinUebertrag);
+      expect(
+          find.descendant(
+              of: find.byKey(ValueKey(('uebertrag', id))), matching: find.text(satz)),
+          findsOneWidget);
+      await _tippe(tester, _imSammeldialog(find.widgetWithText(FilledButton, 'Übernehmen')));
+      expect(find.byType(UebertraegeDialog), findsNothing);
+      await pruefeUebernahme(tester, app, id);
       expect(tester.takeException(), isNull);
       await beendeApp(tester);
     });

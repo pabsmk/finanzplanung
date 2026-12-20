@@ -673,19 +673,166 @@ void main() {
       expect(await ausgabestaende(), staende);
     });
 
-    test('Zusammenführen behält das Zielkonto des ersten Postens', () async {
+    Future<List<(int, String, int?)>> zielkonten() async => [
+          for (final a in await (db.select(db.ausgaben)
+                ..orderBy([(a) => OrderingTerm(expression: a.id)]))
+              .get())
+            (a.id, a.bezeichnung, a.zielkontoId),
+        ];
+
+    // Früher blieb das Zielkonto des ersten Glieds, auch wenn die übrigen
+    // keines trugen. Jetzt bilden nur Glieder mit demselben Zielkonto eine
+    // Kette; tragen es alle, bleibt es nach dem Zusammenführen.
+    test('Zusammenführen behält das gemeinsame Zielkonto aller Glieder', () async {
       await warmmiete();
-      await db.customStatement('UPDATE ausgaben SET zielkonto_id = 2 WHERE id = 1');
+      await db.customStatement('UPDATE ausgaben SET zielkonto_id = 2 WHERE id IN (1, 2, 3)');
 
       expect(await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]), 2);
 
-      final zeilen = await (db.select(db.ausgaben)
-            ..orderBy([(a) => OrderingTerm(expression: a.id)]))
-          .get();
-      expect([for (final a in zeilen) (a.id, a.bezeichnung, a.zielkontoId)], [
+      expect(await zielkonten(), [(1, 'Warmmiete', 2), (4, 'Strom', null)]);
+      expect(await ausgabestaende(), [
+        (1, DateTime.utc(2025, 7, 1), 1086.86),
+        (1, DateTime.utc(2026, 11, 1), 1127.51),
+      ]);
+    });
+
+    test('ein Zielkonto nur am ersten Glied trennt es von den übrigen', () async {
+      await warmmiete();
+      await db.customStatement('UPDATE ausgaben SET zielkonto_id = 2 WHERE id = 1');
+      final zeilen = await ausgaben();
+
+      await expectLater(
+        repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]),
+        throwsA(isA<PostenketteGeaendert>()),
+      );
+      expect(await ausgaben(), zeilen);
+      expect(await zielkonten(), [
         (1, 'Warmmiete', 2),
+        (2, 'Warmmiete', null),
+        (3, 'Warmmiete', null),
         (4, 'Strom', null),
       ]);
+      expect(await ausgabestaende(), isEmpty);
+
+      // Die beiden Glieder ohne Zielkonto bilden für sich eine Kette.
+      expect(await repo.zusammenfuehren(Postenart.ausgabe, [2, 3]), 1);
+      expect(await zielkonten(), [
+        (1, 'Warmmiete', 2),
+        (2, 'Warmmiete', null),
+        (4, 'Strom', null),
+      ]);
+      expect(await ausgabestaende(), [(2, DateTime.utc(2026, 11, 1), 1127.51)]);
+    });
+
+    test('verschiedene Zielkonten bilden keine Kette, gleiche schon', () async {
+      await warmmiete();
+      await db.customStatement('UPDATE ausgaben SET zielkonto_id = 2 WHERE id = 1');
+      await db.customStatement('UPDATE ausgaben SET zielkonto_id = 3 WHERE id IN (2, 3)');
+      final zeilen = await ausgaben();
+
+      await expectLater(
+        repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]),
+        throwsA(isA<PostenketteGeaendert>()),
+      );
+      await expectLater(
+        repo.zusammenfuehren(Postenart.ausgabe, [1, 2]),
+        throwsA(isA<PostenketteGeaendert>()),
+      );
+      expect(await ausgaben(), zeilen);
+      expect(await ausgabestaende(), isEmpty);
+
+      expect(await repo.zusammenfuehren(Postenart.ausgabe, [2, 3]), 1);
+      expect(await ausgaben(), [
+        [
+          1,
+          'Warmmiete',
+          'Wohnen',
+          'Fix',
+          'monatlich',
+          1050.0,
+          DateTime.utc(2024),
+          DateTime.utc(2025, 6, 30),
+          '',
+        ],
+        [2, 'Warmmiete', 'Wohnen', 'Fix', 'monatlich', 1086.86, DateTime.utc(2025, 7), null,
+          'Staffel'],
+        [4, 'Strom', 'Wohnen', 'Variabel', 'monatlich', 95.0, null, null, ''],
+      ]);
+      expect(await zielkonten(), [
+        (1, 'Warmmiete', 2),
+        (2, 'Warmmiete', 3),
+        (4, 'Strom', null),
+      ]);
+      expect(await ausgabestaende(), [(2, DateTime.utc(2026, 11, 1), 1127.51)]);
+    });
+  });
+
+  group('Zielkonto am Posten', () {
+    Future<int?> zielkontoInDerZeile(int id) async =>
+        (await (db.select(db.ausgaben)..where((a) => a.id.equals(id))).getSingle()).zielkontoId;
+    Posten sparrate({int? id, String bezeichnung = 'Sparrate', int? zielkontoId}) => Posten(
+          id: id,
+          art: Postenart.ausgabe,
+          bezeichnung: bezeichnung,
+          kategorie: 'Sparen',
+          kostenart: 'Fix',
+          betrag: 300,
+          intervall: 'monatlich',
+          zielkontoId: zielkontoId,
+        );
+
+    test('mit Wunsch wird es geschrieben und gelesen, auch entfernt', () async {
+      await repo.speichern(sparrate(zielkontoId: 3), mitZielkonto: true);
+      await repo.speichern(sparrate(bezeichnung: 'Urlaub'), mitZielkonto: true);
+      expect(await zielkontoInDerZeile(1), 3);
+      expect(await zielkontoInDerZeile(2), isNull);
+
+      final gelesen = await repo.beobachte(Postenart.ausgabe).first;
+      expect([for (final p in gelesen) (p.id, p.bezeichnung, p.zielkontoId)], [
+        (1, 'Sparrate', 3),
+        (2, 'Urlaub', null),
+      ]);
+
+      // Ein anderes Konto ersetzt es, null entfernt es.
+      await repo.speichern(sparrate(id: 1, zielkontoId: 4), mitZielkonto: true);
+      expect(await zielkontoInDerZeile(1), 4);
+      await repo.speichern(sparrate(id: 1, bezeichnung: 'Sparrate neu'), mitZielkonto: true);
+      expect(await zielkontoInDerZeile(1), isNull);
+      expect((await repo.beobachte(Postenart.ausgabe).first).first.zielkontoId, isNull);
+    });
+
+    test('ohne Wunsch bleibt die Spalte, wie sie ist', () async {
+      // Beim Anlegen bleibt sie leer, auch wenn der Posten eines nennt.
+      await repo.speichern(sparrate(zielkontoId: 3));
+      expect(await zielkontoInDerZeile(1), isNull);
+
+      await repo.speichern(sparrate(id: 1, zielkontoId: 3), mitZielkonto: true);
+      // Ändern ohne Wunsch lässt das gespeicherte Konto stehen – mit anderem
+      // Wert im Posten ebenso wie ohne.
+      await repo.speichern(sparrate(id: 1, bezeichnung: 'Sparrate Tagesgeld', zielkontoId: 4));
+      expect(await zielkontoInDerZeile(1), 3);
+      await repo.speichern(sparrate(id: 1, bezeichnung: 'Sparrate Tagesgeld'));
+      expect(await zielkontoInDerZeile(1), 3);
+      final gelesen = (await repo.beobachte(Postenart.ausgabe).first).single;
+      expect((gelesen.bezeichnung, gelesen.zielkontoId), ('Sparrate Tagesgeld', 3));
+    });
+
+    test('eine Einnahme ignoriert es', () async {
+      await repo.speichern(
+        const Posten(
+          art: Postenart.einnahme,
+          bezeichnung: 'Gehalt',
+          kategorie: 'Gehalt',
+          betrag: 4000,
+          intervall: 'monatlich',
+          zielkontoId: 3,
+        ),
+        mitZielkonto: true,
+      );
+
+      final einnahme = (await repo.beobachte(Postenart.einnahme).first).single;
+      expect((einnahme.bezeichnung, einnahme.betrag, einnahme.zielkontoId), ('Gehalt', 4000, null));
+      expect(await db.select(db.ausgaben).get(), isEmpty);
     });
   });
 }
