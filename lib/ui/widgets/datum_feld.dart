@@ -130,8 +130,9 @@ class _DatumFeldState extends ConsumerState<DatumFeld> {
         hintText: 'TT.MM.JJJJ',
         helperText: widget.hilfe,
         helperMaxLines: widget.hilfeZeilen,
-        // Ein langer Fehler bricht in einem schmalen Feld um, statt mit „…“ zu enden.
-        errorMaxLines: 2,
+        // Ein langer Fehler bricht in einem schmalen Feld um, statt mit „…“ zu
+        // enden – ein sehr langer oder große Schrift auch in drei Zeilen.
+        errorMaxLines: 3,
         suffixIcon: IconButton(
           tooltip: 'Kalender öffnen',
           icon: const Icon(Icons.calendar_month_outlined, size: 20),

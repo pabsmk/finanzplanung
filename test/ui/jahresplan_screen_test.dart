@@ -46,9 +46,13 @@ Future<void> _abrechnung(AppDatenbank db, String name, DateTime faelligAm, doubl
           betrag: betrag,
         ));
 
-const _satzOhneAbrechnung = 'Für 2027 steht noch keine Abrechnung im Plan.';
+const _satzOhneAbrechnung = 'Für 2027 ist noch kein einmaliger Posten geplant.';
 
 DateTime _tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
+
+/// Die Tabelle „Ist“, erkannt an ihrem Hinweis: „Ist“ heißt auch eine Spalte
+/// der einmaligen Posten.
+final _tabelleIst = find.text('Haushaltsbuch und Zahlungen auf Verträge und Kredite');
 
 /// Der 10.02.2027: Der Januar ist vorbei, 2027 ist das Planjahr.
 DateTime _imFebruar() => DateTime(2027, 2, 10, 8);
@@ -268,11 +272,13 @@ void main() {
     const einnahmen = 'Ist-Einnahmen minus geplante Einnahmen, nur in Monaten mit Buchungen '
         '(ohne Umbuchungen). Weniger als geplant steht in Rot. Jährliche Beträge sind im Plan '
         'auf alle Monate verteilt. Ein Guthaben vom Versorger zählt im Ist als Einnahme, im '
-        'Plan unter „Abrechnungen“. Der laufende Monat ist erst vollständig, wenn alle '
+        'Plan unter „Einmalige Posten“. Der laufende Monat ist erst vollständig, wenn alle '
         'Eingänge gebucht sind.';
     const ausgaben = 'Ist-Ausgaben minus geplante Ausgaben gesamt, nur in Monaten mit '
-        'Buchungen (ohne Umbuchungen). Mehr als geplant steht in Rot.';
-    // Nur die beiden Abweichungen erklären sich, und zwar am Namen.
+        'Buchungen (ohne Umbuchungen). Mehr als geplant steht in Rot. Eine Nachzahlung zählt '
+        'im Ist als Ausgabe, im Plan unter „Einmalige Posten“ – hier steht sie deshalb als '
+        'Mehrausgabe.';
+    // Die beiden Abweichungen erklären sich am Namen.
     for (final (name, erklaerung) in [
       ('Abweichung Einnahmen', einnahmen),
       ('Abweichung Ausgaben', ausgaben),
@@ -320,7 +326,7 @@ void main() {
     await _oeffneJahresplan(tester);
     expect(find.text('Abweichung Einnahmen'), findsOneWidget);
     await _vorschau(tester);
-    expect(find.text('Ist'), findsNothing);
+    expect(_tabelleIst, findsNothing);
     expect(find.text('Abweichung Einnahmen'), findsNothing);
     expect(find.text('Abweichung Ausgaben'), findsNothing);
     await beendeApp(tester);
@@ -364,19 +370,19 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('eine neue Abrechnung zählt im Monat ihrer Fälligkeit', (tester) async {
+  testWidgets('ein neuer einmaliger Posten zählt im Monat seiner Fälligkeit', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffneJahresplan(tester);
 
-    await _tippe(tester, find.text('Neue Abrechnung'));
+    await _tippe(tester, find.text('Neuer einmaliger Posten'));
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
     expect(find.text('Pflichtfeld'), findsOneWidget);
     expect(find.text('Bitte ein Datum angeben'), findsOneWidget);
 
     // Februar ist einer der Monate, die die Formel der Mappe übergeht.
-    await tester.enterText(_feld('Abrechnung'), 'Autoreparatur');
-    await tester.enterText(_feld('Betrag'), '300');
+    await tester.enterText(_feld('Bezeichnung'), 'Autoreparatur');
+    await tester.enterText(_feld('Geplanter Betrag'), '300');
     await tester.enterText(_feld('Fällig am'), '15.02.2026');
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
@@ -391,15 +397,15 @@ void main() {
   testWidgets('ein Guthaben erhöht den Saldo; abgewählt zählt es nicht', (tester) async {
     await starteApp(tester);
     await _oeffneJahresplan(tester);
-    expect(find.text('Noch keine Abrechnungen erfasst.'), findsOneWidget);
+    expect(find.text('Noch keine einmaligen Posten erfasst.'), findsOneWidget);
 
-    await _tippe(tester, find.text('Neue Abrechnung'));
-    await tester.enterText(_feld('Abrechnung'), 'Steuererstattung');
-    await tester.enterText(_feld('Betrag'), '420');
+    await _tippe(tester, find.text('Neuer einmaliger Posten'));
+    await tester.enterText(_feld('Bezeichnung'), 'Steuererstattung');
+    await tester.enterText(_feld('Geplanter Betrag'), '420');
     await tester.enterText(_feld('Fällig am'), '30.06.2026');
     await tester.tap(find.widgetWithText(DropdownButtonFormField<bool>, 'Art'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Guthaben').last);
+    await tester.tap(find.text('Einnahme / Guthaben').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
@@ -410,7 +416,7 @@ void main() {
     expect(find.text('Ja'), findsOneWidget);
 
     await _tippe(tester, find.text('Steuererstattung'));
-    expect(find.text('Abrechnung bearbeiten'), findsOneWidget);
+    expect(find.text('Einmaligen Posten bearbeiten'), findsOneWidget);
     await tester.tap(find.widgetWithText(DropdownButtonFormField<bool>, 'Im Plan berücksichtigen'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Nein').last);
@@ -449,7 +455,7 @@ void main() {
     expect(find.text('Sparquote 0,0\u00A0%'), findsOneWidget);
     // Kein Monatswert: überall der Strich wie in der Mappe.
     expect(find.text('–'), findsWidgets);
-    expect(find.text('Noch keine Abrechnungen erfasst.'), findsOneWidget);
+    expect(find.text('Noch keine einmaligen Posten erfasst.'), findsOneWidget);
     await beendeApp(tester);
   });
 
@@ -497,12 +503,12 @@ void main() {
       expect(find.textContaining('Vorschau auf 2027 – beginnt mit dem geplanten Kontostand zum '
           '31.12.2026'), findsOneWidget);
       expect(find.textContaining('rechnet mit den Beträgen, die dann gelten – auch mit schon '
-          'erfassten Betragsänderungen; Abrechnungen'), findsOneWidget);
+          'erfassten Betragsänderungen; einmalige Posten'), findsOneWidget);
       expect(find.textContaining('Beträgen von heute'), findsNothing);
       // Die Mappe hat Abrechnungen 2027 – kein Satz, dass sie fehlen.
       expect(find.textContaining(_satzOhneAbrechnung), findsNothing);
       expect(find.text('Anfangssaldo ändern'), findsNothing);
-      expect(find.text('Ist'), findsNothing);
+      expect(_tabelleIst, findsNothing);
       expect(find.text('Ist-Einnahmen'), findsNothing);
       expect(find.text('Vorschau'), findsWidgets);
       expect(find.text('Vorschau 2027'), findsOneWidget);
@@ -516,9 +522,9 @@ void main() {
       expect(find.text('112'), findsOneWidget);
 
       // Die Nebenkostenabrechnung war 2026 fällig, ebenso die Kfz-Steuer.
-      expect(find.text('Frühere anzeigen (2)'), findsOneWidget);
+      expect(find.text('Frühere anzeigen (2, davon 1 überfällig)'), findsOneWidget);
       expect(find.text('Nebenkostenabrechnung'), findsNothing);
-      await _tippe(tester, find.text('Frühere anzeigen (2)'));
+      await _tippe(tester, find.text('Frühere anzeigen (2, davon 1 überfällig)'));
       expect(find.text('Nebenkostenabrechnung'), findsOneWidget);
       expect(find.text('Frühere ausblenden'), findsOneWidget);
       // Ausblenden ändert keine Summe.
@@ -542,7 +548,7 @@ void main() {
       expect(find.text('Plan 2026'), findsOneWidget);
       expect(find.text('7.114'), findsNWidgets(6));
       expect(find.text('5.359'), findsNWidgets(2));
-      expect(find.text('Ist'), findsOneWidget);
+      expect(_tabelleIst, findsOneWidget);
       expect(find.text('Anfangssaldo ändern'), findsOneWidget);
       expect(find.byType(Hinweisband), findsNothing);
       // Die Mappe hat keine Abrechnung vor 2026.
@@ -551,7 +557,7 @@ void main() {
       await beendeApp(tester);
     });
 
-    testWidgets('(4) Strg+N öffnet auch in der Vorschau „Neue Abrechnung“', (tester) async {
+    testWidgets('(4) Strg+N öffnet auch in der Vorschau „Neuer einmaliger Posten“', (tester) async {
       await starteApp(tester, vorbereiten: ladeMappe);
       await _oeffneJahresplan(tester);
       await _vorschau(tester);
@@ -563,7 +569,7 @@ void main() {
 
       expect(find.byType(AbrechnungDialog), findsOneWidget);
       expect(
-        find.descendant(of: find.byType(Dialog), matching: find.text('Neue Abrechnung')),
+        find.descendant(of: find.byType(Dialog), matching: find.text('Neuer einmaliger Posten')),
         findsOneWidget,
       );
       await tester.tap(find.text('Abbrechen'));
@@ -572,8 +578,8 @@ void main() {
       await beendeApp(tester);
     });
 
-    testWidgets('(5) ohne Daten sagt das Band, dass 2027 noch keine Abrechnung im Plan steht',
-        (tester) async {
+    testWidgets('(5) ohne Daten sagt das Band, dass für 2027 noch kein einmaliger Posten geplant '
+        'ist', (tester) async {
       await starteApp(tester);
       await _oeffneJahresplan(tester);
       await _vorschau(tester);
@@ -581,15 +587,15 @@ void main() {
       expect(find.text('Jahresplan 2027 · Vorschau'), findsOneWidget);
       expect(find.textContaining('Anfangssaldo 0,00'), findsOneWidget);
       expect(find.textContaining(_satzOhneAbrechnung), findsOneWidget);
-      expect(find.text('Noch keine Abrechnungen erfasst.'), findsOneWidget);
+      expect(find.text('Noch keine einmaligen Posten erfasst.'), findsOneWidget);
 
-      await _tippe(tester, find.text('Neue Abrechnung'));
-      await tester.enterText(_feld('Abrechnung'), 'Stromabrechnung');
-      await tester.enterText(_feld('Betrag'), '180');
+      await _tippe(tester, find.text('Neuer einmaliger Posten'));
+      await tester.enterText(_feld('Bezeichnung'), 'Stromabrechnung');
+      await tester.enterText(_feld('Geplanter Betrag'), '180');
       await tester.enterText(_feld('Fällig am'), '15.03.2027');
       await tester.tap(find.widgetWithText(DropdownButtonFormField<bool>, 'Art'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Guthaben').last);
+      await tester.tap(find.text('Einnahme / Guthaben').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Speichern'));
       await tester.pumpAndSettle();
@@ -667,7 +673,7 @@ void main() {
 
       await _vorschau(tester);
       expect(find.text('Jahresplan 2027 · Vorschau'), findsOneWidget);
-      expect(find.text('Ist'), findsNothing);
+      expect(_tabelleIst, findsNothing);
       expect(find.text('4.321'), findsNothing);
       expect(find.text('6.664'), findsNWidgets(12));
 
@@ -695,14 +701,15 @@ void main() {
       expect(find.text('Heizkostenabrechnung 2024'), findsNothing);
       expect(find.text('Wasserabrechnung 2025'), findsNothing);
       expect(find.text('Nebenkostenabrechnung 2025'), findsNothing);
-      expect(find.text('Keine Abrechnungen ab 2027 – frühere sind ausgeblendet.'), findsOneWidget);
+      const keine = 'Keine einmaligen Posten ab 2027 – frühere sind ausgeblendet.';
+      expect(find.text(keine), findsOneWidget);
       expect(find.text('Frühere anzeigen (3)'), findsOneWidget);
       expect(find.textContaining(_satzOhneAbrechnung), findsOneWidget);
 
       await _tippe(tester, find.text('Frühere anzeigen (3)'));
       expect(find.text('Heizkostenabrechnung 2024'), findsOneWidget);
       expect(find.text('Nebenkostenabrechnung 2025'), findsOneWidget);
-      expect(find.text('Keine Abrechnungen ab 2027 – frühere sind ausgeblendet.'), findsNothing);
+      expect(find.text(keine), findsNothing);
       expect(find.text('Frühere ausblenden'), findsOneWidget);
 
       // Eingeblendet bleibt eingeblendet, auch zurück im Planjahr.
@@ -963,7 +970,12 @@ void main() {
         expect(find.text('31.400,00\u00A0€'), findsOneWidget);
         // Direkt unter der Tabelle „Ist“, über den Abrechnungen.
         expect(_oben(tester, 'Kontostand (Prognose)'), lessThan(_oben(tester, text)));
-        expect(_oben(tester, text), lessThan(_oben(tester, 'Einmalige Abrechnungen')));
+        // „Einmalige Posten“ heißt auch die Zeile im Plan; der Titel der Liste
+        // ist der letzte Treffer.
+        expect(
+          _oben(tester, text),
+          lessThan(tester.getTopLeft(find.text('Einmalige Posten').last).dy),
+        );
 
         await _tippe(tester, find.text('Konten öffnen'));
         expect(find.text('Konto anlegen'), findsOneWidget);
@@ -1074,7 +1086,7 @@ void main() {
       // Nur der Satz über der Vorschau.
       expect(find.byType(Hinweisband), findsOneWidget);
       expect(find.text(_abweichungLautBank), findsNothing);
-      expect(find.text('Ist'), findsNothing);
+      expect(_tabelleIst, findsNothing);
       expect(find.text('Kontostand (Prognose)'), findsNothing);
       expect(find.text('Vorschau'), findsWidgets);
       expect(find.textContaining('Prognose'), findsNothing);

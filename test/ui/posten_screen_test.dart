@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
 
@@ -347,6 +348,8 @@ void main() {
     // Der Eingang passt jetzt zum Plan – auch für das Dashboard.
     expect(find.text('Eingang November 2026 wie geplant'), findsNWidgets(4));
     await _tippe(tester, find.text('Dashboard'));
+    // In Ordnung steht die Zeile erst aufgeklappt da.
+    await klappeHinweiseAuf(tester);
     expect(find.text('Einnahmen: Eingang weicht vom Plan ab'), findsOneWidget);
     expect(find.text('1 Einnahme'), findsNothing);
     await beendeApp(tester);

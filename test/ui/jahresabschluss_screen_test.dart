@@ -131,7 +131,7 @@ void main() {
         reason: zeile,
       );
     }
-    expect(find.text('Abrechnungen (Guthaben / Nachzahlungen)'), findsOneWidget);
+    expect(find.text('Einmalige Posten (Guthaben / Nachzahlungen)'), findsOneWidget);
     // Die einzige Abrechnung der Mappe ist die Nebenkosten-Nachzahlung: Plan, Archivwert und
     // die Zeile „Nebenkosten“ zeigen denselben Betrag.
     expect(find.text(euro(wert('abrechnungen', 'plan'))), findsNWidgets(3));
@@ -327,11 +327,11 @@ void main() {
       find.text('4 Aufgaben ausgeblendet: keine Zähler, keine Kredite, nichts im Vermögen'),
       findsOneWidget,
     );
-    // Erledigte Abrechnungen gehören zum alten Jahr – die Checkliste rät
+    // Die alten einmaligen Posten gehören zum alten Jahr – die Checkliste rät
     // nicht, sie zu löschen.
-    expect(find.text('Abrechnungen: erwartete fürs neue Jahr eintragen'), findsOneWidget);
+    expect(find.text('Einmalige Posten: erwartete fürs neue Jahr eintragen'), findsOneWidget);
     expect(
-      find.text('z. B. Nebenkosten, Strom, Steuererstattung – erledigte stehen lassen, sie '
+      find.text('z. B. Nebenkosten, Strom, Steuererstattung – die alten stehen lassen, sie '
           'gehören zum alten Jahr'),
       findsOneWidget,
     );
@@ -403,7 +403,7 @@ void main() {
     );
     expect(
       find.text(
-        'Einnahmen und Ausgaben laut Plan, Abrechnungen eingerechnet. Vorgeschlagen: Plan – '
+        'Einnahmen und Ausgaben laut Plan, einmalige Posten eingerechnet. Vorgeschlagen: Plan – '
         'erst 5 von 12 Monaten haben Ist-Daten.',
       ),
       findsOneWidget,
@@ -442,10 +442,10 @@ void main() {
     await tester.enterText(_feld('Notiz'), 'Erster Abschluss');
     await _tippe(tester, find.text('Jahr abschließen').last);
 
-    // Danach schlägt die App die Abrechnungen 2026 für 2027 vor: die Nebenkostenabrechnung
+    // Danach schlägt die App die einmaligen Posten 2026 für 2027 vor: die Nebenkostenabrechnung
     // angekreuzt, die Kfz-Steuer-Nachforderung nicht – sie zählt nicht im Plan.
     expect(find.text('Jahr 2026 abschließen'), findsNothing);
-    expect(find.text('Abrechnungen ins Jahr 2027 übernehmen'), findsOneWidget);
+    expect(find.text('Einmalige Posten ins Jahr 2027 übernehmen'), findsOneWidget);
     Checkbox kaestchen(String name) => tester.widget<Checkbox>(find.descendant(
           of: find.ancestor(of: find.text(name), matching: find.byType(Row)).first,
           matching: find.byType(Checkbox),

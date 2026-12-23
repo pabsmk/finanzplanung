@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../../domain/konten/konten.dart' show bestandskontoName, kontoartGirokonto;
 import '../../domain/parameter/parametersatz.dart';
@@ -291,8 +292,9 @@ class Abrechnungen extends Table {
   /// „nicht festgehalten“.
   TextColumn get bezahltAm => text().map(const DatumConverter()).nullable()();
 
-  /// Tatsächlicher Betrag, Vorzeichen wie [betrag]; `NULL` heißt „nicht
-  /// festgehalten“.
+  /// Tatsächlicher Betrag: Guthaben +, Nachzahlung −, wie das Geld wirklich
+  /// floss – die Art darf von [betrag] abweichen; `NULL` heißt „wie geplant“.
+  /// Zählt nur zusammen mit [bezahltAm].
   RealColumn get istBetrag => real().nullable()();
 }
 
@@ -1300,13 +1302,21 @@ enum Einstellung {
   /// Wahl der Vorab-Erinnerung je Gruppe von Terminen; leer: jede Gruppe wie
   /// [benachrichtigungVorlaufTage]. Den Text liest und schreibt nur die
   /// Planung der Erinnerungen.
-  benachrichtigungJeGruppe('benachrichtigung_je_gruppe', '');
+  benachrichtigungJeGruppe('benachrichtigung_je_gruppe', ''),
+
+  /// Tag `JJJJ-MM-TT`, ab dem ein nicht abgehakter einmaliger Posten nach
+  /// seiner Fälligkeit als überfällig gilt; was davor fällig war, gilt als
+  /// erledigt. Angelegt mit dem Tag, an dem die App die Datenbank öffnet und
+  /// den Wert noch nicht findet; danach ändert ihn die App nicht mehr.
+  einmaligOffenAb('einmalig_offen_ab', null);
 
   const Einstellung(this.schluessel, this.vorgabe);
 
   final String schluessel;
 
-  /// `null` beim Planjahr: Vorgabe ist das Jahr, in dem die Datenbank entsteht.
+  /// `null`: Die Vorgabe hängt vom Tag ab, an dem der Wert angelegt wird –
+  /// beim Planjahr dessen Jahr, beim Tag „offen ab“ der Tag selbst (siehe
+  /// [AppDatenbank.vorgabeAmTag]).
   final String? vorgabe;
 }
 
@@ -1377,21 +1387,26 @@ class NeuereDatenbank implements Exception {
   ErledigteTermine,
 ])
 class AppDatenbank extends _$AppDatenbank {
-  AppDatenbank(super.e);
+  AppDatenbank(super.e, {DateTime Function()? uhr}) : _uhr = uhr ?? DateTime.now;
 
   /// Die Datei `finanzplanung.sqlite` im Datenordner, den [ordner] beim
   /// Öffnen nennt (siehe `Speicherortdienst`). Gefragt wird erst mit der
   /// ersten Abfrage, und eine Absage kommt nur bei ihr an – sonst fragte
   /// schon das Anlegen der Verbindung, und die Absage bliebe als Fehler
   /// liegen, den niemand abwartet.
-  AppDatenbank.standard({required Future<String> Function() ordner})
-      : super(LazyDatabase(() async {
+  AppDatenbank.standard({required Future<String> Function() ordner, DateTime Function()? uhr})
+      : _uhr = uhr ?? DateTime.now,
+        super(LazyDatabase(() async {
           final verzeichnis = await ordner();
           return driftDatabase(
             name: 'finanzplanung',
             native: DriftNativeOptions(databaseDirectory: () async => verzeichnis),
           );
         }));
+
+  /// Woher das Öffnen den heutigen Tag nimmt – für Einstellungen, deren
+  /// Vorgabe vom Tag abhängt. Tests setzen eine feste Uhr.
+  final DateTime Function() _uhr;
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
   static const schema = 21;
@@ -1969,18 +1984,34 @@ class AppDatenbank extends _$AppDatenbank {
   }
 
   /// Legt jede Einstellung, die es noch nicht gibt, mit ihrer Vorgabe an. So
-  /// lernt auch eine ältere Datenbank neue Einstellungen kennen.
-  void _einstellungenErgaenzen(Batch b) => b.insertAll(
-        einstellungen,
-        [
-          for (final e in Einstellung.values)
-            EinstellungenCompanion.insert(
-              schluessel: e.schluessel,
-              wert: e.vorgabe ?? DateTime.now().year.toString(),
-            ),
-        ],
-        mode: InsertMode.insertOrIgnore,
-      );
+  /// lernt auch eine ältere Datenbank neue Einstellungen kennen. Ein
+  /// vorhandener Wert bleibt, wie er ist – auch ein leerer oder unlesbarer.
+  void _einstellungenErgaenzen(Batch b) {
+    // Einmal gelesen: Alle Einstellungen eines Öffnens entstehen am selben Tag.
+    final jetzt = _uhr();
+    b.insertAll(
+      einstellungen,
+      [
+        for (final e in Einstellung.values)
+          EinstellungenCompanion.insert(
+            schluessel: e.schluessel,
+            wert: e.vorgabe ?? vorgabeAmTag(e, jetzt),
+          ),
+      ],
+      mode: InsertMode.insertOrIgnore,
+    );
+  }
+
+  /// Die Vorgabe einer Einstellung ohne feste Vorgabe am Tag [jetzt]: beim
+  /// Planjahr das Jahr, beim Tag „offen ab“ der Kalendertag selbst – auch
+  /// spät am Abend. Eine Einstellung ohne eigenen Fall fällt so beim Öffnen
+  /// sofort auf, statt still einen falschen Wert zu bekommen.
+  @visibleForTesting
+  static String vorgabeAmTag(Einstellung e, DateTime jetzt) => switch (e) {
+        Einstellung.planjahr => '${jetzt.year}',
+        Einstellung.einmaligOffenAb => const DatumConverter().toSql(jetzt),
+        _ => throw StateError('Für ${e.schluessel} gibt es keine Vorgabe am Tag.'),
+      };
 
   /// Auswahllisten, die nur die App schreibt – in der App lassen sie sich
   /// nicht bearbeiten. Ihre Werte trägt die App beim Öffnen nach.

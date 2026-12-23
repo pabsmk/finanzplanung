@@ -6,6 +6,7 @@ import '../../data/db/datenbank.dart';
 import '../../data/erledigte_termine_repository.dart';
 import '../../data/posten_repository.dart';
 import '../../data/termine_repository.dart';
+import '../../domain/jahresplan/einmalige_posten.dart' show Postenzustand;
 import '../../domain/kredite/kreditrechner.dart';
 import '../../domain/posten/monatswert.dart';
 import '../../domain/termine/termine.dart';
@@ -53,7 +54,7 @@ final erledigteTermineProvider = StreamProvider<List<ErledigterTerminZeile>>(
 /// jedes Vorkommen. Darin stehen offene Kündigungsfristen, Vertragsenden und
 /// Sonderkündigungen nach einer Erhöhung durch den Anbieter, fällige Beiträge,
 /// Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten, letzte
-/// Kreditraten, Sparziele, Abrechnungen, die Einwendungsfrist, fällige und
+/// Kreditraten, Sparziele, einmalige Posten, die Einwendungsfrist, fällige und
 /// endende Einnahmen und Ausgaben, Zinsbindung, Steuererklärung und eigene
 /// Termine. Jeder Eintrag trägt Art, Nummer der Quelle und Anlass, damit ein
 /// Haken ihn wiederfindet.
@@ -64,6 +65,9 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final vertraege = ref.watch(vertragsuebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
   final abrechnungen = ref.watch(abrechnungenProvider);
+  // Der Zustand jedes einmaligen Postens – dieselbe Regel wie in der Liste des
+  // Jahresplans. Er lädt, solange der Tag „offen ab“ lädt.
+  final zustaende = ref.watch(postenzustaendeProvider);
   final eigene = ref.watch(eigeneTermineProvider);
   final sparziele = ref.watch(sparzieluebersichtProvider);
   final zaehler = ref.watch(zaehleruebersichtProvider);
@@ -76,14 +80,15 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final steuer = ref.watch(steueruebersichtProvider).value;
 
   for (final quelle in <AsyncValue<Object?>>[
-    vertraege, kredite, abrechnungen, eigene, sparziele, zaehler, nebenkosten, baufinanzierung,
-    einnahmen, ausgaben,
+    vertraege, kredite, abrechnungen, zustaende, eigene, sparziele, zaehler, nebenkosten,
+    baufinanzierung, einnahmen, ausgaben,
   ]) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
   if (vorschau == null) return const AsyncLoading();
   final bau = baufinanzierung.requireValue;
+  final zustand = zustaende.requireValue;
   final stichtag = ref.watch(stichtagProvider);
   final einnahmeglieder = _glieder(einnahmen.requireValue);
   final ausgabeglieder = _glieder(ausgaben.requireValue);
@@ -123,6 +128,7 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
                 erhoehungAb: b.gueltigAb,
               ),
       // Je Vertrag nur der nächste Zahltag; gerechnet hat ihn die Übersicht.
+      // Er bleibt so lange dringend, wie der Zahlungscheck Verzug duldet.
       for (final v in vertraege.requireValue)
         if (v.beitragstermin case final t?)
           Termineintrag.beitragFaellig(
@@ -130,6 +136,7 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
             vertrag: v.vertrag.name,
             betrag: v.lauf.betragAm(t.datum),
             datum: t.datum,
+            toleranzTage: v.lauf.toleranzTage,
           ),
       for (final z in zaehler.requireValue) ...[
         if (z.zeile.istVorrat)
@@ -188,13 +195,17 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
           zieldatum: z.ziel.zieldatum,
           sparzielId: z.ziel.id,
         ),
+      // Ein abgehakter einmaliger Posten ist kein Termin mehr – sein Haken
+      // steht am Posten –, ebenso einer, der schon vor dem Tag fällig war, an
+      // dem die App das Abhaken zum ersten Mal kannte: Er gilt als erledigt.
       for (final a in abrechnungen.requireValue)
-        Termineintrag.abrechnung(
-          name: a.name,
-          beruecksichtigen: a.beruecksichtigen,
-          faelligAm: a.faelligAm,
-          abrechnungId: a.id,
-        ),
+        if (a.bezahltAm == null && zustand[a.id] != Postenzustand.frueher)
+          Termineintrag.abrechnung(
+            name: a.name,
+            beruecksichtigen: a.beruecksichtigen,
+            faelligAm: a.faelligAm,
+            abrechnungId: a.id,
+          ),
       Termineintrag.einwendungsfrist(nebenkosten.requireValue.ergebnis.einwendungenBis),
       // Erst die fälligen, dann die endenden Posten, jeweils Einnahmen vor
       // Ausgaben: Am selben Tag bleibt diese Reihenfolge stehen.
@@ -309,8 +320,8 @@ final erinnerungstermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
 });
 
 /// Was die Terminliste zeigt und zählt – Tabelle, Kacheln und Untertitel –
-/// und woraus das Dashboard die dringenden Termine zählt: die Termine ohne die
-/// abgehakten. Von einem wiederkehrenden eigenen Termin stehen die offenen
+/// und woraus die Startseite die Karte „Nächste Termine“ wählt: die Termine
+/// ohne die abgehakten. Von einem wiederkehrenden eigenen Termin stehen die offenen
 /// Vorkommen der Rückschau und das nächste offene in der Liste.
 final terminlisteProvider = Provider<AsyncValue<Terminliste>>(
   (ref) => ref.watch(erinnerungstermineProvider).whenData(naechsteJeReihe),

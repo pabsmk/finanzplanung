@@ -5,12 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/jahresabschluss/abrechnungsvorschlaege.dart';
+import '../../domain/jahresplan/einmalige_posten.dart';
 import '../design/tokens.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../widgets/dialograhmen.dart';
 
-/// Öffnet „Abrechnungen ins Jahr [jahr] + 1 übernehmen“ und meldet danach, wie
-/// viele eingetragen wurden. Gibt deren Zahl zurück; `null`, wenn nichts
+/// Öffnet „Einmalige Posten ins Jahr [jahr] + 1 übernehmen“ und meldet danach,
+/// wie viele eingetragen wurden. Gibt deren Zahl zurück; `null`, wenn nichts
 /// eingetragen wurde.
 Future<int?> zeigeAbrechnungenUebernehmen(BuildContext context, int jahr) async {
   final melder = ScaffoldMessenger.of(context);
@@ -21,8 +22,8 @@ Future<int?> zeigeAbrechnungenUebernehmen(BuildContext context, int jahr) async 
   if (anzahl == null) return null;
   melder.showSnackBar(SnackBar(
     content: Text(anzahl == 1
-        ? '1 Abrechnung für ${jahr + 1} eingetragen.'
-        : '$anzahl Abrechnungen für ${jahr + 1} eingetragen.'),
+        ? '1 einmaliger Posten für ${jahr + 1} eingetragen.'
+        : '$anzahl einmalige Posten für ${jahr + 1} eingetragen.'),
   ));
   return anzahl;
 }
@@ -36,25 +37,43 @@ AbrechnungVorlage _vorlage(AbrechnungZeile a) => (
       beruecksichtigen: a.beruecksichtigen,
     );
 
+/// Was die Zeile von [a] vorbelegt; die Vorlage selbst behält den geplanten
+/// Betrag, damit „schon eingetragen“ weiter den Plan zeigt.
+double _vorschlagsbetrag(AbrechnungZeile a) =>
+    uebernahmebetrag(betrag: a.betrag, bezahltAm: a.bezahltAm, istBetrag: a.istBetrag);
+
 /// Ein Vorschlag im Dialog mit dem, was der Nutzer daraus macht.
 class _Zeile {
-  _Zeile(this.vorschlag)
+  _Zeile(this.vorschlag, this.vorgeschlagen)
       : angekreuzt = vorschlag.vorausgewaehlt,
-        betrag = TextEditingController(text: zahlText(vorschlag.vorlage.betrag.abs()));
+        ausIst = weichtVomPlanAb(betrag: vorschlag.vorlage.betrag, istBetrag: vorgeschlagen),
+        betrag = TextEditingController(text: zahlText(vorgeschlagen.abs()));
 
   final Abrechnungsvorschlag vorschlag;
+
+  /// Der vorbelegte Betrag mit Vorzeichen: der tatsächliche, wenn einer
+  /// festgehalten ist, sonst der geplante. Er gibt auch die Richtung vor – ein
+  /// als Nachzahlung geplanter Posten, der als Guthaben endete, kommt als
+  /// Guthaben ins neue Jahr.
+  final double vorgeschlagen;
+
+  /// Der vorgeschlagene Betrag weicht vom geplanten ab, stammt also aus dem
+  /// tatsächlichen – nach derselben Grenze wie die Liste der Posten.
+  final bool ausIst;
   bool angekreuzt;
 
-  /// Der Betrag ohne Vorzeichen; Guthaben oder Nachzahlung bleibt wie in der Vorlage.
+  /// Der Betrag ohne Vorzeichen; Guthaben oder Nachzahlung folgt [vorgeschlagen].
   final TextEditingController betrag;
 
   bool get eintragen => angekreuzt && !vorschlag.schonEingetragen;
 }
 
-/// Dialog „Abrechnungen ins Jahr J + 1 übernehmen“ (Figma: „Dialog · Abrechnungen
-/// übernehmen“): schlägt die Abrechnungen mit Fälligkeit in [jahr] mit demselben
-/// Tag ein Jahr später vor. Eingetragen wird nur, was angekreuzt ist; die alten
-/// bleiben stehen. Schließt mit der Zahl der eingetragenen Abrechnungen.
+/// Dialog „Einmalige Posten ins Jahr J + 1 übernehmen“ (Figma: „Dialog · Einmalige
+/// Posten übernehmen“): schlägt die einmaligen Posten mit Fälligkeit in [jahr] mit
+/// demselben Tag ein Jahr später vor, vorbelegt mit dem tatsächlichen Betrag, wenn
+/// einer festgehalten ist. Eingetragen wird nur, was angekreuzt ist – ohne Haken
+/// und tatsächlichen Betrag; die alten bleiben stehen. Schließt mit der Zahl der
+/// eingetragenen Posten.
 class AbrechnungenUebernehmenDialog extends ConsumerStatefulWidget {
   const AbrechnungenUebernehmenDialog({super.key, required this.jahr});
 
@@ -111,7 +130,7 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
           AbrechnungenCompanion(
             name: Value(z.vorschlag.neuerName),
             faelligAm: Value(z.vorschlag.neuesDatum),
-            betrag: Value(z.vorschlag.vorlage.betrag > 0
+            betrag: Value(z.vorgeschlagen > 0
                 ? zahlAusText(z.betrag.text)!
                 : -zahlAusText(z.betrag.text)!),
             quelle: Value(z.vorschlag.vorlage.quelle),
@@ -125,8 +144,8 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
       if (!mounted) return;
       setState(() {
         _speichert = false;
-        _fehler = 'Die Abrechnungen konnten nicht eingetragen werden – es wurde nichts geändert. '
-            '(${fehlerKurz(fehler)})';
+        _fehler = 'Die einmaligen Posten konnten nicht eingetragen werden – es wurde nichts '
+            'geändert. (${fehlerKurz(fehler)})';
       });
     }
   }
@@ -138,9 +157,10 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
     final jahr = widget.jahr;
     final abrechnungen = ref.watch(abrechnungenProvider);
     if (_zeilen == null && !abrechnungen.isLoading && !abrechnungen.hasError) {
+      final nachId = {for (final a in abrechnungen.requireValue) a.id: a};
       _zeilen = [
-        for (final v in abrechnungsvorschlaege(abrechnungen.requireValue.map(_vorlage), jahr))
-          _Zeile(v),
+        for (final v in abrechnungsvorschlaege(nachId.values.map(_vorlage), jahr))
+          _Zeile(v, _vorschlagsbetrag(nachId[v.vorlage.id]!)),
       ];
     }
     final zeilen = _zeilen;
@@ -155,7 +175,7 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
           Padding(
             padding: const EdgeInsets.only(bottom: Mass.abstand20),
             child: Text(
-              'Die Abrechnungen konnten nicht gelesen werden: ${abrechnungen.error}',
+              'Die einmaligen Posten konnten nicht gelesen werden: ${abrechnungen.error}',
               style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
             ),
           ),
@@ -163,23 +183,24 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
     } else if (zeilen.isEmpty) {
       inhalt = [
         Dialoghinweis(
-          'Für $jahr ist keine Abrechnung mit Datum „Fällig am“ erfasst – es gibt nichts zu '
-          'übernehmen. Erwartete Abrechnungen trägst du im Jahresplan unter „Neue Abrechnung“ '
-          'ein.',
+          'Für $jahr ist kein einmaliger Posten mit Datum „Fällig am“ erfasst – es gibt nichts '
+          'zu übernehmen. Erwartete Posten trägst du im Jahresplan unter „Neuer einmaliger '
+          'Posten“ ein.',
         ),
       ];
     } else {
       inhalt = [
         Dialoghinweis(
-          'Die Abrechnungen aus $jahr, je mit demselben Tag ein Jahr später. Kreuze an, was '
-          '${jahr + 1} wiederkommt, und passe die Beträge an. Die Abrechnungen aus $jahr bleiben '
+          'Die einmaligen Posten aus $jahr, je mit demselben Tag ein Jahr später. Kreuze an, '
+          'was ${jahr + 1} wiederkommt, und passe die Beträge an – vorgeschlagen ist der '
+          'tatsächliche Betrag, wenn du einen festgehalten hast. Die Posten aus $jahr bleiben '
           'stehen.',
         ),
         if (zeilen.every((z) => z.vorschlag.schonEingetragen))
           Padding(
             padding: const EdgeInsets.only(bottom: Mass.abstand12),
             child: Text(
-              'Alle Abrechnungen aus $jahr stehen schon für ${jahr + 1} im Jahresplan.',
+              'Alle einmaligen Posten aus $jahr stehen schon für ${jahr + 1} im Jahresplan.',
               style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
             ),
           ),
@@ -203,7 +224,7 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
     }
 
     return Dialograhmen(
-      titel: 'Abrechnungen ins Jahr ${jahr + 1} übernehmen',
+      titel: 'Einmalige Posten ins Jahr ${jahr + 1} übernehmen',
       formular: _formular,
       breite: 608,
       speichernText: 'Übernehmen',
@@ -250,7 +271,8 @@ class _Vorschlagszeile extends StatelessWidget {
         : [
             if (v.neuerName != a.name) 'aus „${a.name}“',
             '${datumText(a.faelligAm!)} → ${datumText(v.neuesDatum)}',
-            a.betrag > 0 ? 'Guthaben' : 'Nachzahlung',
+            zeile.vorgeschlagen > 0 ? 'Guthaben' : 'Nachzahlung',
+            if (zeile.ausIst) 'Betrag laut Ist',
             if (!a.beruecksichtigen) 'nicht im Plan berücksichtigt',
           ].join(' · ');
     final umschalten = schon || gesperrt ? null : () => onUmschalten(!zeile.angekreuzt);
@@ -291,9 +313,11 @@ class _Vorschlagszeile extends StatelessWidget {
                               color: schon ? AppFarben.textSekundaer : AppFarben.textPrimaer,
                             ),
                           ),
+                          // Zwei Zeilen: Mit der Herkunft eines umbenannten Postens vorn
+                          // blieben Richtung und „Betrag laut Ist“ sonst unsichtbar.
                           Text(
                             zweite,
-                            maxLines: 1,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
                           ),

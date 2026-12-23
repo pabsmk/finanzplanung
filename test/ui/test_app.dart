@@ -274,7 +274,9 @@ Future<AppDatenbank> starteApp(
   final sicherungsdienst = sicherung ?? TestSicherung();
   if (sicherungsdienst is TestSicherung) sicherungsdienst._uhr.app = appUhr;
 
-  final db = AppDatenbank(NativeDatabase.memory());
+  // Der Tag „offen ab“ der einmaligen Posten entsteht beim Öffnen – mit der
+  // Uhr des Tests, nicht mit dem Tag, an dem der Test läuft.
+  final db = AppDatenbank(NativeDatabase.memory(), uhr: appUhr);
   // Scheitert ein Test, bevor er [beendeApp] erreicht, steht die App beim
   // Abräumen noch. Hört dann ein Modul auf die Datenbank, wartet close()
   // darauf, und die Testdatei hinge, bis der Lauf von außen abbricht.
@@ -287,8 +289,9 @@ Future<AppDatenbank> starteApp(
     await db.close();
   });
   await tester.runAsync(() async {
-    // Das Planjahr richtet sich sonst nach dem Tag, an dem der Test läuft –
-    // eine neue Datenbank nimmt das Jahr, in dem sie entsteht.
+    // Das Planjahr ist das Jahr der Uhr des Tests. Eine neue Datenbank nimmt
+    // es schon beim Öffnen aus dieser Uhr; hier steht es noch einmal
+    // ausdrücklich, bevor die Testdaten entstehen.
     await (db.update(db.einstellungen)
           ..where((e) => e.schluessel.equals(Einstellung.planjahr.schluessel)))
         .write(EinstellungenCompanion(wert: Value('${appUhr().year}')));

@@ -6,6 +6,7 @@ import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/data/termine_repository.dart';
+import 'package:finanzplanung/domain/dashboard/terminauswahl.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:finanzplanung/domain/vertraege/vertragsfristen.dart';
 import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
@@ -25,7 +26,10 @@ void main() {
   ProviderContainer? container;
 
   setUp(() {
-    db = AppDatenbank(NativeDatabase.memory());
+    // Mit fester Uhr: Das Planjahr einer neuen Datenbank ist das Jahr, in dem sie zum ersten Mal
+    // geöffnet wird, und die Termine der Mappe gehören zu 2026 – kein Test soll vom Tag abhängen,
+    // an dem er läuft.
+    db = AppDatenbank(NativeDatabase.memory(), uhr: () => DateTime(2026, 12, 3, 8));
     erledigte = ErledigteTermineRepository(db);
   });
   tearDown(() async {
@@ -537,7 +541,38 @@ void main() {
       // Am 01.04. und am 01.05. – beide höchstens 30 Tage entfernt.
       expect((await wert(erinnerungstermineProvider)).dringend, 2);
       expect((await wert(terminlisteProvider)).dringend, 1);
+      // Die Zahl steht nicht mehr auf der Startseite; sie bleibt für den
+      // Abgleich. Die Terminliste ist oben schon abgewartet.
       expect((await wert(dashboardProvider)).hinweise.termineDringend, 1);
+      // Auch die Karte „Nächste Termine“ zählt die Reihe einmal.
+      expect(waehleTermine(await wert(terminlisteProvider)).dringend, 1);
+    });
+
+    test('lädt die Terminliste noch, rechnet die Startseite trotzdem', () async {
+      await termin('Miete überweisen', tag(2027, 4, 1), monate: 1);
+      anbieter(
+        am: tag(2027, 4, 1),
+        zusaetzlich: [terminlisteProvider.overrideWithValue(const AsyncLoading())],
+      );
+
+      final daten = await wert(dashboardProvider);
+      expect(daten.hinweise.termineDringend, 0);
+      expect(container!.read(dashboardProvider).hasValue, isTrue);
+      expect(container!.read(dashboardProvider).hasError, isFalse);
+    });
+
+    test('hat die Terminliste einen Fehler, rechnet die Startseite trotzdem', () async {
+      await termin('Miete überweisen', tag(2027, 4, 1), monate: 1);
+      anbieter(
+        am: tag(2027, 4, 1),
+        zusaetzlich: [
+          terminlisteProvider.overrideWithValue(AsyncError(StateError('kaputt'), StackTrace.empty)),
+        ],
+      );
+
+      final daten = await wert(dashboardProvider);
+      expect(daten.hinweise.termineDringend, 0);
+      expect(container!.read(dashboardProvider).hasError, isFalse);
     });
   });
 }

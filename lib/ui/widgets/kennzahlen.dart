@@ -71,11 +71,14 @@ class Kennzahlzeile extends StatelessWidget {
   /// Farbe des Werts; ohne Angabe wie bisher die Hauptfarbe.
   final Color wertFarbe;
 
+  /// Höhe einer Zeile; das Cashflow-Diagramm neben „Bestand und Schulden“ richtet sich danach.
+  static const double hoehe = 40;
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     return Container(
-      height: 40,
+      height: hoehe,
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: AppFarben.rahmenStandard)),
       ),

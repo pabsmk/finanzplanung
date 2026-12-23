@@ -8,6 +8,7 @@ import 'package:finanzplanung/domain/termine/erinnerungen.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:finanzplanung/domain/termine/termingruppen.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
+import 'package:finanzplanung/ui/jahresplan/jahresplan_anbieter.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
 import 'package:finanzplanung/ui/termine/benachrichtigungen_anbieter.dart';
@@ -619,6 +620,45 @@ void main() {
         [for (final e in dienst.plaene.last) e.zeitpunkt],
         [DateTime(2026, 12, 13, 9), DateTime(2026, 12, 20, 9)],
       );
+
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein als bezahlt abgehakter einmaliger Posten bekommt keine Erinnerung',
+        (tester) async {
+      const termin = 'Abrechnung: Wasser 2026';
+      final dienst = _Protokoll();
+      late int id;
+      await starte(tester, dienst, vorbereiten: (db) async {
+        id = await db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+              name: 'Wasser 2026',
+              faelligAm: Value(DateTime.utc(2026, 12, 20)),
+              betrag: -120,
+            ));
+      });
+      await abgleichen(tester);
+      expect(
+        [
+          for (final e in dienst.plaene.last)
+            if (erinnertAn([e], termin)) e.zeitpunkt,
+        ],
+        [DateTime(2026, 12, 13, 9), DateTime(2026, 12, 20, 9)],
+      );
+
+      final repo = behaelter(tester).read(abrechnungenRepositoryProvider);
+      await tester.runAsync(() => repo.alsBezahltAbhaken(id, bezahltAm: testStichtag));
+      await tester.pumpAndSettle();
+      await abgleichen(tester);
+      expect(dienst.plaene, hasLength(2));
+      expect(erinnertAn(dienst.plaene.last, termin), isFalse);
+      // Der Verlauf der erledigten Termine bleibt leer: Der Haken steht am Posten.
+      expect(behaelter(tester).read(erledigteTermineProvider).requireValue, isEmpty);
+
+      await tester.runAsync(() => repo.bezahltZuruecknehmen(id));
+      await tester.pumpAndSettle();
+      await abgleichen(tester);
+      expect(dienst.plaene, hasLength(3));
+      expect(erinnertAn(dienst.plaene.last, termin), isTrue);
 
       await beendeApp(tester);
     });

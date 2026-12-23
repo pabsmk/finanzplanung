@@ -45,22 +45,28 @@ Haushaltsbuch und Windows-Benachrichtigungen zu Terminen. Die Seitenleiste
 ordnet die Module nach Thema – Übersicht, Haushalt, Vermögen & Wohnen, Steuer &
 Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
 
-- **Dashboard** – Kennzahlen des Planjahres, Cashflow je Monat, Kontostand und
-  Schulden, monatliche Ausgaben nach Kategorie und Hinweise, die in das
-  jeweilige Modul führen (ab November auch der Stand der Checkliste zum
-  Jahreswechsel, ab dem 31.12. ganz oben die Erinnerung, den Stand zum
-  Jahresende festzuhalten oder zu prüfen, mit archivierten Jahren das Wachstum
-  des Nettovermögens und die Erinnerung an Steuer und Nebenkosten, die noch
-  „vorläufig“ sind, mit Lohn oder Renten das Ergebnis der Steuerschätzung und
-  was an Zuschüssen zusätzlich möglich ist, mit einem Wunscheinkommen die
-  Versorgungslücke im Alter, mit einem Plan der monatliche Saldo im schwächsten
-  Szenario, mit Verträgen die Zahl der fehlenden wichtigen Versicherungen, mit
-  eingelesenen Kontoumsätzen die Zahl der Buchungen ohne Kategorie, mit
-  gebuchten Einnahmen die Zahl der Einnahmen, deren Eingang vom Plan abweicht,
-  mit festen monatlichen Ausgaben die Zahl der Ausgaben, deren Abbuchung vom
-  Plan abweicht, mit einem zweiten Ordner für Sicherungen das Alter der
-  jüngsten Sicherung dort – ab 15 Tagen oder ohne Sicherung als Warnung –, bei
-  Schäden an der Datenbank ein Hinweis mit Weg zu den Sicherungen)
+- **Dashboard** – Kennzahlen des Planjahres, Cashflow je Monat, Kontostand am
+  31.12. laut Plan (mit einem Konto mit Anfangsstand auch als Prognose),
+  Nettovermögen und Schulden, monatliche Ausgaben nach Kategorie, die Karte
+  „Nächste Termine“ (Überfälliges und die nächsten 30 Tage, aufgefüllt bis zu
+  sechs Zeilen, darunter „+ n weitere“; ein Klick öffnet den Termin in seinem
+  Modul; auch auf einer sonst leeren Startseite, sobald es Termine gibt) und
+  Hinweise in den Gruppen „Zu erledigen“ und „Lage“, die in das jeweilige Modul
+  führen – was in Ordnung ist, steht eingeklappt unter „… weitere in Ordnung“
+  (ab November auch der Stand der Checkliste zum Jahreswechsel, ab dem 31.12.
+  ganz oben die Erinnerung, den Stand zum Jahresende festzuhalten oder zu
+  prüfen, mit archivierten Jahren das Wachstum des Nettovermögens und die
+  Erinnerung an Steuer und Nebenkosten, die noch „vorläufig“ sind, mit Lohn oder
+  Renten das Ergebnis der Steuerschätzung und was an Zuschüssen zusätzlich
+  möglich ist, mit einem Wunscheinkommen die Versorgungslücke im Alter, mit
+  einem Plan der monatliche Saldo im schwächsten Szenario, mit Verträgen die
+  Zahl der fehlenden wichtigen Versicherungen, mit eingelesenen Kontoumsätzen
+  die Zahl der Buchungen ohne Kategorie, mit gebuchten Einnahmen die Zahl der
+  Einnahmen, deren Eingang vom Plan abweicht, mit festen monatlichen Ausgaben
+  die Zahl der Ausgaben, deren Abbuchung vom Plan abweicht, mit einem zweiten
+  Ordner für Sicherungen das Alter der jüngsten Sicherung dort – ab 15 Tagen
+  oder ohne Sicherung als Warnung –, bei Schäden an der Datenbank ein Hinweis
+  mit Weg zu den Sicherungen, mit überfälligen einmaligen Posten deren Zahl)
 - **Termine & Fristen** – Kündigungsfristen, Vertragsenden („Vertrag endet“),
   Sonderkündigungen („Sonderkündigung prüfen“), fällige Beiträge
   vierteljährlicher bis jährlicher Verträge („Beitrag fällig“, aus der letzten
@@ -68,9 +74,12 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Einnahmen und Ausgaben mit Beginn („Einnahme fällig“, „Ausgabe fällig“, am
   Folgetag der nächste Zahltag), endende Einnahmen und Ausgaben („Einnahme
   endet“, „Ausgabe endet“), Zählerablesungen, letzte Kreditraten, Sparziele,
-  Abrechnungen, Einwendungsfrist, Ende der Zinsbindung, Abgabefrist der
-  Steuererklärung und eigene Termine in einer Liste nach Datum mit
-  Dringlichkeit; ein Klick auf einen Termin öffnet sein Modul; Vorschau in
+  einmalige Posten des Jahresplans („Abrechnung: …“), Einwendungsfrist, Ende der
+  Zinsbindung, Abgabefrist der Steuererklärung und eigene Termine in einer Liste
+  nach Datum mit Dringlichkeit; „Beitrag fällig“ gilt nach dem Zahltag so viele
+  Tage als „Dringend“, wie „Toleranz Zahlungen“ in den Einstellungen erlaubt
+  (Vorgabe 7), erst danach als „Überfällig“ – mit derselben Toleranz wie der
+  Zahlungscheck; ein Klick auf einen Termin öffnet sein Modul; Vorschau in
   Monaten wählbar, eigene Termine anlegen, bearbeiten, löschen – einmalig oder
   wiederkehrend in ganzen Monaten (monatlich bis alle 240 Monate, jedes
   Vorkommen vom ersten Datum aus, am Monatsende der Monatsletzte), auf Wunsch
@@ -80,9 +89,13 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   **Abhaken**: Kündigungsfristen, Sonderkündigungen (Vertrag und Zähler), Ende
   der Preisgarantie, Einwendungsfrist, Ende der Zinsbindung, Forward-Darlehen,
   Steuererklärung und eigene Termine lassen sich mit Datum und Notiz als
-  erledigt abhaken; sie verschwinden dann aus Liste, Dashboard-Zahl und
-  Erinnerungen. Der Filter „Erledigt“ zeigt den Verlauf, auch für gelöschte
-  Verträge, Zähler und Termine; dort lässt sich ein Haken ändern oder
+  erledigt abhaken; sie verschwinden dann aus Liste, Dashboard und
+  Erinnerungen. Den Termin „Abrechnung: …“ eines einmaligen Postens hakt man
+  ab wie den Posten in der Liste des Jahresplans – mit „Bezahlt am“ und, wenn
+  es anders kam, dem tatsächlichen Betrag; ein Posten, der schon vor dem
+  Update fällig war, steht nicht mehr als Termin da. Der Filter „Erledigt“
+  zeigt den Verlauf, auch für gelöschte Verträge, Zähler und Termine und mit
+  den abgehakten einmaligen Posten; dort lässt sich ein Haken ändern oder
   zurücknehmen. Bei Verträgen mit Verlängerung ist der Haken an der
   Kündigungsfrist dasselbe wie „Frist geprüft – läuft weiter“, ohne
   Verlängerung steht danach am Vertrag „Frist geprüft“; beide Stellen nehmen
@@ -112,25 +125,30 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Ausschalten, Vorlauf, Uhrzeit, Wahl je Gruppe und „Probe senden“ über die
   Glocke im Modul oder in den Einstellungen
 - **Jahresplan** – Plan je Monat (Einnahmen, laufende Ausgaben, Verträge,
-  Kreditraten, Abrechnungen, Saldo, Kontostand) und Ist aus Haushaltsbuch und
-  Zahlungen mit Abweichung der Einnahmen und der Ausgaben; einmalige
-  Abrechnungen und Anfangssaldo pflegen. Abrechnungen, die vor dem gezeigten
-  Jahr fällig waren, sind ausgeblendet („Frühere anzeigen“). Bis das Planjahr
-  abgeschlossen ist, zeigt eine Vorschau das nächste Jahr mit den Beträgen,
-  die dann gelten – auch mit schon erfassten Betragsänderungen –, ohne etwas
-  zu speichern. Hat ein Konto einen Anfangsstand, gilt der Kontostand für alle
-  geführten Konten zusammen (die Kreditkarte als Minus): Ein Band vergleicht
-  den Anfangssaldo mit der Summe der Konten am 01.01. („Summe übernehmen …“)
-  und nennt Konten ohne Anfangsstand, die Zeile „Auf eigene Konten“ zeigt
-  Ausgaben mit Zielkonto, „Kontostand (Prognose)“ im Ist nimmt bis zum letzten
-  vergangenen Monat die Summe der Konten und rechnet danach mit dem Plan weiter,
-  die Kennzahl „Kontostand am 31.12.“ nennt diese Prognose neben dem Planwert,
-  und ein Band unter dem Ist erklärt, warum die Summe der Konten von dem
-  abweicht, was das Haushaltsbuch erwarten lässt. Für vorbeigegangene Monate,
-  bevor das erste Konto zählt, zeigt die Prognose den Plan (die Erklärung der
-  Zeile sagt es); was nach dem Schließen eines Kontos noch mit ihm als Ziel-
-  oder Gegenkonto gebucht wird, zählt nicht mehr als auf den eigenen Konten
-  geblieben – außer die Gegenbuchung dazu steht im Haushaltsbuch
+  Kreditraten, einmalige Posten, Saldo, Kontostand) und Ist aus Haushaltsbuch
+  und Zahlungen mit Abweichung der Einnahmen und der Ausgaben; einmalige Posten
+  (Nachzahlungen, Guthaben) und Anfangssaldo pflegen. Einmalige Posten hakt man
+  ab, sobald sie bezahlt oder gutgeschrieben sind („Bezahlt am“ und
+  tatsächlicher Betrag); der Plan zählt sie dann im Monat der Zahlung mit dem
+  tatsächlichen Betrag, und die Liste zeigt Plan, Ist, Abweichung und den Status
+  („Offen“, „Überfällig“, „Bezahlt“, „Vergangen“). Posten, die vor dem gezeigten
+  Jahr fällig waren, sind ausgeblendet („Frühere anzeigen“, mit der Zahl der
+  überfälligen darunter). Bis das Planjahr abgeschlossen ist, zeigt eine
+  Vorschau das nächste Jahr mit den Beträgen, die dann gelten – auch mit schon
+  erfassten Betragsänderungen –, ohne etwas zu speichern. Hat ein Konto einen
+  Anfangsstand, gilt der Kontostand für alle geführten Konten zusammen (die
+  Kreditkarte als Minus): Ein Band vergleicht den Anfangssaldo mit der Summe der
+  Konten am 01.01. („Summe übernehmen …“) und nennt Konten ohne Anfangsstand,
+  die Zeile „Auf eigene Konten“ zeigt Ausgaben mit Zielkonto, „Kontostand
+  (Prognose)“ im Ist nimmt bis zum letzten vergangenen Monat die Summe der
+  Konten und rechnet danach mit dem Plan weiter, die Kennzahl „Kontostand am
+  31.12.“ nennt diese Prognose neben dem Planwert, und ein Band unter dem Ist
+  erklärt, warum die Summe der Konten von dem abweicht, was das Haushaltsbuch
+  erwarten lässt. Für vorbeigegangene Monate, bevor das erste Konto zählt, zeigt
+  die Prognose den Plan (die Erklärung der Zeile sagt es); was nach dem
+  Schließen eines Kontos noch mit ihm als Ziel- oder Gegenkonto gebucht wird,
+  zählt nicht mehr als auf den eigenen Konten geblieben – außer die Gegenbuchung
+  dazu steht im Haushaltsbuch
 - **Einnahmen & Ausgaben** – wiederkehrende Posten mit Intervall, Monatswert
   und Laufzeit; Suche, Filter, Anlegen, Bearbeiten, Löschen. **Betrag ändern
   ab …** gibt einem Posten ab einem Monatsersten einen neuen Betrag: Der Posten
@@ -343,8 +361,9 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   laut Bescheid bzw. Abrechnung oder keine) und der Anfangssaldo des neuen
   Jahres; Vermögen, Schulden, liquide Mittel und Sparziele kommen aus dem
   Stand zum 31.12., fehlt er, von heute (die Schulden dann zum 31.12.
-  gerechnet). Danach schlägt die App die Abrechnungen des alten Jahres mit
-  demselben Tag ein Jahr später zum Übernehmen vor. Das Jahresblatt eines
+  gerechnet). Danach schlägt die App die einmaligen Posten des alten Jahres
+  mit demselben Tag ein Jahr später und, wenn festgehalten, mit dem
+  tatsächlichen Betrag zum Übernehmen vor. Das Jahresblatt eines
   archivierten Jahres zeigt Plan, Ist, Kontostand und die Werte zum
   Jahresende; dort trägt man das Ergebnis laut Bescheid oder Abrechnung ein,
   bearbeitet das Jahr (auch Löschen), rechnet es aus dem Ist neu oder nimmt
@@ -641,12 +660,51 @@ Spalten in `Termine`, zwei noch ungenutzte in `Abrechnungen` und eine neue
 Einstellung); wie es zurück zu 1.7.x geht, steht unter „Umstellung der
 Datenbank“.
 
+**Neu in 1.8.1.** Einmalige Posten lassen sich abhaken: Im Jahresplan und am
+Termin „Abrechnung: …“ hakt man einen Posten mit „Bezahlt am“ und, wenn es
+anders kam, dem tatsächlichen Betrag ab. Die Liste zeigt Plan, Ist und
+Abweichung, der Termin verschwindet, und unter „Erledigt“ in der Terminliste
+steht er wieder. In der Oberfläche heißen die bisherigen „Abrechnungen“ des
+Jahresplans jetzt „Einmalige Posten“; Termin und Bereich in der Terminliste
+heißen weiter „Abrechnung: …“ und „Abrechnungen“. Ein abgehakter Posten zählt im
+Jahresplan im Monat der Zahlung und mit dem tatsächlichen Betrag – auch über den
+Jahreswechsel; schon abgeschlossene Jahre behalten ihre Werte. Die Prognose des
+Kontostands rechnet einen überfälligen, nicht abgehakten Posten im laufenden
+Monat mit. Was vor dem Update fällig war, gilt als erledigt („Vergangen“) und
+steht nicht mehr als Termin da. Beim Übernehmen ins nächste Jahr ist der Betrag
+mit dem tatsächlichen vorbelegt, wenn einer festgehalten ist. Die Startseite
+zeigt in der neuen Karte „Nächste Termine“ statt einer bloßen Zahl die Termine
+selbst: Überfälliges und die nächsten 30 Tage, aufgefüllt mit den folgenden
+Terminen bis zu sechs Zeilen, darunter „+ n weitere“. Ein Klick öffnet den
+Termin in seinem Modul, ein eigener Termin öffnet sich zum Bearbeiten; die Karte
+steht auch auf einer sonst leeren Startseite, sobald es Termine gibt. „Beitrag
+fällig“ heißt innerhalb der „Toleranz Zahlungen“ (Vorgabe 7 Tage) nach dem
+Zahltag „Dringend“ und erst danach „Überfällig“, mit derselben Toleranz wie der
+Zahlungscheck; die Zahl der dringenden Termine ändert sich dadurch nicht. Die
+Beschreibung der Einstellung sagt jetzt richtig „nach mehr als so vielen Tagen“.
+Die Hinweise sind jetzt geordnet: oben „Zu erledigen“ mit allem, was eine Frist
+hat oder etwas von dir braucht, darunter „Lage“; in jeder Gruppe Rot vor Gelb
+vor Info, die Erinnerung zum Jahresende bleibt ganz oben. Was in Ordnung ist,
+fasst die Zeile „… weitere in Ordnung“ zusammen, wenn alles in Ordnung ist, die
+Zeile „Alle … Hinweise in Ordnung“; sie lässt sich aufklappen und bleibt
+aufgeklappt, bis du die App schließt. Die Zeile „Termine: überfällig oder in den
+nächsten 30 Tagen“ entfällt, an ihre Stelle tritt die Karte „Nächste Termine“;
+neu ist der Hinweis „Einmalige Posten: überfällig“. „Bestand und Schulden“ zeigt
+zusätzlich das Nettovermögen, sobald Vermögen erfasst ist, und – mit einem Konto
+mit Anfangsstand, sobald ein Monat des Planjahres vorbei ist – „Kontostand
+31.12. (Prognose)“, dieselbe Zahl wie im Jahresplan; das Cashflow-Diagramm
+daneben wächst mit, damit beide Karten gleich hoch bleiben. Im schmalen Fenster
+stehen „Nächste Termine“ und „Hinweise“ direkt unter den Kennzahlen. Die
+Datenbank bleibt bei Stand 21 (neu ist nur die Einstellung `einmalig_offen_ab`,
+der Tag, an dem die App das Abhaken zum ersten Mal kannte); wie es zurück zu
+1.8.0 geht, steht unter „Umstellung der Datenbank“.
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
 Zahlung), Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
 Einstellungen über den Bereich „Belege“ bzw. „Steuerparameter“). In Dialogen
 speichert die Eingabetaste aus einem Textfeld heraus – außer beim Abschließen
-eines Jahres, beim Übernehmen von Abrechnungen, beim Speicherort und beim
+eines Jahres, beim Übernehmen einmaliger Posten, beim Speicherort und beim
 Einlesen eines Kontoauszugs; in der Notiz eines Vertrags oder eigenen Termins
 beginnt sie eine neue Zeile, nicht aber in der Notiz beim Abhaken –, Esc
 bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz
@@ -962,7 +1020,13 @@ ist, bleiben als Verlauf stehen und gelten nicht als Eintrag, der ins Leere
 zeigt. Die Wahl je Gruppe der Erinnerungen steht seit 1.8.0 in der Einstellung
 `benachrichtigung_je_gruppe` als Text, z. B. `kuendigungen=30;eigene=aus`; leer
 heißt: jede Gruppe wie der Vorlauf für alle. Unbekannte oder kaputte Angaben
-gelten als ohne eigene Wahl.
+gelten als ohne eigene Wahl. 1.8.1 bleibt bei Stand 21 und bringt keine neue
+Meldung. Neu ist nur die Einstellung `einmalig_offen_ab`: Beim ersten Start
+mit 1.8.1 trägt die App den Tag ein und schreibt ihn danach nie wieder;
+einmalige Posten, die vorher fällig waren, gelten ohne Haken als erledigt.
+Ist der Wert leer oder unlesbar, ist kein Posten überfällig. Eine Sicherung,
+die den Wert nicht kennt, bekommt beim Wiederherstellen den Tag des
+Wiederherstellens.
 
 **Zurück zu einer älteren Version.** Hat ein Update die Datenbank nicht
 umgestellt – so von 1.7.0 auf 1.7.1, beide mit Stand 20 –, öffnet die ältere
@@ -983,6 +1047,16 @@ nicht – sie gehen verloren oder gelten danach für den ganzen Verlauf –, und
 Hand geänderter Kontostand eines archivierten Jahres heißt in 1.7.1 weiter
 „Summe der geführten Konten“, bis er in 1.7.1 mit einem anderen Betrag
 gespeichert wird.
+
+Von 1.8.1 zurück zu 1.8.0 geht ohne Kopie, beide haben Stand 21. Haken an
+einmaligen Posten bleiben gespeichert, 1.8.0 zeigt und rechnet sie aber nicht:
+Jeder Posten zählt dort wieder mit dem geplanten Betrag im Monat seiner
+Fälligkeit, und abgehakte oder vor dem Update fällige Posten stehen wieder als
+Termin „Abrechnung: …“ in der Liste, solange ihr Datum höchstens 30 Tage
+zurückliegt. Zurück in 1.8.1 gilt alles wieder wie abgehakt. Die Startseite
+zeigt in 1.8.0 wieder die Hinweiszeile „Termine“ und keine Gruppen; die
+Einstellung `einmalig_offen_ab` bleibt dabei stehen, und ein späterer Start
+mit 1.8.1 nimmt den ersten Tag.
 
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die

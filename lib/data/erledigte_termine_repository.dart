@@ -41,6 +41,9 @@ class ErledigteTermineRepository {
   /// Eine Kündigungsfrist hakt [fristGeprueftAbhaken] ab: Nur dort wird auch
   /// „Frist geprüft“ am Vertrag gesetzt. Hier bliebe die Warnung am Vertrag
   /// stehen, obwohl der Verlauf den Haken zeigt.
+  ///
+  /// Einen einmaligen Posten hakt man am Posten ab; dafür wirft dies
+  /// [ArgumentError], ohne etwas zu schreiben.
   Future<int> abhaken({
     required Terminschluessel schluessel,
     required DateTime erledigtAm,
@@ -48,6 +51,10 @@ class ErledigteTermineRepository {
     required String bezeichnung,
     required String bereich,
   }) async {
+    if (schluessel.art == Terminart.abrechnung) {
+      throw ArgumentError.value(
+          schluessel.art.name, 'schluessel', 'Einmalige Posten hakt man am Posten ab');
+    }
     _pruefeAnlass(schluessel.anlass);
     return _db.transaction(() => _abhaken(
           schluessel,

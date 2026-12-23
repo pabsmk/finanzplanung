@@ -8,6 +8,7 @@ import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
 import 'stand_daten.dart';
 import 'test_app.dart';
@@ -461,6 +462,12 @@ void main() {
       final zeile = find.text(text);
       expect(zeile, findsOneWidget);
       expect(tester.getTopLeft(zeile).dy, lessThan(tester.getTopLeft(bisherErste).dy));
+      // Erste Zeile unter „Zu erledigen“, noch vor allem Roten.
+      expect(
+        tester.getTopLeft(find.text('Zu erledigen')).dy,
+        lessThan(tester.getTopLeft(zeile).dy),
+      );
+      expect(hinweisChips(tester).first, status);
       final chip = find.descendant(
         of: find.ancestor(of: zeile, matching: find.byType(InkWell)).first,
         matching: find.byType(StatusChip),

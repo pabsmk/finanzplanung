@@ -148,6 +148,24 @@ void main() {
     });
   }
 
+  test('einen einmaligen Posten hakt man am Posten ab: abhaken wirft und schreibt nichts',
+      () async {
+    final s = schluessel(Terminart.abrechnung, kennung: '7', anlass: '2026-11-14');
+
+    await expectLater(
+      hake(s, bezeichnung: 'Abrechnung: Nebenkostenabrechnung', bereich: 'Abrechnungen'),
+      throwsA(isA<ArgumentError>()
+          .having((e) => e.name, 'name', 'schluessel')
+          .having((e) => e.invalidValue, 'invalidValue', 'abrechnung')),
+    );
+    expect(await roh(), isEmpty);
+    expect(await repo.finde(s), isNull);
+
+    // Andere Arten hakt es weiter ab.
+    await hake(schluessel(Terminart.eigener, kennung: '7', anlass: '2026-11-14'));
+    expect([for (final e in await alle()) e.art], ['eigener']);
+  });
+
   test('ein leerer Anlass und der 29. Februar eines Schaltjahrs gelten', () async {
     expect(ErledigteTermineRepository.anlassGueltig(''), isTrue);
     expect(ErledigteTermineRepository.anlassGueltig('2028-02-29'), isTrue);

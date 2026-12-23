@@ -58,6 +58,7 @@ class DashboardDaten {
     required this.szenario,
     required this.versicherungenFehlend,
     required this.importOhneKategorie,
+    required this.postenUeberfaellig,
     required this.checkliste,
     required this.mehrjahre,
     required this.vorlaeufig,
@@ -125,6 +126,12 @@ class DashboardDaten {
   /// die Importliste leer ist.
   final int? importOhneKategorie;
 
+  /// Einmalige Posten, deren Fälligkeit vorbei ist, die noch nicht als bezahlt
+  /// abgehakt sind und im Plan zählen – nur solche, die am oder nach dem Tag
+  /// fällig waren, an dem die App das Abhaken zum ersten Mal kannte; 0 ohne
+  /// solche.
+  final int postenUeberfaellig;
+
   /// Die Checkliste zum Jahreswechsel; `null`, solange sie nicht ansteht: vor
   /// November ihres Jahres und ohne einen einzigen Haken von Hand.
   final Checklistenstand? checkliste;
@@ -169,10 +176,13 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
   final importOhneKategorie = ref.watch(importOhneKategorieProvider);
   final einnahmenAbweichend = ref.watch(einnahmenAbweichendProvider);
   final ausgabenAbweichend = ref.watch(ausgabenAbweichendProvider);
+  final postenUeberfaellig = ref.watch(ueberfaelligePostenZaehlungProvider);
 
+  // Auf die Terminliste wartet die Startseite nicht – siehe termineDringend.
   for (final quelle in <AsyncValue<Object?>>[
-    plan, einnahmen, ausgaben, vertraege, kredite, termine, buchungen, kategorien, einstellungen,
+    plan, einnahmen, ausgaben, vertraege, kredite, buchungen, kategorien, einstellungen,
     budget, vermoegen, sparziele, zaehler, nebenkosten, baufinanzierung, mehrjahre,
+    postenUeberfaellig,
   ]) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
@@ -224,7 +234,9 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
       fristen: [for (final v in vertraege.requireValue) v.fristen.hinweis],
       zahlungschecks: [for (final v in vertraege.requireValue) v.zahlungen.check],
       zahlungsstatus: [for (final k in alleKredite) k.stand.zahlungsstatus],
-      termineDringend: termine.requireValue.dringend,
+      // Die Startseite zeigt die Zahl nicht mehr. Sie bleibt für den Abgleich;
+      // die Karte „Nächste Termine“ liest die Liste selbst und wartet für sich.
+      termineDringend: termine.value?.dringend ?? 0,
     ),
     warnfristTage: int.tryParse(einstellung(Einstellung.warnfristTage)) ?? 60,
     kreditAusgleich: geteilt
@@ -259,6 +271,7 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
         ? null
         : versicherungen.check.fehlend,
     importOhneKategorie: importOhneKategorie,
+    postenUeberfaellig: postenUeberfaellig.requireValue.anzahl,
     checkliste: jahreswechselSteht ? checkliste : null,
     mehrjahre: mehrjahre.requireValue.vergleichbar ? mehrjahre.requireValue : null,
     vorlaeufig: [
@@ -277,3 +290,15 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
         buchungen.requireValue.isEmpty,
   ));
 });
+
+/// Ob die Hinweise ohne Befund auf der Startseite aufgeklappt sind. Gilt bis
+/// zum Neustart der App; gespeichert wird es nicht.
+class HinweiseAufgeklappt extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void umschalten() => state = !state;
+}
+
+final hinweiseAufgeklapptProvider =
+    NotifierProvider<HinweiseAufgeklappt, bool>(HinweiseAufgeklappt.new);

@@ -218,7 +218,20 @@ const _kontenImPlan = 'Hat ein Konto einen Anfangsstand, gilt der Kontostand des
     'auf oder von einem Konto, das die App nicht führt –, steht ein geschlossenes Konto '
     'rechnerisch nicht auf null oder weichen deine Konten am Jahresbeginn rechnerisch vom Stand '
     'laut Bank ab, erklärt es ein Band unter der Tabelle; ein Konto, das im Jahr dazukommt, '
-    'nennt es dort mit.';
+    'nennt es dort mit. $_postenInPrognose $_prognoseAufDashboard';
+
+// Ein überfälliger einmaliger Posten steckt nicht in der Summe der Konten, weil er noch nicht
+// bezahlt ist; die Prognose rechnet ihn deshalb im laufenden Monat nach.
+const _postenInPrognose = 'Einen einmaligen Posten, der im Plan zählt, dessen Tag vorbei ist '
+    'und den du noch nicht abgehakt hast, rechnet die Prognose im laufenden Monat mit – eine '
+    'Nachzahlung zieht sie ab, ein Guthaben zählt sie dazu. Was schon vor dem Update fällig war, '
+    'gilt als erledigt.';
+
+// Die Startseite zeigt dieselbe Prognose; im Januar gibt es noch keinen vergangenen Monat.
+const _prognoseAufDashboard = 'Auf dem Dashboard steht die Prognose unter „Bestand und '
+    'Schulden“ als „Kontostand 31.12. (Prognose)“ unter dem Planwert, sobald ein Monat des '
+    'Planjahres vorbei ist, in dem deine Konten zählen – im Januar des Planjahres also noch '
+    'nicht.';
 
 const _kontenImAbschluss = 'Zählt zum 31.12. ein Konto mit seinem Anfangsstand, gilt der '
     'Kontostand in „Jahr abschließen“ für alle Konten: Steht ihre Summe zum 31.12. ganz laut '
@@ -579,9 +592,10 @@ void main() {
       final tastatur = hilfethemen.singleWhere((t) => t.titel == 'Tastatur und schnelle Eingabe');
       expect(
         tastatur.text.replaceAll('\n', ' '),
-        contains('außer beim Abschließen eines Jahres, beim Übernehmen von Abrechnungen, beim '
+        contains('außer beim Abschließen eines Jahres, beim Übernehmen einmaliger Posten, beim '
             'Speicherort und beim Einlesen eines Kontoauszugs;'),
       );
+      expect(tastatur.text, isNot(contains('Übernehmen von Abrechnungen')));
     });
 
     test('mitgelieferte Werte, die du nicht geändert hast, berichtigt ein späteres Update', () {
@@ -627,8 +641,8 @@ void main() {
             'App geschlossen ist.',
         'einen eigenen Vorlauf oder „Nicht erinnern“; ohne eigene Wahl gilt „Vorab erinnern“ '
             'für alle.',
-        '„Nicht erinnern“ betrifft nur Windows: Der Termin bleibt in der Liste und auf dem '
-            'Dashboard.',
+        '„Nicht erinnern“ betrifft nur Windows: Liste und Dashboard zeigen den Termin weiter wie '
+            'jeden anderen.',
         'Erledigte Termine bekommen keine Erinnerung mehr.',
         'Bei wiederkehrenden Terminen erinnert Windows an jedes Vorkommen in der Vorschau der '
             'Liste, auch wenn die Liste nur das nächste zeigt.',
@@ -647,9 +661,15 @@ void main() {
         'trägst du mit „Gekündigt“ das Enddatum ein.',
         'Ablesungen, Vorräte und „Beitrag fällig“ erledigen sich durch deine Eingaben von '
             'selbst;',
-        'letzte Raten, Sparziele und Abrechnungen verschwinden 30 Tage nach ihrem Datum, '
-            '„Vertrag endet“ sowie fällige und endende Einnahmen und Ausgaben am Tag danach.',
+        'letzte Raten und Sparziele verschwinden 30 Tage nach ihrem Datum, „Vertrag endet“ '
+            'sowie fällige und endende Einnahmen und Ausgaben am Tag danach.',
         'Diese Termine haben kein Häkchen.',
+        'Einmalige Posten aus dem Jahresplan stehen hier als „Abrechnung: …“.',
+        'Ihr Häkchen ist dasselbe wie in der Liste „Einmalige Posten“',
+        '– mit Datum und tatsächlichem Betrag statt einer Notiz –',
+        'Ohne Haken verschwinden sie 30 Tage nach ihrem Datum aus dieser Liste;',
+        'im Jahresplan stehen sie weiter als „Überfällig“.',
+        'Was schon vor dem Update fällig war, gilt als erledigt und steht hier nicht.',
         'Das Abhaken der Steuererklärung blättert das Steuerjahr nicht weiter.',
         'monatlich, vierteljährlich, halbjährlich, jährlich, alle 2 Jahre oder alle … Monate',
         'gilt der Monatsletzte (aus dem 31.01. wird der 28.02., danach wieder der 31.03.)',
@@ -670,6 +690,10 @@ void main() {
             'wenn gesetzt.',
         'Ohne Beginn bleibt ein Posten übers Jahr verteilt und bekommt keinen Termin; ein '
             'Vertrag bekommt keinen, wenn ihm dazu Zahlung und „Vertragsjahr beginnt am“ fehlen.',
+        '„Beitrag fällig“ heißt nach dem Zahltag noch so viele Tage „Dringend“, wie unter '
+            '„Toleranz Zahlungen“ in den Einstellungen steht',
+        '(Vorgabe 7 Tage), erst danach „Überfällig“ – mit derselben Toleranz wie der '
+            'Zahlungscheck der Verträge.',
       ];
       var ab = 0;
       for (final teil in folge) {
@@ -695,6 +719,12 @@ void main() {
       expect(termine.text, isNot(contains('ein verstrichener bleibt')));
       // Erinnert wird nur, was in der Vorschau liegt – nicht an jedes Vorkommen ohne Grenze.
       expect(termine.text, isNot(contains('an jedes Vorkommen, auch wenn')));
+      // Die Startseite zeigt die Termine selbst; „Nicht erinnern“ ändert daran nichts.
+      expect(termine.text, isNot(contains('Der Termin bleibt in der Liste und auf dem Dashboard')));
+      // Einmalige Posten haben ein Häkchen und verschwinden nicht mehr wie die übrigen.
+      expect(termine.text, isNot(contains('Sparziele und Abrechnungen verschwinden')));
+      // Der Termin heißt bis zur Toleranz „Dringend“, nicht vom ersten Tag an „Überfällig“.
+      expect(absaetze[3], endsWith('Zahlungscheck der Verträge.'));
     });
 
     test('Planen nennt den Zahltag aus dem Vertragsjahr und „Frist geprüft“ ohne Verlängerung',
@@ -780,6 +810,127 @@ void main() {
         hilfethemen.singleWhere((t) => t.titel.startsWith('Auswerten')).module,
         [Modul.dashboard, Modul.jahresplan, Modul.budget],
       );
+    });
+
+    test('Auswerten: Karte „Nächste Termine“, Gruppen der Hinweise, Bestand und das Abhaken '
+        'einmaliger Posten', () {
+      final auswerten =
+          hilfethemen.singleWhere((t) => t.titel == 'Auswerten: Dashboard, Jahresplan und Budget');
+      final absaetze = auswerten.text.split('\n\n');
+      expect(absaetze, hasLength(5));
+      // Nach dem ersten Satz kommen Karte, Hinweise und Bestand in der Reihenfolge der
+      // Startseite; der Jahresplan beginnt einen eigenen Absatz.
+      final folge = [
+        'Das Dashboard zeigt die Kennzahlen des Planjahres und Hinweise, die direkt in das '
+            'passende Modul führen.',
+        'Die Karte „Nächste Termine“ zeigt, was überfällig ist oder in den nächsten 30 Tagen '
+            'ansteht, aufgefüllt mit den folgenden Terminen bis zu sechs Zeilen; darunter steht, '
+            'wie viele weitere es gibt.',
+        'Ein Klick öffnet den Termin in seinem Modul, ein eigener Termin öffnet sich zum '
+            'Bearbeiten, „Alle Termine“ zeigt die ganze Liste.',
+        'Abgehakt wird unter „Termine & Fristen“.',
+        'Die Hinweise stehen in zwei Gruppen: Unter „Zu erledigen“ steht, was eine Frist hat oder '
+            'etwas von dir braucht – etwa eine Kündigungsfrist, eine fehlende Rate oder ein '
+            'überfälliger einmaliger Posten –, unter „Lage“, wie es um Rente, Versicherungen, '
+            'Notgroschen und Szenarien steht;',
+        'in jeder Gruppe kommt das Dringendste zuerst, die Erinnerung an den Stand zum Jahresende '
+            'steht immer ganz oben.',
+        // Die Sammelzeile heißt je nach Lage anders; beide Fassungen stehen da.
+        'Was in Ordnung ist, fasst die Zeile „… weitere in Ordnung“ zusammen, wenn alles in '
+            'Ordnung ist, die Zeile „Alle … Hinweise in Ordnung“; ein Klick klappt sie auf, und so '
+            'bleibt sie, bis du die App schließt.',
+        '„Bestand und Schulden“ nennt den Kontostand am 31.12. laut Plan und, sobald du Vermögen '
+            'erfasst hast, dein Nettovermögen – Vermögen minus Restschuld der Kredite.',
+        'Der Jahresplan stellt Plan und Ist für alle zwölf Monate gegenüber, samt einmaliger '
+            'Posten und Kontostand.',
+        'und den einmaligen Posten, die dann fällig sind.',
+        'Einmalige Posten, die vor dem gezeigten Jahr fällig waren, blendet der Jahresplan aus; '
+            '„Frühere anzeigen“ holt sie zurück und nennt, wie viele davon überfällig sind.',
+      ];
+      var ab = 0;
+      for (final teil in folge) {
+        final stelle = auswerten.text.indexOf(teil, ab);
+        expect(stelle, greaterThanOrEqualTo(0), reason: teil);
+        ab = stelle + teil.length;
+      }
+      expect(absaetze[0], startsWith('Das Dashboard zeigt'));
+      expect(absaetze[0], endsWith('Vermögen minus Restschuld der Kredite.'));
+      expect(absaetze[1], startsWith('Der Jahresplan stellt Plan und Ist'));
+      expect(absaetze[1], endsWith('fehlt im Budget von Januar bis März.'));
+      expect(absaetze[2], startsWith('Über „… · Vorschau“'));
+      // Der Absatz zum Abhaken steht vor dem zum Budgetverlauf und endet mit den
+      // abgeschlossenen Jahren.
+      expect(
+        absaetze[3],
+        'Einen einmaligen Posten – etwa eine Nachzahlung oder ein Guthaben aus der '
+        'Nebenkostenabrechnung – hakst du ab, sobald er bezahlt oder gutgeschrieben ist: mit dem '
+        'Häkchen rechts in seiner Zeile oder im Dialog unter „Bezahlt am“. Weicht der Betrag ab, '
+        'trägst du ihn unter „Tatsächlicher Betrag“ ein; kam es umgekehrt, etwa ein Guthaben statt '
+        'einer Nachzahlung, mit Minus. Der Plan zählt einen abgehakten Posten im Monat, in dem er '
+        'bezahlt ist, mit dem tatsächlichen Betrag – auch wenn das in einem anderen Jahr ist als '
+        'die Fälligkeit; die Liste zeigt Plan, Ist und Abweichung. Was im Plan zählt und nach '
+        'seinem Datum nicht abgehakt ist, steht als „Überfällig“ da; was schon vor dem Update '
+        'fällig war, gilt als erledigt („Vergangen“). In „Abweichung Ausgaben“ steht eine '
+        'gebuchte Nachzahlung als Mehrausgabe, weil der Plan sie unter „Einmalige Posten“ führt. '
+        'Schon abgeschlossene Jahre behalten ihre Werte.',
+      );
+      expect(absaetze[4], startsWith('Mit „Budget ändern ab …“'));
+      for (final teil in [
+        '„Zu erledigen“',
+        '„Lage“',
+        '„… weitere in Ordnung“',
+        '„Alle … Hinweise in Ordnung“',
+        'Nettovermögen',
+        'überfälliger einmaliger Posten',
+        'Bezahlt am',
+        'Tatsächlicher Betrag',
+        'Einmalige Posten',
+      ]) {
+        expect(auswerten.text, contains(teil));
+      }
+      // Das Feld heißt „Bezahlt am“, nicht „Erledigt am“; die Startseite hat keine
+      // Hinweiszeile „Termine“ mehr.
+      for (final falsch in [
+        'Erledigt am',
+        'samt Abrechnungen',
+        'den Abrechnungen, die dann fällig sind',
+        'Abrechnungen, die vor dem gezeigten Jahr',
+        'Termine: überfällig',
+        'Zahl der dringenden Termine',
+      ]) {
+        expect(auswerten.text, isNot(contains(falsch)));
+      }
+    });
+
+    test('Jahreswechsel: die Übernahme schlägt den tatsächlichen Betrag vor, ohne Haken', () {
+      final jahreswechsel = hilfethemen.singleWhere((t) => t.titel == 'Jahreswechsel und Archiv');
+      expect(jahreswechsel.text, contains('Nach dem Abschluss schlägt die App die einmaligen '
+          'Posten des alten Jahres mit demselben Tag ein Jahr später vor – mit dem tatsächlichen '
+          'Betrag, wenn du einen festgehalten hast; du kreuzt an, was wiederkommt. Die alten '
+          'bleiben stehen; Haken werden nicht mitgenommen.'));
+      expect(jahreswechsel.text, isNot(contains('die Abrechnungen des alten Jahres')));
+    });
+
+    test('kein Text nennt die alten Namen der einmaligen Posten oder die Zahl der Termine auf '
+        'dem Dashboard', () {
+      final alle = [...hilfethemen.map((t) => t.text), hilfeUebertraege, hilfeKontenImPlan,
+          hilfeKontenImAbschluss].join('\n\n');
+      for (final falsch in [
+        'Einmalige Abrechnungen',
+        'einmalige Abrechnungen',
+        'Neue Abrechnung',
+        'Abrechnung bearbeiten',
+        'Abrechnungen zählen im Monat',
+        'bevor es das Abhaken gab',
+        'Dashboard-Zahl',
+        'Termine: überfällig oder in den nächsten 30 Tagen',
+        // „Erledigt am“ heißen Feld und Spalte der Terminliste weiter; nur am einmaligen
+        // Posten heißt das Feld „Bezahlt am“.
+        'im Dialog unter „Erledigt am“',
+      ]) {
+        expect(alle, isNot(contains(falsch)), reason: falsch);
+      }
+      expect(hilfeKontenImPlan, isNot(contains('Erledigt am')));
     });
 
     test('das Thema zum rückwirkenden Einrichten steht hinter Buchen und hat acht Absätze', () {
@@ -936,6 +1087,8 @@ void main() {
       expect('1.8.0'.allMatches(alle), hasLength(2));
       expect(alle, contains('Sicherung aus einer Version vor 1.8.0 kennt'));
       expect(alle, contains('so von 1.7.0 oder 1.7.1 auf 1.8.0 –,'));
+      // Den Weg zurück von der jetzigen Version nennt nur die README.
+      expect('1.8.1'.allMatches(alle), isEmpty);
     });
 
     test('mit Anfangsstand kommen zu Auswerten und Jahreswechsel je ein Absatz', () {

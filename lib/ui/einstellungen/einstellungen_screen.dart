@@ -76,9 +76,12 @@ enum _Vorgabe {
   toleranz(
     Einstellung.toleranzZahlungTage,
     titel: 'Toleranz Zahlungen',
-    beschreibung: 'Ab so vielen Tagen Verzug gilt eine Vertragszahlung als überfällig',
+    // Der Zahlungscheck warnt erst, wenn die Fälligkeit mehr als so viele Tage
+    // zurückliegt – am letzten Tag der Toleranz noch nicht.
+    beschreibung: 'Nach mehr als so vielen Tagen Verzug gilt eine Vertragszahlung als überfällig',
     erklaerung: 'Eine Zahlung darf so viele Tage nach ihrer Fälligkeit eingehen, bevor der '
-        'Zahlungscheck warnt.',
+        'Zahlungscheck warnt. So lange heißt „Beitrag fällig“ in den Terminen noch „Dringend“, '
+        'danach „Überfällig“.',
     einheit: 'Tage',
     min: 0,
     max: 90,

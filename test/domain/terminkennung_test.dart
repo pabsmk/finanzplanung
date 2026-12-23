@@ -140,6 +140,7 @@ void main() {
         {
           Terminart.kuendigungsfrist,
           Terminart.sonderkuendigungVertrag,
+          Terminart.abrechnung,
           Terminart.sonderkuendigungZaehler,
           Terminart.preisgarantie,
           Terminart.einwendungsfrist,

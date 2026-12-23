@@ -1,7 +1,8 @@
 /// Die Prognose des Kontostands und ihre Überleitung zum Haushaltsbuch.
 ///
-/// Die Prognose nimmt für vergangene Monate die Summe der geführten Konten und
-/// schreibt sie danach mit dem Plan fort. Die Überleitung zeigt, welcher Teil
+/// Die Prognose nimmt für vergangene Monate die Summe der geführten Konten,
+/// schreibt sie danach mit dem Plan fort und rechnet überfällige einmalige
+/// Posten im laufenden Monat mit. Die Überleitung zeigt, welcher Teil
 /// der Entwicklung der Konten sich nicht aus dem Haushaltsbuch erklärt. Beträge
 /// über Konten werden in ganzen Cent verglichen. Die Datei hängt weder von
 /// drift noch von der Datenbank ab.
@@ -10,6 +11,7 @@ library;
 import '../../core/excel/datum.dart';
 import '../konten/kontensumme.dart';
 import '../konten/kontostand.dart';
+import 'einmalige_posten.dart' show UeberfaelligerPosten, ueberfaelligeSumme;
 import 'jahresplan.dart';
 
 /// Wie viele Monate des Planjahres [planjahr] am [stichtag] schon vorbei sind
@@ -33,14 +35,19 @@ int anzahlIstMonate(int planjahr, DateTime stichtag) {
 /// plus Ausgaben auf eigene Konten, denn auch diese bleiben in der Summe. Vor
 /// Januar steht der Anfangssaldo. Hat kein vorbeigegangener Monat eine Summe,
 /// wäre die Prognose nur der Plan – dann gibt es keine.
+///
+/// [ueberfaellig] sind die überfälligen einmaligen Posten, die im Plan zählen.
+/// Wer davon in einem Monat fällig war, den schon die Summe der Konten
+/// ersetzt, oder vor dem Planjahr, zählt im laufenden Monat (siehe
+/// [prognosenachtrag]): Die Summe enthält ihn nicht, weil er noch nicht
+/// bezahlt ist.
 List<double>? berechneKontostandprognose(
   Jahresplan plan,
   DateTime stichtag,
-  List<double?> summen,
-) {
-  if (summen.length != 12) {
-    throw ArgumentError('Es braucht zwölf Monatssummen, nicht ${summen.length}.');
-  }
+  List<double?> summen, {
+  Iterable<UeberfaelligerPosten> ueberfaellig = const [],
+}) {
+  final nachtrag = prognosenachtrag(plan, stichtag, summen, ueberfaellig);
   final ist = anzahlIstMonate(plan.jahr, stichtag);
   var mitSumme = false;
   var vorwert = plan.anfangssaldo;
@@ -54,9 +61,63 @@ List<double>? berechneKontostandprognose(
     } else {
       vorwert = vorwert + m.saldo + m.aufEigeneKonten;
     }
+    // Nur mit Nachtrag wird addiert – ohne bleibt jeder Wert bis aufs letzte
+    // Bit derselbe.
+    if (nachtrag != null && i == ist) vorwert += nachtrag.summe;
     werte.add(vorwert);
   }
   return mitSumme ? werte : null;
+}
+
+/// Was überfällige einmalige Posten im laufenden Monat an der Prognose
+/// ändern: [monat] ist dessen Erster, [summe] die Summe der Beträge mit
+/// Vorzeichen.
+typedef Prognosenachtrag = ({DateTime monat, int anzahl, double summe});
+
+/// Der Nachtrag der überfälligen einmaligen Posten zur Prognose von [plan];
+/// `null`, wenn es keinen gibt.
+///
+/// [ueberfaellig] sind die überfälligen einmaligen Posten, die im Plan zählen.
+/// Einen Nachtrag gibt es nur, wenn das Planjahr das Jahr des [stichtag]s ist,
+/// schon ein Monat vorbei ist und ein vorbeigegangener Monat eine Summe in
+/// [summen] hat. Ist L der letzte davon, zählen die Posten, die vor dem
+/// Planjahr oder im Planjahr bis einschließlich L fällig waren: Die Summe der
+/// Konten hat ihren Monat ersetzt und enthält sie nicht, weil sie noch nicht
+/// bezahlt sind. Wer nach L fällig war, steckt schon in der Fortschreibung
+/// mit dem Plan. Der Nachtrag kommt im laufenden Monat dazu und wirkt auf alle
+/// folgenden.
+Prognosenachtrag? prognosenachtrag(
+  Jahresplan plan,
+  DateTime stichtag,
+  List<double?> summen,
+  Iterable<UeberfaelligerPosten> ueberfaellig,
+) {
+  if (summen.length != 12) {
+    throw ArgumentError('Es braucht zwölf Monatssummen, nicht ${summen.length}.');
+  }
+  if (plan.jahr != stichtag.year) return null;
+  final ist = anzahlIstMonate(plan.jahr, stichtag);
+  // Im Januar ist noch kein Monat vorbei; nach dem Dezember gibt es keinen
+  // laufenden Monat mehr. Bei gleichem Jahr kommt das Zweite nicht vor – die
+  // Bedingung steht trotzdem hier, damit die Regel lesbar bleibt.
+  if (ist == 0 || ist >= 12) return null;
+  int? mitSumme;
+  for (var i = 0; i < ist; i++) {
+    if (summen[i] != null) mitSumme = i;
+  }
+  final letzter = mitSumme;
+  if (letzter == null) return null;
+  final jahresbeginn = DateTime.utc(plan.jahr);
+  bool zaehlt(UeberfaelligerPosten p) {
+    final faellig = nurDatum(p.faelligAm);
+    return faellig.isBefore(jahresbeginn) ||
+        (faellig.year == plan.jahr && faellig.month - 1 <= letzter);
+  }
+
+  final passend = ueberfaellig.where(zaehlt).toList();
+  if (passend.isEmpty) return null;
+  final s = ueberfaelligeSumme(passend);
+  return (monat: DateTime.utc(plan.jahr, ist + 1), anzahl: s.anzahl, summe: s.summe);
 }
 
 /// Ein Konto, das im Planjahr zur Summe der Konten hinzukommt: [am] ist sein

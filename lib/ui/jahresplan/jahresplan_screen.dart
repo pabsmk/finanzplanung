@@ -1,9 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../domain/jahresplan/einmalige_posten.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/jahresplan/prognose.dart';
 import '../../domain/konten/kontensumme.dart';
@@ -16,10 +19,13 @@ import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/ohne_tastenwiederholung.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
+import '../widgets/zweizeilig.dart';
 import 'abrechnung_dialog.dart';
 import 'jahresplan_anbieter.dart';
+import 'posten_bezahlt_dialog.dart';
 import 'prognose_anbieter.dart';
 
 const _monate = [
@@ -68,7 +74,7 @@ bool _negativGerundet(double wert) => wert.roundToDouble() < 0;
 T? _wert<T>(AsyncValue<T> wert) => wert.hasError ? null : wert.value;
 
 /// Modul Jahresplan nach dem gleichnamigen Figma-Screen: Kennzahlen, Plan
-/// und Ist je Monat sowie die einmaligen Abrechnungen. Solange das Planjahr
+/// und Ist je Monat sowie die einmaligen Posten. Solange das Planjahr
 /// offen ist, zeigt er auf Wunsch die Vorschau auf das Jahr danach.
 class JahresplanScreen extends ConsumerStatefulWidget {
   const JahresplanScreen({super.key});
@@ -83,7 +89,7 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
   /// wieder das Planjahr – nie ein Jahr, das es als Ansicht nicht mehr gibt.
   int? _vorschauVon;
 
-  /// Abrechnungen, die vor dem gezeigten Jahr fällig waren, sind sichtbar.
+  /// Einmalige Posten, die vor dem gezeigten Jahr fällig waren, sind sichtbar.
   bool _fruehereZeigen = false;
 
   @override
@@ -176,7 +182,12 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
     };
     final prognosetext = switch (summen) {
       final k? when k.jahr == planjahr.jahr =>
-        prognoseerklaerung(planjahr.jahr, ref.watch(stichtagProvider), k.summen),
+        prognoseerklaerung(
+          planjahr.jahr,
+          ref.watch(stichtagProvider),
+          k.summen,
+          nachtrag: _wert<Prognosenachtrag?>(ref.watch(prognosenachtragProvider)),
+        ),
       _ => null,
     };
 
@@ -286,7 +297,13 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
               _Zeile('Verträge', (m) => m.vertraege, plan.summe((m) => m.vertraege)),
               _Zeile('Kreditraten', (m) => m.kreditraten, plan.summe((m) => m.kreditraten)),
               _Zeile('Ausgaben gesamt', (m) => m.ausgabenGesamt, ausgaben, summe: true),
-              _Zeile('Abrechnungen', (m) => m.abrechnungen, plan.summe((m) => m.abrechnungen)),
+              _Zeile(
+                'Einmalige Posten',
+                (m) => m.abrechnungen,
+                plan.summe((m) => m.abrechnungen),
+                erklaerung: 'Guthaben mit Plus, Nachzahlungen mit Minus – im Monat ihrer '
+                    'Fälligkeit, bezahlte im Monat der Zahlung mit dem tatsächlichen Betrag.',
+              ),
               _Zeile('Saldo (frei verfügbar)', (m) => m.saldo, saldo,
                   summe: true, warnenWenn: _negativ),
               if (aufEigeneKonten)
@@ -333,7 +350,8 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
                   erklaerung: 'Ist-Einnahmen minus geplante Einnahmen, nur in Monaten mit '
                       'Buchungen (ohne Umbuchungen). Weniger als geplant steht in Rot. '
                       'Jährliche Beträge sind im Plan auf alle Monate verteilt. Ein Guthaben '
-                      'vom Versorger zählt im Ist als Einnahme, im Plan unter „Abrechnungen“. '
+                      'vom Versorger zählt im Ist als Einnahme, im Plan unter „Einmalige '
+                      'Posten“. '
                       'Der laufende Monat ist erst vollständig, wenn alle Eingänge gebucht '
                       'sind.',
                 ),
@@ -344,7 +362,9 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
                   plan.abweichungAusgaben,
                   warnenWenn: _positiv,
                   erklaerung: 'Ist-Ausgaben minus geplante Ausgaben gesamt, nur in Monaten mit '
-                      'Buchungen (ohne Umbuchungen). Mehr als geplant steht in Rot.',
+                      'Buchungen (ohne Umbuchungen). Mehr als geplant steht in Rot. Eine '
+                      'Nachzahlung zählt im Ist als Ausgabe, im Plan unter „Einmalige Posten“ – '
+                      'hier steht sie deshalb als Mehrausgabe.',
                 ),
                 if (prognose != null)
                   _Zeile(
@@ -366,10 +386,16 @@ class _JahresplanScreenState extends ConsumerState<JahresplanScreen> {
           _Abrechnungstabelle(
             jahr: plan.jahr,
             abrechnungen: abrechnungen,
+            // Den Zustand rechnet allein der Anbieter; solange er lädt, bleibt
+            // die Spalte „Status“ bei nicht abgehakten Posten leer.
+            zustaende: _wert(ref.watch(postenzustaendeProvider)),
+            offenAb: _wert<DateTime?>(ref.watch(einmaligOffenAbProvider)),
             fruehereZeigen: _fruehereZeigen,
             onFruehere: () => setState(() => _fruehereZeigen = !_fruehereZeigen),
             onNeu: abrechnungOeffnen,
             onTap: abrechnungOeffnen,
+            onAbhaken: (a) => zeigePostenBezahlt(context, ref, a, bezeichnung: a.name),
+            onZuruecknehmen: (a) => postenHakenZuruecknehmen(context, ref, a, bezeichnung: a.name),
           ),
         ],
       ),
@@ -428,8 +454,28 @@ String _inKlammern(List<String> namen) => namen.isEmpty ? '' : ' (${aufzaehlung(
 /// Konto erst im Planjahr zählt, steht in den Monaten davor der Plan vom
 /// Anfangssaldo aus; das sagt ein Satzteil vorneweg. Die Monate mit Summe
 /// hängen zusammen: Ein Konto, das einmal zählt, zählt weiter.
+///
+/// Mit [nachtrag] nennt sie dahinter die überfälligen einmaligen Posten, die
+/// im laufenden Monat dazukommen.
 @visibleForTesting
-String? prognoseerklaerung(int planjahr, DateTime stichtag, List<double?> summen) {
+String? prognoseerklaerung(
+  int planjahr,
+  DateTime stichtag,
+  List<double?> summen, {
+  Prognosenachtrag? nachtrag,
+}) {
+  final text = _summenerklaerung(planjahr, stichtag, summen);
+  if (text == null || nachtrag == null) return text;
+  final monat = _monatsname(nachtrag.monat);
+  final betrag = euroMitVorzeichen(nachtrag.summe);
+  return nachtrag.anzahl == 1
+      ? '$text Im $monat zählt außerdem ein überfälliger einmaliger Posten mit ($betrag).'
+      : '$text Im $monat zählen außerdem ${nachtrag.anzahl} überfällige einmalige Posten mit '
+          '($betrag).';
+}
+
+/// Die Erklärung ohne die überfälligen Posten.
+String? _summenerklaerung(int planjahr, DateTime stichtag, List<double?> summen) {
   final ist = anzahlIstMonate(planjahr, stichtag);
   final mitSumme = [for (var i = 0; i < ist; i++) if (summen[i] != null) i + 1];
   if (mitSumme.isEmpty) return null;
@@ -488,16 +534,20 @@ class _KarteMitPrognose extends StatelessWidget {
 }
 
 /// Satz über der Vorschau auf das Jahr nach [planjahr]; dazu der Hinweis,
-/// wenn dort noch keine Abrechnung im Plan steht – vor der Übernahme aus dem
-/// Vorjahr fehlen sie sonst unbemerkt.
+/// wenn für dieses Jahr noch kein einmaliger Posten geplant ist – vor der
+/// Übernahme aus dem Vorjahr fehlen sie sonst unbemerkt. Geplant heißt: in
+/// diesem Jahr fällig und im Plan berücksichtigt. Ein Posten des alten
+/// Jahres, der erst im neuen bezahlt wurde, steht zwar in der Vorschau,
+/// ersetzt die Übernahme aber so wenig wie einer mit „Im Plan: Nein“.
 String _vorschauhinweis({required int planjahr, required List<AbrechnungZeile> abrechnungen}) {
   final jahr = planjahr + 1;
   final keine = !abrechnungen.any((a) => a.beruecksichtigen && a.faelligAm?.year == jahr);
   return 'Vorschau auf $jahr – beginnt mit dem geplanten Kontostand zum '
       '${datumText(DateTime.utc(planjahr, 12, 31))} und rechnet mit den Beträgen, die dann '
-      'gelten – auch mit schon erfassten Betragsänderungen; Abrechnungen zählen im Monat '
-      'ihrer Fälligkeit. Ist-Werte für $jahr zeigen Haushaltsbuch und Budget.'
-      '${keine ? ' Für $jahr steht noch keine Abrechnung im Plan.' : ''}';
+      'gelten – auch mit schon erfassten Betragsänderungen; einmalige Posten zählen im Monat '
+      'ihrer Fälligkeit, bezahlte im Monat der Zahlung. Ist-Werte für $jahr zeigen '
+      'Haushaltsbuch und Budget.'
+      '${keine ? ' Für $jahr ist noch kein einmaliger Posten geplant.' : ''}';
 }
 
 /// Tabelle mit einer Spalte je Monat nach dem Figma-Baustein
@@ -579,27 +629,78 @@ class _Monatstabelle extends StatelessWidget {
   }
 }
 
-/// Einmalige Abrechnungen nach dem Figma-Baustein „Tabelle/Abrechnungszeile“.
-/// Abrechnungen, die vor dem gezeigten Jahr fällig waren, blendet sie aus,
-/// bis du sie zurückholst – die Liste wächst mit jedem Jahr. Ohne Fälligkeit
-/// bleibt eine Abrechnung immer sichtbar.
+/// Einmalige Posten nach dem Figma-Baustein „Tabelle/Zeile einmaliger
+/// Posten“: Plan, Ist, Abweichung und Status je Posten, rechts das Häkchen.
+/// Posten, die vor dem gezeigten Jahr fällig waren, blendet sie aus, bis du
+/// sie zurückholst – die Liste wächst mit jedem Jahr; der Knopf nennt dann,
+/// wie viele davon überfällig sind. Ohne Fälligkeit bleibt ein Posten immer
+/// sichtbar.
 class _Abrechnungstabelle extends StatelessWidget {
   const _Abrechnungstabelle({
     required this.jahr,
     required this.abrechnungen,
+    required this.zustaende,
+    required this.offenAb,
     required this.fruehereZeigen,
     required this.onFruehere,
     required this.onNeu,
     required this.onTap,
+    required this.onAbhaken,
+    required this.onZuruecknehmen,
   });
 
   /// Das gezeigte Jahr; früher ist, was vor seinem 01.01. fällig war.
   final int jahr;
   final List<AbrechnungZeile> abrechnungen;
+
+  /// Der Zustand je Nummer eines Postens; `null`, solange er lädt.
+  final Map<int, Postenzustand>? zustaende;
+
+  /// Der Tag, an dem die App das Abhaken zum ersten Mal kannte – für den
+  /// Tooltip „Vergangen“; `null`, wenn er fehlt.
+  final DateTime? offenAb;
   final bool fruehereZeigen;
   final VoidCallback onFruehere;
   final VoidCallback onNeu;
   final ValueChanged<AbrechnungZeile> onTap;
+  final ValueChanged<AbrechnungZeile> onAbhaken;
+  final ValueChanged<AbrechnungZeile> onZuruecknehmen;
+
+  /// Nicht abgehakt, im Plan berücksichtigt und überfällig: Chip „Überfällig“.
+  bool _ueberfaellig(AbrechnungZeile a) =>
+      a.bezahltAm == null &&
+      a.beruecksichtigen &&
+      zustaende?[a.id] == Postenzustand.ueberfaellig;
+
+  /// Chip der Spalte „Status“ samt Tooltip; `null` lässt die Zelle leer.
+  ({StatusTyp typ, String text, String? tooltip})? _status(AbrechnungZeile a) {
+    if (a.bezahltAm case final bezahltAm?) {
+      final wieGeplant = postenHakenMitBetrag(a) ? '' : ' – Betrag wie geplant';
+      return (
+        typ: StatusTyp.positiv,
+        text: 'Bezahlt',
+        tooltip: 'Bezahlt am ${datumText(bezahltAm)}$wieGeplant',
+      );
+    }
+    // „Im Plan: Nein“ steht schon daneben; ein Chip sagte nichts dazu.
+    if (!a.beruecksichtigen) return null;
+    return switch (zustaende?[a.id]) {
+      Postenzustand.frueher => (
+          typ: StatusTyp.neutral,
+          text: 'Vergangen',
+          tooltip: 'Fällig vor dem Update'
+              '${offenAb == null ? '' : ' am ${datumText(offenAb!)}'} – gilt ohne Haken als '
+              'erledigt',
+        ),
+      Postenzustand.ueberfaellig => (
+          typ: StatusTyp.kritisch,
+          text: 'Überfällig',
+          tooltip: 'Fällig seit ${datumText(a.faelligAm!)} und noch nicht abgehakt',
+        ),
+      Postenzustand.offen => (typ: StatusTyp.info, text: 'Offen', tooltip: null),
+      Postenzustand.bezahlt || null => null,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -607,16 +708,31 @@ class _Abrechnungstabelle extends StatelessWidget {
     final betont = text.labelLarge?.copyWith(color: AppFarben.textPrimaer);
     final grenze = DateTime.utc(jahr);
     bool frueher(AbrechnungZeile a) => a.faelligAm?.isBefore(grenze) ?? false;
-    final anzahlFruehere = abrechnungen.where(frueher).length;
+    final fruehere = [for (final a in abrechnungen) if (frueher(a)) a];
+    final anzahlUeberfaellig = fruehere.where(_ueberfaellig).length;
     final zeilen =
         fruehereZeigen ? abrechnungen : [for (final a in abrechnungen) if (!frueher(a)) a];
 
+    Widget strich(TextStyle? stil) =>
+        Text('–', style: stil?.copyWith(color: AppFarben.textTertiaer));
+
+    // Datum, Beträge und Chips stehen immer ganz da: Reicht die Spalte bei
+    // großer Schrift nicht, werden sie kleiner, statt umzubrechen oder mit
+    // „…“ zu enden.
+    Widget ganz(Widget inhalt, {bool rechts = false}) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: rechts ? Alignment.centerRight : Alignment.centerLeft,
+          child: inhalt,
+        );
+
     return Datentabelle(
       rollend: false,
-      zeilenhoehe: 48,
+      // Name und Quelle stehen untereinander; die Zeile wächst mit der
+      // Schrift, damit beide hineinpassen.
+      zeilenhoehe: math.max(48, MediaQuery.textScalerOf(context).scale(48)),
       leerText: abrechnungen.isEmpty
-          ? 'Noch keine Abrechnungen erfasst.'
-          : 'Keine Abrechnungen ab $jahr – frühere sind ausgeblendet.',
+          ? 'Noch keine einmaligen Posten erfasst.'
+          : 'Keine einmaligen Posten ab $jahr – frühere sind ausgeblendet.',
       kopf: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Mass.abstand20, vertical: Mass.abstand16),
         child: Row(
@@ -626,64 +742,126 @@ class _Abrechnungstabelle extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Einmalige Abrechnungen',
+                    'Einmalige Posten',
                     style: text.titleMedium?.copyWith(color: AppFarben.textPrimaer),
                   ),
                   const SizedBox(height: Mass.abstand4),
                   Text(
-                    'Guthaben und Nachzahlungen zählen im Monat ihrer Fälligkeit im Plan.',
+                    'Guthaben und Nachzahlungen zählen im Plan im Monat ihrer Fälligkeit, '
+                    'bezahlte im Monat der Zahlung mit dem tatsächlichen Betrag.',
                     style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
                   ),
                 ],
               ),
             ),
             const SizedBox(width: Mass.abstand16),
-            if (anzahlFruehere > 0) ...[
+            if (fruehere.isNotEmpty) ...[
               TextButton(
                 onPressed: onFruehere,
-                child: Text(
-                  fruehereZeigen ? 'Frühere ausblenden' : 'Frühere anzeigen ($anzahlFruehere)',
-                ),
+                child: Text(switch ((fruehereZeigen, anzahlUeberfaellig)) {
+                  (true, _) => 'Frühere ausblenden',
+                  (false, 0) => 'Frühere anzeigen (${fruehere.length})',
+                  (false, final m) =>
+                    'Frühere anzeigen (${fruehere.length}, davon $m überfällig)',
+                }),
               ),
               const SizedBox(width: Mass.abstand8),
             ],
             OutlinedButton.icon(
               onPressed: onNeu,
               icon: const Icon(Icons.add, size: 20),
-              label: const Text('Neue Abrechnung'),
+              label: const Text('Neuer einmaliger Posten'),
             ),
           ],
         ),
       ),
       spalten: const [
-        Tabellenspalte('Abrechnung'),
-        Tabellenspalte('Fällig am', breite: 100),
-        Tabellenspalte('Betrag', breite: 120, rechts: true),
-        Tabellenspalte('Quelle', breite: 300),
-        Tabellenspalte('Im Plan', breite: 110),
+        Tabellenspalte('Einmaliger Posten'),
+        Tabellenspalte('Fällig am', breite: 92),
+        Tabellenspalte('Plan', breite: 100, rechts: true),
+        Tabellenspalte('Ist', breite: 100, rechts: true),
+        Tabellenspalte('Abweichung', breite: 100, rechts: true),
+        Tabellenspalte('Status', breite: 110),
+        Tabellenspalte('Im Plan', breite: 64),
+        Tabellenspalte('', breite: 40),
       ],
       zeilen: zeilen.length,
       onTap: (i) => onTap(zeilen[i]),
       zellen: (context, i) {
         final a = zeilen[i];
         final faelligAm = a.faelligAm;
+        // Nur ein abgehakter Posten hat ein Ist und eine Abweichung.
+        final unterschied =
+            postenunterschied(betrag: a.betrag, bezahltAm: a.bezahltAm, istBetrag: a.istBetrag);
+        final status = _status(a);
+        final chip = status == null ? null : StatusChip(typ: status.typ, text: status.text);
+        final normal = text.bodyMedium;
         return [
-          Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
-          Text(
+          if (a.quelle.trim().isEmpty)
+            Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont)
+          else
+            Zweizeilig(a.name, a.quelle),
+          ganz(Text(
             faelligAm == null ? '–' : datumText(faelligAm),
-            style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
-          ),
-          Text(euroMitVorzeichen(a.betrag), style: betont),
-          Text(
-            a.quelle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
-          ),
-          StatusChip(
+            style: normal?.copyWith(color: AppFarben.textPrimaer),
+          )),
+          ganz(rechts: true, Text(euroMitVorzeichen(a.betrag), style: betont)),
+          if (unterschied == null)
+            strich(text.labelLarge)
+          else
+            ganz(
+              rechts: true,
+              Text(
+                euroMitVorzeichen(wirksamerBetrag(
+                  betrag: a.betrag,
+                  bezahltAm: a.bezahltAm,
+                  istBetrag: a.istBetrag,
+                )),
+                style: betont,
+              ),
+            ),
+          if (unterschied == null || !postenHakenMitBetrag(a))
+            strich(normal)
+          else
+            // Weniger Geld als geplant fällt auf.
+            ganz(
+              rechts: true,
+              Text(
+                euroMitVorzeichen(unterschied),
+                style: normal?.copyWith(
+                  color: unterschied < 0 ? AppFarben.statusKritisch : AppFarben.textPrimaer,
+                ),
+              ),
+            ),
+          switch ((chip, status?.tooltip)) {
+            (final c?, final tooltip?) => ganz(Tooltip(message: tooltip, child: c)),
+            (final c?, null) => ganz(c),
+            (null, _) => const SizedBox.shrink(),
+          },
+          ganz(StatusChip(
             typ: a.beruecksichtigen ? StatusTyp.positiv : StatusTyp.neutral,
             text: a.beruecksichtigen ? 'Ja' : 'Nein',
-          ),
+          )),
+          if (a.bezahltAm == null)
+            OhneTastenwiederholung(
+              child: IconButton(
+                tooltip: 'Abhaken',
+                iconSize: 20,
+                color: AppFarben.textSekundaer,
+                icon: const Icon(Icons.check_circle_outline),
+                onPressed: () => onAbhaken(a),
+              ),
+            )
+          else
+            OhneTastenwiederholung(
+              child: IconButton(
+                tooltip: 'Zurücknehmen',
+                iconSize: 20,
+                color: AppFarben.textSekundaer,
+                icon: const Icon(Icons.undo),
+                onPressed: () => onZuruecknehmen(a),
+              ),
+            ),
         ];
       },
     );

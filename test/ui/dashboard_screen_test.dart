@@ -1,15 +1,37 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/app/benachrichtigungsdienst.dart' show uhrProvider;
+import 'package:finanzplanung/app/sicherungslauf.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/erledigte_termine_repository.dart';
+import 'package:finanzplanung/domain/dashboard/terminauswahl.dart';
+import 'package:finanzplanung/domain/jahresabschluss/jahresabschluss.dart';
+import 'package:finanzplanung/domain/sicherung/sicherungshinweis.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
+import 'package:finanzplanung/domain/vermoegen/jahresendstand.dart';
+import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
+import 'package:finanzplanung/ui/dashboard/dashboard_screen.dart';
+import 'package:finanzplanung/ui/dashboard/terminkarte.dart';
+import 'package:finanzplanung/ui/design/thema.dart';
+import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/jahresplan/prognose_anbieter.dart';
+import 'package:finanzplanung/ui/shell/modul.dart';
+import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
+import 'package:finanzplanung/ui/termine/terminstatus.dart';
+import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fixtures/finanzmappe.dart';
+import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
 import 'stand_daten.dart';
 import 'test_app.dart';
@@ -27,20 +49,285 @@ List<(String, String, String)> _kennzahlen(WidgetTester tester) => [
         (k.bezeichnung, k.wert, k.zusatz),
     ];
 
+/// Die Zeilen der Karte „Bestand und Schulden“, von oben nach unten.
+Iterable<Kennzahlzeile> _bestandWidgets(WidgetTester tester) =>
+    tester.widgetList<Kennzahlzeile>(find.descendant(
+      of: dashboardKarte('Bestand und Schulden'),
+      matching: find.byType(Kennzahlzeile),
+    ));
+
 /// Werte der Karte „Bestand und Schulden“ nach Bezeichnung.
-Map<String, String> _bestand(WidgetTester tester) => {
-      for (final z in tester.widgetList<Kennzahlzeile>(find.byType(Kennzahlzeile)))
-        z.bezeichnung: z.wert,
+Map<String, String> _bestand(WidgetTester tester) =>
+    {for (final z in _bestandWidgets(tester)) z.bezeichnung: z.wert};
+
+/// Die Bezeichnungen der Karte „Bestand und Schulden“ in ihrer Reihenfolge.
+List<String> _bestandzeilen(WidgetTester tester) =>
+    [for (final z in _bestandWidgets(tester)) z.bezeichnung];
+
+/// Die Zeile, die die Hinweise ohne Befund zusammenfasst.
+final _inOrdnung = find.byKey(const ValueKey('hinweise_in_ordnung'));
+
+/// Ob die Zeile „… in Ordnung“ das Symbol [symbol] trägt.
+bool _symbol(IconData symbol) =>
+    find.descendant(of: _inOrdnung, matching: find.byIcon(symbol)).evaluate().isNotEmpty;
+
+double _oben(WidgetTester tester, Finder f) => tester.getTopLeft(f).dy;
+
+/// Unter welcher Überschrift der Karte „Hinweise“ die Zeile [text] steht:
+/// „Zu erledigen“ oder „Lage“; `null`, wenn sie unter der Zeile „… in
+/// Ordnung“ steht oder über keiner Überschrift.
+String? _gruppe(WidgetTester tester, String text) {
+  final zeile = _oben(tester, find.text(text));
+  if (_inOrdnung.evaluate().isNotEmpty && _oben(tester, _inOrdnung) < zeile) return null;
+  String? gruppe;
+  var naechste = double.negativeInfinity;
+  for (final ueberschrift in ['Zu erledigen', 'Lage']) {
+    final f = find.descendant(of: dashboardKarte('Hinweise'), matching: find.text(ueberschrift));
+    if (f.evaluate().isEmpty) continue;
+    final oben = _oben(tester, f);
+    if (oben < zeile && oben > naechste) {
+      naechste = oben;
+      gruppe = ueberschrift;
+    }
+  }
+  return gruppe;
+}
+
+/// Ob der Tastaturfokus in der anklickbaren Fläche sitzt, die den Text [text]
+/// trägt.
+bool _fokusIn(WidgetTester tester, String text) {
+  final kontext = FocusManager.instance.primaryFocus?.context;
+  final flaeche = find.ancestor(of: find.text(text), matching: find.byType(InkWell));
+  if (kontext == null || flaeche.evaluate().isEmpty) return false;
+  final ziel = tester.element(flaeche.first);
+  var drin = false;
+  kontext.visitAncestorElements((e) {
+    drin = identical(e, ziel);
+    return !drin;
+  });
+  return drin;
+}
+
+/// Ein Sicherungslauf, dessen letzte Prüfung Schäden an der Datenbank fand.
+class _Beschaedigt extends Sicherungslauf {
+  @override
+  Sicherungsstand build() => const Sicherungsstand(beschaedigt: true);
+}
+
+/// Die Zeilen der Karte „Nächste Termine“: Bezeichnung, Chip, Farbe und
+/// Tooltip des Chips, von oben nach unten.
+List<(String, String, StatusTyp, String)> _terminzeilen(WidgetTester tester) => [
+      for (final chip in tester.widgetList<StatusChip>(find.descendant(
+        of: dashboardKarte('Nächste Termine'),
+        matching: find.byType(StatusChip),
+      )))
+        (
+          tester
+              .widgetList<Text>(find.descendant(
+                of: find.ancestor(of: find.byWidget(chip), matching: find.byType(InkWell)).first,
+                matching: find.byType(Text),
+              ))
+              .first
+              .data!,
+          chip.text,
+          chip.typ,
+          tester
+              .widget<Tooltip>(
+                find.ancestor(of: find.byWidget(chip), matching: find.byType(Tooltip)).first,
+              )
+              .message!,
+        ),
+    ];
+
+/// Die Zahl aus der Fußzeile „+ n weitere …“ der Karte „Nächste Termine“.
+int _weitere(WidgetTester tester) {
+  final fuss = tester
+      .widgetList<Text>(find.descendant(
+        of: dashboardKarte('Nächste Termine'),
+        matching: find.textContaining('+ '),
+      ))
+      .single
+      .data!;
+  return int.parse(fuss.split(' ')[1]);
+}
+
+/// Gehalt 3.000 € und Miete 1.200 € im Monat – sonst nichts.
+Future<void> _gehaltUndMiete(AppDatenbank db, {double gehalt = 3000}) async {
+  await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+        bezeichnung: 'Gehalt',
+        kategorie: 'Gehalt',
+        betrag: gehalt,
+        intervall: 'monatlich',
+      ));
+  await _miete(db);
+}
+
+Future<void> _miete(AppDatenbank db, {double betrag = 1200}) =>
+    db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+          bezeichnung: 'Miete',
+          kategorie: 'Wohnen',
+          art: 'Fix',
+          betrag: betrag,
+          intervall: 'monatlich',
+        ));
+
+/// Ein eigener Termin [tage] Tage nach dem Stichtag der Tests.
+Future<void> _eigenerTermin(AppDatenbank db, int tage, String termin) =>
+    db.into(db.termine).insert(TermineCompanion.insert(
+          datum: DateTime.utc(2026, 12, 3 + tage),
+          termin: termin,
+          bereich: const Value('Mobilität'),
+        ));
+
+/// Ein einmaliger Posten, im Plan berücksichtigt.
+Future<void> _posten(
+  AppDatenbank db,
+  String name,
+  DateTime faelligAm, {
+  DateTime? bezahltAm,
+}) =>
+    db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+          name: name,
+          faelligAm: Value(faelligAm),
+          betrag: -300,
+          bezahltAm: Value(bezahltAm),
+        ));
+
+/// Der 10.02.2027: Der Januar 2027 ist vorbei, 2027 ist das Planjahr.
+DateTime _imFebruar() => DateTime(2027, 2, 10, 8);
+
+/// Das Konto aus der Umstellung mit [stand] als Anfangsstand am 01.01.2027,
+/// dazu Gehalt und Miete; mit [vermoegen] eine Position mit diesem Stand.
+Future<void> Function(AppDatenbank db) _mitKonto({
+  double stand = 2000,
+  double gehalt = 4000,
+  double? vermoegen = 5000,
+}) =>
+    (db) async {
+      await db.setzeEinstellung(Einstellung.anfangssaldo, '$stand');
+      await (db.update(db.konten)..where((k) => k.bestand.equals(true))).write(KontenCompanion(
+        name: const Value('Giro'),
+        anfangsstand: Value(stand),
+        anfangsstandAm: Value(DateTime.utc(2027, 1, 1)),
+      ));
+      if (gehalt > 0) {
+        await _gehaltUndMiete(db, gehalt: gehalt);
+      } else {
+        await _miete(db);
+      }
+      if (vermoegen != null) {
+        await db.into(db.vermoegenspositionen).insert(VermoegenspositionenCompanion.insert(
+              bezeichnung: 'Tagesgeld',
+              art: 'Tagesgeld',
+              stand: vermoegen,
+            ));
+      }
     };
 
-/// Texte der Status-Chips in der Karte „Hinweise“, von oben nach unten.
-List<String> _hinweise(WidgetTester tester) =>
-    [for (final c in tester.widgetList<StatusChip>(find.byType(StatusChip))) c.text];
+/// Cashflow- und Bestandkarte in Reihe 2.
+(Rect, Rect) _reihe2(WidgetTester tester) => (
+      tester.getRect(
+        find.ancestor(of: find.textContaining('Cashflow '), matching: find.byType(Card)).first,
+      ),
+      tester.getRect(dashboardKarte('Bestand und Schulden')),
+    );
+
+/// Zeigt die Karte „Nächste Termine“ allein, [breite] breit, mit den
+/// Beispieldaten und der Schrift um [schrift] vergrößert.
+Future<void> _karteAllein(WidgetTester tester, {required double breite, double schrift = 1}) async {
+  tester.view.physicalSize = const Size(1440, 960);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final db = AppDatenbank(NativeDatabase.memory(), uhr: () => testUhrzeit);
+  addTearDown(() async {
+    if (find.byType(Terminkarte, skipOffstage: false).evaluate().isNotEmpty) {
+      await beendeApp(tester);
+    }
+    await db.close();
+  });
+  await tester.runAsync(() => ladeMappe(db));
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      datenbankProvider.overrideWithValue(db),
+      uhrProvider.overrideWithValue(() => testUhrzeit),
+      stichtagProvider.overrideWithValue(testStichtag),
+    ],
+    child: MaterialApp(
+      theme: appThema(),
+      builder: (context, kind) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(schrift)),
+        child: kind!,
+      ),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: breite,
+              child: Terminkarte(onModulOeffnen: (_) {}, onAusgabenOeffnen: () {}),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   final mappe = Finanzmappe.laden();
   final soll = mappe.bereich('dashboard') as Map<String, dynamic>;
   double zahl(String name) => (soll[name] as num).toDouble();
+
+  /// Chips der Hinweise mit Befund in der Mappe: erst „Zu erledigen“, dann
+  /// „Lage“, in jeder Gruppe Rot vor Gelb vor Blau.
+  final mitBefund = [
+    // Strom: Betrag weicht ab. Fernseher: eine Rate fehlt.
+    '1 Vertrag',
+    '1 Kredit',
+    '${soll['vertraegeHandlungsbedarf']} Verträge',
+    // Die Nebenkostenabrechnung vom 14.11.2026 ist nicht abgehakt.
+    '1 Posten',
+    // Eingelesene Buchungen ohne Kategorie aus dem Blatt Kontoimport (Dashboard!G87): 1.
+    '${mappe.bereich('kontoimport')['dashboard']} Buchung',
+    // Jahreswechsel: eine von 16 Aufgaben.
+    prozent(1 / 16),
+    // Fehlende wichtige Versicherungen aus dem Blatt Versicherungscheck (Dashboard!G85): 1.
+    '${mappe.bereich('versicherungscheck')['dashboard']} Versicherung',
+    // Notgroschen 9.800 € bei 4.226,91 € Ausgaben im Monat; ein Sparziel braucht mehr Rate.
+    'reicht 2,3 Monate',
+    '1 Sparziel',
+    // Kaltwasser und Gas laufen laut Prognose auf eine Nachzahlung zu.
+    '2 Zähler',
+    // Nebenkosten 2025: 4.080 € vorausgezahlt, 4.322,25 € abrechenbar.
+    'Nachzahlung ${euro(242.25)}',
+    // Rentenlücke des Haushalts aus dem Blatt Rente (Dashboard!G80): 533,97 €.
+    euro((mappe.bereich('rente')['zeilen']['luecke']['haushalt'] as num).toDouble()),
+    // Zusätzlich mögliche Zuschüsse aus dem Blatt Zuschüsse (Dashboard!G81): 62,61 €.
+    euro((mappe.bereich('zuschuesse')['dashboard'] as num).toDouble()),
+    'Markus +${euro(zahl('kreditAusgleich'))}',
+  ];
+
+  /// Chips der Hinweise ohne Befund in der Mappe, in der Reihenfolge der Eingabe.
+  final ohneBefund = [
+    // Gehälter und Kindergeld sind im Haushaltsbuch wie geplant eingegangen.
+    'keine',
+    // Miete, Deutschlandticket, Kita und ETF-Sparplan sind wie geplant abgebucht.
+    'keine',
+    // Budget im Dezember: Noch liegt keine Kategorie darüber.
+    'keine',
+    // Steuer 2026: Ergebnis der Schätzung aus dem Blatt Steuer.
+    'Erstattung ${euro(
+      (mappe.bereich('steuer')['zeilen']['erstattung']['haushalt'] as num).toDouble(),
+    )}',
+    // Saldo im schwächsten Szenario aus dem Blatt Szenarien (Dashboard!G86): 1.312,05 €.
+    euro((mappe.bereich('szenarien')['dashboard'] as num).toDouble()),
+    // Nettovermögen 2022–2026 wie in der Mappe.
+    prozent(
+      (mappe.bereich('jahresabschluss')['mehrjahre']['nettoWachstum'] as num).toDouble(),
+      nachkommastellen: 1,
+    ),
+  ];
 
   testWidgets('zeigt die Kennzahlen des Blatts Dashboard', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
@@ -64,13 +351,25 @@ void main() {
     expect(find.textContaining('6.889,19'), findsOneWidget);
     expect(find.textContaining('38,4'), findsOneWidget);
 
+    // Ohne Konto mit Anfangsstand gibt es keine Prognose: sechs Zeilen.
     expect(_bestand(tester), {
       'Kontostand 31.12. (Plan)': euro(zahl('kontostandJahresende')),
+      // 71.250 € Vermögen minus 11.740,39 € Restschuld.
+      'Nettovermögen': euro((mappe.bereich('vermoegen')['netto'] as num).toDouble()),
       'Restschuld Kredite': euro(zahl('restschuld')),
       'Davon getilgt': prozent(0.54),
       'Kreditraten pro Monat': euro(zahl('kreditratenMonat')),
       'Zinsen im Planjahr': euro(811.51),
     });
+    expect(_bestand(tester)['Nettovermögen'], euro(59509.61));
+    expect(_bestandzeilen(tester), [
+      'Kontostand 31.12. (Plan)',
+      'Nettovermögen',
+      'Restschuld Kredite',
+      'Davon getilgt',
+      'Kreditraten pro Monat',
+      'Zinsen im Planjahr',
+    ]);
     expect('Davon getilgt: ${_bestand(tester)['Davon getilgt']}'.replaceAll('\u00A0', ' '),
         soll['getilgtHinweis']);
     await beendeApp(tester);
@@ -102,68 +401,53 @@ void main() {
   testWidgets('die Hinweise zählen wie die Mappe und führen in ihr Modul', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
 
-    expect(find.text('Kündigungsfristen in den nächsten 60 Tagen'), findsOneWidget);
-    expect(find.text('Kredite: Ausgleich zwischen Markus und Petra'), findsOneWidget);
-    expect(find.text('Einnahmen: Eingang weicht vom Plan ab'), findsOneWidget);
-    expect(find.text('Ausgaben: Abbuchung weicht vom Plan ab'), findsOneWidget);
-    expect(find.text('Budget Dezember 2026: Kategorien über Budget'), findsOneWidget);
-    expect(find.text('Nebenkosten 2025: Ergebnis der Abrechnung'), findsOneWidget);
-    expect(find.text('Steuer 2026: Ergebnis der Schätzung'), findsOneWidget);
-    expect(find.text('Rente: Versorgungslücke pro Monat'), findsOneWidget);
-    expect(find.text('Zuschüsse: zusätzlich möglich pro Monat'), findsOneWidget);
-    expect(find.text('Szenarien: Saldo pro Monat im schwächsten Fall'), findsOneWidget);
-    expect(find.text('Versicherungscheck: wichtige fehlen'), findsOneWidget);
-    expect(_hinweise(tester), [
-      '${soll['vertraegeHandlungsbedarf']} Verträge',
-      // Strom: Betrag weicht ab. Fernseher: eine Rate fehlt.
-      '1 Vertrag',
-      '1 Kredit',
-      // Die App nennt zusätzlich den fälligen Beitrag der Kfz-Versicherung am 02.01.2027.
-      '${(soll['termineDringend'] as int) + 1} Termine',
-      // Gehälter und Kindergeld sind im Haushaltsbuch wie geplant eingegangen.
-      'keine',
-      // Miete, Deutschlandticket, Kita und ETF-Sparplan sind wie geplant abgebucht.
-      'keine',
-      // Budget im Dezember: Noch liegt keine Kategorie darüber.
-      'keine',
-      // Notgroschen 9.800 € bei 4.226,91 € Ausgaben im Monat; ein Sparziel braucht mehr Rate.
-      'reicht 2,3 Monate',
-      '1 Sparziel',
-      // Kaltwasser und Gas laufen laut Prognose auf eine Nachzahlung zu.
-      '2 Zähler',
-      // Nebenkosten 2025: 4.080 € vorausgezahlt, 4.322,25 € abrechenbar.
-      'Nachzahlung ${euro(242.25)}',
-      // Steuer 2026: Ergebnis der Schätzung aus dem Blatt Steuer.
-      'Erstattung ${euro(
-        (mappe.bereich('steuer')['zeilen']['erstattung']['haushalt'] as num).toDouble(),
-      )}',
-      // Rentenlücke des Haushalts aus dem Blatt Rente (Dashboard!G80): 533,97 €.
-      euro((mappe.bereich('rente')['zeilen']['luecke']['haushalt'] as num).toDouble()),
-      // Zusätzlich mögliche Zuschüsse aus dem Blatt Zuschüsse (Dashboard!G81): 62,61 €.
-      euro((mappe.bereich('zuschuesse')['dashboard'] as num).toDouble()),
-      // Saldo im schwächsten Szenario aus dem Blatt Szenarien (Dashboard!G86): 1.312,05 €.
-      euro((mappe.bereich('szenarien')['dashboard'] as num).toDouble()),
-      // Fehlende wichtige Versicherungen aus dem Blatt Versicherungscheck (Dashboard!G85): 1.
-      '${mappe.bereich('versicherungscheck')['dashboard']} Versicherung',
-      // Eingelesene Buchungen ohne Kategorie aus dem Blatt Kontoimport (Dashboard!G87): 1.
-      '${mappe.bereich('kontoimport')['dashboard']} Buchung',
-      // Jahreswechsel: eine von 16 Aufgaben; Nettovermögen 2022–2026 wie in der Mappe.
-      prozent(1 / 16),
-      prozent(
-        (mappe.bereich('jahresabschluss')['mehrjahre']['nettoWachstum'] as num).toDouble(),
-        nachkommastellen: 1,
-      ),
-      'Markus +${euro(zahl('kreditAusgleich'))}',
-    ]);
+    for (final text in [
+      'Kündigungsfristen in den nächsten 60 Tagen',
+      'Kredite: Ausgleich zwischen Markus und Petra',
+      'Einmalige Posten: überfällig',
+      'Nebenkosten 2025: Ergebnis der Abrechnung',
+      'Rente: Versorgungslücke pro Monat',
+      'Zuschüsse: zusätzlich möglich pro Monat',
+      'Versicherungscheck: wichtige fehlen',
+      'Zu erledigen',
+      'Lage',
+      '6 weitere in Ordnung',
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    // Was in Ordnung ist, steht zugeklappt nicht da.
+    const gruen = [
+      'Einnahmen: Eingang weicht vom Plan ab',
+      'Ausgaben: Abbuchung weicht vom Plan ab',
+      'Budget Dezember 2026: Kategorien über Budget',
+      'Steuer 2026: Ergebnis der Schätzung',
+      'Szenarien: Saldo pro Monat im schwächsten Fall',
+      'Nettovermögen: Wachstum pro Jahr 2022–2026',
+    ];
+    for (final text in gruen) {
+      expect(find.text(text), findsNothing, reason: text);
+    }
+    // Die Zeile zu den Terminen gibt es nicht mehr; die Karte zeigt sie selbst.
+    expect(find.text('Termine: überfällig oder in den nächsten 30 Tagen'), findsNothing);
+    expect(hinweisChips(tester), mitBefund);
+    expect(_symbol(Icons.expand_more), isTrue);
     // Zusammen die „offenen Zahlungshinweise“ der Mappe.
     expect(soll['zahlungshinweise'], 2);
+
+    await klappeHinweiseAuf(tester);
+    for (final text in gruen) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(hinweisChips(tester), [...mitBefund, ...ohneBefund]);
+    expect(find.text('6 weitere in Ordnung'), findsOneWidget);
+    expect(_symbol(Icons.expand_less), isTrue);
 
     await _tippe(tester, find.text('Kredite: fehlende Raten'));
     expect(find.text('Neuer Kredit'), findsOneWidget);
 
     await _tippe(tester, find.text('Dashboard'));
-    await _tippe(tester, find.text('Termine: überfällig oder in den nächsten 30 Tagen'));
-    expect(find.text('Neuer Termin'), findsOneWidget);
+    await _tippe(tester, find.text('Einmalige Posten: überfällig'));
+    expect(find.text('Jahresplan 2026'), findsOneWidget);
 
     await _tippe(tester, find.text('Dashboard'));
     await _tippe(tester, find.text('Kündigungsfristen in den nächsten 60 Tagen'));
@@ -178,7 +462,9 @@ void main() {
     await _tippe(tester, find.text('Zuschüsse: zusätzlich möglich pro Monat'));
     expect(find.text('Zuschüsse & Leistungen – Check'), findsOneWidget);
 
+    // Nach den Sprüngen ins Modul ist die Karte noch aufgeklappt.
     await _tippe(tester, find.text('Dashboard'));
+    expect(_symbol(Icons.expand_less), isTrue);
     await _tippe(tester, find.text('Szenarien: Saldo pro Monat im schwächsten Fall'));
     expect(find.text('Szenarien im Vergleich'), findsOneWidget);
 
@@ -199,20 +485,314 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('ein abgehakter Termin zählt nicht mehr zu den dringenden', (tester) async {
+  testWidgets('die Hinweise stehen in zwei Gruppen, das Rote zuerst', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+
+    final folge = [
+      find.text('Zu erledigen'),
+      find.text('Verträge: Zahlung überfällig oder abweichend'),
+      find.text('Kredite: fehlende Raten'),
+      find.text('Kündigungsfristen in den nächsten 60 Tagen'),
+      find.text('Einmalige Posten: überfällig'),
+      find.text('Kontoimport: Buchungen ohne Kategorie'),
+      find.text('Jahreswechsel 2026/2027: Checkliste erledigt'),
+      find.text('Lage'),
+      find.text('Versicherungscheck: wichtige fehlen'),
+      find.textContaining('Notgroschen: '),
+      find.text('Kredite: Ausgleich zwischen Markus und Petra'),
+      find.text('6 weitere in Ordnung'),
+    ];
+    for (var i = 1; i < folge.length; i++) {
+      expect(_oben(tester, folge[i - 1]), lessThan(_oben(tester, folge[i])), reason: '$i');
+    }
+    // Die Überschriften sind 36 hoch, der Text sitzt unten.
+    final ueberschrift = tester.widget<Text>(find.text('Zu erledigen'));
+    expect(ueberschrift.style?.color, AppFarben.textSekundaer);
+    expect(
+      _oben(tester, find.text('Verträge: Zahlung überfällig oder abweichend')) -
+          _oben(tester, find.text('Zu erledigen')),
+      lessThan(48),
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('jeder Hinweis steht mit Befund in seiner Gruppe', (tester) async {
+    // Die Baufinanzierung fließt ein, ihre Zinsbindung endet in vier Monaten;
+    // ohne einbehaltene Lohnsteuer ergibt die Schätzung eine Nachzahlung.
+    Future<void> vorbereiten(AppDatenbank db) async {
+      await ladeMappe(db);
+      await db
+          .update(db.baufinanzierungen)
+          .write(const BaufinanzierungenCompanion(aktiv: Value(true)));
+      await db.update(db.steuerangaben).write(const SteuerangabenCompanion(lohnsteuer: Value(0)));
+    }
+
+    await starteApp(tester, vorbereiten: vorbereiten);
+    final echt = ProviderScope.containerOf(tester.element(find.byType(DashboardScreen)))
+        .read(dashboardProvider)
+        .requireValue;
+    await beendeApp(tester);
+    final steuerjahr = echt.steuer!.steuerjahr;
+    expect(echt.steuer!.erstattung, lessThan(0));
+    expect(echt.baufinanzierung, isNotNull);
+
+    // Was sich über die Daten nur mühsam herstellen ließe, bekommt hier einen
+    // Befund: je eine Abweichung, ein Budget darüber, ein Jahr mit vorläufiger
+    // Steuer, ein schrumpfendes Nettovermögen und ein roter schwächster Fall.
+    final d = echt;
+    final daten = DashboardDaten(
+      plan: d.plan,
+      kennzahlen: d.kennzahlen,
+      ausgaben: d.ausgaben,
+      hinweise: d.hinweise,
+      warnfristTage: d.warnfristTage,
+      kreditAusgleich: d.kreditAusgleich,
+      einnahmenAbweichend: 1,
+      ausgabenAbweichend: 1,
+      budgetUeber: 1,
+      vermoegen: d.vermoegen,
+      sparzieleRateZuNiedrig: d.sparzieleRateZuNiedrig,
+      zaehlerNachzahlung: d.zaehlerNachzahlung,
+      nebenkosten: d.nebenkosten,
+      baufinanzierung: d.baufinanzierung,
+      steuer: d.steuer,
+      rente: d.rente,
+      zuschuesse: d.zuschuesse,
+      szenario: -100,
+      versicherungenFehlend: d.versicherungenFehlend,
+      importOhneKategorie: d.importOhneKategorie,
+      postenUeberfaellig: d.postenUeberfaellig,
+      checkliste: d.checkliste,
+      mehrjahre: Mehrjahresuebersicht(
+        jahre: [
+          for (final (jahr, vermoegen) in [(2024, 10000.0), (2025, 8000.0)])
+            Jahreszeile(
+              werte: Jahreswerte(
+                jahr: jahr,
+                einnahmen: 60000,
+                ausgaben: 45000,
+                gesamtvermoegen: vermoegen,
+                schulden: 0,
+              ),
+              deltaNettovermoegen: jahr == 2024 ? null : -2000,
+            ),
+        ],
+        inflation: 0.02,
+      ),
+      vorlaeufig: const [(jahr: 2025, steuer: true, nebenkosten: false)],
+      leer: d.leer,
+    );
+    await starteApp(tester, vorbereiten: vorbereiten, ueberschreiben: [
+      dashboardProvider.overrideWithValue(AsyncData(daten)),
+      jahresendstandProvider.overrideWithValue(
+        const Jahresendstand(lage: Jahresendlage.pruefen, planjahr: 2026),
+      ),
+      zweitordnerstandProvider.overrideWithValue(
+        const Zweitordnerstand(ordner: 'Stick', tage: zweitordnerWarnfristTage + 1),
+      ),
+      sicherungslaufProvider.overrideWith(_Beschaedigt.new),
+    ]);
+
+    // Die Gruppen der Tabelle, Zeile für Zeile; die Überträge prüft der Test
+    // des Kontoimports, den Stand zum Festhalten der Test zum Jahresende.
+    const zuErledigen = 'Zu erledigen';
+    const lage = 'Lage';
+    final tabelle = [
+      ('Jahresende: automatisch festgehaltenen Stand prüfen', zuErledigen),
+      ('Kündigungsfristen in den nächsten 60 Tagen', zuErledigen),
+      ('Verträge: Zahlung überfällig oder abweichend', zuErledigen),
+      ('Kredite: fehlende Raten', zuErledigen),
+      ('Einmalige Posten: überfällig', zuErledigen),
+      ('Einnahmen: Eingang weicht vom Plan ab', zuErledigen),
+      ('Ausgaben: Abbuchung weicht vom Plan ab', zuErledigen),
+      ('Budget Dezember 2026: Kategorien über Budget', zuErledigen),
+      ('Notgroschen: Ziel ${zahlKurz(d.vermoegen!.notgroschenMonate)} Monatsausgaben', lage),
+      ('Sparziele: Rate zu niedrig', lage),
+      ('Zähler: Nachzahlung erwartet', lage),
+      ('Nebenkosten 2025: Ergebnis der Abrechnung', lage),
+      ('Baufinanzierung: Ende der Zinsbindung', zuErledigen),
+      ('Steuer $steuerjahr: Ergebnis der Schätzung', lage),
+      ('Rente: Versorgungslücke pro Monat', lage),
+      ('Zuschüsse: zusätzlich möglich pro Monat', lage),
+      ('Szenarien: Saldo pro Monat im schwächsten Fall', lage),
+      ('Versicherungscheck: wichtige fehlen', lage),
+      ('Kontoimport: Buchungen ohne Kategorie', zuErledigen),
+      ('Sicherung im zweiten Ordner', zuErledigen),
+      ('Datenbank: Prüfung meldet Schäden', zuErledigen),
+      ('Jahreswechsel 2026/2027: Checkliste erledigt', zuErledigen),
+      ('Jahr 2025: Steuer noch vorläufig', zuErledigen),
+      ('Nettovermögen: Wachstum pro Jahr 2024–2025', lage),
+      ('Kredite: Ausgleich zwischen Markus und Petra', lage),
+    ];
+    for (final (text, gruppe) in tabelle) {
+      expect(find.text(text), findsOneWidget, reason: text);
+      expect(_gruppe(tester, text), gruppe, reason: text);
+    }
+    // Alles hat einen Befund: Es gibt keine Zeile „… in Ordnung“.
+    expect(_inOrdnung, findsNothing);
+    expect(hinweisChips(tester), hasLength(tabelle.length));
+    // Der Stand zum Jahresende steht vor dem Roten.
+    expect(hinweisChips(tester).first, 'prüfen');
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Zeile „in Ordnung“ klappt per Klick und Tastatur auf und zu', (tester) async {
+    final semantik = tester.ensureSemantics();
+    await starteApp(tester, vorbereiten: ladeMappe);
+    const text = '6 weitere in Ordnung';
+    const gruen = 'Steuer 2026: Ergebnis der Schätzung';
+
+    expect(_symbol(Icons.expand_more), isTrue);
+    expect(tester.getSemantics(_inOrdnung),
+        isSemantics(label: text, isButton: true, hasExpandedState: true, isExpanded: false));
+    final zeile = find.ancestor(of: find.text(text), matching: find.byType(InkWell));
+    expect(tester.getSize(zeile).height, 48);
+    expect(tester.widget<Text>(find.text(text)).style?.color, AppFarben.textSekundaer);
+    expect(find.descendant(of: _inOrdnung, matching: find.byType(StatusChip)), findsNothing);
+
+    await _tippe(tester, find.text(text));
+    expect(_symbol(Icons.expand_less), isTrue);
+    expect(find.text(gruen), findsOneWidget);
+    expect(find.text(text), findsOneWidget, reason: 'der Text bleibt');
+    expect(tester.getSemantics(_inOrdnung), isSemantics(isExpanded: true));
+    // Die Hinweise ohne Befund stehen unter der Zeile.
+    expect(_oben(tester, find.text(gruen)), greaterThan(_oben(tester, find.text(text))));
+
+    await _tippe(tester, find.text(text));
+    expect(_symbol(Icons.expand_more), isTrue);
+    expect(find.text(gruen), findsNothing);
+
+    // Mit der Tastatur: Eingabe klappt auf, Leertaste wieder zu.
+    Focus.of(tester.element(find.text(text))).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(_symbol(Icons.expand_less), isTrue);
+    expect(find.text(gruen), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(_symbol(Icons.expand_more), isTrue);
+    expect(find.text(gruen), findsNothing);
+    expect(tester.getSemantics(_inOrdnung), isSemantics(isExpanded: false));
+    semantik.dispose();
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine gehaltene Eingabetaste klappt die Zeile „in Ordnung“ nur einmal um',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    Focus.of(tester.element(find.text('6 weitere in Ordnung'))).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      expect(_symbol(Icons.expand_less), isTrue, reason: 'nach $i Wiederholungen');
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(_symbol(Icons.expand_less), isTrue);
+    await beendeApp(tester);
+  });
+
+  for (final (ziel, modul) in [
+    ('Alle Termine', Modul.termine),
+    ('Verträge: Zahlung überfällig oder abweichend', Modul.vertraege),
+  ]) {
+    testWidgets('eine gehaltene Eingabetaste auf „$ziel“ öffnet nur dieses eine Modul',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      Modul offen() => tester.widget<Seitenleiste>(find.byType(Seitenleiste)).aktiv;
+
+      for (var i = 0; i < 120 && !_fokusIn(tester, ziel); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(_fokusIn(tester, ziel), isTrue);
+
+      // Mit der Startseite verschwindet die Zeile, und der Fokus fällt in die
+      // Seitenleiste: Die noch gehaltene Taste darf dort kein Modul öffnen.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 3; i++) {
+        expect(offen(), modul, reason: 'nach $i Wiederholungen');
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(offen(), modul);
+      await beendeApp(tester);
+    });
+  }
+
+  testWidgets('Tab führt nach den Terminen durch die Hinweise bis zur Zeile „in Ordnung“',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    const erste = 'Verträge: Zahlung überfällig oder abweichend';
+    const inOrdnung = '6 weitere in Ordnung';
+
+    // Gelesen wird von oben nach unten: erst die Karte „Nächste Termine“,
+    // dann die erste Zeile unter „Zu erledigen“.
+    var termineVorher = false;
+    for (var i = 0; i < 120 && !_fokusIn(tester, erste); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      termineVorher = termineVorher || _fokusIn(tester, 'Alle Termine');
+    }
+    expect(_fokusIn(tester, erste), isTrue);
+    expect(termineVorher, isTrue);
+
+    for (var i = 0; i < 40 && !_fokusIn(tester, inOrdnung); i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+    }
+    expect(_fokusIn(tester, inOrdnung), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(_symbol(Icons.expand_less), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Fokus umrandet Hinweiszeilen und die Zeile „in Ordnung“', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+
+    bool umrandet(String text) => find
+        .descendant(
+          of: find.ancestor(of: find.text(text), matching: find.byType(InkWell)),
+          matching: find.byWidgetPredicate((w) =>
+              w is DecoratedBox &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).border is Border &&
+              ((w.decoration as BoxDecoration).border! as Border).left.color ==
+                  AppFarben.primaer),
+        )
+        .evaluate()
+        .isNotEmpty;
+
+    for (final text in ['Kredite: fehlende Raten', '6 weitere in Ordnung']) {
+      final zeile = find.ancestor(of: find.text(text), matching: find.byType(InkWell));
+      expect(tester.widget<InkWell>(zeile).focusColor, Colors.transparent);
+      expect(umrandet(text), isFalse, reason: text);
+      Focus.of(tester.element(find.text(text))).requestFocus();
+      await tester.pumpAndSettle();
+      expect(umrandet(text), isTrue, reason: text);
+    }
+    expect(umrandet('Kredite: fehlende Raten'), isFalse);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein abgehakter Termin verschwindet von der Karte', (tester) async {
     final db = await starteApp(tester, vorbereiten: ladeMappe);
-    const zeile = 'Termine: überfällig oder in den nächsten 30 Tagen';
-    String chip() => tester
-        .widget<StatusChip>(find.descendant(
-          of: find.ancestor(of: find.text(zeile), matching: find.byType(InkWell)).first,
-          matching: find.byType(StatusChip),
-        ))
-        .text;
-    final vorher = int.parse(chip().split(' ').first);
+    const name = 'Freistellungsauftrag & Sparer-Pauschbetrag prüfen';
+    List<String> namen() => [for (final z in _terminzeilen(tester)) z.$1];
+
+    expect(namen(), contains(name));
+    final vorher = _weitere(tester);
 
     // Ein eigener Termin am 31.12.2026, in 28 Tagen.
     await tester.runAsync(() async {
-      const name = 'Freistellungsauftrag & Sparer-Pauschbetrag prüfen';
       final termin =
           await (db.select(db.termine)..where((t) => t.termin.equals(name))).getSingle();
       await ErledigteTermineRepository(db).abhaken(
@@ -223,8 +803,273 @@ void main() {
       );
     });
     await tester.pumpAndSettle();
-    expect(chip(), '${vorher - 1} Termine');
+    expect(namen(), isNot(contains(name)));
+    expect(namen(), hasLength(6));
+    expect(_weitere(tester), vorher - 1);
     await beendeApp(tester);
+  });
+
+  group('Karte „Nächste Termine“', () {
+    testWidgets('zeigt die ersten sechs Termine der Liste', (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      final liste = ProviderScope.containerOf(tester.element(find.byType(DashboardScreen)))
+          .read(terminlisteProvider)
+          .requireValue;
+      final auswahl = waehleTermine(liste);
+
+      expect(_terminzeilen(tester), [
+        for (final t in auswahl.zeilen)
+          (
+            t.eintrag.bezeichnung,
+            terminkartenchip(t).text,
+            terminkartenchip(t).typ,
+            terminkartenchip(t).tooltip,
+          ),
+      ]);
+      // Mit den Beispieldaten: die überfällige Nebenkostenabrechnung, vier
+      // Termine am 31.12. und der Beitrag der Kfz-Versicherung.
+      expect(_terminzeilen(tester), [
+        ('Abrechnung: Nebenkostenabrechnung', 'Überfällig', StatusTyp.kritisch, 'vor 19 Tagen'),
+        ('Kündigungsfrist: Internet & Festnetz', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
+        ('Kündigungsfrist: Streaming-Abo', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
+        (
+          'Freistellungsauftrag & Sparer-Pauschbetrag prüfen',
+          'in 28 Tagen',
+          StatusTyp.warnung,
+          'Dringend',
+        ),
+        ('Zählerstände zum Jahresende ablesen', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
+        (
+          'Beitrag fällig: Kfz-Versicherung (${euro(540)})',
+          'in 30 Tagen',
+          StatusTyp.warnung,
+          'Dringend',
+        ),
+      ]);
+      expect(weitereText(auswahl), '+ 25 weitere Termine');
+      expect(
+        find.descendant(
+          of: dashboardKarte('Nächste Termine'),
+          matching: find.text('+ 25 weitere Termine'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Termine: überfällig oder in den nächsten 30 Tagen'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Klicks führen wie in der Terminliste', (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+
+      await _tippe(tester, find.text('Kündigungsfrist: Internet & Festnetz'));
+      expect(find.text('Neuer Vertrag'), findsOneWidget);
+
+      await _tippe(tester, find.text('Dashboard'));
+      await _tippe(tester, find.text('Freistellungsauftrag & Sparer-Pauschbetrag prüfen'));
+      expect(find.text('Termin bearbeiten'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+
+      await _tippe(tester, find.text('Alle Termine'));
+      expect(find.text('Neuer Termin'), findsOneWidget);
+
+      await _tippe(tester, find.text('Dashboard'));
+      await _tippe(tester, find.text('+ 25 weitere Termine'));
+      expect(find.text('Neuer Termin'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit der Tastatur: Tab bis „Alle Termine“, Eingabe öffnet die Terminliste',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+
+      // Der Fokus sitzt in der Schaltfläche selbst, nicht in einem Bereich
+      // um sie herum.
+      bool fokusBei(String text) {
+        final kontext = FocusManager.instance.primaryFocus?.context;
+        if (kontext == null) return false;
+        final knopf = tester.element(find
+            .ancestor(
+              of: find.text(text),
+              matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+            )
+            .first);
+        var drin = false;
+        kontext.visitAncestorElements((e) {
+          drin = identical(e, knopf);
+          return !drin;
+        });
+        return drin;
+      }
+
+      for (var i = 0; i < 80 && !fokusBei('Alle Termine'); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(fokusBei('Alle Termine'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Neuer Termin'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('mehr als sechs dringende: „+ 2 weitere dringende Termine“', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _miete(db);
+        for (var t = 1; t <= 8; t++) {
+          await _eigenerTermin(db, t, 'Termin in $t Tagen');
+        }
+      });
+
+      expect([for (final z in _terminzeilen(tester)) z.$1],
+          [for (var t = 1; t <= 6; t++) 'Termin in $t Tagen']);
+      expect(find.text('+ 2 weitere dringende Termine'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('nur ferne Termine: der Satz und ein grauer Chip', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _miete(db);
+        await _eigenerTermin(db, 200, 'Reisepass verlängern');
+      });
+
+      expect(find.text('In den nächsten 30 Tagen steht nichts an.'), findsOneWidget);
+      expect(_terminzeilen(tester),
+          [('Reisepass verlängern', 'in 200 Tagen', StatusTyp.neutral, 'Geplant')]);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Termine: „Keine Termine in den nächsten 24 Monaten.“', (tester) async {
+      await starteApp(tester, vorbereiten: _miete);
+
+      expect(find.text('Keine Termine in den nächsten 24 Monaten.'), findsOneWidget);
+      expect(_terminzeilen(tester), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine lange Bezeichnung endet mit „…“ und steht ganz im Tooltip', (tester) async {
+      final lang = 'Sonderkündigung wegen Preiserhöhung prüfen ' * 3;
+      await starteApp(tester, vorbereiten: (db) async {
+        await _miete(db);
+        await _eigenerTermin(db, 5, lang.trim());
+        await _eigenerTermin(db, 6, 'TÜV');
+      });
+
+      final text = tester.widget<Text>(find.text(lang.trim()));
+      expect(text.maxLines, 1);
+      expect(text.overflow, TextOverflow.ellipsis);
+      expect(find.byTooltip(lang.trim()), findsOneWidget);
+      expect(find.byTooltip('TÜV'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('lädt die Terminliste, steht die Karte ruhig, der Rest steht', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: ladeMappe,
+        ueberschreiben: [terminlisteProvider.overrideWithValue(const AsyncLoading())],
+      );
+
+      expect(find.text('Termine werden geladen …'), findsOneWidget);
+      expect(find.byType(KpiKarte), findsNWidgets(4));
+      expect(find.text('Bestand und Schulden'), findsOneWidget);
+      expect(hinweisChips(tester), mitBefund);
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei einem Fehler der Terminliste fällt nur die Karte aus', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: ladeMappe,
+        ueberschreiben: [
+          terminlisteProvider.overrideWithValue(AsyncError(StateError('kaputt'), StackTrace.empty)),
+        ],
+      );
+
+      expect(find.text('Termine konnten nicht geladen werden.'), findsOneWidget);
+      expect(find.text('Bad state: kaputt'), findsOneWidget);
+      expect(find.byType(KpiKarte), findsNWidgets(4));
+      // Keine Zeile zählt mit „keine“ dringenden Termine weiter, als wäre nichts.
+      expect(find.textContaining('Termine:'), findsNothing);
+      expect(hinweisChips(tester), mitBefund);
+      await beendeApp(tester);
+    });
+  });
+
+  group('leere Startseite', () {
+    testWidgets('ohne Daten führt der Leerzustand zu den Einnahmen und Ausgaben', (tester) async {
+      await starteApp(tester);
+
+      expect(find.text('Noch keine Daten'), findsOneWidget);
+      expect(find.byType(KpiKarte), findsNothing);
+      expect(find.text('Nächste Termine'), findsNothing);
+      expect(find.text('Hinweise'), findsNothing);
+
+      await _tippe(tester, find.text('Einnahmen & Ausgaben erfassen'));
+      expect(find.text('Noch keine Daten'), findsNothing);
+      expect(find.text('Neue Einnahme'), findsWidgets);
+      await beendeApp(tester);
+    });
+
+    for (final (tage, chip, typ, satz) in [
+      (40, 'in 40 Tagen', StatusTyp.info, true),
+      (5, 'in 5 Tagen', StatusTyp.warnung, false),
+    ]) {
+      testWidgets('mit einem Termin in $tage Tagen steht die Karte unter dem Leerzustand',
+          (tester) async {
+        await starteApp(tester, vorbereiten: (db) => _eigenerTermin(db, tage, 'TÜV Auto'));
+
+        expect(find.text('Noch keine Daten'), findsOneWidget);
+        expect(find.byType(KpiKarte), findsNothing);
+        expect(find.text('Hinweise'), findsNothing);
+        expect(_terminzeilen(tester).single.$2, chip);
+        expect(_terminzeilen(tester).single.$3, typ);
+        expect(find.text('In den nächsten 30 Tagen steht nichts an.'),
+            satz ? findsOneWidget : findsNothing);
+        // Eine Spalte von 464, mittig unter dem Modulkopf, 24 Abstand.
+        final leer = tester.getRect(dashboardKarte('Noch keine Daten'));
+        final karte = tester.getRect(dashboardKarte('Nächste Termine'));
+        expect(leer.width, 464);
+        expect(karte.width, 464);
+        expect(karte.left, leer.left);
+        expect(karte.top - leer.bottom, 24);
+        final inhalt = tester.getRect(find.byType(DashboardScreen));
+        expect(leer.center.dx, closeTo(inhalt.center.dx, 0.5));
+
+        await _tippe(tester, find.text('TÜV Auto'));
+        expect(find.text('Termin bearbeiten'), findsOneWidget);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('wird der letzte Termin gelöscht, steht der Leerzustand wieder allein',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) => _eigenerTermin(db, 40, 'TÜV Auto'));
+      expect(find.text('Nächste Termine'), findsOneWidget);
+
+      await tester.runAsync(() => db.delete(db.termine).go());
+      await tester.pumpAndSettle();
+      expect(find.text('Nächste Termine'), findsNothing);
+      expect(find.text('TÜV Auto'), findsNothing);
+      expect(find.text('Noch keine Daten'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    for (final (fall, termine) in [
+      ('lädt', const AsyncLoading<Terminliste>()),
+      ('hat einen Fehler', AsyncError<Terminliste>(StateError('kaputt'), StackTrace.empty)),
+    ]) {
+      testWidgets('ohne Daten: Die Terminliste $fall – keine Karte', (tester) async {
+        await starteApp(
+          tester,
+          vorbereiten: (db) => _eigenerTermin(db, 5, 'TÜV Auto'),
+          ueberschreiben: [terminlisteProvider.overrideWithValue(termine)],
+        );
+
+        expect(find.text('Noch keine Daten'), findsOneWidget);
+        expect(find.text('Nächste Termine'), findsNothing);
+        await beendeApp(tester);
+      });
+    }
   });
 
   testWidgets('eine Buchung lässt sich direkt vom Dashboard erfassen', (tester) async {
@@ -237,34 +1082,8 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('ohne Daten führt der Leerzustand zu den Einnahmen und Ausgaben', (tester) async {
-    await starteApp(tester);
-
-    expect(find.text('Noch keine Daten'), findsOneWidget);
-    expect(find.byType(KpiKarte), findsNothing);
-
-    await _tippe(tester, find.text('Einnahmen & Ausgaben erfassen'));
-    expect(find.text('Noch keine Daten'), findsNothing);
-    expect(find.text('Neue Einnahme'), findsWidgets);
-    await beendeApp(tester);
-  });
-
   testWidgets('ohne Sparziel, Kredite und Fristen bleibt alles im grünen Bereich', (tester) async {
-    await starteApp(tester, vorbereiten: (db) async {
-      await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
-            bezeichnung: 'Gehalt',
-            kategorie: 'Gehalt',
-            betrag: 3000,
-            intervall: 'monatlich',
-          ));
-      await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
-            bezeichnung: 'Miete',
-            kategorie: 'Wohnen',
-            art: 'Fix',
-            betrag: 1200,
-            intervall: 'monatlich',
-          ));
-    });
+    await starteApp(tester, vorbereiten: _gehaltUndMiete);
 
     final kennzahlen = _kennzahlen(tester);
     expect(kennzahlen[0].$2, euro(3000));
@@ -279,17 +1098,299 @@ void main() {
     // Ohne zugeordnetes Gehalt bleibt jedes Szenario beim Saldo von heute.
     // Ohne Verträge sagt der Versicherungscheck noch nichts, ohne Importliste auch der
     // Kontoimport nicht, ohne Buchungen der Abgleich der Einnahmen.
-    // Im Dezember steht außerdem der Jahreswechsel an.
-    expect(
-      _hinweise(tester),
-      ['keine', 'in Ordnung', 'plangemäß', 'keine', euro(1800), prozent(0)],
-    );
+    // Im Dezember steht außerdem der Jahreswechsel an – als einziger Befund.
+    expect(hinweisChips(tester), [prozent(0)]);
+    expect(find.text('Zu erledigen'), findsOneWidget);
+    expect(find.text('Lage'), findsNothing);
+    expect(find.text('4 weitere in Ordnung'), findsOneWidget);
+    await klappeHinweiseAuf(tester);
+    expect(hinweisChips(tester), [prozent(0), 'keine', 'in Ordnung', 'plangemäß', euro(1800)]);
     expect(find.textContaining('Ausgleich'), findsNothing);
     expect(_bestand(tester)['Restschuld Kredite'], euro(0));
+    // Ohne Vermögen kein Nettovermögen, ohne Konto mit Anfangsstand keine Prognose.
+    expect(_bestandzeilen(tester), [
+      'Kontostand 31.12. (Plan)',
+      'Restschuld Kredite',
+      'Davon getilgt',
+      'Kreditraten pro Monat',
+      'Zinsen im Planjahr',
+    ]);
     // Eine einzige Kategorie trägt die ganze Summe.
     expect(find.text('Wohnen'), findsOneWidget);
     expect(find.text(prozent(1)), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  group('Fassungen der Karte „Hinweise“', () {
+    testWidgets('ohne jeden Befund: nur „Alle 4 Hinweise in Ordnung“', (tester) async {
+      // Im Juni steht der Jahreswechsel noch nicht an.
+      await starteApp(tester, uhr: () => DateTime(2026, 6, 10, 8), vorbereiten: _gehaltUndMiete);
+
+      expect(find.text('Alle 4 Hinweise in Ordnung'), findsOneWidget);
+      expect(find.text('Zu erledigen'), findsNothing);
+      expect(find.text('Lage'), findsNothing);
+      expect(hinweisChips(tester), isEmpty);
+      await klappeHinweiseAuf(tester);
+      expect(hinweisChips(tester), ['keine', 'in Ordnung', 'plangemäß', euro(1800)]);
+      expect(find.text('Alle 4 Hinweise in Ordnung'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('nur „Lage“ hat Befunde: keine Überschrift „Zu erledigen“', (tester) async {
+      await starteApp(tester, uhr: () => DateTime(2026, 6, 10, 8), vorbereiten: (db) async {
+        await legeStandDatenAn(db, kredit: false);
+        await _miete(db);
+      });
+
+      expect(find.text('Zu erledigen'), findsNothing);
+      expect(find.text('Lage'), findsOneWidget);
+      // Ohne Einkommen ist der schwächste Fall rot, und das Sparziel braucht mehr Rate.
+      expect(hinweisChips(tester), [euro(-1200), '1 Sparziel']);
+      expect(find.text('4 weitere in Ordnung'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein einziger Hinweis ohne Befund: „1 weiterer in Ordnung“', (tester) async {
+      await starteApp(tester, uhr: () => DateTime(2026, 6, 10, 8), vorbereiten: (db) async {
+        await legeStandDatenAn(db, kredit: false);
+        await _miete(db, betrag: 3000);
+        // Die Mindestlaufzeit endet am 31.07.2026, gekündigt sein muss bis
+        // 30.06.; die letzte Zahlung weicht vom Betrag ab.
+        await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+              name: 'Handy',
+              kategorie: 'Kommunikation & Medien',
+              betrag: 30,
+              intervall: 'monatlich',
+              beginn: Value(DateTime.utc(2025, 8, 1)),
+              mindestlaufzeitMonate: const Value(12),
+              verlaengerungMonate: const Value(12),
+              kuendigungsfristMonate: const Value(1),
+            ));
+        await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+              datum: DateTime.utc(2026, 6, 1),
+              zahlungsart: 'Vertragszahlung',
+              zuordnung: 'Handy',
+              betrag: 35,
+            ));
+      });
+
+      expect(find.text('1 weiterer in Ordnung'), findsOneWidget);
+      expect(find.text('Kredite: fehlende Raten'), findsNothing);
+      await klappeHinweiseAuf(tester);
+      expect(hinweisChips(tester).last, 'plangemäß');
+      expect(
+        _oben(tester, find.text('Kredite: fehlende Raten')),
+        greaterThan(_oben(tester, find.text('1 weiterer in Ordnung'))),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('ab dem 31.12. steht der Stand zum Jahresende als erste Zeile, vor Rot',
+        (tester) async {
+      await starteApp(tester, uhr: () => DateTime(2026, 12, 31, 8), vorbereiten: ladeMappe);
+      const zeile = 'Jahresende: Stand zum 31.12.2026 festhalten';
+
+      expect(hinweisChips(tester).first, 'offen');
+      expect(_oben(tester, find.text('Zu erledigen')), lessThan(_oben(tester, find.text(zeile))));
+      expect(
+        _oben(tester, find.text(zeile)),
+        lessThan(_oben(tester, find.text('Verträge: Zahlung überfällig oder abweichend'))),
+      );
+      await beendeApp(tester);
+    });
+  });
+
+  group('Hinweis „Einmalige Posten: überfällig“', () {
+    Future<void> mitPosten(
+      AppDatenbank db, {
+      String? offenAb = '2026-11-01',
+      DateTime? faellig,
+      DateTime? bezahltAm,
+      int anzahl = 1,
+    }) async {
+      await _gehaltUndMiete(db);
+      if (offenAb == null) {
+        await (db.delete(db.einstellungen)
+              ..where((e) => e.schluessel.equals(Einstellung.einmaligOffenAb.schluessel)))
+            .go();
+      } else {
+        await db.setzeEinstellung(Einstellung.einmaligOffenAb, offenAb);
+      }
+      for (var i = 1; i <= anzahl; i++) {
+        await _posten(db, 'Nachzahlung $i', faellig ?? DateTime.utc(2026, 12, 1),
+            bezahltAm: bezahltAm);
+      }
+    }
+
+    testWidgets('ein überfälliger Posten meldet sich gelb unter „Zu erledigen“', (tester) async {
+      await starteApp(tester, vorbereiten: (db) => mitPosten(db));
+      const zeile = 'Einmalige Posten: überfällig';
+
+      expect(find.text(zeile), findsOneWidget);
+      final chip = tester.widget<StatusChip>(find.descendant(
+        of: find.ancestor(of: find.text(zeile), matching: find.byType(InkWell)),
+        matching: find.byType(StatusChip),
+      ));
+      expect((chip.text, chip.typ), ('1 Posten', StatusTyp.warnung));
+      expect(_oben(tester, find.text('Zu erledigen')), lessThan(_oben(tester, find.text(zeile))));
+      // Gelb vor Blau: vor der Checkliste zum Jahreswechsel.
+      expect(hinweisChips(tester), ['1 Posten', prozent(0)]);
+
+      await _tippe(tester, find.text(zeile));
+      expect(find.text('Jahresplan 2026'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('zwei überfällige Posten: „2 Posten“', (tester) async {
+      await starteApp(tester, vorbereiten: (db) => mitPosten(db, anzahl: 2));
+      expect(hinweisChips(tester).first, '2 Posten');
+      await beendeApp(tester);
+    });
+
+    for (final (fall, vorbereiten) in <(String, Future<void> Function(AppDatenbank))>[
+      ('abgehakt', (db) => mitPosten(db, bezahltAm: DateTime.utc(2026, 12, 2))),
+      ('vor „offen ab“ fällig', (db) => mitPosten(db, offenAb: '2026-12-02')),
+      ('heute fällig', (db) => mitPosten(db, faellig: DateTime.utc(2026, 12, 3))),
+      ('ohne gespeicherten Tag „offen ab“', (db) => mitPosten(db, offenAb: null)),
+    ]) {
+      testWidgets('$fall: keine Zeile', (tester) async {
+        await starteApp(tester, vorbereiten: vorbereiten);
+        expect(find.text('Einmalige Posten: überfällig'), findsNothing);
+        expect(find.textContaining('konnte nicht berechnet werden'), findsNothing);
+        expect(hinweisChips(tester), [prozent(0)]);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('über Nacht: Am Tag nach der Fälligkeit erscheint der Hinweis', (tester) async {
+      var jetzt = DateTime(2026, 12, 1, 23, 59, 30);
+      await starteApp(tester, uhr: () => jetzt, vorbereiten: (db) => mitPosten(db));
+      expect(find.text('Stichtag 01.12.2026 · Planjahr 2026'), findsOneWidget);
+      expect(find.text('Einmalige Posten: überfällig'), findsNothing);
+
+      jetzt = DateTime(2026, 12, 2, 0, 0, 1);
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Stichtag 02.12.2026 · Planjahr 2026'), findsOneWidget);
+      expect(find.text('Einmalige Posten: überfällig'), findsOneWidget);
+      expect(hinweisChips(tester).first, '1 Posten');
+      await beendeApp(tester);
+    });
+  });
+
+  group('„Bestand und Schulden“ mit Prognose und Nettovermögen', () {
+    testWidgets('sieben Zeilen, die Prognose wie im Jahresplan', (tester) async {
+      await starteApp(tester, uhr: _imFebruar, vorbereiten: _mitKonto());
+
+      expect(_bestandzeilen(tester), [
+        'Kontostand 31.12. (Plan)',
+        'Kontostand 31.12. (Prognose)',
+        'Nettovermögen',
+        'Restschuld Kredite',
+        'Davon getilgt',
+        'Kreditraten pro Monat',
+        'Zinsen im Planjahr',
+      ]);
+      // Plan: 2.000 und 12 × 2.800. Prognose: Januar aus der Summe der Konten
+      // (2.000), danach 11 × 2.800.
+      expect(_bestand(tester)['Kontostand 31.12. (Plan)'], euro(35600));
+      expect(_bestand(tester)['Kontostand 31.12. (Prognose)'], euro(32800));
+      expect(_bestand(tester)['Nettovermögen'], euro(5000));
+
+      for (final (zeile, tooltip) in [
+        (
+          'Kontostand 31.12. (Prognose)',
+          'Aus der Summe deiner Konten gerechnet, wie „Kontostand (Prognose)“ im Jahresplan',
+        ),
+        ('Nettovermögen', 'Vermögen minus Schulden, wie im Modul Vermögen'),
+      ]) {
+        expect(
+          tester
+              .widget<Tooltip>(find.ancestor(of: find.text(zeile), matching: find.byType(Tooltip)))
+              .message,
+          tooltip,
+        );
+      }
+      expect(
+        find.ancestor(of: find.text('Restschuld Kredite'), matching: find.byType(Tooltip)),
+        findsNothing,
+      );
+
+      await _tippe(tester, find.text('Jahresplan'));
+      expect(find.text('nach Plan · Prognose ${euro(32800)}'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im Januar des Planjahres noch keine Prognose', (tester) async {
+      await starteApp(tester, uhr: () => DateTime(2027, 1, 15, 8), vorbereiten: _mitKonto());
+
+      expect(find.text('Kontostand 31.12. (Prognose)'), findsNothing);
+      expect(_bestandzeilen(tester), hasLength(6));
+      await beendeApp(tester);
+    });
+
+    for (final (fall, prognose) in [
+      ('lädt', const AsyncLoading<List<double>?>()),
+      ('hat einen Fehler', AsyncError<List<double>?>(StateError('kaputt'), StackTrace.empty)),
+    ]) {
+      testWidgets('die Prognose $fall: Die Zeile fehlt, die Startseite steht', (tester) async {
+        await starteApp(
+          tester,
+          uhr: _imFebruar,
+          vorbereiten: _mitKonto(),
+          ueberschreiben: [kontostandprognoseProvider.overrideWithValue(prognose)],
+        );
+
+        expect(find.text('Kontostand 31.12. (Prognose)'), findsNothing);
+        expect(_bestandzeilen(tester), hasLength(6));
+        expect(find.byType(KpiKarte), findsNWidgets(4));
+        expect(find.textContaining('kaputt'), findsNothing);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('negative Werte stehen in der normalen Farbe', (tester) async {
+      await starteApp(
+        tester,
+        uhr: _imFebruar,
+        vorbereiten: _mitKonto(stand: 0, gehalt: 0, vermoegen: -500),
+      );
+
+      expect(_bestand(tester)['Kontostand 31.12. (Plan)'], euro(-14400));
+      expect(_bestand(tester)['Kontostand 31.12. (Prognose)'], euro(-13200));
+      expect(_bestand(tester)['Nettovermögen'], euro(-500));
+      for (final z in _bestandWidgets(tester)) {
+        expect(z.wertFarbe, AppFarben.textPrimaer, reason: z.bezeichnung);
+      }
+      await beendeApp(tester);
+    });
+  });
+
+  testWidgets('Cashflow und Bestand sind gleich hoch, bei 5, 6 und 7 Zeilen', (tester) async {
+    final hoehen = <int, double>{};
+    for (final (zeilen, uhr, vorbereiten) in <(int, DateTime, Future<void> Function(AppDatenbank))>[
+      (5, testUhrzeit, _gehaltUndMiete),
+      (6, testUhrzeit, ladeMappe),
+      (7, _imFebruar(), _mitKonto()),
+    ]) {
+      await starteApp(tester, uhr: () => uhr, vorbereiten: vorbereiten);
+      expect(_bestandzeilen(tester), hasLength(zeilen));
+      final (cashflow, bestand) = _reihe2(tester);
+      expect(cashflow.top, bestand.top, reason: '$zeilen Zeilen');
+      expect(cashflow.bottom, bestand.bottom, reason: '$zeilen Zeilen');
+      expect(cashflow.height, bestand.height, reason: '$zeilen Zeilen');
+      // Die Säulen: 44 · Zeilen − 40.
+      expect(
+        find.byWidgetPredicate((w) => w is SizedBox && w.height == 44.0 * zeilen - 40),
+        findsNWidgets(12),
+        reason: '$zeilen Zeilen',
+      );
+      hoehen[zeilen] = bestand.height;
+      await beendeApp(tester);
+    }
+    expect(hoehen[6]! - hoehen[5]!, 44);
+    expect(hoehen[7]! - hoehen[6]!, 44);
   });
 
   group('vorläufige Ergebnisse abgeschlossener Jahre', () {
@@ -378,6 +1479,8 @@ void main() {
               ));
         },
       );
+      // Die Checkliste kann grün und damit eingeklappt sein.
+      await klappeHinweiseAuf(tester);
       // Ein Überlauf ließe den Test scheitern.
       for (final breite in [1424.0, 1200.0, 1024.0, 1000.0]) {
         tester.view.physicalSize = Size(breite, 921);
@@ -387,17 +1490,100 @@ void main() {
           vorlaeufig ? findsOneWidget : findsNothing,
         );
         expect(find.textContaining('Checkliste erledigt'), findsOneWidget);
-        final cashflow = tester.getTopLeft(find.text('Cashflow 2026 – Plan'));
-        final bestand = tester.getTopLeft(find.byType(Kennzahlzeile).first);
-        // Schmal rückt der Bestand unter den Cashflow.
-        expect(bestand.dy > cashflow.dy + 200, breite < 1150, reason: '$breite');
+        expect(find.text('Nächste Termine'), findsOneWidget);
+        final termine = _oben(tester, find.text('Nächste Termine'));
+        final hinweise = _oben(tester, find.text('Hinweise'));
+        final cashflow = _oben(tester, find.text('Cashflow 2026 – Plan'));
+        final bestand = _oben(tester, find.descendant(
+          of: dashboardKarte('Bestand und Schulden'),
+          matching: find.byType(Kennzahlzeile),
+        ).first);
+        final ausgaben = _oben(tester, find.text('Monatliche Ausgaben nach Kategorie'));
+        if (breite < 1150) {
+          // Schmal: Termine, Hinweise, Cashflow, Bestand, Ausgaben untereinander.
+          expect(termine, lessThan(hinweise), reason: '$breite');
+          expect(hinweise, lessThan(cashflow), reason: '$breite');
+          expect(cashflow, lessThan(bestand - 200), reason: '$breite');
+          expect(bestand, lessThan(ausgaben), reason: '$breite');
+        } else {
+          // Breit: Bestand neben dem Cashflow, rechts unten Termine über Hinweisen.
+          expect(bestand, lessThan(cashflow + 200), reason: '$breite');
+          expect(hinweise, greaterThan(cashflow), reason: '$breite');
+          expect(termine, lessThan(hinweise), reason: '$breite');
+          expect(
+            tester.getTopLeft(find.text('Hinweise')).dx,
+            greaterThan(tester.getTopLeft(find.text('Monatliche Ausgaben nach Kategorie')).dx),
+            reason: '$breite',
+          );
+          expect(
+            tester.getTopLeft(find.text('Nächste Termine')).dx,
+            tester.getTopLeft(find.text('Hinweise')).dx,
+            reason: '$breite',
+          );
+        }
       }
+      await beendeApp(tester);
+    });
+  }
+
+  testWidgets('1100 × 700: Termine und Hinweise direkt unter den Kennzahlen', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final kennzahlen = tester.getBottomLeft(find.byType(KpiKarte).first).dy;
+    final termine = _oben(tester, find.text('Nächste Termine'));
+    final hinweise = _oben(tester, find.text('Hinweise'));
+    expect(termine, greaterThan(kennzahlen));
+    expect(termine, lessThan(700));
+    expect(termine, lessThan(hinweise));
+    expect(hinweise, lessThan(_oben(tester, find.text('Cashflow 2026 – Plan'))));
+    // Die Karte „Nächste Termine“ nimmt die ganze Breite.
+    expect(tester.getSize(dashboardKarte('Nächste Termine')).width,
+        tester.getSize(dashboardKarte('Hinweise')).width);
+    // Schmal bleiben die Säulen 180 hoch, auch neben sechs Zeilen Bestand.
+    expect(
+      find.byWidgetPredicate((w) => w is SizedBox && w.height == 180.0),
+      findsNWidgets(12),
+    );
+
+    await klappeHinweiseAuf(tester);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('mit anderthalbfacher Schrift baut sich die Startseite ohne Ausnahme auf',
+      (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await starteApp(tester, vorbereiten: ladeMappe);
+
+    expect(tester.takeException(), isNull);
+    await klappeHinweiseAuf(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Nächste Termine'), findsOneWidget);
+    expect(find.text('6 weitere in Ordnung'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  for (final breite in [280.0, 340.0, 402.0, 556.0, 788.0]) {
+    testWidgets('die Karte „Nächste Termine“ läuft bei doppelter Schrift nicht über '
+        '(${breite.toInt()} breit)', (tester) async {
+      await _karteAllein(tester, breite: breite, schrift: 2);
+      expect(tester.takeException(), isNull);
+      // Die Schrift ist wirklich doppelt so groß.
+      expect(tester.getSize(find.text('Alle Termine')).height, greaterThanOrEqualTo(36));
+      expect(find.text('Nächste Termine'), findsOneWidget);
+      expect(find.text('Abrechnung: Nebenkostenabrechnung'), findsOneWidget);
       await beendeApp(tester);
     });
   }
 
   testWidgets('die Zeile zu den Abbuchungen öffnet den Reiter „Ausgaben“', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
+    // Die Ausgaben sind in der Mappe in Ordnung und stehen erst aufgeklappt da.
+    await klappeHinweiseAuf(tester);
 
     await _tippe(tester, find.text('Ausgaben: Abbuchung weicht vom Plan ab'));
     expect(find.text('Neue Ausgabe'), findsOneWidget);
@@ -409,11 +1595,14 @@ void main() {
     expect(find.text('Neue Einnahme'), findsOneWidget);
 
     // Nach einem weiteren Sprung zu den Ausgaben führt die Zeile zu den
-    // Eingängen wieder zu den Einnahmen.
+    // Eingängen wieder zu den Einnahmen. Aufgeklappt bleibt die Karte, ohne
+    // dass jemand sie wieder aufklappt.
     await _tippe(tester, find.text('Dashboard'));
+    expect(_symbol(Icons.expand_less), isTrue);
     await _tippe(tester, find.text('Ausgaben: Abbuchung weicht vom Plan ab'));
     expect(find.text('Neue Ausgabe'), findsOneWidget);
     await _tippe(tester, find.text('Dashboard'));
+    expect(_symbol(Icons.expand_less), isTrue);
     await _tippe(tester, find.text('Einnahmen: Eingang weicht vom Plan ab'));
     expect(find.text('Neue Einnahme'), findsOneWidget);
     await beendeApp(tester);
@@ -439,10 +1628,11 @@ void main() {
       await ladeMappe(db);
       await db.update(db.ausgaben).write(const AusgabenCompanion(art: Value('Variabel')));
     });
+    await klappeHinweiseAuf(tester);
     expect(find.text('Einnahmen: Eingang weicht vom Plan ab'), findsOneWidget);
     expect(find.text('Ausgaben: Abbuchung weicht vom Plan ab'), findsNothing);
-    // Auf die Einnahmen folgt direkt das Budget, dann der Notgroschen.
-    expect(_hinweise(tester).sublist(4, 7), ['keine', 'keine', 'reicht 2,3 Monate']);
+    // Nach den 14 Befunden folgen die Einnahmen und gleich das Budget.
+    expect(hinweisChips(tester).sublist(14, 16), ['keine', 'keine']);
     expect(
       tester.getTopLeft(find.text('Budget Dezember 2026: Kategorien über Budget')).dy,
       greaterThan(tester.getTopLeft(find.text('Einnahmen: Eingang weicht vom Plan ab')).dy),

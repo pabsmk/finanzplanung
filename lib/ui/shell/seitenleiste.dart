@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import '../widgets/ohne_tastenwiederholung.dart';
 import 'modul.dart';
 
 /// Hauptnavigation nach dem Figma-Baustein „Seitenleiste“: Module nach Thema
@@ -140,42 +141,47 @@ class _NavEintrag extends StatelessWidget {
       child: Material(
         color: aktiv ? AppFarben.seitenleisteAktiv : Colors.transparent,
         shape: form,
-        child: InkWell(
-          onTap: onTap,
-          customBorder: form,
-          hoverColor: AppFarben.seitenleisteText.withValues(alpha: 0.06),
-          child: SizedBox(
-            height: 36,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Mass.abstand12),
-              child: Row(
-                children: [
-                  Icon(
-                    modul.icon,
-                    size: 20,
-                    color: (aktiv ? AppFarben.seitenleisteAktivText : AppFarben.seitenleisteText)
-                        .withValues(alpha: iconDeckkraft),
-                  ),
-                  const SizedBox(width: Mass.abstand12),
-                  Expanded(
-                    child: Text(
-                      modul.titel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(color: textfarbe),
+        // Öffnet die Eingabetaste in einem Modul ein anderes, verschwindet die
+        // Zeile, auf der sie gedrückt wurde, und der Fokus fällt auf einen
+        // Eintrag hier: Die noch gehaltene Taste darf ihn nicht auslösen.
+        child: OhneTastenwiederholung(
+          child: InkWell(
+            onTap: onTap,
+            customBorder: form,
+            hoverColor: AppFarben.seitenleisteText.withValues(alpha: 0.06),
+            child: SizedBox(
+              height: 36,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Mass.abstand12),
+                child: Row(
+                  children: [
+                    Icon(
+                      modul.icon,
+                      size: 20,
+                      color: (aktiv ? AppFarben.seitenleisteAktivText : AppFarben.seitenleisteText)
+                          .withValues(alpha: iconDeckkraft),
                     ),
-                  ),
-                  if (hinweis)
-                    Container(
-                      key: const ValueKey('hinweispunkt'),
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: AppFarben.diagrammAusgaben,
-                        shape: BoxShape.circle,
+                    const SizedBox(width: Mass.abstand12),
+                    Expanded(
+                      child: Text(
+                        modul.titel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(color: textfarbe),
                       ),
                     ),
-                ],
+                    if (hinweis)
+                      Container(
+                        key: const ValueKey('hinweispunkt'),
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: AppFarben.diagrammAusgaben,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

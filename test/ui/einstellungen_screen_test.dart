@@ -205,6 +205,27 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('„Toleranz Zahlungen“ sagt, ab wann eine Zahlung und „Beitrag fällig“ überfällig '
+      'sind', (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester);
+
+    // Der Zahlungscheck warnt erst nach mehr als so vielen Tagen, nicht schon ab dem letzten.
+    expect(find.text('Nach mehr als so vielen Tagen Verzug gilt eine Vertragszahlung als '
+        'überfällig'), findsOneWidget);
+    expect(find.textContaining('Ab so vielen Tagen Verzug'), findsNothing);
+
+    await _tippe(tester, find.text('Toleranz Zahlungen'));
+    expect(
+      _imDialog(find.text('Eine Zahlung darf so viele Tage nach ihrer Fälligkeit eingehen, bevor '
+          'der Zahlungscheck warnt. So lange heißt „Beitrag fällig“ in den Terminen noch '
+          '„Dringend“, danach „Überfällig“.')),
+      findsOneWidget,
+    );
+    expect(_text(tester, 'Toleranz Zahlungen'), '7');
+    await beendeApp(tester);
+  });
+
   testWidgets('die angenommene Inflation wirkt auf die Mehrjahresübersicht', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffne(tester);

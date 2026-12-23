@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 
@@ -46,7 +48,7 @@ enum Terminart {
   vertragsende(Terminquelle.vertraege),
   sonderkuendigungVertrag(Terminquelle.vertraege, abhakbar: true),
   letzteRate(Terminquelle.kredite),
-  abrechnung(Terminquelle.abrechnungen),
+  abrechnung(Terminquelle.abrechnungen, abhakbar: true),
   zaehlerablesung(Terminquelle.zaehler),
   bestandsablesung(Terminquelle.zaehler),
   ablesungZumPreiswechsel(Terminquelle.zaehler),
@@ -72,6 +74,9 @@ enum Terminart {
 
   /// Ob sich ein Termin dieser Art von Hand abhaken lässt. Die übrigen
   /// erledigen sich durch die Eingaben in ihrem Modul von selbst.
+  ///
+  /// Beim Termin eines einmaligen Postens steht der Haken am Posten selbst,
+  /// nicht unter den erledigten Terminen.
   final bool abhakbar;
 }
 
@@ -149,6 +154,7 @@ class Termineintrag {
     this.art,
     this.kennung,
     this.anlasstag,
+    this.toleranzTage = 0,
   });
 
   // Die Nummern der Quellen sind freiwillig, damit Aufrufe ohne sie weiter
@@ -217,7 +223,7 @@ class Termineintrag {
           kennung: kreditId == null ? null : '$kreditId',
         );
 
-  /// Fälligkeit einer Abrechnung, die im Jahresplan berücksichtigt wird.
+  /// Fälligkeit eines einmaligen Postens, der im Jahresplan berücksichtigt wird.
   const Termineintrag.abrechnung({
     required String name,
     required bool beruecksichtigen,
@@ -411,12 +417,15 @@ class Termineintrag {
           anlasstag: datum,
         );
 
-  /// Nächster Zahltag eines Vertrags, der nicht monatlich zahlt.
+  /// Nächster Zahltag eines Vertrags, der nicht monatlich zahlt. Innerhalb von
+  /// [toleranzTage] Tagen nach dem Zahltag gilt er als dringend, wie beim
+  /// Zahlungscheck.
   Termineintrag.beitragFaellig({
     required int vertragId,
     required String vertrag,
     required double betrag,
     required DateTime datum,
+    int toleranzTage = 0,
   }) : this(
           quelle: Terminquelle.vertraege,
           datum: datum,
@@ -424,6 +433,7 @@ class Termineintrag {
           art: Terminart.beitragFaellig,
           kennung: '$vertragId',
           anlasstag: datum,
+          toleranzTage: toleranzTage,
         );
 
   /// Nächster Zahltag einer Einnahme oder Ausgabe, die nicht monatlich kommt.
@@ -479,6 +489,10 @@ class Termineintrag {
   /// einem Datum entstehen kann.
   final DateTime? anlasstag;
 
+  /// Tage nach dem Datum, in denen der Termin noch als dringend gilt statt als
+  /// überfällig – bei „Beitrag fällig“ die Toleranz des Zahlungschecks.
+  final int toleranzTage;
+
   String get bereich => _bereich ?? quelle.bereich;
 
   /// Der Anlass als `JJJJ-MM-TT`, siehe [anlassText].
@@ -491,10 +505,12 @@ class Termineintrag {
 
 /// Wie bald ein Termin ansteht.
 enum Dringlichkeit {
-  /// Das Datum liegt vor dem Stichtag.
+  /// Das Datum liegt vor dem Stichtag, bei einer Toleranz um mehr als so
+  /// viele Tage.
   ueberfaellig,
 
-  /// Heute oder in höchstens [dringendBisTage] Tagen.
+  /// Heute oder in höchstens [dringendBisTage] Tagen, oder verstrichen, aber
+  /// noch in der Toleranz.
   dringend,
 
   /// In höchstens [baldBisTage] Tagen.
@@ -504,13 +520,18 @@ enum Dringlichkeit {
   geplant,
 }
 
-/// Dringlichkeit eines Termins, der in [tage] Tagen ansteht.
-Dringlichkeit dringlichkeitFuer(int tage) => switch (tage) {
-      < 0 => Dringlichkeit.ueberfaellig,
-      <= dringendBisTage => Dringlichkeit.dringend,
-      <= baldBisTage => Dringlichkeit.bald,
-      _ => Dringlichkeit.geplant,
-    };
+/// Dringlichkeit eines Termins, der in [tage] Tagen ansteht. Mit
+/// [toleranzTage] bleibt ein verstrichener Termin so viele Tage dringend; eine
+/// negative Toleranz zählt wie keine.
+Dringlichkeit dringlichkeitFuer(int tage, {int toleranzTage = 0}) {
+  if (tage < 0 && tage >= -math.max(toleranzTage, 0)) return Dringlichkeit.dringend;
+  return switch (tage) {
+    < 0 => Dringlichkeit.ueberfaellig,
+    <= dringendBisTage => Dringlichkeit.dringend,
+    <= baldBisTage => Dringlichkeit.bald,
+    _ => Dringlichkeit.geplant,
+  };
+}
 
 /// Ob [datum] in der Vorschau liegt: höchstens [rueckschauTage] Tage vor dem
 /// Stichtag und höchstens [horizontMonate] Monate danach.
@@ -528,7 +549,8 @@ class Termin {
   /// Tage bis zum Termin; negativ, wenn er zurückliegt.
   final int tage;
 
-  Dringlichkeit get dringlichkeit => dringlichkeitFuer(tage);
+  Dringlichkeit get dringlichkeit =>
+      dringlichkeitFuer(tage, toleranzTage: eintrag.toleranzTage);
 }
 
 /// Alle Termine der Vorschau, nach Datum sortiert.
@@ -540,7 +562,7 @@ class Terminliste {
   int anzahl(Dringlichkeit d) => termine.where((t) => t.dringlichkeit == d).length;
 
   /// Überfällig oder in höchstens 30 Tagen fällig – die Kennzahl
-  /// `FR_Dringend`, die auch das Dashboard zeigt.
+  /// `FR_Dringend`, die die Kachel „Dringend“ der Terminliste zeigt.
   int get dringend => anzahl(Dringlichkeit.ueberfaellig) + anzahl(Dringlichkeit.dringend);
 
   int get bald => anzahl(Dringlichkeit.bald);

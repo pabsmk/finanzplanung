@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:finanzplanung/app/datendateien.dart';
 import 'package:finanzplanung/app/sicherung.dart';
 import 'package:finanzplanung/app/speicherort.dart';
+import 'package:finanzplanung/data/abrechnungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1030,6 +1031,70 @@ void main() {
       expect(await einstellungIn(hauptdatei(), Einstellung.sicherungZweitordner), zweit);
       expect(await planjahrIn(hauptdatei()), '2030');
       expect(await einstellungIn(gesichert.pfad, Einstellung.sicherungZweitordner), '');
+    });
+
+    test('eine Sicherung mit abgehakten Posten kommt mit Haken, tatsächlichem Betrag und ihrem '
+        'Tag „offen ab“ zurück', () async {
+      final db = AppDatenbank(NativeDatabase(File(hauptdatei())),
+          uhr: () => DateTime(2026, 12, 1, 9));
+      addTearDown(db.close);
+      final repo = AbrechnungenRepository(db);
+      Future<int> lege(String name, double betrag) =>
+          db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+                name: name,
+                faelligAm: Value(DateTime.utc(2026, 12, 3)),
+                betrag: betrag,
+              ));
+      final mitBetrag = await lege('Nebenkosten', -200);
+      final wieGeplant = await lege('Steuer', 420);
+      final offen = await lege('Kfz-Steuer', -35);
+      await repo.alsBezahltAbhaken(mitBetrag,
+          bezahltAm: DateTime.utc(2026, 12, 4), istBetrag: -238.9);
+      await repo.alsBezahltAbhaken(wieGeplant, bezahltAm: DateTime.utc(2026, 12, 2));
+      final gesichert = (await dienst().sichere(db))!;
+      // Danach ändert sich die Datenbank noch – zurück kommt der Stand der Sicherung.
+      await repo.bezahltZuruecknehmen(mitBetrag);
+      await repo.alsBezahltAbhaken(offen, bezahltAm: DateTime.utc(2026, 12, 5));
+      await db.close();
+      jetzt = DateTime(2027, 2, 1, 9);
+
+      (await dienst().bereiteVor(gesichert, hauptdatei: hauptdatei())).tauschen();
+
+      final zurueck = AppDatenbank(NativeDatabase(File(hauptdatei())),
+          uhr: () => DateTime(2027, 3, 1, 9));
+      addTearDown(zurueck.close);
+      expect(await zurueck.einstellung(Einstellung.einmaligOffenAb), '2026-12-01');
+      final posten = {
+        for (final a in await zurueck.select(zurueck.abrechnungen).get())
+          a.name: (a.bezahltAm, a.istBetrag),
+      };
+      expect(posten, {
+        'Nebenkosten': (DateTime.utc(2026, 12, 4), -238.9),
+        'Steuer': (DateTime.utc(2026, 12, 2), null),
+        'Kfz-Steuer': (null, null),
+      });
+    });
+
+    test('eine Sicherung ohne Tag „offen ab“ bekommt den Tag des Wiederherstellens, nicht den '
+        'der laufenden Datenbank', () async {
+      final laufend = AppDatenbank(NativeDatabase(File(hauptdatei())),
+          uhr: () => DateTime(2026, 12, 1, 9));
+      addTearDown(laufend.close);
+      expect(await laufend.einstellung(Einstellung.einmaligOffenAb), '2026-12-01');
+      await laufend.close();
+      // Eine Sicherung im heutigen Stand aus einer Version, die den Tag noch
+      // nicht kannte.
+      final alt = File('test/fixtures/schema/finanzplanung-v21.sqlite')
+          .copySync(pfad(daten, sicherung('2026-11-30-120000')));
+      final gesichert = dienst().beschreibe(alt.path)!;
+      expect(gesichert.eignung, Eignung.passend);
+      jetzt = DateTime(2027, 2, 1, 23, 30);
+
+      final tausch = await dienst().bereiteVor(gesichert, hauptdatei: hauptdatei());
+
+      expect(await einstellungIn(tausch.teil, Einstellung.einmaligOffenAb), '2027-02-01');
+      tausch.tauschen();
+      expect(await einstellungIn(hauptdatei(), Einstellung.einmaligOffenAb), '2027-02-01');
     });
 
     test('eine Sicherung aus einer neueren Version wird abgelehnt', () async {

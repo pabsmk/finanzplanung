@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,9 +8,12 @@ import '../../app/anbieter.dart';
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../domain/dashboard/terminauswahl.dart' show istDringend;
 import '../../domain/termine/termine.dart';
 import '../../domain/termine/wiederholung.dart';
 import '../design/tokens.dart';
+import '../jahresplan/jahresplan_anbieter.dart';
+import '../jahresplan/posten_bezahlt_dialog.dart';
 import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
 import '../vertraege/vertraege_anbieter.dart';
@@ -17,6 +21,7 @@ import '../vertraege/vertrag_dialog.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/ohne_tastenwiederholung.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/zweizeilig.dart';
@@ -26,6 +31,7 @@ import 'benachrichtigungen_dialog.dart';
 import 'erledigt_dialog.dart';
 import 'termin_dialog.dart';
 import 'termine_anbieter.dart';
+import 'terminstatus.dart';
 import 'terminziel.dart';
 
 enum _Filter {
@@ -45,8 +51,7 @@ enum _Filter {
 
   bool passt(Termin t) => switch (this) {
         _Filter.alle || _Filter.eigene || _Filter.erledigt => true,
-        _Filter.dringend => t.dringlichkeit == Dringlichkeit.ueberfaellig ||
-            t.dringlichkeit == Dringlichkeit.dringend,
+        _Filter.dringend => istDringend(t),
         _Filter.bald => t.dringlichkeit == Dringlichkeit.bald,
         _Filter.geplant => t.dringlichkeit == Dringlichkeit.geplant,
       };
@@ -56,19 +61,25 @@ enum _Filter {
 /// „Eigene Termine“.
 bool _vergangen(Termin t) => t.tage < -rueckschauTage;
 
-/// Farbe und Text des Status-Chips. Ein abgehakter eigener Termin ist
-/// erledigt; eigene Termine, die länger zurückliegen, als die Vorschau zeigt,
-/// gelten als vergangen.
-(StatusTyp, String) _status(Termin t, {required bool erledigt}) {
-  if (erledigt) return (StatusTyp.positiv, 'Erledigt');
-  if (_vergangen(t)) return (StatusTyp.neutral, 'Vergangen');
-  return switch (t.dringlichkeit) {
-    Dringlichkeit.ueberfaellig => (StatusTyp.kritisch, 'Überfällig'),
-    Dringlichkeit.dringend => (StatusTyp.warnung, 'Dringend'),
-    Dringlichkeit.bald => (StatusTyp.info, 'Bald'),
-    Dringlichkeit.geplant => (StatusTyp.neutral, 'Geplant'),
-  };
-}
+/// Eine Zeile des Verlaufs: ein abgehakter Termin oder ein abgehakter
+/// einmaliger Posten, dessen Haken am Posten selbst steht.
+typedef _Verlaufszeile = ({
+  DateTime erledigtAm,
+  String bezeichnung,
+  String zumTermin,
+  String bereich,
+  String notiz,
+  // Text des Chips hinter einem Eintrag, dessen Quelle gelöscht ist.
+  String? geloescht,
+  VoidCallback onTap,
+  VoidCallback onZuruecknehmen,
+});
+
+/// Die Notiz eines abgehakten Postens im Verlauf: der tatsächliche Betrag,
+/// wenn er vom geplanten abweicht; sonst leer.
+String _postennotiz(AbrechnungZeile a) => postenHakenMitBetrag(a)
+    ? 'Tatsächlich ${euroMitVorzeichen(a.istBetrag!)} statt ${euroMitVorzeichen(a.betrag)}'
+    : '';
 
 String _monateText(int monate) => monate == 1 ? '1 Monat' : '$monate Monate';
 
@@ -110,8 +121,14 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
   /// im Aufbau, und an der Seite ändert sich dadurch nichts.
   bool _auswahlOffen = false;
 
+  /// So lange nach einem „Zurücknehmen“ im Verlauf wirkt dort kein weiteres –
+  /// die Zeit, die Windows für einen Doppelklick lässt.
+  static const _nachklickzeit = Duration(milliseconds: 500);
+  Timer? _nachklick;
+
   @override
   void dispose() {
+    _nachklick?.cancel();
     _suche.dispose();
     _suchfokus.dispose();
     super.dispose();
@@ -180,8 +197,23 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
   }
 
   /// Hakt [termin] über den Dialog ab; mit [laeuftWeiter] als „Frist geprüft
-  /// – läuft weiter“.
+  /// – läuft weiter“. Den Termin eines einmaligen Postens hakt der Dialog des
+  /// Postens ab: Sein Haken steht am Posten, nicht unter den erledigten
+  /// Terminen.
   Future<void> _abhaken(Termin termin, {bool laeuftWeiter = false}) async {
+    if (termin.eintrag.art == Terminart.abrechnung) {
+      final posten = ref
+          .read(abrechnungenProvider)
+          .value
+          ?.where((a) => '${a.id}' == termin.eintrag.kennung)
+          .firstOrNull;
+      if (posten == null) {
+        _melden(ScaffoldMessenger.of(context), 'Den einmaligen Posten gibt es nicht mehr.');
+        return;
+      }
+      await zeigePostenBezahlt(context, ref, posten, bezeichnung: termin.eintrag.bezeichnung);
+      return;
+    }
     VertragMitStand? vertrag;
     if (termin.eintrag.art == Terminart.kuendigungsfrist) {
       vertrag = _vertragOderMeldung(termin);
@@ -242,6 +274,15 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     }
   }
 
+  /// Führt ein „Zurücknehmen“ im Verlauf aus und übergeht dabei den zweiten
+  /// Klick eines Doppelklicks: Die Zeile verschwindet, und die nächste rückt
+  /// unter den Mauszeiger – ihr Haken ginge sonst ungefragt mit verloren.
+  void _einmalZuruecknehmen(VoidCallback zuruecknehmen) {
+    if (_nachklick?.isActive ?? false) return;
+    _nachklick = Timer(_nachklickzeit, () {});
+    zuruecknehmen();
+  }
+
   /// Nimmt den Haken [e] aus dem Verlauf zurück.
   Future<void> _zuruecknehmen(ErledigterTerminZeile e) async {
     final repo = ref.read(erledigteTermineRepositoryProvider);
@@ -285,6 +326,63 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       Terminart.eigener when fehlt(eigene?.map((t) => t.id)) => 'Termin gelöscht',
       _ => null,
     };
+  }
+
+  /// Der Verlauf: die abgehakten Termine [erledigte] und die abgehakten
+  /// einmaligen Posten [bezahlte], der zuletzt erledigte zuerst. Am selben Tag
+  /// stehen erst die Termine in ihrer Reihenfolge, dann die Posten, der
+  /// zuletzt erfasste zuerst.
+  List<_Verlaufszeile> _verlauf(
+    List<ErledigterTerminZeile> erledigte,
+    List<AbrechnungZeile> bezahlte, {
+    required String? Function(ErledigterTerminZeile) geloescht,
+  }) {
+    final zeilen = <(DateTime, int, int, _Verlaufszeile)>[
+      for (final (i, e) in erledigte.indexed)
+        (
+          nurDatum(e.erledigtAm),
+          0,
+          i,
+          (
+            erledigtAm: e.erledigtAm,
+            bezeichnung: e.bezeichnung,
+            zumTermin: switch (schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass)) {
+              final schluessel? => zumTermin(schluessel),
+              null => '–',
+            },
+            bereich: e.bereich,
+            notiz: e.notiz.trim(),
+            geloescht: geloescht(e),
+            onTap: () => _verlaufBearbeiten(e),
+            onZuruecknehmen: () => _einmalZuruecknehmen(() => _zuruecknehmen(e)),
+          ),
+        ),
+      for (final (i, a) in ([...bezahlte]..sort((a, b) => b.id.compareTo(a.id))).indexed)
+        (
+          nurDatum(a.bezahltAm!),
+          1,
+          i,
+          (
+            erledigtAm: a.bezahltAm!,
+            bezeichnung: postenTerminText(a),
+            zumTermin: a.faelligAm == null ? '–' : datumText(a.faelligAm!),
+            bereich: Terminquelle.abrechnungen.bereich,
+            notiz: _postennotiz(a),
+            geloescht: null,
+            onTap: () => zeigePostenBezahlt(context, ref, a, bezeichnung: postenTerminText(a)),
+            onZuruecknehmen: () => _einmalZuruecknehmen(
+              () => postenHakenZuruecknehmen(context, ref, a, bezeichnung: postenTerminText(a)),
+            ),
+          ),
+        ),
+    ];
+    zeilen.sort((x, y) {
+      final nachTag = y.$1.compareTo(x.$1);
+      if (nachTag != 0) return nachTag;
+      final nachArt = x.$2.compareTo(y.$2);
+      return nachArt != 0 ? nachArt : x.$3.compareTo(y.$3);
+    });
+    return [for (final (_, _, _, zeile) in zeilen) zeile];
   }
 
   @override
@@ -343,32 +441,44 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     final naechster = liste.naechster;
     final anzahl = liste.termine.length;
     final erinnert = ref.watch(erinnerungseinstellungenProvider)?.aktiv ?? true;
-    final leer = liste.termine.isEmpty && eigene.isEmpty && erledigte.isEmpty;
+    // Abgehakte einmalige Posten stehen im Verlauf, obwohl ihr Haken am Posten
+    // steht und nicht unter den erledigten Terminen.
+    final bezahlte = [
+      for (final a in ref.watch(abrechnungenProvider).value ?? const <AbrechnungZeile>[])
+        if (a.bezahltAm != null) a,
+    ];
+    final leer =
+        liste.termine.isEmpty && eigene.isEmpty && erledigte.isEmpty && bezahlte.isEmpty;
     final eigeneJeId = {for (final t in eigene) t.id: t};
-    final suchtext = _suche.text.trim().toLowerCase();
-    bool trifft(String? text) => text != null && text.toLowerCase().contains(suchtext);
+    // Beträge stehen mit geschütztem Leerzeichen vor „€“; getippt wird ein
+    // normales, und beide sollen sich finden.
+    String vergleichbar(String text) => text.replaceAll('\u00A0', ' ').toLowerCase();
+    final suchtext = vergleichbar(_suche.text.trim());
+    bool trifft(String? text) => text != null && vergleichbar(text).contains(suchtext);
 
     final Widget tabelle;
     if (_filter == _Filter.erledigt) {
       final zaehler = ref.watch(zaehleruebersichtProvider);
       final eigeneQuelle = ref.watch(eigeneTermineProvider);
-      final sichtbar = [
-        for (final e in erledigte)
-          if (suchtext.isEmpty || trifft(e.bezeichnung) || trifft(e.bereich) || trifft(e.notiz)) e,
-      ];
-      tabelle = _Verlaufstabelle(
-        eintraege: sichtbar,
-        leerText: erledigte.isEmpty
-            ? 'Noch keine erledigten Termine.'
-            : 'Keine Termine für diese Auswahl.',
+      final zeilen = _verlauf(
+        erledigte,
+        bezahlte,
         geloescht: (e) => _geloescht(
           e,
           vertraege: vertraege.hasValue ? vertraege.requireValue : null,
           zaehler: zaehler.hasValue ? zaehler.requireValue : null,
           eigene: eigeneQuelle.hasValue ? eigeneQuelle.requireValue : null,
         ),
-        onTap: _verlaufBearbeiten,
-        onZuruecknehmen: _zuruecknehmen,
+      );
+      tabelle = _Verlaufstabelle(
+        eintraege: [
+          for (final z in zeilen)
+            if (suchtext.isEmpty || trifft(z.bezeichnung) || trifft(z.bereich) || trifft(z.notiz))
+              z,
+        ],
+        leerText: zeilen.isEmpty
+            ? 'Noch keine erledigten Termine.'
+            : 'Keine Termine für diese Auswahl.',
       );
     } else {
       final (basis, erledigt) = _filter == _Filter.eigene
@@ -669,12 +779,14 @@ class _Termintabelle extends StatelessWidget {
   /// abzuhaken gibt.
   Widget _knopf(Termin t) {
     if (erledigt.contains(t)) {
-      return IconButton(
-        tooltip: 'Zurücknehmen',
-        iconSize: 20,
-        color: AppFarben.textSekundaer,
-        icon: const Icon(Icons.undo),
-        onPressed: () => onZuruecknehmen(t),
+      return OhneTastenwiederholung(
+        child: IconButton(
+          tooltip: 'Zurücknehmen',
+          iconSize: 20,
+          color: AppFarben.textSekundaer,
+          icon: const Icon(Icons.undo),
+          onPressed: () => onZuruecknehmen(t),
+        ),
       );
     }
     // Was vergangen ist, mahnt nicht mehr und wird nicht mehr abgehakt.
@@ -682,12 +794,14 @@ class _Termintabelle extends StatelessWidget {
       return const SizedBox.shrink();
     }
     if (t.eintrag.art != Terminart.kuendigungsfrist) {
-      return IconButton(
-        tooltip: 'Abhaken',
-        iconSize: 20,
-        color: AppFarben.textSekundaer,
-        icon: const Icon(Icons.check_circle_outline),
-        onPressed: () => onAbhaken(t),
+      return OhneTastenwiederholung(
+        child: IconButton(
+          tooltip: 'Abhaken',
+          iconSize: 20,
+          color: AppFarben.textSekundaer,
+          icon: const Icon(Icons.check_circle_outline),
+          onPressed: () => onAbhaken(t),
+        ),
       );
     }
     // Ohne Vertrag lässt sich die Verlängerung nicht bestimmen: Die Zeile
@@ -746,7 +860,13 @@ class _Termintabelle extends StatelessWidget {
       onTap: (i) => onTap(termine[i]),
       zellen: (context, i) {
         final t = termine[i];
-        final (typ, status) = _status(t, erledigt: erledigt.contains(t));
+        // Ein abgehakter eigener Termin ist erledigt; eigene Termine, die
+        // länger zurückliegen, als die Vorschau zeigt, gelten als vergangen.
+        final (typ, status) = erledigt.contains(t)
+            ? (StatusTyp.positiv, 'Erledigt')
+            : _vergangen(t)
+                ? (StatusTyp.neutral, 'Vergangen')
+                : dringlichkeitsstatus(t.dringlichkeit);
         return [
           Text(datumText(t.datum), style: primaer),
           _terminzelle(t, betont),
@@ -765,24 +885,14 @@ class _Termintabelle extends StatelessWidget {
   }
 }
 
-/// Verlauf der erledigten Termine (Figma: „Termine & Fristen · Erledigt –
-/// Verlauf“), der zuletzt erledigte zuerst.
+/// Verlauf der erledigten Termine und der abgehakten einmaligen Posten
+/// (Figma: „Termine & Fristen · Erledigt – Verlauf“), der zuletzt erledigte
+/// zuerst.
 class _Verlaufstabelle extends StatelessWidget {
-  const _Verlaufstabelle({
-    required this.eintraege,
-    required this.leerText,
-    required this.geloescht,
-    required this.onTap,
-    required this.onZuruecknehmen,
-  });
+  const _Verlaufstabelle({required this.eintraege, required this.leerText});
 
-  final List<ErledigterTerminZeile> eintraege;
+  final List<_Verlaufszeile> eintraege;
   final String leerText;
-
-  /// Text des Chips hinter einem Eintrag, dessen Quelle gelöscht ist.
-  final String? Function(ErledigterTerminZeile) geloescht;
-  final ValueChanged<ErledigterTerminZeile> onTap;
-  final ValueChanged<ErledigterTerminZeile> onZuruecknehmen;
 
   @override
   Widget build(BuildContext context) {
@@ -808,12 +918,11 @@ class _Verlaufstabelle extends StatelessWidget {
           const Tabellenspalte('', breite: 40),
         ],
         zeilen: eintraege.length,
-        onTap: (i) => onTap(eintraege[i]),
+        onTap: (i) => eintraege[i].onTap(),
         zellen: (context, i) {
           final e = eintraege[i];
-          final schluessel = schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass);
-          final chip = geloescht(e);
-          final notiz = e.notiz.trim();
+          final chip = e.geloescht;
+          final notiz = e.notiz;
           return [
             Text(datumText(e.erledigtAm), style: primaer),
             Row(
@@ -825,15 +934,17 @@ class _Verlaufstabelle extends StatelessWidget {
                 ],
               ],
             ),
-            einzeilig(schluessel == null ? '–' : zumTermin(schluessel), sekundaer),
+            einzeilig(e.zumTermin, sekundaer),
             einzeilig(e.bereich, sekundaer),
             notiz.isEmpty ? Text('–', style: tertiaer) : einzeilig(notiz, sekundaer),
-            IconButton(
-              tooltip: 'Zurücknehmen',
-              iconSize: 20,
-              color: AppFarben.textSekundaer,
-              icon: const Icon(Icons.undo),
-              onPressed: () => onZuruecknehmen(e),
+            OhneTastenwiederholung(
+              child: IconButton(
+                tooltip: 'Zurücknehmen',
+                iconSize: 20,
+                color: AppFarben.textSekundaer,
+                icon: const Icon(Icons.undo),
+                onPressed: e.onZuruecknehmen,
+              ),
             ),
           ];
         },

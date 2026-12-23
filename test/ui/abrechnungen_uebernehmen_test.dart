@@ -14,7 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'test_app.dart';
 
-const _titel = 'Abrechnungen ins Jahr 2027 übernehmen';
+const _titel = 'Einmalige Posten ins Jahr 2027 übernehmen';
 
 AbrechnungenCompanion _abrechnung(
   String name,
@@ -22,6 +22,8 @@ AbrechnungenCompanion _abrechnung(
   double betrag, {
   bool beruecksichtigen = true,
   String quelle = '',
+  DateTime? bezahltAm,
+  double? istBetrag,
 }) =>
     AbrechnungenCompanion(
       name: Value(name),
@@ -29,6 +31,8 @@ AbrechnungenCompanion _abrechnung(
       betrag: Value(betrag),
       quelle: Value(quelle),
       beruecksichtigen: Value(beruecksichtigen),
+      bezahltAm: Value(bezahltAm),
+      istBetrag: Value(istBetrag),
     );
 
 /// Die Lage aus dem Figma-Entwurf: eine „Strom“ steht schon für 2027 im Plan.
@@ -47,6 +51,41 @@ Future<void> _vorschlaege(AppDatenbank db) async {
     ),
     _abrechnung('Nebenkosten 2024/2025', DateTime.utc(2026, 11, 14), 120.4),
     _abrechnung('Ohne Datum', null, -10),
+  ]) {
+    await db.into(db.abrechnungen).insert(a);
+  }
+}
+
+/// Abgehakte Posten 2026 mit und ohne tatsächlichen Betrag. Geschrieben wird
+/// direkt in die Tabelle – so auch ein tatsächlicher Betrag ohne Haken, den die
+/// Oberfläche nie anlegt.
+Future<void> _mitIst(AppDatenbank db) async {
+  await db.delete(db.abrechnungen).go();
+  final bezahlt = DateTime.utc(2026, 11, 20);
+  for (final a in [
+    _abrechnung('Zahnarzt', DateTime.utc(2026, 2, 20), -100, bezahltAm: bezahlt, istBetrag: 30),
+    _abrechnung('Gutschrift', DateTime.utc(2026, 3, 10), 50, bezahltAm: bezahlt, istBetrag: 0),
+    _abrechnung('Winzig', DateTime.utc(2026, 3, 11), -40, bezahltAm: bezahlt, istBetrag: 0.004),
+    _abrechnung('Wie geplant', DateTime.utc(2026, 3, 12), -60, bezahltAm: bezahlt),
+    _abrechnung('Knapp', DateTime.utc(2026, 3, 13), -70, bezahltAm: bezahlt, istBetrag: -70.004),
+    _abrechnung('Ohne Haken', DateTime.utc(2026, 3, 14), -80, istBetrag: -95),
+    _abrechnung('Strom', DateTime.utc(2026, 3, 15), -86, bezahltAm: bezahlt, istBetrag: -99),
+    _abrechnung('Strom', DateTime.utc(2027, 3, 15), -86),
+    _abrechnung(
+      'Nebenkostenabrechnung',
+      DateTime.utc(2026, 11, 14),
+      -297.15,
+      bezahltAm: bezahlt,
+      istBetrag: -320,
+    ),
+    _abrechnung(
+      'Kombi 2025',
+      DateTime.utc(2026, 2, 4),
+      -50,
+      beruecksichtigen: false,
+      bezahltAm: bezahlt,
+      istBetrag: -65,
+    ),
   ]) {
     await db.into(db.abrechnungen).insert(a);
   }
@@ -83,15 +122,27 @@ const _stromZeile = '15.09.2026 → 15.09.2027 · Nachzahlung';
 const _kfzZeile = '15.10.2026 → 15.10.2027 · Nachzahlung · nicht im Plan berücksichtigt';
 const _nebenkostenZeile = 'aus „Nebenkosten 2024/2025“ · 14.11.2026 → 14.11.2027 · Guthaben';
 
+const _zahnarztZeile = '20.02.2026 → 20.02.2027 · Guthaben · Betrag laut Ist';
+const _gutschriftZeile = '10.03.2026 → 10.03.2027 · Guthaben';
+const _winzigZeile = '11.03.2026 → 11.03.2027 · Nachzahlung';
+const _wieGeplantZeile = '12.03.2026 → 12.03.2027 · Nachzahlung';
+const _knappZeile = '13.03.2026 → 13.03.2027 · Nachzahlung';
+const _ohneHakenZeile = '14.03.2026 → 14.03.2027 · Nachzahlung';
+const _nachzahlungIstZeile = '14.11.2026 → 14.11.2027 · Nachzahlung · Betrag laut Ist';
+const _kombiZeile = 'aus „Kombi 2025“ · 04.02.2026 → 04.02.2027 · Nachzahlung · '
+    'Betrag laut Ist · nicht im Plan berücksichtigt';
+
 void main() {
-  testWidgets('zeigt die Abrechnungen des Jahres mit neuem Datum und neuem Namen', (tester) async {
+  testWidgets('zeigt die einmaligen Posten des Jahres mit neuem Datum und neuem Namen',
+      (tester) async {
     await starteApp(tester, vorbereiten: _vorschlaege);
     await _oeffnen(tester);
 
     expect(find.text(_titel), findsOneWidget);
     expect(
-      find.text('Die Abrechnungen aus 2026, je mit demselben Tag ein Jahr später. Kreuze an, '
-          'was 2027 wiederkommt, und passe die Beträge an. Die Abrechnungen aus 2026 bleiben '
+      find.text('Die einmaligen Posten aus 2026, je mit demselben Tag ein Jahr später. Kreuze '
+          'an, was 2027 wiederkommt, und passe die Beträge an – vorgeschlagen ist der '
+          'tatsächliche Betrag, wenn du einen festgehalten hast. Die Posten aus 2026 bleiben '
           'stehen.'),
       findsOneWidget,
     );
@@ -215,7 +266,7 @@ void main() {
 
     expect(find.text(_titel), findsNothing);
     expect(await ergebnis, 3);
-    expect(find.text('3 Abrechnungen für 2027 eingetragen.'), findsOneWidget);
+    expect(find.text('3 einmalige Posten für 2027 eingetragen.'), findsOneWidget);
 
     final nachher = await _alle(tester, db);
     expect(nachher.take(vorher.length), vorher);
@@ -230,7 +281,7 @@ void main() {
       ],
     );
 
-    // Die übernommene Abrechnung ist gleich ein Termin zum neuen Datum.
+    // Der übernommene Posten ist gleich ein Termin zum neuen Datum.
     final container = ProviderScope.containerOf(tester.element(find.byType(AppShell)));
     final termine = container.read(terminlisteProvider).requireValue.termine;
     final steuer =
@@ -244,7 +295,7 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('eine einzelne Abrechnung meldet sich in der Einzahl', (tester) async {
+  testWidgets('ein einzelner Posten meldet sich in der Einzahl', (tester) async {
     await starteApp(tester, vorbereiten: _vorschlaege);
     await _oeffnen(tester);
 
@@ -254,7 +305,108 @@ void main() {
     await tester.tap(find.text('Übernehmen'));
     await tester.pumpAndSettle();
 
-    expect(find.text('1 Abrechnung für 2027 eingetragen.'), findsOneWidget);
+    expect(find.text('1 einmaliger Posten für 2027 eingetragen.'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('schlägt den tatsächlichen Betrag samt Richtung vor, sonst den geplanten',
+      (tester) async {
+    await starteApp(tester, vorbereiten: _mitIst);
+    await _oeffnen(tester);
+
+    expect(find.text('7 von 9 ausgewählt'), findsOneWidget);
+    for (final (name, zweite, betrag) in [
+      // Geplant als Nachzahlung, gekommen als Guthaben: Richtung und Betrag aus dem Ist.
+      ('Zahnarzt', _zahnarztZeile, '30,00'),
+      // Ein tatsächlicher Betrag von 0 oder unter einem halben Cent schlägt den Plan vor.
+      ('Gutschrift', _gutschriftZeile, '50,00'),
+      ('Winzig', _winzigZeile, '40,00'),
+      // Abgehakt ohne tatsächlichen Betrag: wie geplant.
+      ('Wie geplant', _wieGeplantZeile, '60,00'),
+      // Weicht das Ist um weniger als einen halben Cent ab, fehlt der Zusatz.
+      ('Knapp', _knappZeile, '70,00'),
+      // Ohne Haken zählt ein tatsächlicher Betrag nicht.
+      ('Ohne Haken', _ohneHakenZeile, '80,00'),
+      ('Nebenkostenabrechnung', _nachzahlungIstZeile, '320,00'),
+      // Reihenfolge der Zusätze: Richtung, Herkunft des Betrags, Plan.
+      ('Kombi 2026', _kombiZeile, '65,00'),
+    ]) {
+      expect(find.descendant(of: _zeile(zweite), matching: find.text(name)), findsOneWidget,
+          reason: name);
+      expect(tester.widget<TextFormField>(_betrag(zweite)).controller!.text, betrag,
+          reason: name);
+    }
+    expect(find.textContaining('Betrag laut Ist'), findsNWidgets(3));
+    expect(tester.widget<Checkbox>(_kaestchen(_kombiZeile)).value, isFalse);
+
+    // Schon eingetragen: rechts der geplante Betrag, nicht der tatsächliche.
+    final schon = _zeile('schon für 2027 eingetragen');
+    expect(find.descendant(of: schon, matching: find.text('Strom')), findsOneWidget);
+    expect(find.descendant(of: schon, matching: find.text(euro(86))), findsOneWidget);
+    expect(find.text(euro(99)), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('„Betrag laut Ist“ nur, wenn Plan und Ist verschieden dastehen – auch bei einem '
+      'Plan mit drei Nachkommastellen', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await db.delete(db.abrechnungen).go();
+      final bezahlt = DateTime.utc(2026, 11, 20);
+      for (final a in [
+        _abrechnung('Wasserdreier', DateTime.utc(2026, 3, 1), -100.005,
+            bezahltAm: bezahlt, istBetrag: -100),
+        _abrechnung('Wassercent', DateTime.utc(2026, 3, 2), -100.005,
+            bezahltAm: bezahlt, istBetrag: -100.01),
+        _abrechnung('Gasdreier', DateTime.utc(2026, 3, 3), 60.125,
+            bezahltAm: bezahlt, istBetrag: 60.13),
+      ]) {
+        await db.into(db.abrechnungen).insert(a);
+      }
+    });
+    await _oeffnen(tester);
+
+    for (final (name, zweite, betrag) in [
+      ('Wasserdreier', '01.03.2026 → 01.03.2027 · Nachzahlung', '100,00'),
+      ('Wassercent', '02.03.2026 → 02.03.2027 · Nachzahlung · Betrag laut Ist', '100,01'),
+      ('Gasdreier', '03.03.2026 → 03.03.2027 · Guthaben', '60,13'),
+    ]) {
+      expect(find.descendant(of: _zeile(zweite), matching: find.text(name)), findsOneWidget,
+          reason: name);
+      expect(tester.widget<TextFormField>(_betrag(zweite)).controller!.text, betrag,
+          reason: name);
+    }
+    expect(find.textContaining('Betrag laut Ist'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('trägt die vorgeschlagenen Beträge ohne Haken und tatsächlichen Betrag ein',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _mitIst);
+    final ergebnis = await _oeffnen(tester);
+    final vorher = await _alle(tester, db);
+
+    await tester.tap(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+
+    expect(await ergebnis, 7);
+    expect(find.text('7 einmalige Posten für 2027 eingetragen.'), findsOneWidget);
+    final nachher = await _alle(tester, db);
+    // Die Posten aus 2026 behalten Haken und tatsächlichen Betrag.
+    expect(nachher.take(vorher.length), vorher);
+    expect(
+      nachher
+          .skip(vorher.length)
+          .map((a) => (a.name, a.faelligAm, a.betrag, a.bezahltAm, a.istBetrag)),
+      [
+        ('Zahnarzt', DateTime.utc(2027, 2, 20), 30, null, null),
+        ('Gutschrift', DateTime.utc(2027, 3, 10), 50, null, null),
+        ('Winzig', DateTime.utc(2027, 3, 11), -40, null, null),
+        ('Wie geplant', DateTime.utc(2027, 3, 12), -60, null, null),
+        ('Knapp', DateTime.utc(2027, 3, 13), -70, null, null),
+        ('Ohne Haken', DateTime.utc(2027, 3, 14), -80, null, null),
+        ('Nebenkostenabrechnung', DateTime.utc(2027, 11, 14), -320, null, null),
+      ],
+    );
     await beendeApp(tester);
   });
 
@@ -272,7 +424,7 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('ohne Abrechnung mit Fälligkeit im Jahr gibt es nichts zu übernehmen',
+  testWidgets('ohne einmaligen Posten mit Fälligkeit im Jahr gibt es nichts zu übernehmen',
       (tester) async {
     await starteApp(tester, vorbereiten: (db) async {
       await db.delete(db.abrechnungen).go();
@@ -282,9 +434,9 @@ void main() {
     await _oeffnen(tester);
 
     expect(
-      find.text('Für 2026 ist keine Abrechnung mit Datum „Fällig am“ erfasst – es gibt nichts '
-          'zu übernehmen. Erwartete Abrechnungen trägst du im Jahresplan unter „Neue '
-          'Abrechnung“ ein.'),
+      find.text('Für 2026 ist kein einmaliger Posten mit Datum „Fällig am“ erfasst – es gibt '
+          'nichts zu übernehmen. Erwartete Posten trägst du im Jahresplan unter „Neuer '
+          'einmaliger Posten“ ein.'),
       findsOneWidget,
     );
     expect(find.textContaining('ausgewählt'), findsNothing);
@@ -307,7 +459,7 @@ void main() {
     await _oeffnen(tester);
 
     expect(
-      find.text('Alle Abrechnungen aus 2026 stehen schon für 2027 im Jahresplan.'),
+      find.text('Alle einmaligen Posten aus 2026 stehen schon für 2027 im Jahresplan.'),
       findsOneWidget,
     );
     expect(find.text('0 von 2 ausgewählt'), findsOneWidget);
@@ -331,15 +483,15 @@ void main() {
 
     expect(find.text(_titel), findsOneWidget);
     expect(
-      find.textContaining('Die Abrechnungen konnten nicht eingetragen werden – es wurde nichts '
-          'geändert. ('),
+      find.textContaining('Die einmaligen Posten konnten nicht eingetragen werden – es wurde '
+          'nichts geändert. ('),
       findsOneWidget,
     );
     expect(await _alle(tester, db), vorher);
     await beendeApp(tester);
   });
 
-  testWidgets('lädt die Abrechnungen noch, zeigt der Dialog den Kreis', (tester) async {
+  testWidgets('laden die Posten noch, zeigt der Dialog den Kreis', (tester) async {
     final quelle = StreamController<List<AbrechnungZeile>>();
     addTearDown(quelle.close);
     await tester.pumpWidget(ProviderScope(
@@ -358,14 +510,14 @@ void main() {
     expect(find.textContaining('es gibt nichts zu übernehmen'), findsOneWidget);
   });
 
-  testWidgets('lassen sich die Abrechnungen nicht lesen, sagt der Dialog das', (tester) async {
+  testWidgets('lassen sich die Posten nicht lesen, sagt der Dialog das', (tester) async {
     await tester.pumpWidget(ProviderScope(
       overrides: [abrechnungenProvider.overrideWith((ref) => Stream.error('kaputt'))],
       child: const MaterialApp(home: AbrechnungenUebernehmenDialog(jahr: 2026)),
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Die Abrechnungen konnten nicht gelesen werden: kaputt'), findsOneWidget);
+    expect(find.text('Die einmaligen Posten konnten nicht gelesen werden: kaputt'), findsOneWidget);
     expect(_uebernehmen(tester).onPressed, isNull);
   });
 

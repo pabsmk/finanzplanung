@@ -83,7 +83,7 @@ TextStyle _stil(WidgetTester tester, String aufgabe) =>
 const _zaehlerstaende = 'Zählerstände zum 31.12. ablesen und eintragen';
 const _vermoegensstaende = 'Vermögensstände zum 31.12. eintragen';
 const _anfangssaldo = 'Anfangssaldo mit dem Kontoauszug abgleichen';
-const _abrechnungen = 'Abrechnungen: erwartete fürs neue Jahr eintragen';
+const _abrechnungen = 'Einmalige Posten: erwartete fürs neue Jahr eintragen';
 const _zaehler = 'Zähler: Jahresabrechnung festhalten';
 const _parameter = 'Steuer- und Sozialparameter für das neue Jahr prüfen';
 const _parameterHinweis = 'Die Werte kommen mit dem Update – vorläufige und eigene Werte prüfen';
@@ -442,7 +442,7 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('die Aufgabe Abrechnungen übernimmt, was die Erkennung als offen zählt',
+  testWidgets('die Aufgabe einmalige Posten übernimmt, was die Erkennung als offen zählt',
       (tester) async {
     await _starte(
       tester,
@@ -463,14 +463,14 @@ void main() {
     expect(_inZeile(_abrechnungen, find.widgetWithText(TextButton, 'Jahresplan')), findsNothing);
 
     await _tippe(tester, _inZeile(_abrechnungen, find.widgetWithText(TextButton, 'Übernehmen …')));
-    expect(find.text('Abrechnungen ins Jahr 2027 übernehmen'), findsOneWidget);
+    expect(find.text('Einmalige Posten ins Jahr 2027 übernehmen'), findsOneWidget);
     // Der Dialog kreuzt genau an, was die Erkennung als offen zählt.
     expect(find.text('1 von 3 ausgewählt'), findsOneWidget);
     await _tippe(tester, find.widgetWithText(FilledButton, 'Übernehmen'));
 
-    expect(find.text('Abrechnungen ins Jahr 2027 übernehmen'), findsNothing);
-    expect(find.text('1 Abrechnung für 2027 eingetragen.'), findsOneWidget);
-    expect(find.text('Alle 2 Abrechnungen aus 2026 für 2027 eingetragen'), findsOneWidget);
+    expect(find.text('Einmalige Posten ins Jahr 2027 übernehmen'), findsNothing);
+    expect(find.text('1 einmaliger Posten für 2027 eingetragen.'), findsOneWidget);
+    expect(find.text('Alle 2 einmaligen Posten aus 2026 für 2027 eingetragen'), findsOneWidget);
     expect(_erkannt(_abrechnungen), isTrue);
     await beendeApp(tester);
   });
@@ -503,7 +503,7 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('eine einzige Abrechnung: der Befund steht in der Einzahl', (tester) async {
+  testWidgets('ein einziger einmaliger Posten: der Befund steht in der Einzahl', (tester) async {
     await _starte(
       tester,
       uhr: () => _neujahr,
@@ -516,7 +516,7 @@ void main() {
     );
     await _oeffneCheckliste(tester);
 
-    expect(find.text('Abrechnung aus 2026 für 2027 eingetragen'), findsOneWidget);
+    expect(find.text('Einmaliger Posten aus 2026 für 2027 eingetragen'), findsOneWidget);
     expect(_erkannt(_abrechnungen), isTrue);
     await beendeApp(tester);
   });

@@ -531,8 +531,8 @@ class _PlanIstTabelle extends StatelessWidget {
               wert(b.istAusgaben),
               abweichung(b.planAusgaben, b.istAusgaben),
             ], normal, spalte),
-            // Abrechnungen gibt es nur im Plan.
-            zeile(['Abrechnungen', wert(b.planAbrechnungen), _strich, _strich], normal, spalte),
+            // Einmalige Posten gibt es nur im Plan.
+            zeile(['Einmalige Posten', wert(b.planAbrechnungen), _strich, _strich], normal, spalte),
             zeile([
               'Saldo',
               wert(b.planSaldo),

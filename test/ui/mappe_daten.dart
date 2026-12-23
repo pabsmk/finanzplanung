@@ -41,6 +41,12 @@ Future<void> ladeMappe(AppDatenbank db) async {
     Einstellung.zusammenveranlagung,
     steuer['zusammenveranlagung'] == true ? 'ja' : 'nein',
   );
+  // Wie eine App, mit der das ganze Planjahr schon abgehakt werden konnte:
+  // Was 2026 fällig war und nicht abgehakt ist, ist überfällig – so wie die
+  // Mappe die Nachzahlung vom 14.11. führt. Fest gesetzt, auch wenn das Öffnen
+  // den Wert schon angelegt hat, damit kein Test vom Tag abhängt, an dem er
+  // läuft.
+  await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
 
   // Zähler bekommen feste Schlüssel, damit die Ablesungen sie zuordnen können.
   final zaehlerIds = {

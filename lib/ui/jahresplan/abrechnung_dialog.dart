@@ -17,14 +17,17 @@ import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import 'jahresplan_anbieter.dart';
+import 'posten_bezahlt_dialog.dart';
 import 'prognose_anbieter.dart';
 
-/// Dialog zum Anlegen und Bearbeiten einer einmaligen Abrechnung
-/// (Figma: „Dialog · Abrechnung bearbeiten“).
+/// Dialog zum Anlegen und Bearbeiten eines einmaligen Postens (Figma: „Dialog ·
+/// Einmaliger Posten“). Unten lässt er sich auch abhaken: „Bezahlt am“ und,
+/// wenn es anders kam, der tatsächliche Betrag. Gibt es den Posten beim
+/// Speichern nicht mehr, bleibt er offen und sagt es.
 class AbrechnungDialog extends ConsumerStatefulWidget {
   const AbrechnungDialog({super.key, this.bisher});
 
-  /// Die zu bearbeitende Abrechnung; `null` legt eine neue an.
+  /// Der zu bearbeitende Posten; `null` legt einen neuen an.
   final AbrechnungZeile? bisher;
 
   @override
@@ -41,34 +44,87 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
     text: widget.bisher?.faelligAm == null ? '' : datumText(widget.bisher!.faelligAm!),
   );
   late final _quelle = TextEditingController(text: widget.bisher?.quelle);
+  late final _bezahltAm = DatumController(
+    art: Datumsart.vergangen,
+    text: widget.bisher?.bezahltAm == null ? '' : datumText(widget.bisher!.bezahltAm!),
+  );
+  late final _ist = TextEditingController(text: istFeldtext(widget.bisher));
 
   /// Gespeichert wird ein Betrag mit Vorzeichen; im Dialog wählt man die Art.
+  /// Sie gilt für den geplanten und den tatsächlichen Betrag zugleich.
   late bool _guthaben = (widget.bisher?.betrag ?? -1) > 0;
   late bool _beruecksichtigen = widget.bisher?.beruecksichtigen ?? true;
   bool _speichert = false;
+  final _fehlerstelle = GlobalKey();
+  String? _fehler;
+
+  @override
+  void initState() {
+    super.initState();
+    // Der Hinweis „Zählt im Plan …“ hängt an beiden Tagen.
+    _bezahltAm.addListener(_neuZeichnen);
+    _faelligAm.addListener(_neuZeichnen);
+  }
 
   @override
   void dispose() {
-    for (final c in [_name, _betrag, _faelligAm, _quelle]) {
+    _bezahltAm.removeListener(_neuZeichnen);
+    _faelligAm.removeListener(_neuZeichnen);
+    for (final c in [_name, _betrag, _faelligAm, _quelle, _bezahltAm, _ist]) {
       c.dispose();
     }
     super.dispose();
   }
 
+  void _neuZeichnen() => setState(() {});
+
   Future<void> _speichern() async {
     if (!_formular.currentState!.validate()) return;
-    setState(() => _speichert = true);
+    final bezahltAm = _bezahltAm.datum(ref);
+    // Ohne „Bezahlt am“ ist nach der Prüfung auch der Betrag leer: Der Haken
+    // fällt weg. Ginge dabei ein abweichender Betrag verloren, wird gefragt;
+    // „Abbrechen“ lässt den Dialog offen und speichert nichts.
+    final bisher = widget.bisher;
+    if (bezahltAm == null &&
+        bisher != null &&
+        bisher.bezahltAm != null &&
+        !await postenHakenZuruecknehmenBestaetigt(context, bisher)) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _speichert = true;
+      _fehler = null;
+    });
     final betrag = zahlAusText(_betrag.text)!;
-    await ref.read(abrechnungenRepositoryProvider).speichern(
-          AbrechnungenCompanion(
-            name: Value(_name.text.trim()),
-            faelligAm: Value(datumAusFeld(ref, _faelligAm.text)),
-            betrag: Value(_guthaben ? betrag : -betrag),
-            quelle: Value(_quelle.text.trim()),
-            beruecksichtigen: Value(_beruecksichtigen),
-          ),
-          id: widget.bisher?.id,
-        );
+    try {
+      await ref.read(abrechnungenRepositoryProvider).speichern(
+            AbrechnungenCompanion(
+              name: Value(_name.text.trim()),
+              faelligAm: Value(datumAusFeld(ref, _faelligAm.text)),
+              betrag: Value(_guthaben ? betrag : -betrag),
+              quelle: Value(_quelle.text.trim()),
+              beruecksichtigen: Value(_beruecksichtigen),
+              // Beide immer ausdrücklich: Ein leeres Feld heißt „nicht
+              // abgehakt“ bzw. „wie geplant“.
+              bezahltAm: Value(bezahltAm),
+              istBetrag:
+                  Value(bezahltAm == null ? null : istAusFeld(_ist.text, guthaben: _guthaben)),
+            ),
+            id: bisher?.id,
+          );
+    } on StateError {
+      // So meldet das Repository einen Posten, der inzwischen gelöscht ist;
+      // der Dialog bleibt offen, damit nichts still verloren geht.
+      if (mounted) {
+        setState(() {
+          _speichert = false;
+          _fehler = postenGibtEsNicht;
+        });
+        postenfehlerInsBild(_fehlerstelle);
+      }
+      return;
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -76,9 +132,9 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
     final abrechnung = widget.bisher!;
     final bestaetigt = await loeschenBestaetigen(
       context,
-      'Abrechnung löschen?',
+      'Einmaligen Posten löschen?',
       '„${abrechnung.name}“ wird gelöscht und zählt dann nicht mehr im Plan. '
-          'Soll sie nur vorübergehend nicht zählen, stelle „Im Plan berücksichtigen“ auf Nein.',
+          'Soll er nur vorübergehend nicht zählen, stelle „Im Plan berücksichtigen“ auf Nein.',
     );
     if (!bestaetigt) return;
     await ref.read(abrechnungenRepositoryProvider).loeschen(abrechnung.id);
@@ -88,9 +144,10 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
   @override
   Widget build(BuildContext context) {
     const pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
+    final stichtag = ref.watch(stichtagProvider);
 
     return Dialograhmen(
-      titel: widget.bisher == null ? 'Neue Abrechnung' : 'Abrechnung bearbeiten',
+      titel: widget.bisher == null ? 'Neuer einmaliger Posten' : 'Einmaligen Posten bearbeiten',
       formular: _formular,
       onSpeichern: _speichert ? null : _speichern,
       onLoeschen: widget.bisher == null || _speichert ? null : _loeschen,
@@ -99,44 +156,66 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
           TextFormField(
             controller: _name,
             autofocus: widget.bisher == null,
-            decoration: const InputDecoration(labelText: 'Abrechnung'),
+            decoration: const InputDecoration(labelText: 'Bezeichnung'),
             validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
           ),
         ]),
-        Formularzeile(felder: [
-          DropdownButtonFormField<bool>(
-            isExpanded: true,
-            icon: pfeil,
-            initialValue: _guthaben,
-            decoration: const InputDecoration(labelText: 'Art'),
-            items: const [
-              DropdownMenuItem(
-                value: false,
-                child: Text('Nachzahlung', overflow: TextOverflow.ellipsis),
+        // Art und Betrag im Verhältnis 3 : 2, damit „Ausgabe / Nachzahlung“
+        // ganz zu lesen ist; Abstände wie in einer Formularzeile.
+        Padding(
+          padding: const EdgeInsets.only(bottom: Mass.abstand20),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 3,
+                child: DropdownButtonFormField<bool>(
+                  isExpanded: true,
+                  icon: pfeil,
+                  initialValue: _guthaben,
+                  decoration: const InputDecoration(labelText: 'Art'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: false,
+                      child: Text('Ausgabe / Nachzahlung', overflow: TextOverflow.ellipsis),
+                    ),
+                    DropdownMenuItem(
+                      value: true,
+                      child: Text('Einnahme / Guthaben', overflow: TextOverflow.ellipsis),
+                    ),
+                  ],
+                  // Die Hilfszeile unter „Tatsächlicher Betrag“ folgt der Art.
+                  onChanged: (g) => setState(() => _guthaben = g ?? false),
+                ),
               ),
-              DropdownMenuItem(
-                value: true,
-                child: Text('Guthaben', overflow: TextOverflow.ellipsis),
+              const SizedBox(width: Mass.abstand16),
+              Expanded(
+                flex: 2,
+                child: TextFormField(
+                  controller: _betrag,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  // Die schmale Spalte bricht die Fehlermeldung lieber um, als
+                  // sie abzuschneiden.
+                  decoration: const InputDecoration(
+                    labelText: 'Geplanter Betrag',
+                    suffixText: '€',
+                    errorMaxLines: 3,
+                  ),
+                  validator: (t) {
+                    final betrag = zahlAusText(t ?? '');
+                    if (betrag == null) return 'Betrag angeben, z. B. 180,00';
+                    return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
+                  },
+                ),
               ),
             ],
-            onChanged: (g) => _guthaben = g ?? false,
           ),
-          TextFormField(
-            controller: _betrag,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
-            validator: (t) {
-              final betrag = zahlAusText(t ?? '');
-              if (betrag == null) return 'Betrag angeben, z. B. 180,00';
-              return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
-            },
-          ),
-        ]),
+        ),
         Formularzeile(felder: [
           DatumFeld(
             controller: _faelligAm,
             bezeichnung: 'Fällig am',
-            kalenderStart: ref.watch(stichtagProvider),
+            kalenderStart: stichtag,
             pflicht: true,
           ),
           DropdownButtonFormField<bool>(
@@ -148,7 +227,8 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
               DropdownMenuItem(value: true, child: Text('Ja', overflow: TextOverflow.ellipsis)),
               DropdownMenuItem(value: false, child: Text('Nein', overflow: TextOverflow.ellipsis)),
             ],
-            onChanged: (b) => _beruecksichtigen = b ?? true,
+            // Der Hinweis „Zählt im Plan …“ gilt nur mit „Ja“.
+            onChanged: (b) => setState(() => _beruecksichtigen = b ?? true),
           ),
         ]),
         Formularzeile(felder: [
@@ -157,6 +237,48 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
             decoration: const InputDecoration(labelText: 'Quelle'),
           ),
         ]),
+        Formularzeile(felder: [
+          DatumFeld(
+            controller: _bezahltAm,
+            bezeichnung: 'Bezahlt am',
+            kalenderStart: stichtag,
+            pruefen: bezahltAmPruefen(stichtag),
+            leerPruefen: () =>
+                _ist.text.trim().isEmpty ? null : 'Zum tatsächlichen Betrag gehört ein Datum',
+            hilfe: planjahrHinweis(
+                  faelligAm: datumAusFeld(ref, _faelligAm.text),
+                  bezahltAm: _bezahltAm.datum(ref),
+                  beruecksichtigen: _beruecksichtigen,
+                ) ??
+                'Bei einem Guthaben: Tag der Gutschrift',
+            hilfeZeilen: 3,
+          ),
+          TextFormField(
+            controller: _ist,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+            decoration: InputDecoration(
+              labelText: 'Tatsächlicher Betrag',
+              suffixText: '€',
+              helperText: istHilfe(guthaben: _guthaben),
+              // Bei großer Schrift reichen zwei Zeilen nicht bis „mit Minus“.
+              helperMaxLines: 3,
+              errorMaxLines: 3,
+            ),
+            validator: istPruefen,
+          ),
+        ]),
+        if (_fehler case final fehler?)
+          Padding(
+            key: _fehlerstelle,
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Text(
+              fehler,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: AppFarben.statusKritisch),
+            ),
+          ),
       ],
     );
   }

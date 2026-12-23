@@ -24,10 +24,12 @@ final speicherortProvider = FutureProvider<Speicherort>(
 /// Die lokale Datenbank der App im Datenordner. In Tests durch eine Datenbank
 /// im Arbeitsspeicher ersetzt. Nach einem Wechsel des Datenordners werden
 /// [speicherortProvider] und dieser Anbieter verworfen: Die App öffnet die
-/// Datenbank am neuen Ort, und alles, was aus ihr stammt, lädt neu.
+/// Datenbank am neuen Ort, und alles, was aus ihr stammt, lädt neu. Den
+/// heutigen Tag für Einstellungen, die beim Öffnen entstehen, sagt die Uhr der
+/// App.
 final datenbankProvider = Provider<AppDatenbank>((ref) {
   final dienst = ref.watch(speicherortdienstProvider);
-  final db = AppDatenbank.standard(ordner: () async {
+  final db = AppDatenbank.standard(uhr: () => ref.read(uhrProvider)(), ordner: () async {
     final ort = await dienst.aktuell();
     // Sonst legte SQLite im gewählten Ordner still eine leere Datenbank an.
     if (ort.fehlt) throw StateError('Im Ordner ${ort.ordner} liegt keine Datenbank.');

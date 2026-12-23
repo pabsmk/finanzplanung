@@ -1010,7 +1010,7 @@ void main() {
     testWidgets('nicht abhakbare Termine haben kein Häkchen', (tester) async {
       await starteApp(tester, vorbereiten: ladeMappe);
       await _oeffneTermine(tester);
-      for (final suche in ['beitrag fällig', 'zählerablesung', 'abrechnung: nebenkosten']) {
+      for (final suche in ['beitrag fällig', 'zählerablesung']) {
         await _suchen(tester, suche);
         expect(_zeilen, findsWidgets, reason: suche);
         expect(find.byTooltip('Abhaken'), findsNothing, reason: suche);
@@ -1185,6 +1185,69 @@ void main() {
       await beendeApp(tester);
     });
 
+    // Unter „Eigene Termine“ bleibt die Zeile stehen: Wo eben „Abhaken“ war,
+    // liegt der Fokus danach auf „Zurücknehmen“ und umgekehrt.
+    testWidgets('eine gehaltene Eingabetaste hakt einen eigenen Termin ab und lässt den Haken',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) => _termin(db, 'TÜV'));
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Eigene Termine'));
+      await _tabBis(tester, 'Abhaken');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_imDialog('Termin erledigt'), findsOneWidget);
+
+      await _halten(tester, LogicalKeyboardKey.enter);
+      expect(find.byType(Dialog), findsNothing);
+      expect(_knopfImFokus(), 'Zurücknehmen');
+      expect(await _terminhaken(tester, db), 1);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine gehaltene Eingabetaste nimmt den Haken eines eigenen Termins zurück und '
+        'öffnet nichts', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) => _abgehakterTermin(db, 'TÜV'));
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Eigene Termine'));
+      await _tabBis(tester, 'Zurücknehmen');
+
+      await _halten(tester, LogicalKeyboardKey.enter);
+      expect(find.byType(Dialog), findsNothing);
+      expect(_knopfImFokus(), 'Abhaken');
+      expect(await _terminhaken(tester, db), 0);
+      await beendeApp(tester);
+    });
+
+    // Der abgehakte Posten verschwindet aus der Liste; der Fokus liegt danach
+    // auf „Abhaken“ der nächsten Zeile.
+    testWidgets('eine gehaltene Eingabetaste hakt einen einmaligen Posten ab und öffnet nicht den '
+        'nächsten', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+        for (final name in ['Müllgebühren', 'Hundesteuer', 'Heizöl']) {
+          await db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+                name: name,
+                faelligAm: Value(DateTime.utc(2026, 12, 1)),
+                betrag: -80,
+              ));
+        }
+      });
+      await _oeffneTermine(tester);
+      expect(find.byTooltip('Abhaken'), findsNWidgets(3));
+      await _tabBis(tester, 'Abhaken');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_imDialog('Einmaligen Posten abhaken'), findsOneWidget);
+
+      await _halten(tester, LogicalKeyboardKey.enter);
+      expect(find.byType(Dialog), findsNothing);
+      expect(_knopfImFokus(), 'Abhaken');
+      expect(find.byTooltip('Abhaken'), findsNWidgets(2));
+      final posten = (await tester.runAsync(() => db.select(db.abrechnungen).get()))!;
+      expect(posten.where((a) => a.bezahltAm != null), hasLength(1));
+      await beendeApp(tester);
+    });
+
     testWidgets('nach dem letzten Haken zeigt ein neuer Termin die Liste', (tester) async {
       await starteApp(tester, vorbereiten: (db) async {
         // Ein Haken, dessen Termin es nicht mehr gibt – sonst ist nichts erfasst.
@@ -1207,6 +1270,604 @@ void main() {
       expect(find.byType(Dialog), findsNothing);
       expect(tester.widget<AuswahlChip>(_chip('Alle')).ausgewaehlt, isTrue);
       expect(_inTabelle('Zahnarzt'), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  // Die Mappe setzt den Tag „offen ab“ auf den 01.01.2026: Die Nachzahlung vom
+  // 14.11.2026 ist am Stichtag 03.12.2026 überfällig und steht als Termin da.
+  group('Einmalige Posten', () {
+    testWidgets('das Häkchen hakt den Posten ab, „Rückgängig“ nimmt den Haken zurück',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffneTermine(tester);
+      final vorher = _kennzahlen(tester);
+
+      await _suchen(tester, 'abrechnung: nebenkosten');
+      expect(_zeilen, findsOneWidget);
+      expect(find.widgetWithText(StatusChip, 'Überfällig'), findsOneWidget);
+      // Häkchen und Pfeil wie bei anderen Terminen aus Modulen.
+      expect(find.byTooltip('Abhaken'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(Datentabelle), matching: find.byIcon(Icons.chevron_right)),
+        findsOneWidget,
+      );
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      expect(_imDialog('Einmaligen Posten abhaken'), findsOneWidget);
+      expect(_imDialog('Termin erledigt'), findsNothing);
+      expect(
+        _imDialog('„Nebenkostenabrechnung“ · fällig am 14.11.2026 · geplant -242,25\u00A0€'),
+        findsOneWidget,
+      );
+      expect(_inhalt(tester, 'Bezahlt am'), '03.12.2026');
+      expect(_inhalt(tester, 'Tatsächlicher Betrag'), '');
+      await _tippe(tester, find.text('Abhaken'));
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('„$_nebenkosten“ ist erledigt.'), findsOneWidget);
+      // Der Haken steht am Posten – ohne Betrag heißt „wie geplant“ –, nie
+      // unter den erledigten Terminen.
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'),
+          (DateTime.utc(2026, 12, 3), null));
+      expect(await tester.runAsync(() => db.select(db.erledigteTermine).get()), isEmpty);
+      expect(find.text('Keine Termine für diese Auswahl.'), findsOneWidget);
+      await _suchen(tester, '');
+      expect(find.textContaining('30 Termine und Fristen'), findsOneWidget);
+      expect(_kennzahlen(tester).first, ('Dringend', '5', 'in den nächsten 30 Tagen'));
+
+      await _tippe(tester, find.text('Rückgängig'));
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'), (null, null));
+      expect(_kennzahlen(tester), vorher);
+      expect(_inTabelle(_nebenkosten), findsOneWidget);
+      expect(find.textContaining('nicht mehr abgehakt'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('der Verlauf zeigt den Posten mit abweichendem Betrag und bearbeitet ihn',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffneTermine(tester);
+      final vorher = _kennzahlen(tester);
+      await _suchen(tester, 'abrechnung: nebenkosten');
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      await tester.enterText(_feld('Tatsächlicher Betrag'), '260');
+      await _tippe(tester, find.text('Abhaken'));
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'),
+          (DateTime.utc(2026, 12, 3), -260.0));
+
+      await _suchen(tester, '');
+      await _tippe(tester, _chip('Erledigt'));
+      const notiz = 'Tatsächlich -260,00\u00A0€ statt -242,25\u00A0€';
+      for (final text in ['03.12.2026', _nebenkosten, '14.11.2026', 'Abrechnungen', notiz]) {
+        expect(_inTabelle(text), findsOneWidget, reason: text);
+      }
+      // Gefunden über Termin, Bereich und Notiz – den Betrag auch mit dem
+      // Leerzeichen, das man tippt.
+      for (final suche in ['nebenkosten', 'abrechnungen', 'TATSÄCHLICH', '-260,00 €']) {
+        await _suchen(tester, suche);
+        expect(_inTabelle(_nebenkosten), findsOneWidget, reason: suche);
+      }
+      await _suchen(tester, 'stromzähler');
+      expect(find.text('Keine Termine für diese Auswahl.'), findsOneWidget);
+      await _suchen(tester, '');
+
+      // Ein Klick auf die Zeile bearbeitet den Haken; gemeldet wird nichts.
+      await _tippe(tester, _inTabelle(_nebenkosten));
+      expect(_imDialog('Abgehakten Posten bearbeiten'), findsOneWidget);
+      expect(_inhalt(tester, 'Bezahlt am'), '03.12.2026');
+      expect(_inhalt(tester, 'Tatsächlicher Betrag'), '260,00');
+      await tester.enterText(_feld('Bezahlt am'), '01.12.2026');
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'),
+          (DateTime.utc(2026, 12, 1), -260.0));
+      expect(_inTabelle('01.12.2026'), findsOneWidget);
+      expect(find.textContaining('nicht mehr abgehakt'), findsNothing);
+
+      // „Zurücknehmen“ im Dialog fragt mit dem Namen des Postens nach.
+      await _tippe(tester, _inTabelle(_nebenkosten));
+      await _tippe(tester, find.text('Zurücknehmen'));
+      expect(find.text('Haken zurücknehmen?'), findsOneWidget);
+      expect(
+        find.text('„Nebenkostenabrechnung“ ist danach nicht mehr abgehakt. Datum und '
+            'tatsächlicher Betrag gehen verloren.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, find.text('Abbrechen').last);
+      expect(_imDialog('Abgehakten Posten bearbeiten'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'),
+          (DateTime.utc(2026, 12, 1), -260.0));
+
+      // Mit abweichendem Betrag fragt das Symbol erst nach – auch hier mit
+      // dem Namen des Postens, nicht mit dem Termintext „Abrechnung: …“.
+      await _tippe(tester, find.byTooltip('Zurücknehmen'));
+      expect(find.text('Haken zurücknehmen?'), findsOneWidget);
+      expect(
+        find.text('„Nebenkostenabrechnung“ ist danach nicht mehr abgehakt. Datum und '
+            'tatsächlicher Betrag gehen verloren.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'),
+          (DateTime.utc(2026, 12, 1), -260.0));
+      expect(find.textContaining('nicht mehr abgehakt'), findsNothing);
+
+      await _tippe(tester, find.byTooltip('Zurücknehmen'));
+      await _tippe(tester, find.text('Zurücknehmen').last);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('„$_nebenkosten“ ist nicht mehr abgehakt.'), findsOneWidget);
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'), (null, null));
+      expect(find.text('Noch keine erledigten Termine.'), findsOneWidget);
+      await _tippe(tester, _chip('Alle'));
+      expect(_kennzahlen(tester), vorher);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im Jahresplan abgehakte Posten fehlen in der Liste und stehen im Verlauf',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        await _abhakenAm(db, 'Nebenkostenabrechnung', DateTime.utc(2026, 11, 20));
+        // Wie geplant, einmal mit und einmal ohne festgehaltenen Betrag.
+        await _abhakenAm(db, 'Jahresabrechnung Kaltwasser', DateTime.utc(2026, 12, 3),
+            wieGeplant: true);
+        await _abhakenAm(db, 'Jahresabrechnung Gas Heizung', DateTime.utc(2026, 12, 3));
+        // Ein abgehakter Termin am selben Tag, dessen Termin es nicht mehr gibt.
+        await ErledigteTermineRepository(db).abhaken(
+          schluessel: (art: Terminart.eigener, kennung: '999', anlass: '2026-12-01'),
+          erledigtAm: DateTime.utc(2026, 12, 3),
+          bezeichnung: 'Ölwechsel',
+          bereich: 'Mobilität',
+        );
+      });
+      await _oeffneTermine(tester);
+      expect(find.text(_nebenkosten), findsNothing);
+      expect(find.textContaining('28 Termine und Fristen'), findsOneWidget);
+      expect(_kennzahlen(tester).take(2), [
+        ('Dringend', '5', 'in den nächsten 30 Tagen'),
+        ('Bald', '5', 'in 31 bis 90 Tagen'),
+      ]);
+
+      await _tippe(tester, _chip('Erledigt'));
+      // Der zuletzt erledigte zuerst; am selben Tag erst die Termine, dann die
+      // Posten, der zuletzt erfasste zuerst.
+      expect(
+        [
+          for (final t in tester.widgetList<Text>(find.descendant(
+            of: find.byType(Datentabelle),
+            matching: find.textContaining(RegExp(r'^(Ölwechsel|Abrechnung: .*)$')),
+          )))
+            t.data,
+        ],
+        [
+          'Ölwechsel',
+          'Abrechnung: Jahresabrechnung Gas Heizung',
+          'Abrechnung: Jahresabrechnung Kaltwasser',
+          _nebenkosten,
+        ],
+      );
+      // Ohne abweichenden Betrag steht keine Notiz da – auch nicht beim Ölwechsel.
+      expect(_inTabelle('–'), findsNWidgets(4));
+      expect(find.textContaining('Tatsächlich'), findsNothing);
+
+      // Ohne abweichenden Betrag nimmt das Symbol den Haken ohne Rückfrage zurück.
+      await _tippe(
+        tester,
+        find.descendant(
+          of: _verlaufszeile('Abrechnung: Jahresabrechnung Kaltwasser'),
+          matching: find.byTooltip('Zurücknehmen'),
+        ),
+      );
+      expect(find.text('Haken zurücknehmen?'), findsNothing);
+      expect(
+        find.text('„Abrechnung: Jahresabrechnung Kaltwasser“ ist nicht mehr abgehakt.'),
+        findsOneWidget,
+      );
+      expect(await _postenhaken(tester, db, 'Jahresabrechnung Kaltwasser'), (null, null));
+
+      // „Zurücknehmen“ im Dialog meldet mit dem Termintext.
+      await _tippe(tester, _inTabelle(_nebenkosten));
+      expect(_imDialog('Abgehakten Posten bearbeiten'), findsOneWidget);
+      expect(_inhalt(tester, 'Bezahlt am'), '20.11.2026');
+      await _tippe(tester, find.text('Zurücknehmen'));
+      expect(find.text('Haken zurücknehmen?'), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('„$_nebenkosten“ ist nicht mehr abgehakt.'), findsOneWidget);
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'), (null, null));
+
+      await _tippe(tester, _chip('Alle'));
+      expect(find.text(_nebenkosten), findsOneWidget);
+      expect(find.widgetWithText(StatusChip, 'Überfällig'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Notiz im Verlauf vergleicht die Beträge, wie sie dastehen; ohne Unterschied '
+        'fragt das Symbol nicht nach', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+        await _bezahlterPosten(db, 'Wasserdreier', plan: -100.005, ist: -100);
+        await _bezahlterPosten(db, 'Portoachtel', plan: -1.125, ist: -1.12);
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      expect(
+        [
+          for (final t in tester.widgetList<Text>(find.textContaining('Tatsächlich'))) t.data,
+        ],
+        ['Tatsächlich -1,12\u00A0€ statt -1,13\u00A0€'],
+      );
+
+      await _tippe(
+        tester,
+        find.descendant(
+          of: _verlaufszeile('Abrechnung: Wasserdreier'),
+          matching: find.byTooltip('Zurücknehmen'),
+        ),
+      );
+      expect(find.text('Haken zurücknehmen?'), findsNothing);
+      expect(await _postenhaken(tester, db, 'Wasserdreier'), (null, null));
+      await beendeApp(tester);
+    });
+
+    for (final abstand in [80, 300, 450]) {
+      testWidgets('ein Doppelklick auf „Zurücknehmen“ im Verlauf ($abstand ms) nimmt nur einen '
+          'Haken zurück', (tester) async {
+        final db = await starteApp(tester, vorbereiten: (db) async {
+          await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+          for (final name in ['Müllgebühren', 'Hundesteuer', 'Heizöl']) {
+            await _bezahlterPosten(db, name, plan: -80);
+          }
+        });
+        await _oeffneTermine(tester);
+        await _tippe(tester, _chip('Erledigt'));
+        // Der zuletzt erfasste steht oben.
+        final stelle = tester.getCenter(find.byTooltip('Zurücknehmen').first);
+        await tester.tapAt(stelle);
+        for (var i = 0; i < abstand ~/ 10; i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        expect(find.byTooltip('Zurücknehmen'), findsNWidgets(2));
+        await tester.tapAt(stelle);
+        await tester.pumpAndSettle();
+        expect(find.text('„Abrechnung: Heizöl“ ist nicht mehr abgehakt.'), findsOneWidget);
+        expect(await _postenhaken(tester, db, 'Heizöl'), (null, null));
+        expect(await _postenhaken(tester, db, 'Hundesteuer'), (DateTime.utc(2026, 12, 2), null));
+
+        // Danach wirkt ein neuer Klick auf dieselbe Stelle.
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tapAt(stelle);
+        await tester.pumpAndSettle();
+        expect(await _postenhaken(tester, db, 'Hundesteuer'), (null, null));
+        expect(await _postenhaken(tester, db, 'Müllgebühren'), (DateTime.utc(2026, 12, 2), null));
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ein Doppelklick auf „Zurücknehmen“ im Verlauf nimmt auch bei eigenen Terminen nur '
+        'einen Haken zurück', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        for (final name in ['TÜV', 'Ölwechsel', 'Reifen wechseln']) {
+          await _abgehakterTermin(db, name);
+        }
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      expect(find.byTooltip('Zurücknehmen'), findsNWidgets(3));
+      await _zweiKlicks(tester, find.byTooltip('Zurücknehmen').first, abstand: 300);
+      expect(await _terminhaken(tester, db), 2);
+      expect(find.byTooltip('Zurücknehmen'), findsNWidgets(2));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Doppelklick auf einen Termin im Verlauf lässt den Posten darunter abgehakt',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+        await _abgehakterTermin(db, 'TÜV');
+        await _bezahlterPosten(db, 'Hundesteuer', plan: -80);
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      // Am selben Tag steht der Termin über dem Posten.
+      await _zweiKlicks(tester, find.byTooltip('Zurücknehmen').first, abstand: 300);
+      expect(await _terminhaken(tester, db), 0);
+      expect(await _postenhaken(tester, db, 'Hundesteuer'), (DateTime.utc(2026, 12, 2), null));
+      await beendeApp(tester);
+    });
+
+    testWidgets('zwei Klicks auf „Zurücknehmen“ im Verlauf nach 600 ms nehmen zwei Haken zurück',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+        for (final name in ['Müllgebühren', 'Hundesteuer', 'Heizöl']) {
+          await _bezahlterPosten(db, name, plan: -80);
+        }
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      await _zweiKlicks(tester, find.byTooltip('Zurücknehmen').first, abstand: 600);
+      expect(await _postenhaken(tester, db, 'Heizöl'), (null, null));
+      expect(await _postenhaken(tester, db, 'Hundesteuer'), (null, null));
+      expect(await _postenhaken(tester, db, 'Müllgebühren'), (DateTime.utc(2026, 12, 2), null));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein übergangener Klick auf „Zurücknehmen“ im Verlauf verlängert die Sperre nicht',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        for (final name in ['TÜV', 'Ölwechsel', 'Reifen wechseln', 'Ausweis']) {
+          await _abgehakterTermin(db, name);
+        }
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      // Klicks bei 0, 300 und 600 ms: Der zweite fällt in die Sperre, der
+      // dritte liegt nach ihrem Ende.
+      final stelle = tester.getCenter(find.byTooltip('Zurücknehmen').first);
+      await tester.tapAt(stelle);
+      for (var klick = 0; klick < 2; klick++) {
+        for (var i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        await tester.tapAt(stelle);
+      }
+      await tester.pumpAndSettle();
+      expect(await _terminhaken(tester, db), 2);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine gehaltene Eingabetaste nimmt im Verlauf auch bei eigenen Terminen nur einen '
+        'Haken zurück', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        for (final name in ['TÜV', 'Ölwechsel', 'Reifen wechseln']) {
+          await _abgehakterTermin(db, name);
+        }
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      await _tabBis(tester, 'Zurücknehmen');
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(await _terminhaken(tester, db), 2);
+      for (var i = 0; i < 3; i++) {
+        // Länger als die Sperre nach einem Klick: Nur die Taste selbst zählt.
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      expect(await _terminhaken(tester, db), 2);
+      await beendeApp(tester);
+    });
+
+    for (final (name, taste) in [
+      ('Eingabetaste', LogicalKeyboardKey.enter),
+      ('Eingabetaste des Ziffernblocks', LogicalKeyboardKey.numpadEnter),
+      ('Leertaste', LogicalKeyboardKey.space),
+    ]) {
+      testWidgets('eine gehaltene $name nimmt im Verlauf nur einen Haken zurück', (tester) async {
+        final db = await starteApp(tester, vorbereiten: (db) async {
+          await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+          for (final name in ['Müllgebühren', 'Hundesteuer', 'Heizöl']) {
+            await _bezahlterPosten(db, name, plan: -80);
+          }
+        });
+        await _oeffneTermine(tester);
+        await _tippe(tester, _chip('Erledigt'));
+        await _tabBis(tester, 'Zurücknehmen');
+
+        await tester.sendKeyDownEvent(taste);
+        await tester.pumpAndSettle();
+        expect(await _postenhaken(tester, db, 'Heizöl'), (null, null));
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.sendKeyRepeatEvent(taste);
+          await tester.pumpAndSettle();
+        }
+        await tester.sendKeyUpEvent(taste);
+        expect(await _postenhaken(tester, db, 'Hundesteuer'), (DateTime.utc(2026, 12, 2), null));
+        expect(await _postenhaken(tester, db, 'Müllgebühren'), (DateTime.utc(2026, 12, 2), null));
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ein abgehakter Posten ohne Fälligkeit und außerhalb des Plans steht im Verlauf',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+        await db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+              name: 'Kaution',
+              betrag: 500,
+              beruecksichtigen: const Value(false),
+              bezahltAm: Value(DateTime.utc(2019, 2, 28)),
+            ));
+      });
+      await _oeffneTermine(tester);
+      // Sonst gibt es nichts – der Verlauf bleibt trotzdem erreichbar.
+      expect(find.text('Noch keine Termine'), findsNothing);
+      expect(find.textContaining('0 Termine und Fristen'), findsOneWidget);
+      await _tippe(tester, _chip('Erledigt'));
+      expect(_zeilen, findsNothing);
+      for (final text in ['28.02.2019', 'Abrechnung: Kaution', 'Abrechnungen']) {
+        expect(_inTabelle(text), findsOneWidget, reason: text);
+      }
+      // „Zum Termin“ und „Notiz“.
+      expect(_inTabelle('–'), findsNWidgets(2));
+
+      await _tippe(tester, find.byTooltip('Zurücknehmen'));
+      expect(find.text('Haken zurücknehmen?'), findsNothing);
+      expect(find.text('„Abrechnung: Kaution“ ist nicht mehr abgehakt.'), findsOneWidget);
+      expect(await _postenhaken(tester, db, 'Kaution'), (null, null));
+      expect(find.text('Noch keine Termine'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    for (final (offenAb, mitTermin) in [('2026-11-14', true), ('2026-11-15', false)]) {
+      testWidgets('mit „offen ab“ $offenAb ist die Nachzahlung vom 14.11. '
+          '${mitTermin ? 'überfällig' : 'vergangen und kein Termin'}', (tester) async {
+        await starteApp(tester, vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.setzeEinstellung(Einstellung.einmaligOffenAb, offenAb);
+        });
+        await _oeffneTermine(tester);
+        if (mitTermin) {
+          expect(find.textContaining('31 Termine und Fristen'), findsOneWidget);
+          expect(_kennzahlen(tester).first, ('Dringend', '6', 'davon 1 überfällig'));
+          await _suchen(tester, 'abrechnung: nebenkosten');
+          expect(find.text('vor 19 Tagen'), findsOneWidget);
+          // Überfällig steht rot da.
+          expect(tester.widget<StatusChip>(_zeilen).text, 'Überfällig');
+          expect(tester.widget<StatusChip>(_zeilen).typ, StatusTyp.kritisch);
+          expect(find.byTooltip('Abhaken'), findsOneWidget);
+        } else {
+          // Was vor dem Update fällig war, gilt als erledigt.
+          expect(find.textContaining('30 Termine und Fristen'), findsOneWidget);
+          expect(_kennzahlen(tester).first, ('Dringend', '5', 'in den nächsten 30 Tagen'));
+          expect(find.text(_nebenkosten), findsNothing);
+          await _tippe(tester, _chip('Erledigt'));
+          expect(find.text(_nebenkosten), findsNothing);
+        }
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('gibt es den Posten nicht mehr, öffnet das Häkchen nichts', (tester) async {
+      final liste = berechneTermine(stichtag: testStichtag, horizontMonate: 24, eintraege: [
+        Termineintrag.abrechnung(
+          name: 'Nebenkostenabrechnung',
+          beruecksichtigen: true,
+          faelligAm: DateTime.utc(2026, 11, 14),
+          abrechnungId: 4711,
+        ),
+      ]);
+      final db = await starteApp(
+        tester,
+        ueberschreiben: [terminlisteProvider.overrideWithValue(AsyncData(liste))],
+      );
+      await _oeffneTermine(tester);
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Den einmaligen Posten gibt es nicht mehr.'), findsOneWidget);
+      expect(await tester.runAsync(() => db.select(db.erledigteTermine).get()), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('wird der Posten gelöscht, während der Dialog offen ist, sagt der Dialog es',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffneTermine(tester);
+      await _suchen(tester, 'abrechnung: nebenkosten');
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      await tester.runAsync(() => (db.delete(db.abrechnungen)
+            ..where((a) => a.name.equals('Nebenkostenabrechnung')))
+          .go());
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Abhaken'));
+      expect(_imDialog('Einmaligen Posten abhaken'), findsOneWidget);
+      expect(_imDialog('Den einmaligen Posten gibt es nicht mehr.'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.text('Keine Termine für diese Auswahl.'), findsOneWidget);
+      expect(await tester.runAsync(() => db.select(db.erledigteTermine).get()), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit der Tastatur: Tab zum Häkchen, Enter öffnet, Enter hakt ab', (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffneTermine(tester);
+      await _suchen(tester, 'abrechnung: nebenkosten');
+
+      bool imHaekchen() {
+        final knopf = FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<IconButton>();
+        return knopf?.tooltip == 'Abhaken';
+      }
+
+      for (var i = 0; i < 100 && !imHaekchen(); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(imHaekchen(), isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_imDialog('Einmaligen Posten abhaken'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('„$_nebenkosten“ ist erledigt.'), findsOneWidget);
+      expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'),
+          (DateTime.utc(2026, 12, 3), null));
+      await beendeApp(tester);
+    });
+  });
+
+  group('„Beitrag fällig“ mit Toleranz', () {
+    for (final (tag, abstand, status) in [
+      (9, 'vor 7 Tagen', 'Dringend'),
+      (10, 'vor 8 Tagen', 'Überfällig'),
+    ]) {
+      testWidgets('„Beitrag fällig“ heißt am $tag.01.2027 „$status“', (tester) async {
+        await starteApp(tester, vorbereiten: ladeMappe, uhr: () => DateTime(2027, 1, tag, 8));
+        await _oeffneTermine(tester);
+        await _suchen(tester, 'beitrag fällig: kfz');
+        expect(_zeilen, findsOneWidget);
+        expect(_inTabelle(abstand), findsOneWidget);
+        expect(find.widgetWithText(StatusChip, status), findsOneWidget);
+        // Auch innerhalb der Toleranz gibt es kein Häkchen.
+        expect(find.byTooltip('Abhaken'), findsNothing);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('die Kachel „Dringend“ zählt beide, „davon … überfällig“ nur die roten',
+        (tester) async {
+      // Stichtag 03.12.2026; die Toleranz ist 7 Tage, beim Handy 0.
+      Termineintrag beitrag(int id, String vertrag, int monat, int tag, {int toleranz = 7}) =>
+          Termineintrag.beitragFaellig(
+            vertragId: id,
+            vertrag: vertrag,
+            betrag: 50,
+            datum: DateTime.utc(2026, monat, tag),
+            toleranzTage: toleranz,
+          );
+      final liste = berechneTermine(stichtag: testStichtag, horizontMonate: 24, eintraege: [
+        beitrag(1, 'Hausrat', 11, 25),
+        beitrag(2, 'Haftpflicht', 11, 26),
+        beitrag(3, 'Kfz', 11, 30),
+        beitrag(4, 'Handy', 12, 2, toleranz: 0),
+        beitrag(5, 'Rechtsschutz', 12, 3),
+      ]);
+      await starteApp(
+        tester,
+        ueberschreiben: [terminlisteProvider.overrideWithValue(AsyncData(liste))],
+      );
+      await _oeffneTermine(tester);
+      expect(_kennzahlen(tester).first, ('Dringend', '5', 'davon 2 überfällig'));
+      await _tippe(tester, _chip('Dringend'));
+      expect(_zeilen, findsNWidgets(5));
+      expect(
+        [
+          for (final t in tester.widgetList<Text>(find.descendant(
+            of: find.byType(Datentabelle),
+            matching: find.textContaining(RegExp(r'^(vor \d+ Tagen|gestern|heute)$')),
+          )))
+            t.data,
+        ],
+        ['vor 8 Tagen', 'vor 7 Tagen', 'vor 3 Tagen', 'gestern', 'heute'],
+      );
+      expect(
+        [for (final c in tester.widgetList<StatusChip>(_zeilen)) (c.text, c.typ)],
+        [
+          ('Überfällig', StatusTyp.kritisch),
+          ('Dringend', StatusTyp.warnung),
+          ('Dringend', StatusTyp.warnung),
+          ('Überfällig', StatusTyp.kritisch),
+          ('Dringend', StatusTyp.warnung),
+        ],
+      );
       await beendeApp(tester);
     });
   });
@@ -1660,6 +2321,118 @@ void main() {
     });
   });
 }
+
+/// Der Termin der Nachzahlung aus der Mappe.
+const _nebenkosten = 'Abrechnung: Nebenkostenabrechnung';
+
+/// Was im Feld [bezeichnung] des offenen Dialogs steht.
+String _inhalt(WidgetTester tester, String bezeichnung) =>
+    tester.widget<TextFormField>(_feld(bezeichnung)).controller!.text;
+
+/// „Bezahlt am“ und tatsächlicher Betrag des einmaligen Postens [name].
+Future<(DateTime?, double?)> _postenhaken(
+  WidgetTester tester,
+  AppDatenbank db,
+  String name,
+) async {
+  final a = (await tester.runAsync(() =>
+      (db.select(db.abrechnungen)..where((a) => a.name.equals(name))).getSingle()))!;
+  return (a.bezahltAm, a.istBetrag);
+}
+
+/// Hakt den einmaligen Posten [name] am [tag] ab, wie es der Jahresplan tut;
+/// mit [wieGeplant] ist der geplante Betrag als tatsächlicher festgehalten.
+Future<void> _abhakenAm(
+  AppDatenbank db,
+  String name,
+  DateTime tag, {
+  bool wieGeplant = false,
+}) async {
+  final posten =
+      await (db.select(db.abrechnungen)..where((a) => a.name.equals(name))).getSingle();
+  await (db.update(db.abrechnungen)..where((a) => a.id.equals(posten.id)))
+      .write(AbrechnungenCompanion(
+    bezahltAm: Value(tag),
+    istBetrag: Value(wieGeplant ? posten.betrag : null),
+  ));
+}
+
+/// Legt einen Posten an, der am 01.12.2026 fällig war und am 02.12.2026
+/// bezahlt ist.
+Future<void> _bezahlterPosten(AppDatenbank db, String name, {required double plan, double? ist}) =>
+    db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+          name: name,
+          faelligAm: Value(DateTime.utc(2026, 12, 1)),
+          betrag: plan,
+          bezahltAm: Value(DateTime.utc(2026, 12, 2)),
+          istBetrag: Value(ist),
+        ));
+
+/// Legt den eigenen Termin [name] am 20.11.2026 ohne Notiz an.
+Future<int> _termin(AppDatenbank db, String name) =>
+    db.into(db.termine).insert(TermineCompanion.insert(
+          datum: DateTime.utc(2026, 11, 20),
+          termin: name,
+          bereich: const Value('Mobilität'),
+        ));
+
+/// Wie [_termin], am 02.12.2026 abgehakt.
+Future<void> _abgehakterTermin(AppDatenbank db, String name) async {
+  final id = await _termin(db, name);
+  await ErledigteTermineRepository(db).abhaken(
+    schluessel: (art: Terminart.eigener, kennung: '$id', anlass: '2026-11-20'),
+    erledigtAm: DateTime.utc(2026, 12, 2),
+    bezeichnung: name,
+    bereich: 'Mobilität',
+  );
+}
+
+/// Wie viele Termine abgehakt sind.
+Future<int> _terminhaken(WidgetTester tester, AppDatenbank db) async =>
+    (await tester.runAsync(() => db.select(db.erledigteTermine).get()))!.length;
+
+/// Klickt zweimal auf die Stelle, an der [ziel] jetzt steht, der zweite Klick
+/// genau [abstand] Millisekunden nach dem ersten.
+Future<void> _zweiKlicks(WidgetTester tester, Finder ziel, {required int abstand}) async {
+  final stelle = tester.getCenter(ziel);
+  await tester.tapAt(stelle);
+  for (var i = 0; i < abstand ~/ 10; i++) {
+    await tester.pump(const Duration(milliseconds: 10));
+  }
+  await tester.tapAt(stelle);
+  await tester.pumpAndSettle();
+}
+
+/// Der Tooltip des Symbols, auf dem der Fokus liegt.
+String? _knopfImFokus() => FocusManager.instance.primaryFocus?.context
+    ?.findAncestorWidgetOfExactType<IconButton>()
+    ?.tooltip;
+
+/// Wechselt mit Tab zum Symbol [tooltip].
+Future<void> _tabBis(WidgetTester tester, String tooltip) async {
+  for (var i = 0; i < 100 && _knopfImFokus() != tooltip; i++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+  }
+  expect(_knopfImFokus(), tooltip);
+}
+
+/// Drückt [taste] und hält sie für drei Wiederholungen.
+Future<void> _halten(WidgetTester tester, LogicalKeyboardKey taste) async {
+  await tester.sendKeyDownEvent(taste);
+  await tester.pumpAndSettle();
+  for (var i = 0; i < 3; i++) {
+    await tester.sendKeyRepeatEvent(taste);
+    await tester.pumpAndSettle();
+  }
+  await tester.sendKeyUpEvent(taste);
+  await tester.pumpAndSettle();
+}
+
+/// Die Zeile des Verlaufs mit dem Termin [bezeichnung].
+Finder _verlaufszeile(String bezeichnung) => find
+    .ancestor(of: _inTabelle(bezeichnung), matching: find.byType(InkWell))
+    .first;
 
 /// Sucht [text] im Suchfeld der Liste.
 Future<void> _suchen(WidgetTester tester, String text) async {

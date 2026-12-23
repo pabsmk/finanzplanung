@@ -58,10 +58,16 @@ typedef _Zeilen = List<Map<String, Object?>>;
 /// Grunddaten, die das Öffnen hinter den Zeilen von vorher anhängt.
 const _wachsenBeimOeffnen = {'einstellungen', 'parameterwerte'};
 
+/// Uhr, mit der die Altstände geöffnet werden – damit der Tag „offen ab“ nicht
+/// vom Tag abhängt, an dem der Test läuft.
+final _uhrBeimOeffnen = DateTime(2027, 3, 15, 10);
+
 /// Einstellungen, die nach dem Öffnen nicht auf ihrer Vorgabe stehen: Die
-/// Lieferung der Parameter setzt ihre Marke.
+/// Lieferung der Parameter setzt ihre Marke, und den Tag „offen ab“ legt das
+/// Öffnen mit dem Tag der Uhr an.
 final _nachDemOeffnen = {
   Einstellung.parameterLieferung.schluessel: '${parameterlieferungen.last.nummer}',
+  Einstellung.einmaligOffenAb.schluessel: '2027-03-15',
 };
 
 typedef _Parameterzeile = (String schluessel, int jahr, double wert, String bez, String hinweis);
@@ -292,7 +298,7 @@ void main() {
             for (final zeile in roh.select('SELECT * FROM "$name" ORDER BY rowid')) Map.of(zeile),
           ];
         }
-      }));
+      }), uhr: () => _uhrBeimOeffnen);
       addTearDown(db.close);
 
       // Die Datenbank öffnet sich – und stellt sich um – mit der ersten Abfrage.
@@ -348,12 +354,23 @@ void main() {
         parameterErwartet,
       );
 
-      // Im heutigen Stand gibt es nichts umzustellen und keine Einstellung
-      // nachzutragen: Wachsen dürfen nur die Parameterwerte, und zwar genau um
-      // die Werte der Lieferungen, die nach dem Altstand kamen – jeder einmal.
+      // Im heutigen Stand gibt es nichts umzustellen; nachgetragen werden nur
+      // Einstellungen, die nach dem Altstand dazukamen, und die Parameterwerte
+      // der späteren Lieferungen – jeder einmal.
       if (stand == AppDatenbank.schema) {
+        final bekannteSchluessel = {
+          for (final zeile in vorher['einstellungen']!) zeile['schluessel'],
+        };
+        final neueEinstellungen =
+            Einstellung.values.where((e) => !bekannteSchluessel.contains(e.schluessel)).length;
+        // Der Altstand im heutigen Stand kennt den Tag „offen ab“ noch nicht.
+        expect(neueEinstellungen, 1);
         for (final tabelle in vorher.entries) {
-          final dazu = tabelle.key == 'parameterwerte' ? parameterErwartet.length : 0;
+          final dazu = switch (tabelle.key) {
+            'parameterwerte' => parameterErwartet.length,
+            'einstellungen' => neueEinstellungen,
+            _ => 0,
+          };
           expect(
             await _zeilen(db, tabelle.key),
             hasLength(tabelle.value.length + dazu),

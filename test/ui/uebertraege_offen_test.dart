@@ -24,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'beispielhaushalt.dart';
+import 'dashboard_hilfen.dart';
 import 'test_app.dart';
 
 final _tag = DateTime.utc;
@@ -351,7 +352,7 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('Dashboard: Zeile vor Buchungen ohne Kategorie, Klick in den Kontoimport',
+  testWidgets('Dashboard: Zeile unter „Zu erledigen“, Klick in den Kontoimport',
       (tester) async {
     await _starte(tester, _haushalt());
     await _modul(tester, 'Dashboard');
@@ -362,8 +363,19 @@ void main() {
         find.descendant(of: zeile, matching: find.byType(StatusChip)));
     expect(chip.text, '2 Überträge');
     expect(chip.typ, StatusTyp.warnung);
-    // Direkt davor steht keine andere Zeile dazwischen.
-    expect(_rect(tester, _zeile(_nachbarzeile)).top, _rect(tester, zeile).bottom);
+    expect(
+      tester.getTopLeft(find.text('Zu erledigen')).dy,
+      lessThan(tester.getTopLeft(find.text(_dashboardZeile)).dy),
+    );
+    // In diesem Haushalt hat jede eingelesene Buchung eine Kategorie: Die
+    // Nachbarzeile ist ohne Befund und steht zugeklappt unter „… in Ordnung“,
+    // die Übertrag-Zeile darüber.
+    expect(_container(tester).read(importOhneKategorieProvider), 0);
+    final inOrdnung = find.byKey(const ValueKey('hinweise_in_ordnung'));
+    expect(_rect(tester, zeile).top, lessThan(_rect(tester, inOrdnung).top));
+    expect(find.text(_nachbarzeile), findsNothing);
+    await klappeHinweiseAuf(tester);
+    expect(_rect(tester, _zeile(_nachbarzeile)).top, greaterThan(_rect(tester, inOrdnung).top));
 
     await _tippe(tester, zeile);
     expect(find.byType(KontoimportAnsicht), findsOneWidget);
@@ -380,6 +392,8 @@ void main() {
     expect(find.text(_dashboardZeile), findsNothing);
     final ohneKategorie = _container(tester).read(importOhneKategorieProvider);
     expect(ohneKategorie, isNotNull);
+    // Ohne Befund steht die Zeile erst aufgeklappt da.
+    await klappeHinweiseAuf(tester);
     final nachbar = _zeile(_nachbarzeile);
     await tester.ensureVisible(nachbar);
     await tester.pumpAndSettle();

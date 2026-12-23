@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/data/abrechnungen_repository.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kredite_repository.dart' show zahlungsartKreditrate;
@@ -897,6 +898,105 @@ void main() {
       // Januar −130 − (−130 + 0); Februar ist Bezug, weil das Tagesgeld beginnt.
       expect(ueberleitung.restCentJeMonat, [0, null, 0, 0, 0, 0, ...List.filled(6, null)]);
       expect(ueberleitung.zeigen, isFalse);
+    });
+  });
+
+  group('überfällige einmalige Posten', () {
+    // Giro 2.000 ab dem 01.01.2027, Plan +1.600 im Monat, ohne Buchungen:
+    // Januar und Februar stehen als Summe 2.000 fest, ab März wird mit dem
+    // Plan fortgeschrieben. Der Tag „offen ab“ steht fest, damit der Zustand
+    // der Posten nicht vom Tag abhängt, an dem der Test läuft.
+    final stichtag = tag(2027, 3, 10);
+    final ohnePosten = [2000.0, 2000.0, for (var m = 1; m <= 10; m++) 2000.0 + m * 1600];
+
+    setUp(() async {
+      await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2027-01-01');
+      await haushalt();
+      g = await giro();
+    });
+
+    Future<int> posten({bool beruecksichtigen = true}) =>
+        db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+              name: 'Nebenkosten 2026',
+              faelligAm: Value(tag(2027, 1, 20)),
+              betrag: -300,
+              beruecksichtigen: Value(beruecksichtigen),
+            ));
+
+    test('ohne Posten die Prognose wie bisher und kein Nachtrag', () async {
+      anbieter(stichtag: stichtag);
+      expect(await wert(kontostandprognoseProvider), ohnePosten);
+      expect(await wert(prognosenachtragProvider), isNull);
+    });
+
+    test('ein überfälliger Posten aus einem vergangenen Monat zählt ab dem laufenden',
+        () async {
+      await posten();
+      anbieter(stichtag: stichtag);
+
+      final prognose = (await wert(kontostandprognoseProvider))!;
+      expect(prognose.take(2), [2000, 2000]);
+      for (var i = 2; i < 12; i++) {
+        expect(prognose[i], ohnePosten[i] - 300, reason: 'Monat ${i + 1}');
+      }
+      expect(await wert(prognosenachtragProvider),
+          (monat: tag(2027, 3, 1), anzahl: 1, summe: -300.0));
+    });
+
+    test('nicht berücksichtigt: kein Nachtrag, die Prognose bleibt bitgleich', () async {
+      await posten(beruecksichtigen: false);
+      anbieter(stichtag: stichtag);
+      expect(await wert(kontostandprognoseProvider), ohnePosten);
+      expect(await wert(prognosenachtragProvider), isNull);
+    });
+
+    test('im laufenden Monat abgehakt: kein Nachtrag, der Betrag steckt im Saldo', () async {
+      final id = await posten();
+      await AbrechnungenRepository(db).alsBezahltAbhaken(id, bezahltAm: stichtag);
+      anbieter(stichtag: stichtag);
+
+      expect(await wert(prognosenachtragProvider), isNull);
+      final plan = await wert(jahresplanProvider);
+      expect(plan.monate[0].abrechnungen, 0);
+      expect(plan.monate[2].abrechnungen, -300);
+      final prognose = (await wert(kontostandprognoseProvider))!;
+      expect(prognose.take(2), [2000, 2000]);
+      for (var i = 2; i < 12; i++) {
+        expect(prognose[i], ohnePosten[i] - 300, reason: 'Monat ${i + 1}');
+      }
+    });
+
+    test('im Januar gibt es weder Prognose noch Nachtrag', () async {
+      await posten();
+      anbieter(stichtag: tag(2027, 1, 25));
+      expect(await wert(kontostandprognoseProvider), isNull);
+      expect(await wert(prognosenachtragProvider), isNull);
+    });
+
+    test('solange die überfälligen Posten laden oder scheitern, auch Prognose und Nachtrag',
+        () async {
+      await posten();
+      for (final zustand in <AsyncValue<DateTime?>>[
+        const AsyncLoading(),
+        AsyncError(StateError('nicht lesbar'), StackTrace.empty),
+      ]) {
+        anbieter(stichtag: stichtag, dazu: [einmaligOffenAbProvider.overrideWithValue(zustand)]);
+        container!.listen(kontostandprognoseProvider, (_, _) {});
+        container!.listen(prognosenachtragProvider, (_, _) {});
+        await sobald(jahresplanProvider, (AsyncValue<Object?> p) => p.hasValue);
+        await sobald(kontenjahrProvider, (AsyncValue<Object?> k) => k.hasValue);
+        await pumpEventQueue();
+        for (final w in [
+          container!.read(kontostandprognoseProvider),
+          container!.read(prognosenachtragProvider),
+        ]) {
+          expect(w.hasValue, isFalse, reason: '$zustand');
+          expect(w.isLoading, zustand.isLoading, reason: '$zustand');
+          expect(w.hasError, zustand.hasError, reason: '$zustand');
+        }
+        container!.dispose();
+        container = null;
+      }
     });
   });
 

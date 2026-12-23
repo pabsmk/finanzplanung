@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:finanzplanung/core/excel/datum.dart';
 import 'package:finanzplanung/domain/haushaltsbuch/istsummen.dart';
+import 'package:finanzplanung/domain/jahresplan/einmalige_posten.dart';
 import 'package:finanzplanung/domain/jahresplan/jahresplan.dart';
 import 'package:finanzplanung/domain/jahresplan/prognose.dart';
 import 'package:finanzplanung/domain/konten/kontensumme.dart';
@@ -949,6 +952,418 @@ void main() {
       );
     });
   });
+
+  group('überfällige einmalige Posten', () {
+    // Planjahr 2026, Stichtag 20.12.2026, Summe der Konten Ende November
+    // 10.000, Saldo Dezember ohne Posten +500, nichts auf eigene Konten,
+    // „offen ab“ 01.09.2026.
+    final dezember = tag(2026, 12, 20);
+    final offenAb = tag(2026, 9, 1);
+    const novemberSumme = {11: 10000.0};
+
+    Vorhersage dezemberMit(List<EinmaligerPosten> posten, {DateTime? stichtag, DateTime? ab}) =>
+        vorhersage(
+          planjahr: 2026,
+          stichtag: stichtag ?? dezember,
+          offenAb: ab ?? offenAb,
+          summen: novemberSumme,
+          posten: posten,
+        );
+
+    test('ohne Posten: Dezember 10.500', () {
+      final v = dezemberMit(const []);
+      expect(v.werte![10], 10000);
+      expect(v.werte![11], 10500);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('im Dezember bezahlt, fällig im Januar: zählt im Dezember mit dem Ist', () {
+      final v = dezemberMit([
+        einmalig(tag(2027, 1, 15), -300, bezahlt: tag(2026, 12, 5), ist: -280),
+      ]);
+      expect(v.werte![11], 10220);
+      expect(v.nachtrag, isNull);
+      // Ohne Haken zählt die Nachzahlung erst im Januar.
+      expect(dezemberMit([einmalig(tag(2027, 1, 15), -300)]).werte![11], 10500);
+    });
+
+    test('im Oktober fällig, im Dezember bezahlt: Dezember mit dem Ist, kein Nachtrag', () {
+      final v = dezemberMit([
+        einmalig(tag(2026, 10, 15), -300, bezahlt: tag(2026, 12, 5), ist: -280),
+      ]);
+      expect(v.werte![11], 10220);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('überfällig im laufenden Monat: steckt im Plan, kein Nachtrag', () {
+      final v = dezemberMit([einmalig(tag(2026, 12, 10), -300)]);
+      expect(v.werte![11], 10200);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('offen im laufenden Monat: steckt im Plan, kein Nachtrag', () {
+      final v = dezemberMit([einmalig(tag(2026, 12, 28), -300)]);
+      expect(v.werte![11], 10200);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('im Oktober bezahlt: steckt in der Summe, kein Nachtrag', () {
+      final v = dezemberMit([
+        einmalig(tag(2026, 10, 15), -300, bezahlt: tag(2026, 10, 20), ist: -310),
+      ]);
+      expect(v.werte![11], 10500);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('im Oktober fällig und nicht bezahlt: Nachtrag im Dezember', () {
+      final v = dezemberMit([einmalig(tag(2026, 10, 15), -300)]);
+      expect(v.werte![10], 10000);
+      expect(v.werte![11], 10200);
+      expect(v.nachtrag, (monat: tag(2026, 12, 1), anzahl: 1, summe: -300.0));
+    });
+
+    test('nicht im Plan berücksichtigt: kein Nachtrag', () {
+      final v = dezemberMit([einmalig(tag(2026, 10, 15), -300, imPlan: false)]);
+      expect(v.werte![11], 10500);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('ein Guthaben erhöht die Prognose', () {
+      final v = dezemberMit([einmalig(tag(2026, 10, 15), 50)]);
+      expect(v.werte![11], 10550);
+      expect(v.nachtrag, (monat: tag(2026, 12, 1), anzahl: 1, summe: 50.0));
+    });
+
+    test('mehrere Posten: Nachzahlung und Guthaben zusammen', () {
+      final v = dezemberMit([
+        einmalig(tag(2026, 10, 15), -300),
+        einmalig(tag(2026, 11, 2), 50),
+        einmalig(tag(2026, 10, 20), -90, imPlan: false),
+      ]);
+      expect(v.werte![11], 10250);
+      expect(v.nachtrag, (monat: tag(2026, 12, 1), anzahl: 2, summe: -250.0));
+    });
+
+    test('ein früherer Posten bekommt keinen Nachtrag', () {
+      final v = dezemberMit([einmalig(tag(2026, 8, 31), -300)]);
+      expect(v.werte![11], 10500);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('Monatsgrenze: fällig im letzten Monat mit Summe zählt, im Monat danach nicht', () {
+      final letzterTag = dezemberMit([einmalig(tag(2026, 11, 30), -300)]);
+      expect(letzterTag.nachtrag, (monat: tag(2026, 12, 1), anzahl: 1, summe: -300.0));
+      expect(letzterTag.werte![11], 10200);
+      final ersterTag = dezemberMit([einmalig(tag(2026, 12, 1), -300)]);
+      expect(ersterTag.nachtrag, isNull);
+      // Hier zieht der Plan des Dezembers die Nachzahlung ab.
+      expect(ersterTag.werte![11], 10200);
+    });
+
+    group('Monat ohne Summe', () {
+      // Summe Ende Oktober 9.800, November ohne vollständige Summe, Saldo
+      // November +400, Dezember +500.
+      Vorhersage mit(List<EinmaligerPosten> posten) => vorhersage(
+            planjahr: 2026,
+            stichtag: dezember,
+            offenAb: offenAb,
+            summen: const {10: 9800.0},
+            posten: posten,
+            einnahmen: [monatlich(400), (monatlich: 100, beginn: tag(2026, 12, 1), ende: null)],
+          );
+
+      test('ohne Posten: November 10.200, Dezember 10.700', () {
+        final v = mit(const []);
+        expect(v.werte![10], 10200);
+        expect(v.werte![11], 10700);
+      });
+
+      test('fällig im Oktober: November fortgeschrieben, Nachtrag im Dezember', () {
+        final v = mit([einmalig(tag(2026, 10, 15), -300)]);
+        expect(v.werte![9], 9800);
+        expect(v.werte![10], 10200);
+        expect(v.werte![11], 10400);
+        expect(v.nachtrag, (monat: tag(2026, 12, 1), anzahl: 1, summe: -300.0));
+      });
+
+      test('fällig im November: steckt in der Fortschreibung, kein Nachtrag', () {
+        final v = mit([einmalig(tag(2026, 11, 15), -300)]);
+        expect(v.werte![10], 9900);
+        expect(v.werte![11], 10400);
+        expect(v.nachtrag, isNull);
+      });
+
+      test('Monatsgrenze: 31.10. zählt, 01.11. nicht', () {
+        expect(mit([einmalig(tag(2026, 10, 31), -300)]).nachtrag, isNotNull);
+        expect(mit([einmalig(tag(2026, 11, 1), -300)]).nachtrag, isNull);
+      });
+    });
+
+    test('der Nachtrag wirkt im laufenden und in allen folgenden Monaten', () {
+      final v = vorhersage(
+        planjahr: 2026,
+        stichtag: tag(2026, 6, 15),
+        offenAb: tag(2026, 1, 1),
+        summen: const {5: 10000.0},
+        posten: [einmalig(tag(2026, 3, 10), -300)],
+      );
+      // Derselbe Posten als früherer: gleicher Plan, aber kein Nachtrag.
+      final ohne = vorhersage(
+        planjahr: 2026,
+        stichtag: tag(2026, 6, 15),
+        offenAb: tag(2026, 4, 1),
+        summen: const {5: 10000.0},
+        posten: [einmalig(tag(2026, 3, 10), -300)],
+      );
+      expect(ohne.nachtrag, isNull);
+      expect(v.nachtrag, (monat: tag(2026, 6, 1), anzahl: 1, summe: -300.0));
+      expect(v.werte![4], 10000);
+      expect(v.werte![5], 10200);
+      expect(v.werte![6], 10700);
+      expect(v.werte![11], 13200);
+      for (var i = 0; i < 12; i++) {
+        expect(v.werte![i], ohne.werte![i] - (i >= 5 ? 300 : 0), reason: 'Monat ${i + 1}');
+      }
+    });
+
+    test('ein Posten vor dem Planjahr zählt im laufenden Monat', () {
+      final v = dezemberMit([einmalig(tag(2025, 11, 20), -300)], ab: tag(2025, 9, 1));
+      expect(v.werte![11], 10200);
+      expect(v.nachtrag, (monat: tag(2026, 12, 1), anzahl: 1, summe: -300.0));
+    });
+
+    group('Vorjahresposten im neuen Planjahr', () {
+      // Planjahr 2027, Stichtag 10.02.2027, „offen ab“ 01.12.2026, Summe Ende
+      // Januar 10.000, Saldo Februar +500.
+      Vorhersage februarMit(List<EinmaligerPosten> posten) => vorhersage(
+            planjahr: 2027,
+            stichtag: tag(2027, 2, 10),
+            offenAb: tag(2026, 12, 1),
+            summen: const {1: 10000.0},
+            posten: posten,
+          );
+
+      test('im Dezember fällig, nicht bezahlt: Nachtrag im Februar', () {
+        final v = februarMit([einmalig(tag(2026, 12, 28), -300)]);
+        expect(v.werte![1], 10200);
+        expect(v.nachtrag, (monat: tag(2027, 2, 1), anzahl: 1, summe: -300.0));
+      });
+
+      test('im Januar bezahlt: steckt in der Summe', () {
+        final v = februarMit([
+          einmalig(tag(2026, 12, 28), -300, bezahlt: tag(2027, 1, 5), ist: -300),
+        ]);
+        expect(v.werte![1], 10500);
+        expect(v.nachtrag, isNull);
+      });
+
+      test('im Februar bezahlt: zählt im Plan des Februars', () {
+        final v = februarMit([einmalig(tag(2026, 12, 28), -300, bezahlt: tag(2027, 2, 3))]);
+        expect(v.werte![1], 10200);
+        expect(v.nachtrag, isNull);
+      });
+    });
+
+    test('Januar: keine Prognose, kein Nachtrag', () {
+      final v = vorhersage(
+        planjahr: 2027,
+        stichtag: tag(2027, 1, 15),
+        offenAb: tag(2026, 12, 1),
+        summen: const {1: 10000.0},
+        posten: [einmalig(tag(2026, 12, 28), -300)],
+      );
+      expect(v.werte, isNull);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('künftiges Planjahr: keine Prognose, kein Nachtrag', () {
+      final v = vorhersage(
+        planjahr: 2027,
+        stichtag: dezember,
+        offenAb: offenAb,
+        summen: const {11: 10000.0},
+        posten: [einmalig(tag(2026, 10, 15), -300)],
+      );
+      expect(v.werte, isNull);
+      expect(v.nachtrag, isNull);
+    });
+
+    test('vergangenes Planjahr: alle Monate aus den Summen, kein Nachtrag', () {
+      final summen = {for (var m = 1; m <= 12; m++) m: 1000.0 * m + 0.1};
+      final v = vorhersage(
+        planjahr: 2025,
+        stichtag: tag(2026, 3, 10),
+        offenAb: tag(2025, 1, 1),
+        summen: summen,
+        posten: [einmalig(tag(2025, 6, 1), -300)],
+      );
+      expect(v.nachtrag, isNull);
+      for (var i = 0; i < 12; i++) {
+        expect(bits(v.werte![i]), bits(summen[i + 1]!), reason: 'Monat ${i + 1}');
+      }
+    });
+
+    group('falsch datierter Haken', () {
+      // Abhaken seit dem 20.12.2026, Stichtag 21.12.2026. Die Nebenkosten
+      // wurden im November gezahlt und stecken in der Summe Ende November.
+      final heute = tag(2026, 12, 21);
+      final ab = tag(2026, 12, 20);
+      final faellig = tag(2026, 11, 14);
+
+      test('ohne Haken: früher, Dezember 10.500', () {
+        expect(
+          postenzustand(faelligAm: faellig, bezahltAm: null, stichtag: heute, offenAb: ab),
+          Postenzustand.frueher,
+        );
+        final v = dezemberMit([einmalig(faellig, -242.25)], stichtag: heute, ab: ab);
+        expect(v.werte![11], 10500);
+        expect(v.nachtrag, isNull);
+      });
+
+      test('mit dem heutigen Tag abgehakt: zählt doppelt, 10.257,75', () {
+        final v = dezemberMit(
+          [einmalig(faellig, -242.25, bezahlt: heute)],
+          stichtag: heute,
+          ab: ab,
+        );
+        expect(v.werte![11], 10257.75);
+      });
+
+      test('mit der Vorbelegung abgehakt: zählt einmal, 10.500', () {
+        final bezahlt = vorgabeBezahltAm(
+          faelligAm: faellig,
+          bezahltAm: null,
+          zustand: Postenzustand.frueher,
+          stichtag: heute,
+        );
+        expect(bezahlt, faellig);
+        final v = dezemberMit(
+          [einmalig(faellig, -242.25, bezahlt: bezahlt)],
+          stichtag: heute,
+          ab: ab,
+        );
+        expect(v.werte![11], 10500);
+        expect(v.nachtrag, isNull);
+      });
+    });
+
+    group('wann es keinen Nachtrag gibt', () {
+      final plan2026 = berechneJahresplan(
+        planjahr: 2026,
+        anfangssaldo: 0,
+        einnahmen: [monatlich(500)],
+      );
+      final summen = [for (var m = 1; m <= 12; m++) m == 11 ? 10000.0 : null];
+      final posten = <UeberfaelligerPosten>[(faelligAm: tag(2026, 10, 15), betrag: -300)];
+
+      test('mit allem, was es braucht, gibt es einen', () {
+        expect(
+          prognosenachtrag(plan2026, dezember, summen, posten),
+          (monat: tag(2026, 12, 1), anzahl: 1, summe: -300.0),
+        );
+      });
+
+      test('Planjahr nach dem Jahr des Stichtags', () {
+        expect(prognosenachtrag(plan2026, tag(2025, 12, 20), summen, posten), isNull);
+      });
+
+      test('noch kein Monat vorbei (Januar)', () {
+        expect(prognosenachtrag(plan2026, tag(2026, 1, 31), summen, posten), isNull);
+      });
+
+      test('alle zwölf Monate vorbei (vergangenes Planjahr)', () {
+        // Bei gleichem Jahr ist nie ein ganzes Planjahr vorbei; diesen Fall
+        // fängt deshalb schon der Vergleich der Jahre ab.
+        final alle = [for (var m = 1; m <= 12; m++) 10000.0];
+        expect(prognosenachtrag(plan2026, tag(2027, 1, 8), alle, posten), isNull);
+      });
+
+      test('kein vorbeigegangener Monat mit Summe', () {
+        expect(
+          prognosenachtrag(plan2026, dezember, List<double?>.filled(12, null), posten),
+          isNull,
+        );
+        // Eine Summe im laufenden Monat zählt nicht.
+        final nurDezember = [for (var m = 1; m <= 12; m++) m == 12 ? 10000.0 : null];
+        expect(prognosenachtrag(plan2026, dezember, nurDezember, posten), isNull);
+      });
+
+      test('kein Posten passt', () {
+        expect(prognosenachtrag(plan2026, dezember, summen, const []), isNull);
+        expect(
+          prognosenachtrag(plan2026, dezember, summen, [
+            (faelligAm: tag(2026, 12, 1), betrag: -300),
+            (faelligAm: tag(2027, 1, 5), betrag: -300),
+          ]),
+          isNull,
+        );
+      });
+
+      test('Uhrzeiten an Monats- und Jahresgrenzen ordnen nach dem Kalendertag', () {
+        expect(
+          prognosenachtrag(plan2026, DateTime.utc(2026, 12, 20, 18), summen, [
+            (faelligAm: DateTime.utc(2026, 11, 30, 23, 59), betrag: -300),
+            (faelligAm: DateTime.utc(2026, 12, 1, 0, 1), betrag: -90),
+          ]),
+          (monat: tag(2026, 12, 1), anzahl: 1, summe: -300.0),
+        );
+        expect(
+          prognosenachtrag(plan2026, dezember, summen, [
+            (faelligAm: DateTime(2025, 12, 31, 23, 30), betrag: -50),
+          ])?.anzahl,
+          1,
+        );
+      });
+
+      test('es braucht zwölf Monatssummen', () {
+        expect(() => prognosenachtrag(plan2026, dezember, [10000], posten), throwsArgumentError);
+      });
+    });
+
+    test('ohne überfällige Posten gleicht jeder Wert Bit für Bit dem bisherigen', () {
+      final plan = berechneJahresplan(
+        planjahr: 2026,
+        anfangssaldo: 1234.567,
+        einnahmen: [monatlich(4000.1)],
+        ausgaben: [monatlich(1200.3), monatlich(0.7)],
+        aufEigeneKonten: [monatlich(0.3)],
+        abrechnungen: [(faelligAm: tag(2026, 7, 14), betrag: -242.25, beruecksichtigen: true)],
+      );
+      final summenListen = <List<double?>>[
+        [for (var m = 1; m <= 12; m++) m == 5 ? 9876.543 + 0.1 + 0.2 : null],
+        [for (var m = 1; m <= 12; m++) m.isEven ? 1000.0 * m + 0.1 : null],
+        [for (var m = 1; m <= 12; m++) 333.3 * m],
+      ];
+      final stichtage = [
+        tag(2026, 1, 15),
+        tag(2026, 2, 1),
+        tag(2026, 6, 15),
+        tag(2026, 12, 31),
+        tag(2027, 1, 8),
+        tag(2025, 12, 20),
+      ];
+      // Überfällig, aber nach dem letzten Monat mit Summe fällig.
+      final nachDemLetzten = <UeberfaelligerPosten>[(faelligAm: tag(2026, 12, 31), betrag: -300)];
+      for (final summen in summenListen) {
+        for (final stichtag in stichtage) {
+          final grund = '$stichtag, $summen';
+          final bisher = bisherigePrognose(plan, stichtag, summen);
+          final ohne = berechneKontostandprognose(plan, stichtag, summen);
+          final leer = berechneKontostandprognose(plan, stichtag, summen, ueberfaellig: const []);
+          final unpassend =
+              berechneKontostandprognose(plan, stichtag, summen, ueberfaellig: nachDemLetzten);
+          if (bisher == null) {
+            expect([ohne, leer, unpassend], [null, null, null], reason: grund);
+            continue;
+          }
+          for (final werte in [ohne!, leer!, unpassend!]) {
+            expect([for (final w in werte) bits(w)], [for (final w in bisher) bits(w)],
+                reason: grund);
+          }
+        }
+      }
+    });
+  });
 }
 
 /// Ein Monat mit Giro und Tagesgeld: Gehalt 4.000, Miete 1.200,
@@ -972,3 +1387,94 @@ List<Buchung> sparmonatIst(int m) => [
       ausgabe(tag(2027, m, 12), 700),
       ausgabe(tag(2027, m, 20), 500),
     ];
+
+/// Ein einmaliger Posten mit Fälligkeit, geplantem Betrag, „bezahlt am“,
+/// tatsächlichem Betrag und „Im Plan berücksichtigen“.
+typedef EinmaligerPosten = ({
+  DateTime? faellig,
+  double betrag,
+  DateTime? bezahlt,
+  double? ist,
+  bool imPlan,
+});
+
+EinmaligerPosten einmalig(
+  DateTime? faellig,
+  double betrag, {
+  DateTime? bezahlt,
+  double? ist,
+  bool imPlan = true,
+}) =>
+    (faellig: faellig, betrag: betrag, bezahlt: bezahlt, ist: ist, imPlan: imPlan);
+
+typedef Vorhersage = ({List<double>? werte, Prognosenachtrag? nachtrag});
+
+/// Die Prognose, wie die App sie aus einmaligen Posten rechnet: Der Plan nimmt
+/// den wirksamen Tag und Betrag, nachgetragen werden die überfälligen Posten,
+/// die im Plan zählen. [summen] nennt je Monat (1 bis 12) die Summe der
+/// Konten; Monate ohne Eintrag haben keine. Ohne Angabe sind die Einnahmen
+/// 500 je Monat, sonst gibt es nichts.
+Vorhersage vorhersage({
+  required int planjahr,
+  required DateTime stichtag,
+  required DateTime? offenAb,
+  required Map<int, double> summen,
+  List<EinmaligerPosten> posten = const [],
+  List<PlanPosten>? einnahmen,
+}) {
+  final plan = berechneJahresplan(
+    planjahr: planjahr,
+    anfangssaldo: 0,
+    einnahmen: einnahmen ?? [monatlich(500)],
+    abrechnungen: [
+      for (final p in posten)
+        (
+          faelligAm: wirksamerTag(faelligAm: p.faellig, bezahltAm: p.bezahlt),
+          betrag: wirksamerBetrag(betrag: p.betrag, bezahltAm: p.bezahlt, istBetrag: p.ist),
+          beruecksichtigen: p.imPlan,
+        ),
+    ],
+  );
+  final ueberfaellig = <UeberfaelligerPosten>[
+    for (final p in posten)
+      if (p.imPlan &&
+          postenzustand(
+                faelligAm: p.faellig,
+                bezahltAm: p.bezahlt,
+                stichtag: stichtag,
+                offenAb: offenAb,
+              ) ==
+              Postenzustand.ueberfaellig)
+        (faelligAm: p.faellig!, betrag: p.betrag),
+  ];
+  final liste = [for (var m = 1; m <= 12; m++) summen[m]];
+  return (
+    werte: berechneKontostandprognose(plan, stichtag, liste, ueberfaellig: ueberfaellig),
+    nachtrag: prognosenachtrag(plan, stichtag, liste, ueberfaellig),
+  );
+}
+
+/// Die Bits einer Zahl – so fällt jeder Unterschied auf, auch der zwischen
+/// 0.0 und -0.0.
+int bits(double d) => (ByteData(8)..setFloat64(0, d)).getInt64(0);
+
+/// Die Prognose, wie sie ohne überfällige einmalige Posten gerechnet wurde –
+/// der Maßstab dafür, dass ohne sie jedes Bit gleich bleibt.
+List<double>? bisherigePrognose(Jahresplan plan, DateTime stichtag, List<double?> summen) {
+  final ist = anzahlIstMonate(plan.jahr, stichtag);
+  var mitSumme = false;
+  var vorwert = plan.anfangssaldo;
+  final werte = <double>[];
+  for (var i = 0; i < 12; i++) {
+    final summe = summen[i];
+    final m = plan.monate[i];
+    if (i < ist && summe != null) {
+      mitSumme = true;
+      vorwert = summe;
+    } else {
+      vorwert = vorwert + m.saldo + m.aufEigeneKonten;
+    }
+    werte.add(vorwert);
+  }
+  return mitSumme ? werte : null;
+}

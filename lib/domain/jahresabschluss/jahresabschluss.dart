@@ -10,7 +10,7 @@ const istMonateVollstaendig = 12;
 enum PlanIstArt {
   einnahmen('Einnahmen'),
   ausgaben('Ausgaben (laufend, Verträge, Kredite)'),
-  abrechnungen('Abrechnungen (Guthaben / Nachzahlungen)'),
+  abrechnungen('Einmalige Posten (Guthaben / Nachzahlungen)'),
   saldo('Saldo'),
   sparquote('Sparquote'),
   kontostand('Kontostand Jahresende (Plan)');

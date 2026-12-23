@@ -1,5 +1,5 @@
 // Der Jahreswechsel von 2026 auf 2027 als Ganzes: Abschluss, Übernahme der
-// Abrechnungen, Checkliste mit den gelieferten Werten 2027, Hinweis im
+// einmaligen Posten, Checkliste mit den gelieferten Werten 2027, Hinweis im
 // Dashboard, Jahresblatt, Rücknahme und Vorschau im Jahresplan – mit den
 // Anbietern der App, ohne einen davon zu ersetzen.
 import 'package:finanzplanung/data/db/datenbank.dart';
@@ -54,7 +54,7 @@ Future<AppDatenbank> _starte(WidgetTester tester) => starteApp(
     );
 
 /// „Jahr abschließen“ für 2026 mit vorläufiger Steuer, bis zum Vorschlag der
-/// Abrechnungen für 2027.
+/// einmaligen Posten für 2027.
 Future<void> _schliesseAb(WidgetTester tester) async {
   await _modul(tester, 'Jahresabschluss');
   expect(find.text('Jahresabschluss 2026'), findsOneWidget);
@@ -63,7 +63,7 @@ Future<void> _schliesseAb(WidgetTester tester) async {
   await tester.enterText(_feld('Steuer: Erstattung (+)'), '4.621,25');
   await _tippe(tester, find.text('Jahr abschließen').last);
   expect(find.text('Jahr 2026 abschließen'), findsNothing);
-  expect(find.text('Abrechnungen ins Jahr 2027 übernehmen'), findsOneWidget);
+  expect(find.text('Einmalige Posten ins Jahr 2027 übernehmen'), findsOneWidget);
 }
 
 Future<void> _oeffneJahresblatt(WidgetTester tester, String jahr) async {
@@ -94,13 +94,13 @@ void main() {
   final vorlaeufig2027 = geliefert.values.where((w) => w.vorlaeufig).length;
 
   testWidgets(
-      'nach dem Abschluss: Abrechnungen übernehmen, Aufgabe „parameter“ mit den gelieferten '
+      'nach dem Abschluss: einmalige Posten übernehmen, Aufgabe „parameter“ mit den gelieferten '
       'Werten, Hinweis „vorläufig“ bis zum Ergebnis', (tester) async {
     final db = await _starte(tester);
     final abrechnungen = await _lies(tester, () => db.select(db.abrechnungen).get());
 
-    // Nach dem Abschluss schlägt die App die Abrechnung des alten Jahres ein Jahr
-    // später vor und trägt sie ein.
+    // Nach dem Abschluss schlägt die App den einmaligen Posten des alten Jahres ein
+    // Jahr später vor und trägt ihn ein.
     await _schliesseAb(tester);
     expect(find.textContaining('14.11.2026 → 14.11.2027'), findsOneWidget);
     await _tippe(tester, find.text('Übernehmen'));
@@ -114,7 +114,7 @@ void main() {
     // gelieferten Werte 2027.
     await _bereich(tester, 'Checkliste');
     expect(find.text('Checkliste Jahreswechsel 2026/2027'), findsOneWidget);
-    expect(find.text('Abrechnung aus 2026 für 2027 eingetragen'), findsOneWidget);
+    expect(find.text('Einmaliger Posten aus 2026 für 2027 eingetragen'), findsOneWidget);
     // Ohne vorläufigen Wert gilt die Aufgabe als erkannt.
     expect(
       _aufgabe(

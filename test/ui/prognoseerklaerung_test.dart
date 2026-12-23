@@ -1,5 +1,7 @@
 // Die Erklärung der Zeile „Kontostand (Prognose)“ im Jahresplan, Wort für
-// Wort – mit und ohne Monate ohne Summe der Konten am Jahresanfang.
+// Wort – mit und ohne Monate ohne Summe der Konten am Jahresanfang, mit und
+// ohne überfällige einmalige Posten im laufenden Monat.
+import 'package:finanzplanung/domain/jahresplan/prognose.dart';
 import 'package:finanzplanung/ui/jahresplan/jahresplan_screen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -104,6 +106,65 @@ void main() {
         'die Summe deiner Konten (rechnerisch, Kreditkarte als Minus), danach fortgeschrieben '
         'mit dem Plan: Saldo plus Ausgaben auf eigene Konten.',
       );
+    });
+  });
+
+  group('mit überfälligen einmaligen Posten: ein Satz dahinter', () {
+    const bisApril = 'Bis Ende April die Summe deiner Konten (rechnerisch, Kreditkarte als '
+        'Minus), danach fortgeschrieben mit dem Plan: Saldo plus Ausgaben auf eigene Konten.';
+    final mai = DateTime.utc(2027, 5);
+
+    String? mitNachtrag(int anzahl, double summe) => prognoseerklaerung(
+          2027,
+          imMai,
+          summenAb(0),
+          nachtrag: (monat: mai, anzahl: anzahl, summe: summe),
+        );
+
+    test('ein Posten', () {
+      expect(
+        mitNachtrag(1, -300),
+        '$bisApril Im Mai zählt außerdem ein überfälliger einmaliger Posten mit '
+        '(-300,00\u00A0€).',
+      );
+    });
+
+    test('mehrere Posten, mit ihrer Summe', () {
+      expect(
+        mitNachtrag(2, -250),
+        '$bisApril Im Mai zählen außerdem 2 überfällige einmalige Posten mit '
+        '(-250,00\u00A0€).',
+      );
+    });
+
+    test('überwiegt ein Guthaben, steht die Summe mit Plus', () {
+      expect(
+        mitNachtrag(1, 50),
+        '$bisApril Im Mai zählt außerdem ein überfälliger einmaliger Posten mit '
+        '(+50,00\u00A0€).',
+      );
+    });
+
+    test('der Monat ist der des Nachtrags', () {
+      expect(
+        prognoseerklaerung(
+          2027,
+          imDezember,
+          summenAb(0),
+          nachtrag: (monat: DateTime.utc(2027, 12), anzahl: 3, summe: -1234.5),
+        ),
+        endsWith(' Im Dezember zählen außerdem 3 überfällige einmalige Posten mit '
+            '(-1.234,50\u00A0€).'),
+      );
+    });
+
+    test('ohne Nachtrag bleibt der Text Wort für Wort', () {
+      expect(prognoseerklaerung(2027, imMai, summenAb(0), nachtrag: null), bisApril);
+    });
+
+    test('ohne Erklärung auch kein Satz zum Nachtrag', () {
+      final Prognosenachtrag nachtrag = (monat: DateTime.utc(2027, 4), anzahl: 1, summe: -300);
+      expect(prognoseerklaerung(2027, imApril, summenAb(3), nachtrag: nachtrag), isNull);
     });
   });
 

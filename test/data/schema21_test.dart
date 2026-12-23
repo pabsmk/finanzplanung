@@ -96,7 +96,7 @@ void main() {
     final db = AppDatenbank(NativeDatabase.memory());
     addTearDown(db.close);
 
-    expect(Einstellung.values.last, Einstellung.benachrichtigungJeGruppe);
+    expect(Einstellung.values, contains(Einstellung.benachrichtigungJeGruppe));
     expect(Einstellung.benachrichtigungJeGruppe.vorgabe, '');
     await _erwarteLeer(db);
     expect(await db.einstellung(Einstellung.benachrichtigungJeGruppe), '');

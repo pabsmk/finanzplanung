@@ -18,6 +18,7 @@ import '../../data/db/datenbank.dart';
 import '../../data/konten_repository.dart';
 import '../../data/vertraege_repository.dart' show zahlungsartVertrag;
 import '../../data/zahlungen_repository.dart';
+import '../../domain/jahresplan/einmalige_posten.dart' show UeberfaelligerPosten;
 import '../../domain/jahresplan/prognose.dart';
 import '../../domain/konten/konten.dart';
 import '../../domain/konten/kontensumme.dart';
@@ -311,22 +312,52 @@ final anfangssaldoVergleichProvider = Provider<AsyncValue<Anfangssaldovergleich>
 
 /// Die Prognose des Kontostands an den zwölf Monatsenden des Planjahres
 /// (`berechneKontostandprognose`): vorbeigegangene Monate aus der Summe der
-/// Konten, danach mit dem Plan fortgeschrieben. Daten mit `null`, solange kein
-/// vorbeigegangener Monat eine vollständige Summe hat – etwa ohne Konto mit
-/// Anfangsstand.
+/// Konten, danach mit dem Plan fortgeschrieben; überfällige einmalige Posten
+/// im laufenden Monat. Daten mit `null`, solange kein vorbeigegangener Monat
+/// eine vollständige Summe hat – etwa ohne Konto mit Anfangsstand.
 final kontostandprognoseProvider = Provider<AsyncValue<List<double>?>>((ref) {
   final plan = ref.watch(jahresplanProvider);
   final konten = ref.watch(kontenjahrProvider);
+  final ueberfaellig = ref.watch(ueberfaelligePostenProvider);
   final stichtag = ref.watch(stichtagProvider);
-  final offen = nochNicht<List<double>?>([plan, konten]);
+  final offen = nochNicht<List<double>?>([plan, konten, ueberfaellig]);
   if (offen != null) return offen;
   final p = plan.requireValue;
   final k = konten.requireValue;
   // Beide lesen das Planjahr; nur derselbe Stand passt zusammen.
   if (p.jahr != k.jahr) return const AsyncLoading();
 
-  return AsyncData(berechneKontostandprognose(p, stichtag, k.summen));
+  return AsyncData(berechneKontostandprognose(
+    p,
+    stichtag,
+    k.summen,
+    ueberfaellig: _ueberfaellig(ueberfaellig.requireValue),
+  ));
 });
+
+/// Was überfällige einmalige Posten im laufenden Monat an der Prognose ändern
+/// (`prognosenachtrag`); Daten mit `null`, wenn nichts. Dieselben Quellen und
+/// dieselbe Prüfung des Jahres wie [kontostandprognoseProvider].
+final prognosenachtragProvider = Provider<AsyncValue<Prognosenachtrag?>>((ref) {
+  final plan = ref.watch(jahresplanProvider);
+  final konten = ref.watch(kontenjahrProvider);
+  final ueberfaellig = ref.watch(ueberfaelligePostenProvider);
+  final stichtag = ref.watch(stichtagProvider);
+  final offen = nochNicht<Prognosenachtrag?>([plan, konten, ueberfaellig]);
+  if (offen != null) return offen;
+  final p = plan.requireValue;
+  final k = konten.requireValue;
+  if (p.jahr != k.jahr) return const AsyncLoading();
+
+  return AsyncData(
+    prognosenachtrag(p, stichtag, k.summen, _ueberfaellig(ueberfaellig.requireValue)),
+  );
+});
+
+/// Die überfälligen Posten so, wie die Prognose sie braucht. Überfällig ist
+/// nur ein Posten mit Fälligkeit.
+List<UeberfaelligerPosten> _ueberfaellig(List<AbrechnungZeile> liste) =>
+    [for (final a in liste) (faelligAm: a.faelligAm!, betrag: a.betrag)];
 
 /// Die Überleitung zwischen der Summe der Konten und dem Haushaltsbuch im
 /// Planjahr (`ueberleitung`). Daten mit `null` genau dann, wenn es keine

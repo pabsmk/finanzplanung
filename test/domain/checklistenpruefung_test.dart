@@ -383,7 +383,7 @@ void main() {
         _abrechnung(7, 'Nebenkosten', DateTime.utc(2027, 11, 20)),
       ]);
       expect(_befund(p, 'abrechnungen'),
-          (erkannt: true, text: 'Alle 3 Abrechnungen aus 2026 für 2027 eingetragen'));
+          (erkannt: true, text: 'Alle 3 einmaligen Posten aus 2026 für 2027 eingetragen'));
     });
 
     test('mit einer einzigen in der Einzahl', () {
@@ -392,7 +392,7 @@ void main() {
         _abrechnung(2, 'Strom', DateTime.utc(2027, 3, 15)),
       ]);
       expect(_befund(p, 'abrechnungen'),
-          (erkannt: true, text: 'Abrechnung aus 2026 für 2027 eingetragen'));
+          (erkannt: true, text: 'Einmaliger Posten aus 2026 für 2027 eingetragen'));
     });
 
     test('ohne Vorlage im Plan weder erkannt noch Befund', () {

@@ -7,6 +7,7 @@ import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
 import '../../data/posten_repository.dart';
 import '../../domain/jahresplan/eigene_konten.dart';
+import '../../domain/jahresplan/einmalige_posten.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
 import '../haushaltsbuch/konten_anbieter.dart';
@@ -18,7 +19,7 @@ final abrechnungenRepositoryProvider = Provider<AbrechnungenRepository>(
   (ref) => AbrechnungenRepository(ref.watch(datenbankProvider)),
 );
 
-/// Die einmaligen Abrechnungen nach Fälligkeit.
+/// Die einmaligen Posten nach Fälligkeit.
 final abrechnungenProvider = StreamProvider<List<AbrechnungZeile>>(
   (ref) => ref.watch(abrechnungenRepositoryProvider).beobachteAbrechnungen(),
 );
@@ -75,9 +76,19 @@ final _planeingabenProvider = Provider<AsyncValue<_Planeingaben>>((ref) {
           letzteRate: k.stand.letzteRate,
         ),
     ],
+    // Ein bezahlter Posten zählt im Monat der Zahlung mit dem tatsächlichen
+    // Betrag; ohne „bezahlt am“ wie geplant.
     abrechnungen: [
       for (final a in abrechnungen.requireValue)
-        (faelligAm: a.faelligAm, betrag: a.betrag, beruecksichtigen: a.beruecksichtigen),
+        (
+          faelligAm: wirksamerTag(faelligAm: a.faelligAm, bezahltAm: a.bezahltAm),
+          betrag: wirksamerBetrag(
+            betrag: a.betrag,
+            bezahltAm: a.bezahltAm,
+            istBetrag: a.istBetrag,
+          ),
+          beruecksichtigen: a.beruecksichtigen,
+        ),
     ],
     // Ausgaben und Verträge mit Zielkonto: Ein Vertrag, der nicht zählt, hat
     // schon keine Abschnitte.
@@ -181,4 +192,88 @@ final _abgeschlosseneJahreProvider = StreamProvider<Set<int>>(
   (ref) => JahresabschlussRepository(ref.watch(datenbankProvider))
       .beobachteJahre()
       .map((jahre) => {for (final j in jahre) j.jahr}),
+);
+
+/// Der Tag, an dem die App das Abhaken zum ersten Mal kannte (Einstellung
+/// „einmalig_offen_ab“): Nur ein Posten, der an ihm oder danach fällig war,
+/// kann überfällig werden; einer, der vorher fällig war, gilt als vergangen –
+/// auch nach diesem Tag. Daten mit `null`, wenn er fehlt
+/// oder kein Kalendertag ist: Dann ist kein Posten überfällig. Lädt oder
+/// scheitert, solange die Einstellungen laden, neu laden oder nicht zu lesen
+/// sind: Ein Strom behält beim Neuaufbau seinen alten Wert, der nach dem
+/// Wiederherstellen oder einem Ordnerwechsel zur vorigen Datenbank gehört.
+final einmaligOffenAbProvider = Provider<AsyncValue<DateTime?>>((ref) {
+  final einstellungen = ref.watch(einstellungenProvider);
+  final offen = nochNicht<DateTime?>([einstellungen]);
+  if (offen != null) return offen;
+  if (einstellungen.isLoading) return const AsyncLoading();
+  return AsyncData(
+    offenAbAusText(einstellungen.requireValue[Einstellung.einmaligOffenAb.schluessel]),
+  );
+});
+
+/// Der Zustand des einmaligen Postens [a] am [stichtag], mit [offenAb] als Tag,
+/// an dem die App das Abhaken zum ersten Mal kannte.
+Postenzustand zustandVon(
+  AbrechnungZeile a, {
+  required DateTime stichtag,
+  required DateTime? offenAb,
+}) =>
+    postenzustand(
+      faelligAm: a.faelligAm,
+      bezahltAm: a.bezahltAm,
+      stichtag: stichtag,
+      offenAb: offenAb,
+    );
+
+/// Je Nummer eines einmaligen Postens sein Zustand am Stichtag. Alle Stellen,
+/// die einen Zustand zeigen oder danach filtern, lesen ihn hier.
+///
+/// Lädt auch, solange die Posten neu laden: Ihr alter Wert gehört nach dem
+/// Wiederherstellen oder einem Ordnerwechsel zur vorigen Datenbank. Mit dem
+/// Tag „offen ab“ der neuen beurteilt, hieße ein Posten überfällig, der es in
+/// keiner der beiden ist.
+final postenzustaendeProvider = Provider<AsyncValue<Map<int, Postenzustand>>>((ref) {
+  final abrechnungen = ref.watch(abrechnungenProvider);
+  final offenAb = ref.watch(einmaligOffenAbProvider);
+  final stichtag = ref.watch(stichtagProvider);
+  final offen = nochNicht<Map<int, Postenzustand>>([abrechnungen, offenAb]);
+  if (offen != null) return offen;
+  if (abrechnungen.isLoading) return const AsyncLoading();
+  final tag = offenAb.requireValue;
+  return AsyncData({
+    for (final a in abrechnungen.requireValue)
+      a.id: zustandVon(a, stichtag: stichtag, offenAb: tag),
+  });
+});
+
+/// Die überfälligen einmaligen Posten, die im Plan zählen, nach Fälligkeit,
+/// dann Nummer. Nicht berücksichtigte fehlen: Sie gehen weder in die Prognose
+/// noch in den Hinweis der Startseite ein.
+final ueberfaelligePostenProvider = Provider<AsyncValue<List<AbrechnungZeile>>>((ref) {
+  final abrechnungen = ref.watch(abrechnungenProvider);
+  final zustaende = ref.watch(postenzustaendeProvider);
+  final offen = nochNicht<List<AbrechnungZeile>>([abrechnungen, zustaende]);
+  if (offen != null) return offen;
+  final z = zustaende.requireValue;
+  final liste = [
+    for (final a in abrechnungen.requireValue)
+      if (a.beruecksichtigen && z[a.id] == Postenzustand.ueberfaellig) a,
+  ];
+  // Überfällig heißt: mit Fälligkeit.
+  liste.sort((a, b) {
+    final tag = a.faelligAm!.compareTo(b.faelligAm!);
+    return tag != 0 ? tag : a.id.compareTo(b.id);
+  });
+  return AsyncData(liste);
+});
+
+/// Anzahl und Summe der überfälligen einmaligen Posten, die im Plan zählen –
+/// für die Startseite.
+final ueberfaelligePostenZaehlungProvider = Provider<AsyncValue<Postensumme>>(
+  (ref) => ref.watch(ueberfaelligePostenProvider).whenData(
+        (liste) => ueberfaelligeSumme([
+          for (final a in liste) (faelligAm: a.faelligAm!, betrag: a.betrag),
+        ]),
+      ),
 );

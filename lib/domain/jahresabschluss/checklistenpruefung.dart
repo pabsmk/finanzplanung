@@ -173,8 +173,8 @@ Checklistenpruefung pruefeCheckliste({
       erkannt(
         'abrechnungen',
         imPlan.length == 1
-            ? 'Abrechnung aus $jahr für $folgejahr eingetragen'
-            : 'Alle ${imPlan.length} Abrechnungen aus $jahr für $folgejahr eingetragen',
+            ? 'Einmaliger Posten aus $jahr für $folgejahr eingetragen'
+            : 'Alle ${imPlan.length} einmaligen Posten aus $jahr für $folgejahr eingetragen',
       );
     } else if (fehlend > 0) {
       offen('abrechnungen', '$fehlend aus $jahr noch nicht für $folgejahr eingetragen');

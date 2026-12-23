@@ -10,6 +10,7 @@ import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/domain/termine/erinnerungen.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:finanzplanung/domain/termine/zahltermine.dart';
+import 'package:finanzplanung/domain/vertraege/zahlungscheck.dart';
 import 'package:finanzplanung/ui/termine/benachrichtigungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
@@ -426,6 +427,90 @@ void main() {
       ));
       expect(beitrag.art!.abhakbar, isFalse);
       expect(beitrag.bereich, 'Verträge');
+    });
+
+    group('„Beitrag fällig“ mit der Toleranz des Zahlungschecks', () {
+      // Die Kfz-Versicherung zahlte zuletzt am 02.01.2026; ihr Zahltag ist der
+      // 02.01.2027. Die Toleranz der Mappe ist die Vorgabe von 7 Tagen.
+      final zahltag = tag(2027, 1, 2);
+
+      /// Termin und Zahlungscheck der Kfz-Versicherung am Tag [am].
+      Future<(Termin, Zahlungscheck)> kfzAm(DateTime am) async {
+        container?.dispose();
+        anbieter(am: am);
+        final liste = await wert(terminlisteProvider);
+        final termin = liste.termine
+            .singleWhere((t) => t.eintrag.bezeichnung.startsWith('Beitrag fällig: Kfz'));
+        final kfz = (await wert(vertragsuebersichtProvider))
+            .singleWhere((v) => v.vertrag.name == 'Kfz-Versicherung');
+        return (termin, kfz.zahlungen.check);
+      }
+
+      test('am 7. Tag nach dem Zahltag noch dringend, der Zahlungscheck mahnt nicht', () async {
+        final (termin, check) = await kfzAm(tag(2027, 1, 9));
+        expect(termin.datum, zahltag);
+        expect(termin.tage, -7);
+        expect(termin.eintrag.toleranzTage, 7);
+        expect(termin.dringlichkeit, Dringlichkeit.dringend);
+        expect(check, isNot(Zahlungscheck.ueberfaellig));
+      });
+
+      test('am 8. Tag überfällig – am selben Tag wie der Zahlungscheck', () async {
+        final (termin, check) = await kfzAm(tag(2027, 1, 10));
+        expect(termin.datum, zahltag);
+        expect(termin.tage, -8);
+        expect(termin.dringlichkeit, Dringlichkeit.ueberfaellig);
+        expect(check, Zahlungscheck.ueberfaellig);
+      });
+
+      test('mit Toleranz 0 am Zahltag dringend, am Tag danach überfällig wie der Check',
+          () async {
+        await db.setzeEinstellung(Einstellung.toleranzZahlungTage, '0');
+        final (amZahltag, checkAmZahltag) = await kfzAm(zahltag);
+        expect(amZahltag.tage, 0);
+        expect(amZahltag.eintrag.toleranzTage, 0);
+        expect(amZahltag.dringlichkeit, Dringlichkeit.dringend);
+        expect(checkAmZahltag, isNot(Zahlungscheck.ueberfaellig));
+
+        final (danach, checkDanach) = await kfzAm(tag(2027, 1, 3));
+        expect(danach.datum, zahltag);
+        expect(danach.tage, -1);
+        expect(danach.dringlichkeit, Dringlichkeit.ueberfaellig);
+        expect(checkDanach, Zahlungscheck.ueberfaellig);
+      });
+
+      test('eine geänderte Toleranz wirkt sofort, ohne die Anbieter neu aufzubauen', () async {
+        final (vorher, _) = await kfzAm(tag(2027, 1, 9));
+        expect(vorher.dringlichkeit, Dringlichkeit.dringend);
+
+        final fertig = Completer<Termin>();
+        final abo = container!.listen<AsyncValue<Terminliste>>(terminlisteProvider, (_, neu) {
+          if (!neu.hasValue || fertig.isCompleted) return;
+          final kfz = neu.requireValue.termine
+              .where((t) => t.eintrag.bezeichnung.startsWith('Beitrag fällig: Kfz'));
+          if (kfz.length == 1 && kfz.single.eintrag.toleranzTage == 6) {
+            fertig.complete(kfz.single);
+          }
+        });
+        addTearDown(abo.close);
+
+        await db.setzeEinstellung(Einstellung.toleranzZahlungTage, '6');
+        final nachher = await fertig.future.timeout(const Duration(seconds: 10));
+        expect(nachher.tage, -7);
+        expect(nachher.dringlichkeit, Dringlichkeit.ueberfaellig);
+      });
+
+      test('mit Toleranz 40 bis zum Ende der Rückschau dringend, dann der nächste Zahltag',
+          () async {
+        await db.setzeEinstellung(Einstellung.toleranzZahlungTage, '40');
+        final (amEnde, _) = await kfzAm(tag(2027, 2, 1));
+        expect(amEnde.datum, zahltag);
+        expect(amEnde.tage, -30);
+        expect(amEnde.dringlichkeit, Dringlichkeit.dringend);
+
+        final (danach, _) = await kfzAm(tag(2027, 2, 2));
+        expect(danach.datum, tag(2028, 1, 2));
+      });
     });
   });
 }

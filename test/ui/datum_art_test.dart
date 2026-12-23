@@ -327,6 +327,30 @@ void main() {
       expect(await ablesungen(tester, db), ['31.12.2027']);
       await beendeApp(tester);
     });
+
+    for (final (eingabe, erwartet) in [('31.12.', '31.12.2026'), ('2.1.', '02.01.2027')]) {
+      testWidgets('„Bezahlt am“ eines einmaligen Postens: „$eingabe“ ist der $erwartet',
+          (tester) async {
+        final db = await starteApp(tester, uhr: _januar);
+        await _tippe(tester, find.text('Jahresplan'));
+        await _tippe(tester, find.text('Neuer einmaliger Posten'));
+        await tester.enterText(_feld('Bezeichnung'), 'Heizkosten');
+        await tester.enterText(_feld('Geplanter Betrag'), '240');
+        await tester.enterText(_feld('Fällig am'), '15.12.2026');
+        // Gespeichert mit Enter, solange die Kurzform noch nicht ausgeschrieben
+        // ist.
+        await tester.enterText(_feld('Bezahlt am'), eingabe);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(Dialog), findsNothing);
+        final posten = (await tester.runAsync(() => db.select(db.abrechnungen).get()))!;
+        expect([for (final a in posten) (a.name, datumText(a.bezahltAm!), a.istBetrag)], [
+          ('Heizkosten', erwartet, null),
+        ]);
+        await beendeApp(tester);
+      });
+    }
   });
 
   group('Termine: „15.1.“ am 20.12.2026 ist der 15.01.2027', () {
@@ -423,12 +447,12 @@ void main() {
   });
 
   group('Frei: „31.12.“ am 02.01.2027 bleibt im Jahr des Stichtags', () {
-    testWidgets('Fällig am einer erwarteten Abrechnung', (tester) async {
+    testWidgets('Fällig am eines erwarteten einmaligen Postens', (tester) async {
       final db = await starteApp(tester, uhr: _januar);
       await _tippe(tester, find.text('Jahresplan'));
-      await _tippe(tester, find.text('Neue Abrechnung'));
-      await tester.enterText(_feld('Abrechnung'), 'Nebenkosten');
-      await tester.enterText(_feld('Betrag'), '240');
+      await _tippe(tester, find.text('Neuer einmaliger Posten'));
+      await tester.enterText(_feld('Bezeichnung'), 'Nebenkosten');
+      await tester.enterText(_feld('Geplanter Betrag'), '240');
       await tester.enterText(_feld('Fällig am'), '31.12.');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
@@ -438,6 +462,8 @@ void main() {
       expect([for (final a in abrechnungen) (a.name, datumText(a.faelligAm!))], [
         ('Nebenkosten', '31.12.2027'),
       ]);
+      // Nicht abgehakt.
+      expect(abrechnungen.single.bezahltAm, isNull);
       await beendeApp(tester);
     });
   });

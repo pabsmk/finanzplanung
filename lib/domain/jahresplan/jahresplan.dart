@@ -12,6 +12,9 @@ typedef PlanVertrag = ({double monatlich, DateTime? beginn, DateTime? ende});
 typedef PlanKredit = ({double monatsrate, DateTime ersteRate, DateTime letzteRate});
 
 /// Einmalige Abrechnung (tblAbrechnungen): Guthaben positiv, Nachzahlung negativ.
+///
+/// Für einen bezahlten Posten übergibt der Aufrufer als `faelligAm` den Tag der
+/// Zahlung und als `betrag` den tatsächlichen Betrag.
 typedef Abrechnung = ({DateTime? faelligAm, double betrag, bool beruecksichtigen});
 
 /// Zahlung auf einen Vertrag oder Kredit (tblZahlungen).
@@ -41,7 +44,8 @@ class JahresplanMonat {
   final double vertraege;
   final double kreditraten;
 
-  /// Guthaben (+) und Nachzahlungen (–), die in diesem Monat fällig sind.
+  /// Guthaben (+) und Nachzahlungen (–), die in diesem Monat zählen: offene in
+  /// dem ihrer Fälligkeit, bezahlte in dem der Zahlung.
   final double abrechnungen;
 
   /// Der Teil der Ausgaben dieses Monats, der auf eines der eigenen Konten
@@ -111,9 +115,10 @@ class Jahresplan {
 /// Berechnet den Jahresplan für [planjahr].
 ///
 /// Der Plan verteilt jährliche und vierteljährliche Beträge gleichmäßig auf
-/// die Monate (Monatswerte). Abrechnungen zählen im Monat ihrer Fälligkeit –
-/// in jedem Monat; die Finanzmappe wertet sie wegen eines Formelfehlers nur
-/// im Januar, Juni und November aus.
+/// die Monate (Monatswerte). Abrechnungen zählen im Monat ihrer Fälligkeit,
+/// bezahlte im Monat der Zahlung (siehe [Abrechnung]) – in jedem Monat; die
+/// Finanzmappe wertet sie wegen eines Formelfehlers nur im Januar, Juni und
+/// November aus.
 ///
 /// [aufEigeneKonten] sind Abschnitte von Ausgaben und Verträgen, die zugleich
 /// in [ausgaben] bzw. [vertraege] stehen, deren Geld aber auf einem eigenen

@@ -545,7 +545,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
     final vonHand = (einnahmen - quelle.einnahmen).abs() >= _cent ||
         (ausgaben - quelle.ausgaben).abs() >= _cent;
     final erklaerung = switch (_quelle) {
-      Archivquelle.plan => 'Einnahmen und Ausgaben laut Plan, Abrechnungen eingerechnet.',
+      Archivquelle.plan => 'Einnahmen und Ausgaben laut Plan, einmalige Posten eingerechnet.',
       Archivquelle.ist =>
         'Buchungen und Zahlungen aller zwölf Monate. Monate ohne Ist-Daten zählen mit 0 €.',
       Archivquelle.istPlusPlan => 'Monate mit Buchungen aus dem Ist, die übrigen aus dem Plan.',

@@ -419,7 +419,7 @@ void main() {
       expect(_chip('Ist + Plan'), findsNothing);
       expect(find.text('12 Monate ohne Ist-Daten'), findsOneWidget);
       expect(
-        find.text('Einnahmen und Ausgaben laut Plan, Abrechnungen eingerechnet. Vorgeschlagen: '
+        find.text('Einnahmen und Ausgaben laut Plan, einmalige Posten eingerechnet. Vorgeschlagen: '
             'Plan – noch kein Monat hat Ist-Daten.'),
         findsOneWidget,
       );

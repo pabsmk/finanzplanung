@@ -538,8 +538,10 @@ class Sicherungsdienst {
   }
 
   /// Öffnet die Datei [datei] als Datenbank der App – nebenher, wie die App
-  /// ihre eigene öffnet. Tests ersetzen das, um das Umstellen zu stören.
-  AppDatenbank oeffne(File datei) => AppDatenbank(NativeDatabase.createInBackground(datei));
+  /// ihre eigene öffnet, mit der Uhr des Dienstes. Tests ersetzen das, um das
+  /// Umstellen zu stören.
+  AppDatenbank oeffne(File datei) =>
+      AppDatenbank(NativeDatabase.createInBackground(datei), uhr: _uhr);
 
   /// Bereitet vor, die Datenbankdatei [hauptdatei] durch den Stand aus [s] zu
   /// ersetzen: Die Sicherung wird neben die Datenbank kopiert, auf Schäden
@@ -628,7 +630,8 @@ class Sicherungsdienst {
 
   /// Öffnet die Kopie [teil] einmal als Datenbank der App: Dabei stellt sich
   /// eine ältere um, solange die Datenbank der App noch unberührt ist –
-  /// scheitert es, ist nichts geschehen.
+  /// scheitert es, ist nichts geschehen. Einstellungen, die der Sicherung
+  /// fehlen, entstehen dabei mit dem Tag von heute.
   Future<void> _bringeAufStand(String teil, Map<Einstellung, String> einstellungen) async {
     final db = oeffne(File(teil));
     try {

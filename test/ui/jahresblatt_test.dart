@@ -180,7 +180,7 @@ void main() {
     for (final kopf in ['Position', 'Plan', 'Ist', 'Abweichung']) {
       expect(find.text(kopf), findsWidgets, reason: kopf);
     }
-    expect(_wert('Abrechnungen', euro(-300)), findsOneWidget);
+    expect(_wert('Einmalige Posten', euro(-300)), findsOneWidget);
     expect(find.text('+${euro(1200)}'), findsOneWidget);
     expect(find.text('+${euro(1500)}'), findsOneWidget);
     expect(find.text(euro(60000)), findsOneWidget);

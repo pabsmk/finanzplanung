@@ -78,8 +78,8 @@ const checkliste = [
   ),
   Checklistenaufgabe(
     'abrechnungen',
-    'Abrechnungen: erwartete fürs neue Jahr eintragen',
-    'z. B. Nebenkosten, Strom, Steuererstattung – erledigte stehen lassen, sie gehören zum '
+    'Einmalige Posten: erwartete fürs neue Jahr eintragen',
+    'z. B. Nebenkosten, Strom, Steuererstattung – die alten stehen lassen, sie gehören zum '
         'alten Jahr',
     modul: Modul.jahresplan,
     nachAbschluss: true,

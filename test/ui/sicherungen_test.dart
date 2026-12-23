@@ -15,6 +15,7 @@ import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
 
@@ -590,6 +591,8 @@ void main() {
       await beendeApp(tester);
 
       await mitZuletzt('2026-11-19T08:00:00');
+      // Grün steht die Zeile erst aufgeklappt da.
+      await klappeHinweiseAuf(tester);
       expect(
         tester.widget<StatusChip>(find.widgetWithText(StatusChip, 'vor 14 Tagen')).typ,
         StatusTyp.positiv,
