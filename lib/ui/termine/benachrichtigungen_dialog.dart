@@ -90,8 +90,9 @@ class _BenachrichtigungenDialogState extends ConsumerState<BenachrichtigungenDia
     }
     // Gleich bei Windows nachziehen – auch wenn die App direkt danach geschlossen wird.
     final dienst = ref.read(benachrichtigungsdienstProvider);
-    final termine = ref.read(erinnerungstermineProvider).value?.termine;
-    // Ohne geladene Wahl je Gruppe wäre der Plan falsch; dann gleicht die App selbst ab.
+    final termine = ref.read(vormerktermineProvider).value?.termine;
+    // Ohne geladene Wahl je Gruppe oder solange noch ein Steuerjahr rechnet, wäre der Plan
+    // falsch; dann gleicht die App selbst ab.
     if (dienst.verfuegbar && (!_aktiv || (_geladen && termine != null))) {
       try {
         // Ausgeschaltet ist der Plan leer, auch wenn die Termine noch laden.
@@ -186,6 +187,8 @@ class _BenachrichtigungenDialogState extends ConsumerState<BenachrichtigungenDia
   Widget build(BuildContext context) {
     final verfuegbar = ref.watch(benachrichtigungsdienstProvider).verfuegbar;
     final termine = ref.watch(erinnerungstermineProvider).value?.termine;
+    // Gelesen wird er erst beim Speichern; so ist er dann schon geladen.
+    ref.watch(vormerktermineProvider);
     const gruppen = Termingruppe.values;
 
     return Dialograhmen(

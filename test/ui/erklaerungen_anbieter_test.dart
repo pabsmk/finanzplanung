@@ -1,0 +1,1028 @@
+// Die Erklärungen je Steuerjahr: Stand, Pflicht, Frist, Bescheid und was über
+// alle Jahre hinweg offen ist.
+import 'dart:async';
+
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/posten_repository.dart';
+import 'package:finanzplanung/data/steuererklaerungen_repository.dart';
+import 'package:finanzplanung/domain/parameter/parametersatz.dart';
+import 'package:finanzplanung/domain/steuer/abgabe.dart';
+import 'package:finanzplanung/domain/steuer/erklaerung.dart';
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
+import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
+import 'package:finanzplanung/ui/jahresplan/jahresplan_anbieter.dart';
+import 'package:finanzplanung/ui/posten/posten_anbieter.dart';
+import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
+import 'package:flutter/widgets.dart' show ErrorWidget, Placeholder;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+
+import 'mappe_daten.dart';
+import 'steuerumgebung.dart';
+import 'test_app.dart' show beendeApp, starteApp;
+
+/// Ein Jahr ohne einen einzigen Steuerparameter: Es lässt sich nicht rechnen.
+Override ohneParameter(int jahr) => parameterjahrProvider(jahr).overrideWithValue(
+      AsyncData(Parameterjahr(
+        satz: Parametersatz(jahr, const {}),
+        stand: jahr,
+        anzahl: 0,
+        ohneStand: 0,
+        vorlaeufig: 0,
+      )),
+    );
+
+SteuererklaerungenCompanion abgegeben(DateTime am, {bool? beratung, String notiz = ''}) =>
+    SteuererklaerungenCompanion(
+      abgegebenAm: Value(am),
+      beratung: Value(beratung),
+      notiz: Value(notiz),
+    );
+
+/// Eine bei der Abgabe festgehaltene Schätzung.
+SteuererklaerungenCompanion mitSchaetzung(double ergebnis, {bool vorlaeufig = false}) =>
+    SteuererklaerungenCompanion(
+      abgegebenAm: Value(tag(2027, 3, 1)),
+      schaetzungAm: Value(tag(2027, 3, 1)),
+      schaetzungErgebnis: Value(ergebnis),
+      schaetzungZve: const Value(1),
+      schaetzungEinkommensteuer: const Value(2),
+      schaetzungSoli: const Value(3),
+      schaetzungKirchensteuer: const Value(4),
+      schaetzungAbgeltungsteuer: const Value(5),
+      schaetzungBereitsGezahlt: const Value(6),
+      schaetzungVorlaeufig: Value(vorlaeufig),
+    );
+
+void main() {
+  late Steuerumgebung u;
+  final sommer2027 = tag(2027, 6, 1);
+
+  setUp(() async {
+    u = Steuerumgebung();
+    await u.vorbereiten();
+  });
+  tearDown(() => u.schliesse());
+
+  Future<Erklaerungsjahr> jahr(int jahr, {DateTime? stichtag, List<Override> dazu = const []}) {
+    u.starte(stichtag: stichtag ?? sommer2027, dazu: dazu);
+    return u.wert(erklaerungsjahrProvider(jahr));
+  }
+
+  Future<OffeneErklaerungen> offene(DateTime stichtag, {List<Override> dazu = const []}) async {
+    u.starte(stichtag: stichtag, dazu: dazu);
+    return (await u.sobald(
+            offeneErklaerungenProvider, (w) => w.hasValue && w.requireValue.vollstaendig))
+        .requireValue;
+  }
+
+  List<String> kennungen(OffeneErklaerungen o) => [for (final l in o.offen) l.kennung];
+
+  String kennung(int jahr, Belegperson person) =>
+      erklaerungskennung((steuerjahr: jahr, person: person));
+
+  /// Markus und Petra mit getrennten Erklärungen und je einem Arbeitslohn.
+  Future<void> zuZweit({List<int> jahre = const [2026]}) async {
+    await u.namen();
+    await u.einstellungForm(Steuerform.unverheiratet);
+    for (final j in jahre) {
+      await u.lohn(j, p1);
+      await u.lohn(j, p2, brutto: 30000, steuer: 3000);
+    }
+  }
+
+  Future<void> allein({List<int> jahre = const [2026]}) async {
+    await u.einstellungForm(Steuerform.allein);
+    for (final j in jahre) {
+      await u.lohn(j, p1);
+    }
+  }
+
+  group('ein Jahr', () {
+    test('je Form eine oder zwei Erklärungen, Namen nur bei zweien', () async {
+      await zuZweit();
+      for (final f in Steuerform.values) {
+        await u.einstellungForm(f);
+        final j = await jahr(2026);
+        expect(j.form, f);
+        expect([for (final l in j.lagen) l.schluessel.person], f.erklaerungspersonen);
+        expect([for (final l in j.lagen) l.name],
+            f.zweiErklaerungen ? ['Markus', 'Petra'] : [null]);
+        expect([for (final l in j.lagen) (l.stand, l.offen, l.erwartet)],
+            everyElement((Erklaerungsstand.offen, true, true)));
+        expect((j.formGesperrt, j.formAngenommen), (false, false));
+      }
+    });
+
+    test('die gemeinsame Erklärung der Beispieldaten trifft die Schätzung auf das Bit', () async {
+      await ladeMappe(u.db);
+      final j = await jahr(2026);
+      final s = await u.wert(steueruebersichtFuerProvider(2026));
+      expect(j.lagen, hasLength(1));
+      expect(j.erwartetesErgebnis, s.schaetzung.erstattung);
+      expect(await u.wert(erwartetesSteuerergebnisProvider(2026)), s.schaetzung.erstattung);
+      expect(j.lagen.single.pflicht.gruende, [Pflichtgrund.nebeneinkuenfte]);
+      expect((j.lagen.single.frist, j.lagen.single.fristAbweichend), (tag(2027, 8, 2), false));
+    });
+
+    test('Fristen: freiwillig, mit Pflicht, mit Beratung und von Hand', () async {
+      await allein(jahre: [2026, 2027]);
+      Future<DateTime?> frist(int j) async => (await jahr(j)).lagen.single.frist;
+      expect(await frist(2026), tag(2030, 12, 31));
+      await u.erklaerung(
+          2026, gemeinsam, const SteuererklaerungenCompanion(abgabepflicht: Value('pflicht')));
+      await u.erklaerung(
+          2027, gemeinsam, const SteuererklaerungenCompanion(abgabepflicht: Value('pflicht')));
+      expect((await frist(2026), await frist(2027)), (tag(2027, 8, 2), tag(2028, 7, 31)));
+      await u.db.update(u.db.steuererklaerungen).write(
+          const SteuererklaerungenCompanion(beratung: Value(true)));
+      expect(await frist(2026), tag(2028, 2, 29));
+      await u.db.update(u.db.steuererklaerungen).write(
+          SteuererklaerungenCompanion(fristAbweichend: Value(tag(2027, 10, 15))));
+      final l = (await jahr(2026)).lagen.single;
+      expect((l.frist, l.fristAbweichend), (tag(2027, 10, 15), true));
+    });
+
+    test('Beratung: eigene Angabe, sonst die letzte frühere derselben Person, sonst nein',
+        () async {
+      await zuZweit(jahre: [2026, 2027, 2028]);
+      await u.erklaerung(2026, p1, const SteuererklaerungenCompanion(beratung: Value(true)));
+      List<(bool, bool)> beratung(Erklaerungsjahr j) =>
+          [for (final l in j.lagen) (l.beratung, l.beratungAusVorjahr)];
+      expect(beratung(await jahr(2026)), [(true, false), (false, false)]);
+      expect(beratung(await jahr(2027)), [(true, true), (false, false)]);
+      // Das leere Jahr dazwischen unterbricht sie nicht.
+      expect(beratung(await jahr(2028)), [(true, true), (false, false)]);
+      await u.erklaerung(2027, p1, const SteuererklaerungenCompanion(beratung: Value(false)));
+      expect(beratung(await jahr(2027)), [(false, false), (false, false)]);
+      // Die spätere Angabe löst die frühere ab.
+      expect(beratung(await jahr(2028)), [(false, true), (false, false)]);
+      expect(beratung(await jahr(2026)), [(true, false), (false, false)]);
+    });
+
+    test('mit Beratung im Jahr 2026 behalten auch 2027 und 2028 die spätere Frist', () async {
+      await allein(jahre: [2026, 2027, 2028]);
+      const pflicht = SteuererklaerungenCompanion(abgabepflicht: Value('pflicht'));
+      for (final j in [2027, 2028]) {
+        await u.erklaerung(j, gemeinsam, pflicht);
+      }
+      Future<List<DateTime?>> fristen() async => [
+            for (final j in [2027, 2028]) (await jahr(j)).lagen.single.frist,
+          ];
+      // Eine Angabe von Person 1 gehört nicht zur gemeinsamen Erklärung.
+      await u.erklaerung(2026, p1, const SteuererklaerungenCompanion(beratung: Value(true)));
+      expect(await fristen(), [tag(2028, 7, 31), tag(2029, 7, 31)]);
+      await u.erklaerung(
+          2026, gemeinsam, pflicht.copyWith(beratung: const Value(true)));
+      expect(await fristen(), [tag(2029, 2, 28), tag(2030, 2, 28)]);
+    });
+
+    test('der frühere Haken gilt für beide, bis eine Erklärung einen Stand hat', () async {
+      await zuZweit();
+      await u.haken(2026, tag(2027, 3, 4), notiz: 'per Post');
+      var j = await jahr(2026);
+      expect([for (final l in j.lagen) (l.stand, l.standquelle, l.abgegebenAm, l.offen)],
+          everyElement(
+              (Erklaerungsstand.abgegeben, Standquelle.alterHaken, tag(2027, 3, 4), false)));
+      expect((j.lagen.first.alterHaken, j.formGesperrt),
+          ((am: tag(2027, 3, 4), notiz: 'per Post'), true));
+
+      await u.erklaerung(2026, p1, abgegeben(tag(2027, 4, 1)));
+      j = await jahr(2026);
+      expect([for (final l in j.lagen) (l.stand, l.alterHaken, l.abgegebenAm)], [
+        (Erklaerungsstand.abgegeben, null, tag(2027, 4, 1)),
+        (Erklaerungsstand.offen, null, null),
+      ]);
+      expect(j.formGesperrt, isTrue);
+    });
+
+    test('der Tag des früheren Hakens bleibt neben dem Bescheid des Archivs', () async {
+      await allein();
+      await u.haken(2026, tag(2027, 3, 4));
+      await u.archivjahr(2026, steuer: 500, vorlaeufig: false);
+      final l = (await jahr(2026)).lagen.single;
+      expect((l.stand, l.standquelle, l.abgegebenAm),
+          (Erklaerungsstand.bescheid, Standquelle.archiv, tag(2027, 3, 4)));
+    });
+
+    test('blieb das Archivjahr ohne Erklärung, gibt es keinen Tag der Abgabe', () async {
+      await allein();
+      await u.haken(2026, tag(2027, 3, 4));
+      await u.archivjahr(2026, vorlaeufig: false);
+      final l = (await jahr(2026)).lagen.single;
+      expect((l.stand, l.abgegebenAm), (Erklaerungsstand.keineErklaerung, null));
+    });
+
+    test('der Tag der Abgabe bleibt neben dem Bescheid stehen', () async {
+      await allein();
+      await u.erklaerung(
+        2026,
+        gemeinsam,
+        abgegeben(tag(2027, 3, 1)).copyWith(
+          bescheidVom: Value(tag(2027, 5, 5)),
+          bescheidErgebnis: const Value(90),
+        ),
+      );
+      final l = (await jahr(2026)).lagen.single;
+      expect((l.stand, l.abgegebenAm), (Erklaerungsstand.bescheid, tag(2027, 3, 1)));
+    });
+
+    test('Beiwerk allein sperrt die Form nicht', () async {
+      await allein();
+      await u.erklaerung(2026, gemeinsam, const SteuererklaerungenCompanion(beratung: Value(true)));
+      final j = await jahr(2026);
+      expect((j.formGesperrt, j.lagen.single.zeile?.beratung), (false, true));
+    });
+
+    test('ein von Hand erledigtes Archivjahr ist erledigt, auch mit Beiwerk', () async {
+      await zuZweit();
+      await u.archivjahr(2026, vorlaeufig: false);
+      await u.erklaerung(2026, p1, const SteuererklaerungenCompanion(beratung: Value(true)));
+      final j = await jahr(2026);
+      expect([for (final l in j.lagen) (l.stand, l.standquelle, l.offen)],
+          everyElement((Erklaerungsstand.keineErklaerung, Standquelle.archiv, false)));
+      // Ein Stand allein aus dem Jahresabschluss sperrt die Form nicht.
+      expect(j.formGesperrt, isFalse);
+    });
+
+    test('ein vorläufiges Archivjahr erledigt nichts', () async {
+      await allein();
+      await u.archivjahr(2026, steuer: 500, vorlaeufig: true);
+      expect((await jahr(2026)).lagen.single.offen, isTrue);
+    });
+
+    test('ein Archivbetrag von Hand hält Petra erledigt, wenn Markus einen Bescheid hat',
+        () async {
+      await zuZweit();
+      await u.archivjahr(2026, steuer: 500, vorlaeufig: false);
+      await u.bescheid(2026, p1, 300);
+      final j = await jahr(2026);
+      expect([for (final l in j.lagen) (l.stand, l.standquelle)], [
+        (Erklaerungsstand.bescheid, Standquelle.erklaerung),
+        (Erklaerungsstand.bescheid, Standquelle.archiv),
+      ]);
+      expect(j.lagen.last.erwartetesErgebnis, isNull);
+      expect(j.erwartetesErgebnis, 500);
+    });
+
+    test('stammt der Archivbetrag aus dem einzigen Bescheid, bleibt Petra offen', () async {
+      await zuZweit();
+      await u.archivjahr(2026, steuer: 412, vorlaeufig: false);
+      await u.bescheid(2026, p1, 412);
+      final j = await jahr(2026);
+      expect([for (final l in j.lagen) l.offen], [false, true]);
+      expect(j.erwartetesErgebnis, 412 + j.lagen.last.schaetzung.erstattung);
+    });
+
+    test('gilt allein der Archivbetrag, ist nichts mehr vorläufig', () async {
+      await u.namen();
+      await u.einstellungForm(Steuerform.unverheiratet);
+      await u.lohn(2026, p1, vorlaeufig: true);
+      await u.lohn(2026, p2);
+      await u.archivjahr(2026, steuer: 500, vorlaeufig: false);
+      await u.erklaerung(2026, p1, abgegeben(tag(2027, 3, 1)));
+      var j = await jahr(2026);
+      expect([for (final l in j.lagen) (l.stand, l.standquelle)], [
+        (Erklaerungsstand.abgegeben, Standquelle.erklaerung),
+        (Erklaerungsstand.bescheid, Standquelle.archiv),
+      ]);
+      expect((j.erwartetesErgebnis, j.vorlaeufig), (500, false));
+      // Ohne den Archivbetrag zählt der vorläufige Lohn.
+      await u.db.delete(u.db.jahre).go();
+      j = await jahr(2026);
+      expect(j.vorlaeufig, isTrue);
+    });
+
+    test('zwei Bescheide ergeben auf den Cent ihre Summe', () async {
+      await zuZweit();
+      await u.bescheid(2026, p1, 500.10);
+      await u.bescheid(2026, p2, -120.05);
+      final j = await jahr(2026);
+      expect(j.erwartetesErgebnis, 380.05);
+      expect((j.bescheide.vollstaendig, j.bescheide.summe, j.vorlaeufig), (true, 380.05, false));
+    });
+
+    test('vorläufig, solange die geltende Schätzung vorläufigen Lohn enthält', () async {
+      await u.einstellungForm(Steuerform.allein);
+      await u.lohn(2026, p1, vorlaeufig: true);
+      expect((await jahr(2026)).vorlaeufig, isTrue);
+      await u.erklaerung(2026, gemeinsam, mitSchaetzung(100));
+      var j = await jahr(2026);
+      // Jetzt gilt, was bei der Abgabe festgehalten ist.
+      expect((j.vorlaeufig, j.erwartetesErgebnis), (false, 100));
+      await u.db.update(u.db.steuererklaerungen).write(
+          const SteuererklaerungenCompanion(schaetzungVorlaeufig: Value(true)));
+      expect((await jahr(2026)).vorlaeufig, isTrue);
+      await u.db.update(u.db.steuererklaerungen).write(SteuererklaerungenCompanion(
+            bescheidVom: Value(tag(2027, 5, 5)),
+            bescheidErgebnis: const Value(90),
+          ));
+      j = await jahr(2026);
+      expect((j.vorlaeufig, j.erwartetesErgebnis), (false, 90));
+    });
+
+    test('der Vergleich nimmt die Abgabe, sonst bei einer Erklärung den Jahresabschluss',
+        () async {
+      await zuZweit(jahre: [2025, 2026]);
+      await u.einstellungForm(Steuerform.allein);
+      await u.archivjahr(2025, steuer: 1, vorlaeufig: true, schaetzung: 11);
+      await u.archivjahr(2026, steuer: 1, vorlaeufig: true, schaetzung: 22);
+      expect((await jahr(2026)).lagen.single.vergleich,
+          (betrag: 22.0, herkunft: Vergleichsherkunft.jahresabschluss));
+      expect((await jahr(2025)).lagen.single.vergleich, isNull);
+      await u.einstellungForm(Steuerform.unverheiratet);
+      expect([for (final l in (await jahr(2026)).lagen) l.vergleich], [null, null]);
+      await u.einstellungForm(Steuerform.allein);
+      await u.erklaerung(2026, gemeinsam, mitSchaetzung(33));
+      final l = (await jahr(2026)).lagen.single;
+      expect(l.vergleich, (betrag: 33.0, herkunft: Vergleichsherkunft.abgabe));
+      expect((l.festgehalten?.ergebnis, l.festgehalten?.bereitsGezahlt), (33, 6));
+    });
+
+    test('Bescheid mit Nachzahlung: Tage, Posten und toter Verweis', () async {
+      await allein();
+      await u.bescheid(2026, gemeinsam, -200);
+      var l = (await jahr(2026)).lagen.single;
+      expect((l.bekanntgabe, l.einspruchsende), (tag(2027, 5, 10), tag(2027, 6, 10)));
+      expect((l.zahltag != null, l.posten, l.postenDeckt), (true, null, false));
+      final zahltag = l.zahltag!;
+
+      final id = await u.db.into(u.db.abrechnungen).insert(AbrechnungenCompanion.insert(
+            name: 'Einkommensteuer 2026',
+            betrag: -200,
+            faelligAm: Value(zahltag),
+          ));
+      await u.db
+          .update(u.db.steuererklaerungen)
+          .write(SteuererklaerungenCompanion(abrechnungId: Value(id)));
+      l = (await jahr(2026)).lagen.single;
+      expect((l.posten?.id, l.postenDeckt), (id, true));
+      expect(await u.wert(steuerpostenProvider), {id});
+
+      // Ein Posten, den es nicht mehr gibt, zählt wie keiner.
+      await u.db.customStatement('PRAGMA foreign_keys = OFF');
+      await u.db
+          .update(u.db.steuererklaerungen)
+          .write(const SteuererklaerungenCompanion(abrechnungId: Value(999)));
+      l = (await jahr(2026)).lagen.single;
+      expect((l.posten, l.postenDeckt), (null, false));
+      expect((await u.wert(bescheidlagenProvider)).single.postenDeckt, isFalse);
+    });
+
+    test('Zugang und „zahlbar bis“ verschieben die Tage des Bescheids', () async {
+      await allein();
+      await u.bescheid(2026, gemeinsam, -200);
+      Future<void> pruefe(DateTime bekannt, DateTime einspruch, DateTime zahltag) async {
+        final l = (await jahr(2026)).lagen.single;
+        expect((l.bekanntgabe, l.einspruchsende, l.zahltag), (bekannt, einspruch, zahltag));
+        final b = (await u.wert(bescheidlagenProvider)).single;
+        expect((b.einspruchsende, b.zahltag), (einspruch, zahltag));
+      }
+
+      await pruefe(tag(2027, 5, 10), tag(2027, 6, 10), tag(2027, 6, 10));
+      await u.db
+          .update(u.db.steuererklaerungen)
+          .write(SteuererklaerungenCompanion(zugangAm: Value(tag(2027, 5, 20))));
+      // Der 20.06.2027 ist ein Sonntag.
+      await pruefe(tag(2027, 5, 20), tag(2027, 6, 21), tag(2027, 6, 21));
+      await u.db
+          .update(u.db.steuererklaerungen)
+          .write(SteuererklaerungenCompanion(zahlbarBis: Value(tag(2027, 6, 7))));
+      await pruefe(tag(2027, 5, 20), tag(2027, 6, 21), tag(2027, 6, 7));
+    });
+
+    test('ein Posten deckt nur bis zum Zahltag und nur, solange er zählt', () async {
+      await allein();
+      final id = await u.db.into(u.db.abrechnungen).insert(AbrechnungenCompanion.insert(
+            name: 'Einkommensteuer 2026',
+            betrag: -200,
+            faelligAm: Value(tag(2027, 6, 10)),
+          ));
+      await u.bescheid(2026, gemeinsam, -200, postenId: id);
+      Future<void> pruefe(bool deckt, {DateTime? stichtag}) async {
+        final l = (await jahr(2026, stichtag: stichtag)).lagen.single;
+        expect((l.posten?.id, l.postenDeckt), (id, deckt));
+        expect((await u.wert(bescheidlagenProvider)).single.postenDeckt, deckt);
+      }
+
+      await pruefe(true);
+      await u.db
+          .update(u.db.abrechnungen)
+          .write(AbrechnungenCompanion(faelligAm: Value(tag(2027, 6, 11))));
+      await pruefe(false);
+      await u.db.update(u.db.abrechnungen).write(AbrechnungenCompanion(
+            faelligAm: Value(tag(2027, 6, 10)),
+            beruecksichtigen: const Value(false),
+          ));
+      await pruefe(false);
+      // Vor dem ersten Abhaken fällig gewesen: Der Posten gilt als „früher“.
+      await u.db
+          .update(u.db.abrechnungen)
+          .write(const AbrechnungenCompanion(beruecksichtigen: Value(true)));
+      await u.db.setzeEinstellung(Einstellung.einmaligOffenAb, '2027-07-01');
+      await pruefe(false, stichtag: tag(2027, 7, 2));
+    });
+
+    test('ein unendlicher Bescheid mit Posten ist ein Fehler, kein Absturz', () async {
+      await allein();
+      final id = await u.db.into(u.db.abrechnungen).insert(AbrechnungenCompanion.insert(
+            name: 'Einkommensteuer 2026',
+            betrag: -200,
+            faelligAm: Value(tag(2027, 6, 10)),
+          ));
+      await u.bescheid(2026, gemeinsam, double.negativeInfinity, postenId: id);
+      u.starte();
+      expect(await u.fehler(bescheidlagenProvider), isA<UnsupportedError>());
+      expect(u.container.read(bescheidlagenProvider).hasValue, isFalse);
+      // Auch die Rechnung des Jahres meldet ihn; sonst zeichnete die Terminliste
+      // statt ihres Fehlertexts gar nichts.
+      expect(await u.fehler(erklaerungsjahrProvider(2026)), isA<UnsupportedError>());
+      final offen = await offene(sommer2027);
+      expect(offen.offen, isEmpty);
+      expect(offen.fehler.keys, [2026]);
+      expect(await u.fehler(terminlisteProvider), isA<UnsupportedError>());
+    });
+
+    test('ein unendlicher Bescheid neben einem Jahresabschluss betrifft nur sein Jahr', () async {
+      await allein(jahre: [2026, 2027]);
+      await u.archivjahr(2026, steuer: 5, vorlaeufig: false);
+      await u.bescheid(2026, gemeinsam, double.negativeInfinity);
+      await u.erklaerung(
+          2027, gemeinsam, const SteuererklaerungenCompanion(abgabepflicht: Value('pflicht')));
+      u.starte(stichtag: tag(2028, 3, 1));
+      expect(await u.fehler(erklaerungsjahrProvider(2026)), isA<UnsupportedError>());
+      expect((await u.wert(erklaerungsjahrProvider(2027))).lagen.single.offen, isTrue);
+      final offen = await offene(tag(2028, 3, 1));
+      expect(offen.fehler.keys, [2026]);
+      expect(kennungen(offen), [kennung(2027, gemeinsam)]);
+    });
+
+    test('ein unendlicher Bescheid ohne Posten ist auch in der Terminliste ein Fehler', () async {
+      await allein();
+      for (final betrag in [double.infinity, double.negativeInfinity, -1e307]) {
+        await u.bescheid(2026, gemeinsam, betrag);
+        u.starte(stichtag: sommer2027);
+        expect(await u.fehler(bescheidlagenProvider), isA<UnsupportedError>(), reason: '$betrag');
+        expect(await u.fehler(terminlisteProvider), isA<UnsupportedError>(), reason: '$betrag');
+        await u.db.delete(u.db.steuererklaerungen).go();
+      }
+    });
+
+    test('eine unendliche Schätzung hält die Termine der übrigen Jahre nicht auf', () async {
+      await allein(jahre: [2026, 2027]);
+      await u.erklaerung(2026, gemeinsam, mitSchaetzung(double.negativeInfinity));
+      await u.erklaerung(
+          2027, gemeinsam, const SteuererklaerungenCompanion(abgabepflicht: Value('pflicht')));
+      expect((await offene(tag(2028, 3, 1))).fehler.keys, [2026]);
+      expect(
+        [for (final t in (await u.wert(terminlisteProvider)).termine) t.eintrag.bezeichnung],
+        contains(startsWith('Steuererklärung 2027')),
+      );
+    });
+
+    test('auch ohne Posten und ohne Jahresabschluss ist ein unendlicher Betrag ein Fehler',
+        () async {
+      await allein(jahre: [2026, 2027]);
+      for (final (name, daten) in [
+        (
+          'Bescheid',
+          SteuererklaerungenCompanion(
+            bescheidVom: Value(tag(2027, 5, 5)),
+            bescheidErgebnis: const Value(double.infinity),
+          ),
+        ),
+        ('Schätzung', mitSchaetzung(double.negativeInfinity)),
+        (
+          'Einzelwert der Schätzung',
+          mitSchaetzung(5).copyWith(schaetzungZve: const Value(double.infinity)),
+        ),
+        (
+          'Einzelwert des Bescheids',
+          SteuererklaerungenCompanion(
+            bescheidVom: Value(tag(2027, 5, 5)),
+            bescheidErgebnis: const Value(5),
+            bescheidSoli: const Value(double.infinity),
+          ),
+        ),
+        // Endlich, in Cent aber nicht mehr.
+        ('riesige Schätzung', mitSchaetzung(1e307)),
+      ]) {
+        await u.erklaerung(2026, gemeinsam, daten);
+        u.starte(stichtag: tag(2028, 3, 1));
+        expect(await u.fehler(erklaerungsjahrProvider(2026)), isA<UnsupportedError>(),
+            reason: name);
+        expect((await offene(tag(2028, 3, 1))).fehler.keys, [2026], reason: name);
+        expect((await jahr(2027)).erwartetesErgebnis.isFinite, isTrue, reason: name);
+        await u.db.delete(u.db.steuererklaerungen).go();
+      }
+    });
+
+    test('ein unendlicher Betrag im Jahresabschluss ist ein Fehler seines Jahres', () async {
+      await allein();
+      await u.archivjahr(2026, steuer: double.infinity, vorlaeufig: false);
+      u.starte();
+      expect(await u.fehler(erklaerungsjahrProvider(2026)), isA<UnsupportedError>());
+      await u.db.delete(u.db.jahre).go();
+      await u.archivjahr(2026, steuer: 5, vorlaeufig: true, schaetzung: double.infinity);
+      u.starte();
+      expect(await u.fehler(erklaerungsjahrProvider(2026)), isA<UnsupportedError>());
+    });
+
+    for (final (name, daten) in [
+      (
+        'Bescheid',
+        SteuererklaerungenCompanion(
+          bescheidVom: Value(tag(2027, 5, 5)),
+          bescheidErgebnis: const Value(double.infinity),
+        ),
+      ),
+      (
+        'Nachzahlung',
+        SteuererklaerungenCompanion(
+          bescheidVom: Value(tag(2027, 5, 5)),
+          bescheidErgebnis: const Value(double.negativeInfinity),
+        ),
+      ),
+      ('Schätzung', mitSchaetzung(double.infinity)),
+    ]) {
+      testWidgets('$name unendlich: das Modul Steuer meldet das Jahr und bricht nicht ab',
+          (tester) async {
+        await starteApp(
+          tester,
+          vorbereiten: (db) async {
+            await ladeMappe(db);
+            await db.setzeEinstellung(Einstellung.planjahr, '2026');
+            await db.into(db.steuererklaerungen).insert(daten.copyWith(
+                  steuerjahr: const Value(2026),
+                  person: Value(gemeinsam.bezeichnung),
+                ));
+          },
+          uhr: () => DateTime(2027, 6, 1, 8),
+        );
+        for (final modul in ['Steuer', 'Termine & Fristen', 'Jahresabschluss']) {
+          await tester.tap(find.descendant(
+              of: find.byType(Seitenleiste), matching: find.text(modul)));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: modul);
+          expect(find.byType(ErrorWidget), findsNothing, reason: modul);
+          if (modul == 'Steuer') {
+            expect(find.textContaining('Der Stand der Steuererklärung ließ sich nicht lesen.'),
+                findsOneWidget);
+          }
+          expect(find.textContaining('∞'), findsNothing, reason: modul);
+          if (modul == 'Termine & Fristen') {
+            expect(find.textContaining('Termine konnten nicht geladen werden: '),
+                daten.bescheidVom.present ? findsOneWidget : findsNothing);
+          }
+          if (modul == 'Jahresabschluss') {
+            expect(find.text('offen – lässt sich gerade nicht berechnen'), findsOneWidget);
+          }
+        }
+        await beendeApp(tester);
+      });
+    }
+
+    for (final mitPosten in [true, false]) {
+      testWidgets(
+          'Startseite und Terminliste nennen den Fehler statt des Betrags, '
+          '${mitPosten ? 'mit' : 'ohne'} einmaligen Posten', (tester) async {
+        await starteApp(
+          tester,
+          vorbereiten: (db) async {
+            await ladeMappe(db);
+            final id = mitPosten
+                ? await db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+                      name: 'Einkommensteuer 2026',
+                      betrag: -200,
+                      faelligAm: Value(tag(2027, 6, 10)),
+                    ))
+                : null;
+            await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+                  steuerjahr: 2026,
+                  person: gemeinsam.bezeichnung,
+                  bescheidVom: Value(tag(2027, 5, 5)),
+                  bescheidErgebnis: const Value(double.negativeInfinity),
+                  abrechnungId: Value(id),
+                ));
+          },
+          uhr: () => DateTime(2027, 6, 1, 8),
+        );
+        expect(find.text('Termine konnten nicht geladen werden.'), findsOneWidget);
+        expect(find.textContaining('∞'), findsNothing);
+        await tester.tap(find.text('Termine & Fristen'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Termine konnten nicht geladen werden: '), findsOneWidget);
+        expect(find.textContaining('∞'), findsNothing);
+        expect(find.byType(ErrorWidget), findsNothing);
+        expect(tester.takeException(), isNull);
+        await beendeApp(tester);
+      });
+    }
+
+    test('bei getrennter Abgabe wirkt die Pflicht für beide, sobald es Einkünfte gibt', () async {
+      await u.namen();
+      await u.einstellungForm(Steuerform.einzeln);
+      List<(Pflichtlage, bool, bool, bool)> lagen(Erklaerungsjahr j) =>
+          [for (final l in j.lagen) (l.pflicht.lage, l.zaehlt, l.erwartet, l.offen)];
+      var j = await jahr(2026);
+      expect([for (final l in j.lagen) (l.pflicht.lage, l.offen)],
+          everyElement((Pflichtlage.pflicht, false)));
+
+      await u.lohn(2026, p1);
+      j = await jahr(2026);
+      expect(lagen(j), [
+        (Pflichtlage.pflicht, true, true, true),
+        (Pflichtlage.pflicht, false, true, true),
+      ]);
+      expect(j.rahmen.erwartung.personen, [p1, p2]);
+      expect(j.lagen.last.frist, tag(2027, 8, 2));
+    });
+
+    test('nahe am vorläufigen Grundfreibetrag ist eine Pflicht möglich', () async {
+      await u.einstellungForm(Steuerform.allein);
+      await u.db.into(u.db.rentenangaben).insert(RentenangabenCompanion.insert(
+            person: p1.bezeichnung,
+            rentenbeginn: Value(tag(2020, 1, 1)),
+            betriebsrente: const Value(1050),
+          ));
+      final l = (await jahr(2027)).lagen.single;
+      expect(l.pflicht.lage, Pflichtlage.moeglich);
+      expect(l.pflicht.pruefgruende, [Pruefgrund.grundfreibetragVorlaeufig]);
+      expect((l.offen, l.frist), (true, tag(2028, 7, 31)));
+    });
+
+    test('ein anderer Pflichtgrund macht auch ohne Lohn und Rente offen', () async {
+      await u.einstellungForm(Steuerform.allein);
+      await u.steuerperson(
+          2026, p1, const SteuerpersonenCompanion(mehrereArbeitgeber: Value(true)));
+      final l = (await jahr(2026)).lagen.single;
+      expect(l.pflicht.gruende, [Pflichtgrund.mehrereArbeitgeber]);
+      expect(l.offen, isTrue);
+    });
+
+    test('was mit einer Erklärung wegfällt, steht nur bei ihr', () async {
+      await u.namen();
+      await u.einstellungForm(Steuerform.unverheiratet);
+      await u.lohn(2026, p1);
+      await u.beleg(tag(2026, 6, 1), 100.01);
+      final j = await jahr(2026);
+      expect(j.lagen.first.verfallend, isNull);
+      final v = j.lagen.last.verfallend;
+      expect((v?.person, v?.belege), (p2, 50.00));
+      await u.lohn(2026, p2);
+      expect([for (final l in (await jahr(2026)).lagen) l.verfallend], [null, null]);
+    });
+
+    test('festgehaltene Angaben und ein Jahr ohne Einkünfte sind erkennbar', () async {
+      await u.einstellungForm(Steuerform.allein);
+      var j = await jahr(2026);
+      expect((j.lagen.single.jahrOhneAngaben, j.lagen.single.haushaltFestgehalten), (true, false));
+      expect((j.lagen.single.offen, await u.wert(erwartetesSteuerergebnisProvider(2026))),
+          (false, null));
+      await u.lohn(2026, p1);
+      await u.haushalt(2026, 'allein');
+      j = await jahr(2026);
+      expect((j.lagen.single.jahrOhneAngaben, j.lagen.single.haushaltFestgehalten), (false, true));
+    });
+  });
+
+  group('über alle Jahre', () {
+    test('2026 und 2027 sind zugleich offen, 2025 nie', () async {
+      await zuZweit(jahre: [2025, 2026, 2027]);
+      final o = await offene(tag(2027, 6, 1));
+      expect(kennungen(o), [
+        for (final j in [2026, 2027])
+          for (final p in [p1, p2]) kennung(j, p),
+      ]);
+      expect(o.fehler, isEmpty);
+    });
+
+    test('am Neujahrstag kommt das neue Steuerjahr dazu', () async {
+      await allein(jahre: [2026, 2027]);
+      expect(kennungen(await offene(tag(2026, 12, 31))), [kennung(2026, gemeinsam)]);
+      expect(kennungen(await offene(tag(2027, 1, 1))),
+          [kennung(2026, gemeinsam), kennung(2027, gemeinsam)]);
+    });
+
+    test('ein Jahr, das sich nicht rechnen lässt, reißt das andere nicht mit', () async {
+      await allein(jahre: [2026, 2027]);
+      final o = await offene(sommer2027, dazu: [ohneParameter(2027)]);
+      expect(kennungen(o), [kennung(2026, gemeinsam)]);
+      expect(o.fehler, {2027: isA<StateError>()});
+      expect(await u.fehler(erklaerungsjahrProvider(2027)), isA<StateError>());
+    });
+
+    test('auch ein unendlicher Betrag betrifft nur sein Jahr', () async {
+      await allein(jahre: [2026, 2027]);
+      await u.lohn(2026, p1, brutto: double.infinity);
+      final o = await offene(sommer2027);
+      expect(kennungen(o), [kennung(2027, gemeinsam)]);
+      expect(o.fehler.keys, [2026]);
+    });
+
+    test('laufende Anbieter folgen dem Tageswechsel', () async {
+      await allein(jahre: [2026, 2027]);
+      var jetzt = DateTime(2026, 12, 31, 12);
+      u.starte(uhr: () => jetzt);
+      final abo = u.container.listen(offeneErklaerungenProvider, (_, _) {});
+      bool fertig(AsyncValue<OffeneErklaerungen> w) =>
+          w.hasValue && w.requireValue.vollstaendig;
+      expect(kennungen((await u.sobald(offeneErklaerungenProvider, fertig)).requireValue),
+          [kennung(2026, gemeinsam)]);
+
+      jetzt = DateTime(2027, 1, 1, 12);
+      u.container.invalidate(stichtagProvider);
+      await u.sobald(offeneErklaerungenProvider,
+          (w) => fertig(w) && w.requireValue.offen.length > 1);
+      expect(kennungen(abo.read().requireValue),
+          [kennung(2026, gemeinsam), kennung(2027, gemeinsam)]);
+      expect((await u.wert(jahresrahmenProvider(2026))).am, tag(2027, 1, 1));
+    });
+
+    test('laufende Anbieter folgen jedem Schreiben', () async {
+      await zuZweit();
+      u.starte(stichtag: sommer2027);
+      u.container.listen(erklaerungsjahrProvider(2026), (_, _) {});
+      Object bild(Erklaerungsjahr j) => (
+            j.form,
+            j.formGesperrt,
+            j.erwartetesErgebnis,
+            j.vorlaeufig,
+            [
+              for (final l in j.lagen)
+                '${l.name} ${l.stand} ${l.standquelle} ${l.offen} ${l.pflicht.gruende} '
+                    '${l.beratung} ${l.frist} ${l.abgegebenAm} ${l.schaetzung.erstattung}',
+            ].join('|'),
+          );
+      var vorher = bild(await u.wert(erklaerungsjahrProvider(2026)));
+      final schritte = <String, Future<void> Function()>{
+        'Lohn': () => u.lohn(2026, p1, brutto: 52000, steuer: 9000, vorlaeufig: true),
+        'Lohnersatz': () =>
+            u.steuerperson(2026, p1, const SteuerpersonenCompanion(lohnersatz: Value(500))),
+        'Beleg': () => u.beleg(tag(2026, 6, 1), 400, wer: p1),
+        'Name': () => u.person(p2, const PersonenCompanion(name: Value('Petra M.'))),
+        'Form': () => u.einstellungForm(Steuerform.einzeln),
+        'Beratung': () => u.erklaerung(
+            2025, p1, const SteuererklaerungenCompanion(beratung: Value(true))),
+        'Haken': () => u.haken(2026, tag(2027, 3, 4)),
+        'Abgabe': () => u.erklaerung(2026, p1, abgegeben(tag(2027, 4, 1))),
+        'Archivjahr': () => u.archivjahr(2026, steuer: 500, vorlaeufig: false),
+      };
+      for (final MapEntry(key: name, value: schreibe) in schritte.entries) {
+        await schreibe();
+        final danach = await u.sobald(
+          erklaerungsjahrProvider(2026),
+          (w) => !w.isLoading && w.hasValue && bild(w.requireValue) != vorher,
+        );
+        final frisch = ProviderContainer(overrides: [
+          datenbankProvider.overrideWithValue(u.db),
+          stichtagProvider.overrideWithValue(sommer2027),
+        ]);
+        final fertig = Completer<Erklaerungsjahr>();
+        frisch.listen(erklaerungsjahrProvider(2026), (_, w) {
+          if (!w.isLoading && w.hasValue && !fertig.isCompleted) fertig.complete(w.requireValue);
+        }, fireImmediately: true);
+        final neu = bild(await fertig.future);
+        frisch.dispose();
+        // Der laufende Stand kann einen Zwischenschritt früher gewesen sein.
+        await u.sobald(erklaerungsjahrProvider(2026),
+            (w) => !w.isLoading && w.hasValue && bild(w.requireValue) == neu);
+        expect(danach.hasError, isFalse, reason: name);
+        vorher = neu;
+      }
+    });
+
+    test('ein Bescheid ohne Betrag betrifft nur sein Jahr', () async {
+      await allein(jahre: [2026, 2027]);
+      await u.db.customStatement('PRAGMA ignore_check_constraints = ON');
+      await u.erklaerung(
+          2026, gemeinsam, SteuererklaerungenCompanion(bescheidVom: Value(tag(2027, 5, 5))));
+      final o = await offene(sommer2027);
+      expect(kennungen(o), [kennung(2027, gemeinsam)]);
+      expect(o.fehler.keys, [2026]);
+    });
+
+    test('lädt ein Jahr noch, ist die Liste da, aber nicht vollständig', () async {
+      await allein(jahre: [2026, 2027]);
+      u.starte(stichtag: sommer2027, dazu: [
+        parameterjahrProvider(2027).overrideWithValue(const AsyncLoading()),
+      ]);
+      final o = (await u.sobald(offeneErklaerungenProvider,
+              (w) => w.hasValue && w.requireValue.offen.isNotEmpty))
+          .requireValue;
+      expect(kennungen(o), [kennung(2026, gemeinsam)]);
+      expect((o.vollstaendig, o.fehler.length), (false, 0));
+    });
+
+    test('ein Lesefehler der Erklärungen ist ein Fehler der Liste', () async {
+      u.starte(dazu: [
+        steuererklaerungenProvider.overrideWith((ref) => Stream.error(StateError('kaputt'))),
+      ]);
+      expect(await u.fehler(offeneErklaerungenProvider), isA<StateError>());
+    });
+
+    test('Bescheide brauchen keine Steuerrechnung und stehen in fester Folge', () async {
+      await u.namen();
+      await u.bescheid(2025, gemeinsam, 10);
+      await u.bescheid(2027, gemeinsam, 20, vom: tag(2028, 5, 5));
+      await u.bescheid(2026, p2, -30);
+      await u.bescheid(2026, p1, 40);
+      await (u.db.delete(u.db.parameterwerte)).go();
+      u.starte();
+      final lagen = await u.wert(bescheidlagenProvider);
+      expect([for (final b in lagen) (b.kennung, b.name, b.ergebnis)], [
+        (kennung(2026, p1), 'Markus', 40.0),
+        (kennung(2026, p2), 'Petra', -30.0),
+        (kennung(2027, gemeinsam), null, 20.0),
+      ]);
+      expect([for (final b in lagen) b.zahltag != null], [false, true, false]);
+      expect((lagen.first.vom, lagen.first.einspruchsende), (tag(2027, 5, 5), tag(2027, 6, 10)));
+    });
+
+    test('der Verlauf nennt eingetragene Abgaben, das neueste Jahr zuerst', () async {
+      await u.namen();
+      await u.erklaerung(2026, p1, mitSchaetzung(1).copyWith(notiz: const Value('online')));
+      await u.erklaerung(2027, gemeinsam, abgegeben(tag(2028, 3, 2)));
+      await u.erklaerung(
+          2026, p2, SteuererklaerungenCompanion(keineErklaerungAm: Value(tag(2027, 1, 1))));
+      await u.haken(2024, tag(2025, 3, 1));
+      u.starte();
+      final v = await u.wert(abgegebeneErklaerungenProvider);
+      expect([for (final a in v) (a.schluessel.steuerjahr, a.am, a.notiz, a.hatSchaetzung)], [
+        (2027, tag(2028, 3, 2), '', false),
+        (2026, tag(2027, 3, 1), 'online', true),
+      ]);
+      expect(v.last.bezeichnung, erklaerungstitel((steuerjahr: 2026, person: p1), name: 'Markus'));
+      expect(v.last.hatBescheid, isFalse);
+    });
+  });
+
+  group('Erwartung und Rahmen', () {
+    Future<Steuererwartung> erwartung({List<Override> dazu = const []}) {
+      u.starte(dazu: dazu);
+      return u.wert(steuererwartungProvider(2026));
+    }
+
+    test('erwartet werden Erklärungen, die zählen oder Pflicht sind', () async {
+      await zuZweit();
+      var e = await erwartung();
+      expect(e.personen, [p1, p2]);
+      expect(e.sicher, true);
+      expect(e.personenDerForm, [p1, p2]);
+      // Ohne Lohn und Rente ist von Petra nichts zu erwarten …
+      await (u.db.delete(u.db.steuerangaben)..where((a) => a.person.equals(p2.bezeichnung))).go();
+      e = await erwartung();
+      expect(e.personen, [p1]);
+      expect(e.sicher, true);
+      expect(e.personenDerForm, [p1, p2]);
+      // … außer die Pflicht ist von Hand festgelegt.
+      await u.erklaerung(
+          2026, p2, const SteuererklaerungenCompanion(abgabepflicht: Value('pflicht')));
+      expect((await erwartung()).personen, [p1, p2]);
+    });
+
+    test('lässt sich das Jahr nicht rechnen, ist die Erwartung unsicher, kein Fehler', () async {
+      await allein();
+      var e = await erwartung(dazu: [ohneParameter(2026)]);
+      expect(e.personen, [gemeinsam]);
+      expect(e.sicher, false);
+      expect(e.personenDerForm, [gemeinsam]);
+      await u.einstellungForm(Steuerform.einzeln);
+      e = await erwartung(dazu: [ohneParameter(2026)]);
+      expect(e.personen, isEmpty);
+      expect(e.sicher, false);
+      expect(e.personenDerForm, [p1, p2]);
+      // Eintragen geht trotzdem.
+      final r = await u.wert(jahresrahmenProvider(2026));
+      expect(r.personenDerForm, [p1, p2]);
+      expect(r.erwartung.sicher, isFalse);
+    });
+
+    test('ein Lesefehler ist auch hier ein Fehler', () async {
+      u.starte(dazu: [
+        archivjahreProvider.overrideWith((ref) => Stream.error(StateError('Archiv'))),
+        intervalleProvider.overrideWith((ref) => Stream.error(StateError('Intervalle'))),
+      ]);
+      expect(await u.fehler(steuererwartungProvider(2026)), isA<StateError>());
+      expect(await u.fehler(jahresrahmenProvider(2026)), isA<StateError>());
+      expect(await u.fehler(erklaerungsjahrProvider(2026)), isA<StateError>());
+    });
+
+    test('der Rahmen trägt Stichtag, § 35a-Beträge und was ohne Zeile gälte', () async {
+      await allein();
+      await u.haushalt(2026, 'einzeln');
+      await u.abrechnung(haushaltsnah: 50, zugang: tag(2026, 11, 14));
+      u.starte(stichtag: tag(2027, 2, 3));
+      final r = await u.wert(jahresrahmenProvider(2026));
+      expect((r.jahr, r.am), (2026, tag(2027, 2, 3)));
+      expect(r.personenDerForm, [p1, p2]);
+      expect((r.ohneZeile.form, r.paragraf35a.single.betrag), (Steuerform.allein, 50));
+    });
+
+    testWidgets('jahresrahmen ist null, solange das Jahr lädt oder nicht lesbar ist',
+        (tester) async {
+      await tester.runAsync(allein);
+      u.starte();
+      final r = await tester.runAsync(() => u.wert(jahresrahmenProvider(2026)));
+      late WidgetRef ref;
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          jahresrahmenProvider(2026).overrideWithValue(AsyncData(r!)),
+          jahresrahmenProvider(2027).overrideWithValue(const AsyncLoading()),
+          jahresrahmenProvider(2028)
+              .overrideWithValue(AsyncError(StateError('nicht lesbar'), StackTrace.empty)),
+        ],
+        child: Consumer(builder: (context, neu, _) {
+          ref = neu;
+          return const Placeholder();
+        }),
+      ));
+      expect(jahresrahmen(ref, 2026), same(r));
+      expect((jahresrahmen(ref, 2027), jahresrahmen(ref, 2028)), (null, null));
+    });
+  });
+
+  group('jede Quelle einzeln zurückgehalten: nie ein halber Wert', () {
+    Future<void> pruefe(List<Override> Function(Future<void> frei) dazu) async {
+      await zuZweit();
+      await u.bescheid(2026, p1, 300);
+      await u.archivjahr(2026, steuer: 500, vorlaeufig: false);
+      final richtig = await jahr(2026);
+      final frei = Completer<void>();
+      u.starte(stichtag: sommer2027, dazu: dazu(frei.future));
+      final gesehen = <double>[];
+      final abo = u.container.listen(erklaerungsjahrProvider(2026), (_, neu) {
+        if (neu.value case final j?) gesehen.add(j.erwartetesErgebnis);
+      }, fireImmediately: true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(abo.read().isLoading, isTrue);
+      expect(gesehen, isEmpty);
+      frei.complete();
+      final j = await u.wert(erklaerungsjahrProvider(2026));
+      expect([for (final l in j.lagen) (l.stand, l.standquelle, l.name)],
+          [for (final l in richtig.lagen) (l.stand, l.standquelle, l.name)]);
+      expect(gesehen.toSet(), {richtig.erwartetesErgebnis});
+    }
+
+    for (final name in [
+      'belege', 'lohn', 'steuerpersonen', 'steuerjahre', 'renten', 'anpassungen', 'haushalte', //
+    ]) {
+      test(name, () => pruefe((frei) => [
+            steuerRepositoryProvider
+                .overrideWithValue(GehaltenesSteuerRepository(u.db, name, frei)),
+          ]));
+    }
+    for (final name in ['eckdaten', 'positionen', 'festgehaltene Belege']) {
+      test(name, () => pruefe((frei) => [
+            nebenkostenRepositoryProvider
+                .overrideWithValue(GehaltenesNebenkostenRepository(u.db, name, frei)),
+          ]));
+    }
+    test('Erklärungen', () => pruefe((frei) => [
+          steuererklaerungenRepositoryProvider
+              .overrideWithValue(GehaltenesErklaerungenRepository(u.db, frei)),
+        ]));
+    test('erledigte Termine', () => pruefe((frei) => [
+          erledigteTermineProvider.overrideWith(
+              (ref) => zurueckgehalten(u.db.select(u.db.erledigteTermine).watch(), frei)),
+        ]));
+    test('Archivjahre', () => pruefe((frei) => [
+          archivjahreProvider
+              .overrideWith((ref) => zurueckgehalten(u.db.select(u.db.jahre).watch(), frei)),
+        ]));
+    test('einmalige Posten', () => pruefe((frei) => [
+          abrechnungenProvider.overrideWith(
+              (ref) => zurueckgehalten(u.db.select(u.db.abrechnungen).watch(), frei)),
+        ]));
+    test('Personen', () => pruefe((frei) => [
+          personenProvider
+              .overrideWith((ref) => zurueckgehalten(u.db.select(u.db.personen).watch(), frei)),
+        ]));
+    test('Einstellungen', () => pruefe((frei) => [
+          einstellungenProvider.overrideWith((ref) => zurueckgehalten(u.einstellungen(), frei)),
+        ]));
+    test('Einnahmen', () => pruefe((frei) => [
+          postenzeilenProvider(Postenart.einnahme)
+              .overrideWith((ref) => zurueckgehalten(Stream.value(const []), frei)),
+        ]));
+    test('Betragsverlauf der Einnahmen', () => pruefe((frei) => [
+          betragsstaendeProvider(Postenart.einnahme)
+              .overrideWith((ref) => zurueckgehalten(Stream.value(const {}), frei)),
+        ]));
+    test('Intervalle', () => pruefe((frei) => [
+          intervalleProvider.overrideWith((ref) => zurueckgehalten(Stream.value(const {}), frei)),
+        ]));
+    test('Parameter', () => pruefe((frei) => [
+          parameterzeilenProvider.overrideWith(
+              (ref) => zurueckgehalten(u.db.select(u.db.parameterwerte).watch(), frei)),
+        ]));
+  });
+}

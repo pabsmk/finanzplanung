@@ -1,5 +1,7 @@
 import '../../core/excel/datum.dart';
 import '../../core/excel/runden.dart';
+import '../../core/format.dart' show datumText;
+import '../konten/kontostand.dart' show centVon;
 
 /// Wohnsituation: Sie entscheidet, ob umgelegt und auf Fristen geprüft wird.
 enum Wohnform {
@@ -127,6 +129,19 @@ class Kostenposition {
   final double anteil35a;
 }
 
+/// Ob [wert] – ein Betrag oder eine Fläche – auf zwei Stellen gerundet null ist, so
+/// wie die App ihn zeigt. Durch so einen Rest geteilt, käme Unsinn oder Unendlich
+/// heraus; er zählt deshalb wie nicht eingetragen.
+bool _istLeer(double wert) => round(wert, 2) == 0;
+
+/// Änderung von [neu] gegenüber [vorjahr] als Anteil; `null` ohne Vorjahreswert und
+/// wenn sich kein endlicher Anteil ergibt.
+double? _veraenderung(double neu, double vorjahr) {
+  if (_istLeer(vorjahr)) return null;
+  final anteil = neu / vorjahr - 1;
+  return anteil.isFinite ? anteil : null;
+}
+
 /// Die berechneten Spalten einer Kostenposition.
 class Positionsergebnis {
   const Positionsergebnis({
@@ -142,10 +157,7 @@ class Positionsergebnis {
   final Pruefhinweis hinweis;
 
   /// Änderung gegenüber dem Vorjahr; `null` ohne Vorjahreswert.
-  double? get veraenderung {
-    final vorjahr = position.vorjahrAnteil ?? 0;
-    return vorjahr == 0 ? null : meinAnteil / vorjahr - 1;
-  }
+  double? get veraenderung => _veraenderung(meinAnteil, position.vorjahrAnteil ?? 0);
 }
 
 /// Ergebnis der geprüften Abrechnung (Abschnitt 3 des Blatts Nebenkosten).
@@ -187,8 +199,16 @@ class Nebenkostenergebnis {
   double get vorauszahlungen => eckdaten.vorauszahlungMonat * monate;
 
   double get kostenHaus => positionen.fold(0, (s, p) => s + p.position.kostenHaus);
+
+  /// Ob Positionen da sind, aber noch keine Kosten – so steht eine neue
+  /// Abrechnung da, bevor ihre Beträge eingetragen sind.
+  bool get kostenFehlen => positionen.isNotEmpty && kostenHaus == 0;
+
   double get kostenGesamt => positionen.fold(0, (s, p) => s + p.meinAnteil);
   double get vorjahrGesamt => positionen.fold(0, (s, p) => s + (p.position.vorjahrAnteil ?? 0));
+
+  /// Änderung der eigenen Kosten gegenüber dem Vorjahr; `null` ohne Vorjahreswerte.
+  double? get veraenderungGesamt => _veraenderung(kostenGesamt, vorjahrGesamt);
 
   /// Was Mieter nicht tragen müssen; Eigentümer tragen alles.
   double get nichtUmlagefaehig => !_mieter
@@ -203,7 +223,7 @@ class Nebenkostenergebnis {
   /// Was die Abrechnung des Vermieters ohne Einwände ergibt; `null` im Eigenheim.
   double? get ergebnisLautVermieter => _mieter ? vorauszahlungen - kostenGesamt : null;
 
-  double get kostenProQmMonat => eckdaten.wohnflaeche == 0 || monate == 0
+  double get kostenProQmMonat => _istLeer(eckdaten.wohnflaeche) || monate == 0
       ? 0
       : abrechenbar / eckdaten.wohnflaeche / monate;
 
@@ -238,7 +258,7 @@ Nebenkostenergebnis berechneNebenkosten({
     if (!mieter) return p.kostenHaus;
     return switch (p.schluessel) {
       Umlageschluessel.wohnflaeche =>
-        e.wohnflaecheHaus == 0 ? 0 : p.kostenHaus * e.wohnflaeche / e.wohnflaecheHaus,
+        _istLeer(e.wohnflaecheHaus) ? 0 : p.kostenHaus * e.wohnflaeche / e.wohnflaecheHaus,
       Umlageschluessel.personen =>
         e.personenHaus == 0 ? 0 : p.kostenHaus * e.personen / e.personenHaus,
       Umlageschluessel.einheiten => e.einheiten == 0 ? 0 : p.kostenHaus / e.einheiten,
@@ -251,8 +271,7 @@ Nebenkostenergebnis berechneNebenkosten({
     for (final p in positionen)
       () {
         final mein = anteil(p);
-        final vorjahr = p.vorjahrAnteil ?? 0;
-        final veraenderung = vorjahr == 0 ? null : mein / vorjahr - 1;
+        final veraenderung = _veraenderung(mein, p.vorjahrAnteil ?? 0);
         return Positionsergebnis(
           position: p,
           meinAnteil: mein,
@@ -281,3 +300,91 @@ Nebenkostenergebnis berechneNebenkosten({
     ),
   );
 }
+
+/// Betrag der Abrechnung, der nach § 35a EStG zählt, je Art.
+typedef Paragraf35aBetrag = ({Paragraf35a art, double betrag});
+
+/// Die Beträge nach § 35a der Abrechnung, haushaltsnahe Dienstleistungen
+/// zuerst; eine Art ohne Betrag fehlt. Die Summen sind nicht auf den Cent
+/// gerundet: Wer sie speichert, rundet.
+List<Paragraf35aBetrag> paragraf35aBetraege(Nebenkostenergebnis e) => [
+      for (final art in const [Paragraf35a.haushaltsnah, Paragraf35a.handwerker])
+        if (e.summe35a(art) case final betrag when betrag > 0) (art: art, betrag: betrag),
+    ];
+
+/// Wie der Steuerbeleg zu einem Betrag nach § 35a heißt und zu welcher
+/// Steuerkategorie er gehört – gleich, ob er aus der laufenden Abrechnung
+/// gerechnet oder festgehalten ist.
+({String beschreibung, String kategorie}) belegtexte35a(Paragraf35a art) => switch (art) {
+      Paragraf35a.haushaltsnah => (
+          beschreibung: 'Nebenkostenabrechnung – haushaltsnahe Dienstleistungen',
+          kategorie: 'Haushaltsnahe Dienstleistungen',
+        ),
+      Paragraf35a.handwerker => (
+          beschreibung: 'Nebenkostenabrechnung – Handwerkerleistungen',
+          kategorie: 'Handwerkerleistungen (Arbeitskosten)',
+        ),
+      Paragraf35a.keine => throw ArgumentError.value(art, 'art', 'zählt nicht nach § 35a'),
+    };
+
+/// Die Notiz eines festgehaltenen Belegs nach § 35a: woher er stammt und, wenn
+/// beide Tage bekannt sind, aus welchem Zeitraum.
+String belegnotiz35a({DateTime? von, DateTime? bis}) => [
+      'aus der Nebenkostenabrechnung',
+      if (von != null && bis != null) '${datumText(von)} – ${datumText(bis)}',
+    ].join(' ');
+
+/// Die Jahre, in die der Zeitraum einer Abrechnung fällt, aufsteigend. Von einem
+/// halb eingetragenen Zeitraum zählt der bekannte Tag, und ein Zeitraum mit
+/// vertauschten Tagen zählt wie der richtig herum eingetragene.
+List<int> zeitraumjahre({DateTime? von, DateTime? bis}) {
+  final tage = [?von?.year, ?bis?.year]..sort();
+  return [
+    if (tage.isNotEmpty)
+      for (var jahr = tage.first; jahr <= tage.last; jahr++) jahr,
+  ];
+}
+
+/// Die Steuerjahre, für die sich die Beträge nach § 35a festhalten lassen: das
+/// Jahr des Zugangs, dann die [zeitraumjahre], jedes einmal. Ohne Zugang steht
+/// auch das Jahr nach dem Zeitraum zur Wahl – dann kommt die Abrechnung meist –,
+/// sofern es nicht nach dem Jahr des Stichtags liegt. Ohne Zugang und Zeitraum
+/// sind es das Jahr des Stichtags und das davor.
+List<int> steuerjahreZurWahl({
+  DateTime? zugang,
+  DateTime? von,
+  DateTime? bis,
+  required int stichtagjahr,
+}) {
+  final zeitraum = zeitraumjahre(von: von, bis: bis);
+  if (zugang != null) return [...{zugang.year, ...zeitraum}];
+  if (zeitraum.isEmpty) return [stichtagjahr, stichtagjahr - 1];
+  final danach = zeitraum.last + 1;
+  return [...zeitraum, if (danach <= stichtagjahr) danach];
+}
+
+/// Die Tage, an denen sich eine Abrechnung von der nächsten unterscheidet.
+typedef Abrechnungstage = ({DateTime? von, DateTime? bis, DateTime? zugang});
+
+/// Ob nach geänderten Eckdaten zu fragen ist, ob eine neue Abrechnung beginnt.
+/// Das ist so, wenn ein eingetragener Tag ein anderer wird oder verschwindet
+/// und etwas nach § 35a verloren gehen könnte: Es ist schon [festgehalten],
+/// oder die Abrechnung [hatBetraege] nach § 35a. Ein bisher leeres Feld zu
+/// füllen, ergänzt nur die laufende Abrechnung.
+bool neueAbrechnungFraglich({
+  required Abrechnungstage alt,
+  required Abrechnungstage neu,
+  required bool festgehalten,
+  required bool hatBetraege,
+}) {
+  if (!festgehalten && !hatBetraege) return false;
+  bool geaendert(DateTime? vorher, DateTime? nachher) =>
+      vorher != null && (nachher == null || nurDatum(vorher) != nurDatum(nachher));
+  return geaendert(alt.von, neu.von) ||
+      geaendert(alt.bis, neu.bis) ||
+      geaendert(alt.zugang, neu.zugang);
+}
+
+/// Ob zwei Beträge auf den Cent gleich sind – Summen von Kommazahlen weichen
+/// sonst um winzige Reste voneinander ab.
+bool gleicherCent(double a, double b) => centVon(a) == centVon(b);

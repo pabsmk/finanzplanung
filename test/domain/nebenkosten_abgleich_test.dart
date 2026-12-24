@@ -176,6 +176,63 @@ void main() {
       expect(leer.positionen.single.veraenderung, isNull);
     });
 
+    group('Winziges und Unendliches als Teiler', () {
+      Nebenkostenergebnis mit({
+        double wohnflaeche = 85,
+        double haus = 640,
+        double kosten = 3200,
+        double? vorjahr = 400,
+      }) =>
+          berechneNebenkosten(
+            eckdaten: Eckdaten(
+              von: DateTime.utc(2025, 1, 1),
+              bis: DateTime.utc(2025, 12, 31),
+              wohnflaeche: wohnflaeche,
+              wohnflaecheHaus: haus,
+            ),
+            positionen: [
+              Kostenposition(
+                kostenart: 'Grundsteuer',
+                umlagefaehig: true,
+                schluessel: Umlageschluessel.wohnflaeche,
+                kostenHaus: kosten,
+                vorjahrAnteil: vorjahr,
+              ),
+            ],
+            quoteHaushaltsnah: 0.2,
+            quoteHandwerker: 0.2,
+          );
+
+      test('ein Vorjahresanteil unter einem halben Cent zählt wie keiner', () {
+        for (final winzig in [1e-307, 1e-15, 0.004]) {
+          final e = mit(vorjahr: winzig);
+          expect(e.positionen.single.veraenderung, isNull, reason: '$winzig');
+          expect(e.positionen.single.hinweis, Pruefhinweis.ok, reason: '$winzig');
+          expect(e.veraenderungGesamt, isNull, reason: '$winzig');
+        }
+        final cent = mit(vorjahr: 0.01);
+        expect(cent.positionen.single.veraenderung, closeTo(42499, 1e-6));
+        expect(cent.positionen.single.hinweis, Pruefhinweis.starkGestiegen);
+        expect(cent.veraenderungGesamt, closeTo(42499, 1e-6));
+      });
+
+      test('eine Wohnfläche unter einem halben Hundertstel zählt wie keine', () {
+        for (final winzig in [1e-305, 0.004]) {
+          expect(mit(haus: winzig).kostenGesamt, 0, reason: '$winzig');
+          expect(mit(wohnflaeche: winzig).kostenProQmMonat, 0, reason: '$winzig');
+        }
+        expect(mit(haus: 0.01).kostenGesamt, closeTo(27200000, 1e-6));
+        expect(mit(wohnflaeche: 0.01).kostenProQmMonat, closeTo(3200 / 640 / 12, 1e-12));
+      });
+
+      test('unendliche Kosten haben keine Veränderung', () {
+        final e = mit(kosten: double.infinity);
+        expect(e.positionen.single.veraenderung, isNull);
+        expect(e.positionen.single.hinweis, Pruefhinweis.ok);
+        expect(e.veraenderungGesamt, isNull);
+      });
+    });
+
     test('die empfohlene Vorauszahlung rundet auf volle 5 € auf', () {
       double empfehlung(double kosten) => berechneNebenkosten(
             eckdaten: Eckdaten(von: DateTime.utc(2025, 1, 1), bis: DateTime.utc(2025, 12, 31)),

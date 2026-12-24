@@ -1250,6 +1250,39 @@ void main() {
   group('wiederherstellen', () {
     final planjahr = Einstellung.planjahr.schluessel;
 
+    // Die Tabellen und Spalten, die mit Stand 22 dazukamen.
+    const steuertabellen = [
+      'steuererklaerungen',
+      'steuerhaushalte',
+      'steuerpersonen',
+      'steuervorauszahlungen',
+      'bewilligungen',
+    ];
+    const steuerspalten = {
+      'steuerangaben': ['vorlaeufig'],
+      'steuerbelege': [
+        'herkunft',
+        'nebenkosten_nr',
+        'zeitraum_von',
+        'zeitraum_bis',
+        'steuerjahr',
+        'buchung_id',
+        'zahlung_id',
+      ],
+      'nebenkosteneckdaten': ['abrechnung_nr', 'paragraf35a_festgehalten_am'],
+      'personen': ['elterneigenschaft'],
+    };
+
+    /// Alle Zeilen dieser Tabellen, so wie sie in der Datei stehen.
+    Future<Map<String, List<Map<String, Object?>>>> steuerzeilen(AppDatenbank db) async => {
+          for (final tabelle in [...steuertabellen, ...steuerspalten.keys])
+            tabelle: [
+              for (final z
+                  in await db.customSelect('SELECT * FROM $tabelle ORDER BY rowid').get())
+                z.data,
+            ],
+        };
+
     test('die App arbeitet danach mit dem Stand der Sicherung weiter', () async {
       final c = container();
       final alt = c.read(datenbankProvider);
@@ -1287,8 +1320,8 @@ void main() {
       expect(await einstellungIn(gesichert.pfad, Einstellung.planjahr), '2030');
     });
 
-    test('eine Sicherung im heutigen Stand bringt erledigte Termine und die Erinnerungen je '
-        'Gruppe mit', () async {
+    test('eine Sicherung im heutigen Stand bringt erledigte Termine, die Erinnerungen je '
+        'Gruppe, Steuererklärungen und die Form des Haushalts mit', () async {
       final c = container();
       final alt = c.read(datenbankProvider);
       await alt.into(alt.erledigteTermine).insert(ErledigteTermineCompanion.insert(
@@ -1301,10 +1334,35 @@ void main() {
           ));
       const wahl = 'kuendigungen=30;ablesungen=aus;eigene=0';
       await alt.setzeEinstellung(Einstellung.benachrichtigungJeGruppe, wahl);
+      await alt.into(alt.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+            steuerjahr: 2026,
+            person: 'Person 1',
+            abgegebenAm: Value(DateTime.utc(2027, 6, 14)),
+            beratung: const Value(true),
+            schaetzungErgebnis: const Value(-280.1),
+            notiz: const Value('Per ELSTER'),
+          ));
+      await alt.into(alt.steuerhaushalte).insert(SteuerhaushalteCompanion.insert(
+            steuerjahr: const Value(2026),
+            form: 'einzeln',
+            kinder: 1,
+            status1: 'Arbeitnehmer',
+            status2: 'Rentner',
+            kirchensteuer1: true,
+            kirchensteuer2: false,
+            herkunft: 'abgabe',
+            festgehaltenAm: DateTime.utc(2027, 6, 14),
+          ));
+      await alt.setzeEinstellung(Einstellung.haushaltsform, 'einzeln');
+      final erklaerung = await alt.select(alt.steuererklaerungen).getSingle();
+      final haushalt = await alt.select(alt.steuerhaushalte).getSingle();
       final gesichert = (await lauf(c).jetzt())!;
       expect(gesichert.eignung, Eignung.passend);
       await alt.delete(alt.erledigteTermine).go();
       await alt.setzeEinstellung(Einstellung.benachrichtigungJeGruppe, '');
+      await alt.delete(alt.steuererklaerungen).go();
+      await alt.delete(alt.steuerhaushalte).go();
+      await alt.setzeEinstellung(Einstellung.haushaltsform, '');
 
       await lauf(c).stelleWiederHer(gesichert);
 
@@ -1315,7 +1373,87 @@ void main() {
         [('steuererklaerung', '2025', '', DateTime.utc(2026, 7, 20), 'abgegeben')],
       );
       expect(await db.einstellung(Einstellung.benachrichtigungJeGruppe), wahl);
+      expect(await db.select(db.steuererklaerungen).get(), [erklaerung]);
+      expect(await db.select(db.steuerhaushalte).get(), [haushalt]);
+      expect(await db.einstellung(Einstellung.haushaltsform), 'einzeln');
       expect(c.read(datenbankstartProvider).requireValue.bericht, isNull);
+    });
+
+    test('eine Sicherung im Stand 22 mit gefüllten Zeilen in allen fünf Tabellen der '
+        'Steuererklärungen und Bewilligungen kommt vollständig zurück', () async {
+      File('test/fixtures/schema/finanzplanung-v22.sqlite').copySync(hauptdatei());
+      final c = container();
+      await starte(c);
+      final alt = c.read(datenbankProvider);
+      final vorher = await steuerzeilen(alt);
+      for (final tabelle in steuertabellen) {
+        final zeilen = vorher[tabelle]!;
+        expect(zeilen, hasLength(2), reason: tabelle);
+        // Jede Spalte hat in wenigstens einer Zeile einen Wert.
+        for (final spalte in zeilen.first.keys) {
+          expect([for (final z in zeilen) z[spalte]], contains(isNotNull),
+              reason: '$tabelle.$spalte');
+        }
+      }
+      final gesichert = (await lauf(c).jetzt())!;
+      expect((gesichert.stand, gesichert.eignung), (AppDatenbank.schema, Eignung.passend));
+      // Danach leert und ändert sich alles – zurück kommt der Stand der
+      // Sicherung.
+      for (final tabelle in steuertabellen) {
+        await alt.customStatement('DELETE FROM $tabelle');
+      }
+      for (final MapEntry(key: tabelle, value: spalten) in steuerspalten.entries) {
+        await alt.customStatement(
+            'UPDATE $tabelle SET ${[for (final s in spalten) '$s = NULL'].join(', ')}');
+      }
+
+      await lauf(c).stelleWiederHer(gesichert);
+
+      final db = c.read(datenbankProvider);
+      expect(identical(db, alt), isFalse);
+      expect(await steuerzeilen(db), vorher);
+      expect(await db.einstellung(Einstellung.haushaltsform), 'unverheiratet');
+      expect(c.read(datenbankstartProvider).requireValue.bericht, isNull);
+    });
+
+    test('nach einer Sicherung im Stand 21 sind Erklärungen und Angaben je Steuerjahr weg, der '
+        'Haken an der Steuererklärung ist da', () async {
+      File('test/fixtures/schema/finanzplanung-v22.sqlite').copySync(hauptdatei());
+      final gesichertAlt = File('test/fixtures/schema/finanzplanung-v21.sqlite')
+          .copySync(pfad(standard, 'finanzplanung-vor-update-schema21-2026-11-30.sqlite'));
+      final c = container();
+      await starte(c);
+      final alt = c.read(datenbankProvider);
+      await alt.setzeEinstellung(Einstellung.haushaltsform, 'einzeln');
+      expect(await alt.select(alt.steuererklaerungen).get(), isNotEmpty);
+      final gesichert = c.read(sicherungsdienstProvider).beschreibe(gesichertAlt.path)!;
+      expect(gesichert.eignung, Eignung.aelter);
+
+      await lauf(c).stelleWiederHer(gesichert);
+
+      expect(AppDatenbank.standImKopf(hauptdatei()), AppDatenbank.schema);
+      final db = c.read(datenbankProvider);
+      final nachher = await steuerzeilen(db);
+      for (final tabelle in steuertabellen) {
+        expect(nachher[tabelle], isEmpty, reason: tabelle);
+      }
+      for (final MapEntry(key: tabelle, value: spalten) in steuerspalten.entries) {
+        expect(nachher[tabelle], isNotEmpty, reason: tabelle);
+        for (final zeile in nachher[tabelle]!) {
+          expect({for (final s in spalten) s: zeile[s]}, {for (final s in spalten) s: null},
+              reason: tabelle);
+        }
+      }
+      expect(await db.einstellung(Einstellung.haushaltsform), '');
+      expect(
+        [
+          for (final h in await db.select(db.erledigteTermine).get())
+            if (h.art == 'steuererklaerung') (h.kennung, h.erledigtAm),
+        ],
+        [('2025', DateTime.utc(2026, 7, 20))],
+      );
+      final bericht = c.read(datenbankstartProvider).requireValue.bericht!;
+      expect((bericht.von, bericht.nach), (21, AppDatenbank.schema));
     });
 
     test('ist ein zweiter Ordner gewählt, bleiben er und die Zahl die von heute', () async {
@@ -1409,6 +1547,7 @@ void main() {
             (null, null, null));
         expect(await db.select(db.zahlungen).get(), isNotEmpty);
         const neueSpalten = {
+          ...steuerspalten,
           'ausgaben': ['zielkonto_id'],
           'vertraege': ['zielkonto_id'],
           'zahlungen': ['konto_id', 'zufluss'],
@@ -1433,6 +1572,7 @@ void main() {
           'importlaeufe',
           'importverlauf',
           'erledigte_termine',
+          ...steuertabellen,
         ]) {
           final zeilen =
               await db.customSelect('SELECT COUNT(*) AS n FROM $tabelle').getSingle();

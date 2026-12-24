@@ -9,11 +9,14 @@ import '../../domain/jahresabschluss/abrechnungsvorschlaege.dart';
 import '../../domain/jahresabschluss/checklistenpruefung.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/jahresabschluss/kategorienjahre.dart';
+import '../../domain/konten/kontostand.dart' show istGueltigerBetrag;
 import '../design/tokens.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../einstellungen/parameteruebersicht_dialog.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../shell/modul.dart';
+import '../steuer/erklaerungen_anbieter.dart'
+    show erwartetesSteuerergebnisProvider, steuerpostenProvider;
 import '../widgets/datentabelle.dart';
 import '../widgets/fortschrittsbalken.dart';
 import '../widgets/hinweisband.dart';
@@ -25,6 +28,7 @@ import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
 import '../widgets/zweizeilig.dart';
+import '../zaehler/nebenkosten_anbieter.dart' show nebenkostenProvider;
 import 'abrechnungen_uebernehmen_dialog.dart';
 import 'checkliste.dart';
 import 'jahre_diagramme.dart';
@@ -102,9 +106,14 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
     // Nur, wenn es etwas anzukreuzen gibt. Lädt die Liste noch, bleibt der Weg
     // über die Checkliste.
     final abrechnungen = ref.read(abrechnungenProvider).value;
+    final steuerposten = ref.read(steuerpostenProvider).value;
     final offen = abrechnungen != null &&
-        abrechnungsvorschlaege([for (final a in abrechnungen) _vorlage(a)], jahr)
-            .any((v) => v.vorausgewaehlt);
+        steuerposten != null &&
+        abrechnungsvorschlaege(
+          [for (final a in abrechnungen) _vorlage(a)],
+          jahr,
+          ohne: steuerposten,
+        ).any((v) => v.vorausgewaehlt);
     if (!offen) {
       melden();
       return;
@@ -144,10 +153,15 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
     Checklistenaufgabe aufgabe,
     Checklistenstand liste,
     List<AbrechnungZeile>? abrechnungen,
+    Set<int>? steuerposten,
   ) {
     final jahr = liste.jahr;
+    // Ein Posten zu einem Steuerbescheid kommt nicht wieder. Solange nicht
+    // feststeht, welche das sind, führt der Knopf in das Modul.
     if (aufgabe.schluessel == 'abrechnungen' &&
-        (abrechnungen?.any((a) => a.faelligAm?.year == jahr) ?? false)) {
+        steuerposten != null &&
+        (abrechnungen?.any((a) => a.faelligAm?.year == jahr && !steuerposten.contains(a.id)) ??
+            false)) {
       return ('Übernehmen …', () => zeigeAbrechnungenUebernehmen(context, jahr));
     }
     final modul = aufgabe.modul;
@@ -236,6 +250,11 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
     final vorjahr = archiv.where((z) => z.jahr < a.jahr).lastOrNull;
     final archiviert = archiv.any((z) => z.jahr == a.jahr);
     final abrechnungen = ref.watch(abrechnungenProvider).value;
+    final steuerposten = ref.watch(steuerpostenProvider).value;
+    // Warum ein Ergebnis fehlt, sagt der Jahresabschluss selbst nicht.
+    final steuerfehler = ref.watch(erwartetesSteuerergebnisProvider(a.jahr)).hasError;
+    final ohneErklaerung = ref.watch(ohneSteuererklaerungProvider(a.jahr));
+    final kostenFehlen = ref.watch(nebenkostenProvider).value?.ergebnis.kostenFehlen ?? false;
 
     return [
       Modulkopf(
@@ -331,16 +350,30 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
                 );
                 final weitere = Kennzahlkarte(
                   titel: 'Weitere Jahreswerte',
+                  // Neben „offen – …“ bliebe von der Bezeichnung sonst kaum etwas übrig.
+                  umbrechen: true,
                   zeilen: [
                     ('Zinskosten Kredite im Planjahr', euro(a.zinskosten)),
                     ('Tilgung Kredite im Planjahr', euro(a.tilgung)),
                     (
                       'Steuer: Erstattung (+) / Nachzahlung (–)',
-                      _ergebnis(a.steuerErgebnis, 'offen – noch keine Angaben im Modul Steuer'),
+                      _ergebnis(
+                        a.steuerErgebnis,
+                        ohneErklaerung
+                            ? 'keine Erklärung'
+                            : steuerfehler
+                                ? 'offen – lässt sich gerade nicht berechnen'
+                                : 'offen – noch keine Angaben im Modul Steuer',
+                      ),
                     ),
                     (
                       'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
-                      _ergebnis(a.nebenkostenErgebnis, 'keine Abrechnung erfasst'),
+                      _ergebnis(
+                        a.nebenkostenErgebnis,
+                        kostenFehlen
+                            ? 'offen – Kosten der Abrechnung fehlen noch'
+                            : 'keine Abrechnung erfasst',
+                      ),
                     ),
                     ('Versicherungsbeiträge im Jahr', euro(a.versicherungsbeitraege ?? 0)),
                     ('Auf Sparziele angespart', euro(a.sparzieleAngespart)),
@@ -366,7 +399,7 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
         _Bereich.checkliste => [
             _Checklistenkarte(
               stand: liste,
-              knopf: (aufgabe) => _aufgabenknopf(aufgabe, liste, abrechnungen),
+              knopf: (aufgabe) => _aufgabenknopf(aufgabe, liste, abrechnungen, steuerposten),
               onUmschalten: (aufgabe, erledigt) => ref
                   .read(jahresabschlussRepositoryProvider)
                   .setzeErledigt(aufgabe.schluessel, erledigt),
@@ -419,6 +452,11 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
             _Jahrestabelle(
               uebersicht: m,
               archiv: archiv,
+              teilweise: {
+                for (final z in archiv)
+                  if (z.steuerVorlaeufig ?? false)
+                    z.jahr: ?ref.watch(archivsteuerProvider(z.jahr)).value?.teilweise,
+              },
               onNachtragen: _jahrBearbeiten,
               onJahresblatt: _jahresblatt,
               onLaufendesJahr: () => setState(() => _bereich = _Bereich.abschluss),
@@ -470,7 +508,12 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
                         m.vergleichbar ? _anteil(m.nettoWachstum, stellen: 2) : _strich,
                       ),
                       ('Bestes Jahr (höchster Saldo)', '${m.bestesJahr ?? _strich}'),
-                      ('Summe Steuer: Erstattung (+) / Nachzahlung (–)', euro(m.summeSteuer)),
+                      (
+                        'Summe Steuer: Erstattung (+) / Nachzahlung (–)',
+                        istGueltigerBetrag(m.summeSteuer)
+                            ? euro(m.summeSteuer)
+                            : betragNichtLesbar,
+                      ),
                       ('Summe Zinskosten Kredite', euro(m.summeZinskosten)),
                     ],
                   ),
@@ -811,6 +854,7 @@ class _Aufgabenzeile extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final erkannt = befund?.erkannt ?? false;
+    final hinweis = befund?.text ?? aufgabe.hinweis;
     final knopf = this.knopf;
     return InkWell(
       onTap: () => onUmschalten(!vonHand),
@@ -845,11 +889,16 @@ class _Aufgabenzeile extends StatelessWidget {
                       decoration: vonHand ? TextDecoration.lineThrough : null,
                     ),
                   ),
-                  Text(
-                    befund?.text ?? aufgabe.hinweis,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+                  // In die Zeile passt nicht jeder Satz; ganz steht er im Tooltip.
+                  Tooltip(
+                    message: hinweis,
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Text(
+                      hinweis,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+                    ),
                   ),
                 ],
               ),
@@ -955,6 +1004,7 @@ class _Jahrestabelle extends StatelessWidget {
   const _Jahrestabelle({
     required this.uebersicht,
     required this.archiv,
+    required this.teilweise,
     required this.onNachtragen,
     required this.onJahresblatt,
     required this.onLaufendesJahr,
@@ -962,6 +1012,10 @@ class _Jahrestabelle extends StatelessWidget {
 
   final Mehrjahresuebersicht uebersicht;
   final List<JahrZeile> archiv;
+
+  /// Je vorläufigem Jahr, dem noch ein Bescheid von mehreren fehlt, wie viele da
+  /// sind.
+  final Map<int, ({int da, int von})> teilweise;
   final VoidCallback onNachtragen;
 
   /// Öffnet das Jahresblatt eines archivierten Jahres.
@@ -1025,11 +1079,18 @@ class _Jahrestabelle extends StatelessWidget {
         final delta = jahre[i].deltaNettovermoegen;
         String ganz(double? betrag) => betrag == null ? _strich : euroGanz(betrag);
         // Ein vorläufiges Ergebnis in Warnfarbe; fehlt es noch, steht dort „offen“.
-        Widget ergebnis(double? betrag, bool vorlaeufig) => vorlaeufig
-            ? zahl(betrag == null ? 'offen' : euroGanz(betrag), warnung)
-            : zahl(ganz(betrag), primaer);
+        Widget ergebnis(double? betrag, bool vorlaeufig) =>
+            betrag != null && !istGueltigerBetrag(betrag)
+                ? zahl(betragNichtLesbar, warnung)
+                : vorlaeufig
+                    ? zahl(betrag == null ? 'offen' : euroGanz(betrag), warnung)
+                    : zahl(ganz(betrag), primaer);
         final vorlaeufig = [
-          if (j.steuerVorlaeufig) 'Steuer: Bescheid fehlt noch',
+          if (j.steuerVorlaeufig)
+            switch (teilweise[j.jahr]) {
+              (:final da, :final von) => 'Steuer: $da von $von Bescheiden da',
+              null => 'Steuer: Bescheid fehlt noch',
+            },
           if (j.nebenkostenVorlaeufig) 'Nebenkosten: Abrechnung fehlt noch',
         ];
         return [

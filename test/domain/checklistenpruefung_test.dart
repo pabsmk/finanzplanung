@@ -37,6 +37,7 @@ Checklistenpruefung _pruefe({
   List<AbrechnungVorlage> abrechnungen = const [],
   ({int anzahl, int vorlaeufig})? parameterFolgejahr,
   Anfangssaldovergleich? kontenvergleich,
+  Set<int> steuerposten = const {},
 }) =>
     pruefeCheckliste(
       jahr: jahr,
@@ -53,6 +54,7 @@ Checklistenpruefung _pruefe({
       abrechnungen: abrechnungen,
       parameterFolgejahr: parameterFolgejahr,
       kontenvergleich: kontenvergleich,
+      steuerposten: steuerposten,
     );
 
 ({bool erkannt, String text})? _befund(Checklistenpruefung p, String schluessel) {
@@ -401,6 +403,33 @@ void main() {
       );
       expect(p.befunde.containsKey('abrechnungen'), isFalse);
       expect(_pruefe().befunde.containsKey('abrechnungen'), isFalse);
+    });
+
+    test('nur ein Posten zu einem Steuerbescheid: kein Befund', () {
+      final posten = [_abrechnung(1, 'Steuernachzahlung 2025', DateTime.utc(2026, 6, 10))];
+
+      expect(_befund(_pruefe(abrechnungen: posten), 'abrechnungen'),
+          (erkannt: false, text: '1 aus 2026 noch nicht für 2027 eingetragen'));
+      final p = _pruefe(abrechnungen: posten, steuerposten: {1});
+      expect(p.befunde.containsKey('abrechnungen'), isFalse);
+    });
+
+    test('ein Posten zu einem Steuerbescheid zählt neben anderen nicht mit', () {
+      final steuer = _abrechnung(8, 'Steuernachzahlung 2025', DateTime.utc(2026, 6, 10));
+      final offen = _pruefe(abrechnungen: [...vorlagen, steuer], steuerposten: {8});
+      expect(_befund(offen, 'abrechnungen'),
+          (erkannt: false, text: '3 aus 2026 noch nicht für 2027 eingetragen'));
+
+      final erkannt = _pruefe(
+        abrechnungen: [
+          steuer,
+          _abrechnung(1, 'Strom', DateTime.utc(2026, 3, 15)),
+          _abrechnung(2, 'Strom', DateTime.utc(2027, 3, 15)),
+        ],
+        steuerposten: {8},
+      );
+      expect(_befund(erkannt, 'abrechnungen'),
+          (erkannt: true, text: 'Einmaliger Posten aus 2026 für 2027 eingetragen'));
     });
   });
 

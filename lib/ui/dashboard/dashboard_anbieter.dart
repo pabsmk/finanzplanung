@@ -13,7 +13,8 @@ import '../../domain/kredite/kreditrechner.dart';
 import '../../domain/nebenkosten/nebenkosten.dart';
 import '../../domain/posten/monatswert.dart';
 import '../../domain/rente/rentenplanung.dart';
-import '../../domain/steuer/steuerschaetzung.dart';
+import '../../domain/steuer/abgabe.dart';
+import '../../domain/steuer/erklaerung.dart';
 import '../../domain/vermoegen/vermoegen.dart';
 import '../../domain/zaehler/zaehler.dart';
 import '../baufinanzierung/baufinanzierung_anbieter.dart';
@@ -25,6 +26,7 @@ import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
 import '../rente/rente_anbieter.dart';
+import '../steuer/erklaerungen_anbieter.dart';
 import '../steuer/steuer_anbieter.dart';
 import '../termine/termine_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
@@ -34,6 +36,87 @@ import '../zaehler/zaehler_anbieter.dart';
 import '../szenarien/szenarien_anbieter.dart';
 import '../versicherungen/versicherungen_anbieter.dart';
 import '../zuschuesse/zuschuesse_anbieter.dart';
+
+/// Woraus sich das erwartete Steuerergebnis eines Jahres ergibt.
+enum Steuerquelle {
+  /// Für das Jahr gibt es keine Erklärung.
+  keineErklaerung,
+
+  /// Jeder erwartete Bescheid ist da.
+  bescheid,
+
+  /// Ein Bescheid ist da, einer fehlt noch.
+  teilweiseBescheid,
+
+  /// Alles, was zum Ergebnis beiträgt, ist abgegeben; es gilt die dabei
+  /// festgehaltene Schätzung.
+  abgabe,
+
+  /// Laufende Schätzung, und der Lohn einer noch nicht abgegebenen Erklärung ist
+  /// vorläufig.
+  vorlaeufigerLohn,
+
+  /// Laufende Schätzung.
+  schaetzung,
+}
+
+/// Das erwartete Steuerergebnis des gewählten Steuerjahres – Erstattung (+)
+/// oder Nachzahlung (−) – mit seiner Quelle und der Zahl der Bescheide und
+/// Erklärungen dahinter.
+typedef Steuerzeile = ({
+  int steuerjahr,
+  double ergebnis,
+  Steuerquelle quelle,
+  int bescheide,
+  int erklaerungen,
+});
+
+/// Eine offene Erklärung, deren [frist] vorbei ist. [name] steht nur bei zwei
+/// Erklärungen im Jahr; [moeglich], wenn eine Abgabepflicht nur möglich ist.
+typedef AbgelaufeneFrist = ({int steuerjahr, String? name, DateTime frist, bool moeglich});
+
+/// `null` ohne Einkünfte und ohne einen einzigen Stand – dann sagt das Ergebnis
+/// nichts aus.
+Steuerzeile? _steuerzeile(Erklaerungsjahr jahr) {
+  if (!jahr.hatErgebnis) return null;
+  // Auch wer nur abgeben muss, zählt mit: Sein Bescheid kommt noch.
+  final lagen = [
+    for (final l in jahr.lagen)
+      if (l.erwartet) l,
+  ];
+  int anzahl(Erklaerungsstand stand) => lagen.where((l) => l.stand == stand).length;
+  final bescheide = anzahl(Erklaerungsstand.bescheid);
+  final ohne = anzahl(Erklaerungsstand.keineErklaerung);
+  // Der Betrag des Jahresabschlusses gilt allein, auch neben einer Erklärung,
+  // für die noch kein Bescheid eingetragen ist.
+  final ausArchiv = lagen.any(
+    (l) => l.stand == Erklaerungsstand.bescheid && l.standquelle == Standquelle.archiv,
+  );
+  // Hinter dieser Erklärung steht die laufende Schätzung. Ein früherer Haken am
+  // Termin hat keine festgehalten; auch dann gilt sie weiter.
+  bool laufend(Erklaerungslage l) =>
+      l.zaehlt &&
+      (l.stand == Erklaerungsstand.offen ||
+          l.stand == Erklaerungsstand.abgegeben && l.festgehalten == null);
+  return (
+    steuerjahr: jahr.jahr,
+    ergebnis: jahr.erwartetesErgebnis,
+    quelle: switch (lagen.length) {
+      _ when jahr.ohneErklaerung => Steuerquelle.keineErklaerung,
+      final alle when ausArchiv || bescheide + ohne == alle => Steuerquelle.bescheid,
+      _ when bescheide > 0 => Steuerquelle.teilweiseBescheid,
+      _ when anzahl(Erklaerungsstand.abgegeben) > 0 && !lagen.any(laufend) =>
+        Steuerquelle.abgabe,
+      // Vorläufiger Lohn in einer festgehaltenen Schätzung ist hier ohne Belang:
+      // Mit dieser Erklärung ist nichts mehr zu tun.
+      _ when lagen.any((l) => laufend(l) && l.schaetzung.vorlaeufig) =>
+        Steuerquelle.vorlaeufigerLohn,
+      _ => Steuerquelle.schaetzung,
+    },
+    bescheide: bescheide,
+    erklaerungen: lagen.length,
+  );
+}
 
 /// Alles, was das Dashboard zeigt.
 class DashboardDaten {
@@ -63,6 +146,8 @@ class DashboardDaten {
     required this.mehrjahre,
     required this.vorlaeufig,
     required this.leer,
+    this.abgelaufeneFristen = const [],
+    this.bescheide = const {},
   });
 
   final Jahresplan plan;
@@ -96,16 +181,18 @@ class DashboardDaten {
   /// Zähler, bei denen die Prognose eine Nachzahlung erwartet; `null` ohne Zähler.
   final int? zaehlerNachzahlung;
 
-  /// Die geprüfte Nebenkostenabrechnung; `null`, solange sie keine Positionen hat.
+  /// Die geprüfte Nebenkostenabrechnung; `null`, solange sie keine
+  /// Positionen hat oder alle Kosten noch fehlen.
   final Nebenkostenergebnis? nebenkosten;
 
   /// Die Baufinanzierung; `null`, solange sie nicht in der Planung
   /// berücksichtigt wird.
   final Baufinanzierung? baufinanzierung;
 
-  /// Die Steuerschätzung des gewählten Steuerjahres; `null`, solange weder
-  /// Arbeitslohn noch Renten erfasst sind.
-  final Steuerschaetzung? steuer;
+  /// Das erwartete Steuerergebnis des gewählten Steuerjahres; `null`, solange
+  /// weder Arbeitslohn noch Renten erfasst sind und keine Erklärung einen Stand
+  /// hat.
+  final Steuerzeile? steuer;
 
   /// Die Rentenplanung; `null`, solange kein Wunscheinkommen eingetragen ist.
   final Rentenplanung? rente;
@@ -143,6 +230,15 @@ class DashboardDaten {
   /// nach Jahr aufsteigend.
   final List<VorlaeufigesJahr> vorlaeufig;
 
+  /// Offene Erklärungen aller Steuerjahre, deren Frist vorbei ist und für die
+  /// eine Abgabepflicht besteht oder möglich ist; das älteste Jahr zuerst, darin
+  /// Person 1 vor Person 2. Leer, solange sie laden oder nicht lesbar sind.
+  final List<AbgelaufeneFrist> abgelaufeneFristen;
+
+  /// Je Jahr mit vorläufiger Steuer, wie viele Bescheide da sind und wie viele
+  /// es werden sollen. Ein Jahr, das lädt oder sich nicht rechnen lässt, fehlt.
+  final Map<int, ({int da, int von})> bescheide;
+
   /// Noch nichts erfasst: Das Dashboard hätte nur Nullen zu zeigen.
   final bool leer;
 }
@@ -167,8 +263,11 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
   final mehrjahre = ref.watch(mehrjahresuebersichtProvider);
   final checkliste = ref.watch(checklistenstandProvider);
   final stichtag = ref.watch(stichtagProvider);
-  // Steuerschätzung, Rentenplanung und Zuschüsse halten das Dashboard nicht auf.
-  final steuer = ref.watch(steueruebersichtProvider).value;
+  // Steuererklärungen, Rentenplanung und Zuschüsse halten das Dashboard nicht auf.
+  final steuerjahr = ref.watch(steuerjahrProvider);
+  final steuer =
+      steuerjahr == null ? null : ref.watch(erklaerungsjahrProvider(steuerjahr)).value;
+  final offeneErklaerungen = ref.watch(offeneErklaerungenProvider).value?.offen;
   final rente = ref.watch(rentenuebersichtProvider).value?.planung;
   final zuschuesse = ref.watch(zuschussuebersichtProvider).value?.pruefung;
   final szenarien = ref.watch(szenarienuebersichtProvider).value;
@@ -254,12 +353,13 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
         : zaehler.requireValue
             .where((z) => z.stand.status == Zaehlerstatus.nachzahlung)
             .length,
-    nebenkosten: nebenkosten.requireValue.positionen.isEmpty
+    nebenkosten: nebenkosten.requireValue.positionen.isEmpty ||
+            nebenkosten.requireValue.ergebnis.kostenFehlen
         ? null
         : nebenkosten.requireValue.ergebnis,
     baufinanzierung:
         baufinanzierung.requireValue?.darlehen.aktiv ?? false ? baufinanzierung.requireValue : null,
-    steuer: steuer != null && steuer.hatEinkuenfte ? steuer.schaetzung : null,
+    steuer: steuer == null ? null : _steuerzeile(steuer),
     rente: rente != null && rente.wunscheinkommen > 0 ? rente : null,
     zuschuesse:
         zuschuesse != null && zuschuesse.hatEinkommen ? zuschuesse.zusaetzlichMoeglich : null,
@@ -283,6 +383,23 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
             nebenkosten: z.nebenkostenVorlaeufig ?? false,
           ),
     ],
+    abgelaufeneFristen: [
+      for (final l in offeneErklaerungen ?? const <Erklaerungslage>[])
+        if (l.frist case final frist?
+            when l.pflicht.lage != Pflichtlage.keinGrund && ueberschritten(frist, stichtag))
+          (
+            steuerjahr: l.schluessel.steuerjahr,
+            name: l.name,
+            frist: frist,
+            moeglich: l.pflicht.lage == Pflichtlage.moeglich,
+          ),
+    ],
+    bescheide: {
+      for (final z in archiv)
+        if (z.steuerVorlaeufig ?? false)
+          if (ref.watch(erklaerungsjahrProvider(z.jahr)).value?.bescheide case final b?)
+            z.jahr: (da: b.eingetragen, von: b.erwartet - b.ohneErklaerung),
+    },
     leer: einnahmen.requireValue.isEmpty &&
         ausgaben.requireValue.isEmpty &&
         vertraege.requireValue.isEmpty &&

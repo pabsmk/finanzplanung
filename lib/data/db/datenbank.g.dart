@@ -5794,8 +5794,9 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
   /// „nicht festgehalten“.
   final DateTime? bezahltAm;
 
-  /// Tatsächlicher Betrag, Vorzeichen wie [betrag]; `NULL` heißt „nicht
-  /// festgehalten“.
+  /// Tatsächlicher Betrag: Guthaben +, Nachzahlung −, wie das Geld wirklich
+  /// floss – die Art darf von [betrag] abweichen; `NULL` heißt „wie geplant“.
+  /// Zählt nur zusammen mit [bezahltAm].
   final double? istBetrag;
   const AbrechnungZeile({
     required this.id,
@@ -11659,6 +11660,29 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _abrechnungNrMeta = const VerificationMeta(
+    'abrechnungNr',
+  );
+  @override
+  late final GeneratedColumn<int> abrechnungNr = GeneratedColumn<int>(
+    'abrechnung_nr',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  paragraf35aFestgehaltenAm =
+      GeneratedColumn<String>(
+        'paragraf35a_festgehalten_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converterparagraf35aFestgehaltenAmn,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -11673,6 +11697,8 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
     einheiten,
     vorauszahlungMonat,
     vergleichswert,
+    abrechnungNr,
+    paragraf35aFestgehaltenAm,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -11752,6 +11778,15 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
         ),
       );
     }
+    if (data.containsKey('abrechnung_nr')) {
+      context.handle(
+        _abrechnungNrMeta,
+        abrechnungNr.isAcceptableOrUnknown(
+          data['abrechnung_nr']!,
+          _abrechnungNrMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -11818,6 +11853,18 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
         DriftSqlType.double,
         data['${effectivePrefix}vergleichswert'],
       )!,
+      abrechnungNr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}abrechnung_nr'],
+      ),
+      paragraf35aFestgehaltenAm: $NebenkosteneckdatenTable
+          .$converterparagraf35aFestgehaltenAmn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}paragraf35a_festgehalten_am'],
+            ),
+          ),
     );
   }
 
@@ -11836,6 +11883,12 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
       const DatumConverter();
   static TypeConverter<DateTime?, String?> $convertererhaltenAmn =
       NullAwareTypeConverter.wrap($convertererhaltenAm);
+  static TypeConverter<DateTime, String> $converterparagraf35aFestgehaltenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?>
+  $converterparagraf35aFestgehaltenAmn = NullAwareTypeConverter.wrap(
+    $converterparagraf35aFestgehaltenAm,
+  );
 }
 
 class NebenkosteneckdatenZeile extends DataClass
@@ -11856,6 +11909,13 @@ class NebenkosteneckdatenZeile extends DataClass
 
   /// Eigener Richtwert in Euro pro m² und Monat.
   final double vergleichswert;
+
+  /// Laufende Nummer der Abrechnung; `NULL` heißt 1.
+  final int? abrechnungNr;
+
+  /// Tag, an dem die Beträge nach § 35a als Steuerbelege festgehalten wurden;
+  /// `NULL` heißt „nicht festgehalten“.
+  final DateTime? paragraf35aFestgehaltenAm;
   const NebenkosteneckdatenZeile({
     required this.id,
     required this.wohnform,
@@ -11869,6 +11929,8 @@ class NebenkosteneckdatenZeile extends DataClass
     required this.einheiten,
     required this.vorauszahlungMonat,
     required this.vergleichswert,
+    this.abrechnungNr,
+    this.paragraf35aFestgehaltenAm,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -11897,6 +11959,16 @@ class NebenkosteneckdatenZeile extends DataClass
     map['einheiten'] = Variable<int>(einheiten);
     map['vorauszahlung_monat'] = Variable<double>(vorauszahlungMonat);
     map['vergleichswert'] = Variable<double>(vergleichswert);
+    if (!nullToAbsent || abrechnungNr != null) {
+      map['abrechnung_nr'] = Variable<int>(abrechnungNr);
+    }
+    if (!nullToAbsent || paragraf35aFestgehaltenAm != null) {
+      map['paragraf35a_festgehalten_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterparagraf35aFestgehaltenAmn.toSql(
+          paragraf35aFestgehaltenAm,
+        ),
+      );
+    }
     return map;
   }
 
@@ -11916,6 +11988,13 @@ class NebenkosteneckdatenZeile extends DataClass
       einheiten: Value(einheiten),
       vorauszahlungMonat: Value(vorauszahlungMonat),
       vergleichswert: Value(vergleichswert),
+      abrechnungNr: abrechnungNr == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abrechnungNr),
+      paragraf35aFestgehaltenAm:
+          paragraf35aFestgehaltenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paragraf35aFestgehaltenAm),
     );
   }
 
@@ -11939,6 +12018,10 @@ class NebenkosteneckdatenZeile extends DataClass
         json['vorauszahlungMonat'],
       ),
       vergleichswert: serializer.fromJson<double>(json['vergleichswert']),
+      abrechnungNr: serializer.fromJson<int?>(json['abrechnungNr']),
+      paragraf35aFestgehaltenAm: serializer.fromJson<DateTime?>(
+        json['paragraf35aFestgehaltenAm'],
+      ),
     );
   }
   @override
@@ -11957,6 +12040,10 @@ class NebenkosteneckdatenZeile extends DataClass
       'einheiten': serializer.toJson<int>(einheiten),
       'vorauszahlungMonat': serializer.toJson<double>(vorauszahlungMonat),
       'vergleichswert': serializer.toJson<double>(vergleichswert),
+      'abrechnungNr': serializer.toJson<int?>(abrechnungNr),
+      'paragraf35aFestgehaltenAm': serializer.toJson<DateTime?>(
+        paragraf35aFestgehaltenAm,
+      ),
     };
   }
 
@@ -11973,6 +12060,8 @@ class NebenkosteneckdatenZeile extends DataClass
     int? einheiten,
     double? vorauszahlungMonat,
     double? vergleichswert,
+    Value<int?> abrechnungNr = const Value.absent(),
+    Value<DateTime?> paragraf35aFestgehaltenAm = const Value.absent(),
   }) => NebenkosteneckdatenZeile(
     id: id ?? this.id,
     wohnform: wohnform ?? this.wohnform,
@@ -11986,6 +12075,10 @@ class NebenkosteneckdatenZeile extends DataClass
     einheiten: einheiten ?? this.einheiten,
     vorauszahlungMonat: vorauszahlungMonat ?? this.vorauszahlungMonat,
     vergleichswert: vergleichswert ?? this.vergleichswert,
+    abrechnungNr: abrechnungNr.present ? abrechnungNr.value : this.abrechnungNr,
+    paragraf35aFestgehaltenAm: paragraf35aFestgehaltenAm.present
+        ? paragraf35aFestgehaltenAm.value
+        : this.paragraf35aFestgehaltenAm,
   );
   NebenkosteneckdatenZeile copyWithCompanion(
     NebenkosteneckdatenCompanion data,
@@ -12015,6 +12108,12 @@ class NebenkosteneckdatenZeile extends DataClass
       vergleichswert: data.vergleichswert.present
           ? data.vergleichswert.value
           : this.vergleichswert,
+      abrechnungNr: data.abrechnungNr.present
+          ? data.abrechnungNr.value
+          : this.abrechnungNr,
+      paragraf35aFestgehaltenAm: data.paragraf35aFestgehaltenAm.present
+          ? data.paragraf35aFestgehaltenAm.value
+          : this.paragraf35aFestgehaltenAm,
     );
   }
 
@@ -12032,7 +12131,9 @@ class NebenkosteneckdatenZeile extends DataClass
           ..write('personenHaus: $personenHaus, ')
           ..write('einheiten: $einheiten, ')
           ..write('vorauszahlungMonat: $vorauszahlungMonat, ')
-          ..write('vergleichswert: $vergleichswert')
+          ..write('vergleichswert: $vergleichswert, ')
+          ..write('abrechnungNr: $abrechnungNr, ')
+          ..write('paragraf35aFestgehaltenAm: $paragraf35aFestgehaltenAm')
           ..write(')'))
         .toString();
   }
@@ -12051,6 +12152,8 @@ class NebenkosteneckdatenZeile extends DataClass
     einheiten,
     vorauszahlungMonat,
     vergleichswert,
+    abrechnungNr,
+    paragraf35aFestgehaltenAm,
   );
   @override
   bool operator ==(Object other) =>
@@ -12067,7 +12170,9 @@ class NebenkosteneckdatenZeile extends DataClass
           other.personenHaus == this.personenHaus &&
           other.einheiten == this.einheiten &&
           other.vorauszahlungMonat == this.vorauszahlungMonat &&
-          other.vergleichswert == this.vergleichswert);
+          other.vergleichswert == this.vergleichswert &&
+          other.abrechnungNr == this.abrechnungNr &&
+          other.paragraf35aFestgehaltenAm == this.paragraf35aFestgehaltenAm);
 }
 
 class NebenkosteneckdatenCompanion
@@ -12084,6 +12189,8 @@ class NebenkosteneckdatenCompanion
   final Value<int> einheiten;
   final Value<double> vorauszahlungMonat;
   final Value<double> vergleichswert;
+  final Value<int?> abrechnungNr;
+  final Value<DateTime?> paragraf35aFestgehaltenAm;
   const NebenkosteneckdatenCompanion({
     this.id = const Value.absent(),
     this.wohnform = const Value.absent(),
@@ -12097,6 +12204,8 @@ class NebenkosteneckdatenCompanion
     this.einheiten = const Value.absent(),
     this.vorauszahlungMonat = const Value.absent(),
     this.vergleichswert = const Value.absent(),
+    this.abrechnungNr = const Value.absent(),
+    this.paragraf35aFestgehaltenAm = const Value.absent(),
   });
   NebenkosteneckdatenCompanion.insert({
     this.id = const Value.absent(),
@@ -12111,6 +12220,8 @@ class NebenkosteneckdatenCompanion
     this.einheiten = const Value.absent(),
     this.vorauszahlungMonat = const Value.absent(),
     this.vergleichswert = const Value.absent(),
+    this.abrechnungNr = const Value.absent(),
+    this.paragraf35aFestgehaltenAm = const Value.absent(),
   });
   static Insertable<NebenkosteneckdatenZeile> custom({
     Expression<int>? id,
@@ -12125,6 +12236,8 @@ class NebenkosteneckdatenCompanion
     Expression<int>? einheiten,
     Expression<double>? vorauszahlungMonat,
     Expression<double>? vergleichswert,
+    Expression<int>? abrechnungNr,
+    Expression<String>? paragraf35aFestgehaltenAm,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -12139,6 +12252,9 @@ class NebenkosteneckdatenCompanion
       if (einheiten != null) 'einheiten': einheiten,
       if (vorauszahlungMonat != null) 'vorauszahlung_monat': vorauszahlungMonat,
       if (vergleichswert != null) 'vergleichswert': vergleichswert,
+      if (abrechnungNr != null) 'abrechnung_nr': abrechnungNr,
+      if (paragraf35aFestgehaltenAm != null)
+        'paragraf35a_festgehalten_am': paragraf35aFestgehaltenAm,
     });
   }
 
@@ -12155,6 +12271,8 @@ class NebenkosteneckdatenCompanion
     Value<int>? einheiten,
     Value<double>? vorauszahlungMonat,
     Value<double>? vergleichswert,
+    Value<int?>? abrechnungNr,
+    Value<DateTime?>? paragraf35aFestgehaltenAm,
   }) {
     return NebenkosteneckdatenCompanion(
       id: id ?? this.id,
@@ -12169,6 +12287,9 @@ class NebenkosteneckdatenCompanion
       einheiten: einheiten ?? this.einheiten,
       vorauszahlungMonat: vorauszahlungMonat ?? this.vorauszahlungMonat,
       vergleichswert: vergleichswert ?? this.vergleichswert,
+      abrechnungNr: abrechnungNr ?? this.abrechnungNr,
+      paragraf35aFestgehaltenAm:
+          paragraf35aFestgehaltenAm ?? this.paragraf35aFestgehaltenAm,
     );
   }
 
@@ -12217,6 +12338,16 @@ class NebenkosteneckdatenCompanion
     if (vergleichswert.present) {
       map['vergleichswert'] = Variable<double>(vergleichswert.value);
     }
+    if (abrechnungNr.present) {
+      map['abrechnung_nr'] = Variable<int>(abrechnungNr.value);
+    }
+    if (paragraf35aFestgehaltenAm.present) {
+      map['paragraf35a_festgehalten_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterparagraf35aFestgehaltenAmn.toSql(
+          paragraf35aFestgehaltenAm.value,
+        ),
+      );
+    }
     return map;
   }
 
@@ -12234,7 +12365,9 @@ class NebenkosteneckdatenCompanion
           ..write('personenHaus: $personenHaus, ')
           ..write('einheiten: $einheiten, ')
           ..write('vorauszahlungMonat: $vorauszahlungMonat, ')
-          ..write('vergleichswert: $vergleichswert')
+          ..write('vergleichswert: $vergleichswert, ')
+          ..write('abrechnungNr: $abrechnungNr, ')
+          ..write('paragraf35aFestgehaltenAm: $paragraf35aFestgehaltenAm')
           ..write(')'))
         .toString();
   }
@@ -15644,6 +15777,79 @@ class $SteuerbelegeTable extends Steuerbelege
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _herkunftMeta = const VerificationMeta(
+    'herkunft',
+  );
+  @override
+  late final GeneratedColumn<String> herkunft = GeneratedColumn<String>(
+    'herkunft',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _nebenkostenNrMeta = const VerificationMeta(
+    'nebenkostenNr',
+  );
+  @override
+  late final GeneratedColumn<int> nebenkostenNr = GeneratedColumn<int>(
+    'nebenkosten_nr',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> zeitraumVon =
+      GeneratedColumn<String>(
+        'zeitraum_von',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($SteuerbelegeTable.$converterzeitraumVonn);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> zeitraumBis =
+      GeneratedColumn<String>(
+        'zeitraum_bis',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($SteuerbelegeTable.$converterzeitraumBisn);
+  static const VerificationMeta _steuerjahrMeta = const VerificationMeta(
+    'steuerjahr',
+  );
+  @override
+  late final GeneratedColumn<int> steuerjahr = GeneratedColumn<int>(
+    'steuerjahr',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _buchungIdMeta = const VerificationMeta(
+    'buchungId',
+  );
+  @override
+  late final GeneratedColumn<int> buchungId = GeneratedColumn<int>(
+    'buchung_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zahlungIdMeta = const VerificationMeta(
+    'zahlungId',
+  );
+  @override
+  late final GeneratedColumn<int> zahlungId = GeneratedColumn<int>(
+    'zahlung_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -15655,6 +15861,13 @@ class $SteuerbelegeTable extends Steuerbelege
     erstattung,
     belegVorhanden,
     notiz,
+    herkunft,
+    nebenkostenNr,
+    zeitraumVon,
+    zeitraumBis,
+    steuerjahr,
+    buchungId,
+    zahlungId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -15728,6 +15941,39 @@ class $SteuerbelegeTable extends Steuerbelege
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('herkunft')) {
+      context.handle(
+        _herkunftMeta,
+        herkunft.isAcceptableOrUnknown(data['herkunft']!, _herkunftMeta),
+      );
+    }
+    if (data.containsKey('nebenkosten_nr')) {
+      context.handle(
+        _nebenkostenNrMeta,
+        nebenkostenNr.isAcceptableOrUnknown(
+          data['nebenkosten_nr']!,
+          _nebenkostenNrMeta,
+        ),
+      );
+    }
+    if (data.containsKey('steuerjahr')) {
+      context.handle(
+        _steuerjahrMeta,
+        steuerjahr.isAcceptableOrUnknown(data['steuerjahr']!, _steuerjahrMeta),
+      );
+    }
+    if (data.containsKey('buchung_id')) {
+      context.handle(
+        _buchungIdMeta,
+        buchungId.isAcceptableOrUnknown(data['buchung_id']!, _buchungIdMeta),
+      );
+    }
+    if (data.containsKey('zahlung_id')) {
+      context.handle(
+        _zahlungIdMeta,
+        zahlungId.isAcceptableOrUnknown(data['zahlung_id']!, _zahlungIdMeta),
+      );
+    }
     return context;
   }
 
@@ -15775,6 +16021,38 @@ class $SteuerbelegeTable extends Steuerbelege
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      herkunft: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}herkunft'],
+      ),
+      nebenkostenNr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}nebenkosten_nr'],
+      ),
+      zeitraumVon: $SteuerbelegeTable.$converterzeitraumVonn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}zeitraum_von'],
+        ),
+      ),
+      zeitraumBis: $SteuerbelegeTable.$converterzeitraumBisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}zeitraum_bis'],
+        ),
+      ),
+      steuerjahr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}steuerjahr'],
+      ),
+      buchungId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}buchung_id'],
+      ),
+      zahlungId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zahlung_id'],
+      ),
     );
   }
 
@@ -15785,6 +16063,14 @@ class $SteuerbelegeTable extends Steuerbelege
 
   static TypeConverter<DateTime, String> $converterdatum =
       const DatumConverter();
+  static TypeConverter<DateTime, String> $converterzeitraumVon =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterzeitraumVonn =
+      NullAwareTypeConverter.wrap($converterzeitraumVon);
+  static TypeConverter<DateTime, String> $converterzeitraumBis =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterzeitraumBisn =
+      NullAwareTypeConverter.wrap($converterzeitraumBis);
 }
 
 class SteuerbelegZeile extends DataClass
@@ -15802,6 +16088,29 @@ class SteuerbelegZeile extends DataClass
   final double erstattung;
   final bool belegVorhanden;
   final String notiz;
+
+  /// Woraus der Beleg entstanden ist: „nebenkosten“, „buchung“ oder „zahlung“;
+  /// `NULL` und Unbekanntes heißen „von Hand erfasst“.
+  final String? herkunft;
+
+  /// Nummer der Nebenkostenabrechnung, siehe [Nebenkosteneckdaten.abrechnungNr];
+  /// `NULL` heißt „nicht aus einer Nebenkostenabrechnung“.
+  final int? nebenkostenNr;
+
+  /// Zeitraum der Nebenkostenabrechnung; `NULL` heißt „keiner angegeben“.
+  final DateTime? zeitraumVon;
+  final DateTime? zeitraumBis;
+
+  /// Gewähltes Steuerjahr; `NULL` heißt „das Jahr des Datums“.
+  final int? steuerjahr;
+
+  /// Buchung, aus der der Beleg stammt, ohne `references`; `NULL` heißt
+  /// „keine“.
+  final int? buchungId;
+
+  /// Zahlung, aus der der Beleg stammt, ohne `references`; `NULL` heißt
+  /// „keine“.
+  final int? zahlungId;
   const SteuerbelegZeile({
     required this.id,
     required this.datum,
@@ -15812,6 +16121,13 @@ class SteuerbelegZeile extends DataClass
     required this.erstattung,
     required this.belegVorhanden,
     required this.notiz,
+    this.herkunft,
+    this.nebenkostenNr,
+    this.zeitraumVon,
+    this.zeitraumBis,
+    this.steuerjahr,
+    this.buchungId,
+    this.zahlungId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -15829,6 +16145,31 @@ class SteuerbelegZeile extends DataClass
     map['erstattung'] = Variable<double>(erstattung);
     map['beleg_vorhanden'] = Variable<bool>(belegVorhanden);
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || herkunft != null) {
+      map['herkunft'] = Variable<String>(herkunft);
+    }
+    if (!nullToAbsent || nebenkostenNr != null) {
+      map['nebenkosten_nr'] = Variable<int>(nebenkostenNr);
+    }
+    if (!nullToAbsent || zeitraumVon != null) {
+      map['zeitraum_von'] = Variable<String>(
+        $SteuerbelegeTable.$converterzeitraumVonn.toSql(zeitraumVon),
+      );
+    }
+    if (!nullToAbsent || zeitraumBis != null) {
+      map['zeitraum_bis'] = Variable<String>(
+        $SteuerbelegeTable.$converterzeitraumBisn.toSql(zeitraumBis),
+      );
+    }
+    if (!nullToAbsent || steuerjahr != null) {
+      map['steuerjahr'] = Variable<int>(steuerjahr);
+    }
+    if (!nullToAbsent || buchungId != null) {
+      map['buchung_id'] = Variable<int>(buchungId);
+    }
+    if (!nullToAbsent || zahlungId != null) {
+      map['zahlung_id'] = Variable<int>(zahlungId);
+    }
     return map;
   }
 
@@ -15843,6 +16184,27 @@ class SteuerbelegZeile extends DataClass
       erstattung: Value(erstattung),
       belegVorhanden: Value(belegVorhanden),
       notiz: Value(notiz),
+      herkunft: herkunft == null && nullToAbsent
+          ? const Value.absent()
+          : Value(herkunft),
+      nebenkostenNr: nebenkostenNr == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nebenkostenNr),
+      zeitraumVon: zeitraumVon == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zeitraumVon),
+      zeitraumBis: zeitraumBis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zeitraumBis),
+      steuerjahr: steuerjahr == null && nullToAbsent
+          ? const Value.absent()
+          : Value(steuerjahr),
+      buchungId: buchungId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(buchungId),
+      zahlungId: zahlungId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlungId),
     );
   }
 
@@ -15861,6 +16223,13 @@ class SteuerbelegZeile extends DataClass
       erstattung: serializer.fromJson<double>(json['erstattung']),
       belegVorhanden: serializer.fromJson<bool>(json['belegVorhanden']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      herkunft: serializer.fromJson<String?>(json['herkunft']),
+      nebenkostenNr: serializer.fromJson<int?>(json['nebenkostenNr']),
+      zeitraumVon: serializer.fromJson<DateTime?>(json['zeitraumVon']),
+      zeitraumBis: serializer.fromJson<DateTime?>(json['zeitraumBis']),
+      steuerjahr: serializer.fromJson<int?>(json['steuerjahr']),
+      buchungId: serializer.fromJson<int?>(json['buchungId']),
+      zahlungId: serializer.fromJson<int?>(json['zahlungId']),
     );
   }
   @override
@@ -15876,6 +16245,13 @@ class SteuerbelegZeile extends DataClass
       'erstattung': serializer.toJson<double>(erstattung),
       'belegVorhanden': serializer.toJson<bool>(belegVorhanden),
       'notiz': serializer.toJson<String>(notiz),
+      'herkunft': serializer.toJson<String?>(herkunft),
+      'nebenkostenNr': serializer.toJson<int?>(nebenkostenNr),
+      'zeitraumVon': serializer.toJson<DateTime?>(zeitraumVon),
+      'zeitraumBis': serializer.toJson<DateTime?>(zeitraumBis),
+      'steuerjahr': serializer.toJson<int?>(steuerjahr),
+      'buchungId': serializer.toJson<int?>(buchungId),
+      'zahlungId': serializer.toJson<int?>(zahlungId),
     };
   }
 
@@ -15889,6 +16265,13 @@ class SteuerbelegZeile extends DataClass
     double? erstattung,
     bool? belegVorhanden,
     String? notiz,
+    Value<String?> herkunft = const Value.absent(),
+    Value<int?> nebenkostenNr = const Value.absent(),
+    Value<DateTime?> zeitraumVon = const Value.absent(),
+    Value<DateTime?> zeitraumBis = const Value.absent(),
+    Value<int?> steuerjahr = const Value.absent(),
+    Value<int?> buchungId = const Value.absent(),
+    Value<int?> zahlungId = const Value.absent(),
   }) => SteuerbelegZeile(
     id: id ?? this.id,
     datum: datum ?? this.datum,
@@ -15899,6 +16282,15 @@ class SteuerbelegZeile extends DataClass
     erstattung: erstattung ?? this.erstattung,
     belegVorhanden: belegVorhanden ?? this.belegVorhanden,
     notiz: notiz ?? this.notiz,
+    herkunft: herkunft.present ? herkunft.value : this.herkunft,
+    nebenkostenNr: nebenkostenNr.present
+        ? nebenkostenNr.value
+        : this.nebenkostenNr,
+    zeitraumVon: zeitraumVon.present ? zeitraumVon.value : this.zeitraumVon,
+    zeitraumBis: zeitraumBis.present ? zeitraumBis.value : this.zeitraumBis,
+    steuerjahr: steuerjahr.present ? steuerjahr.value : this.steuerjahr,
+    buchungId: buchungId.present ? buchungId.value : this.buchungId,
+    zahlungId: zahlungId.present ? zahlungId.value : this.zahlungId,
   );
   SteuerbelegZeile copyWithCompanion(SteuerbelegeCompanion data) {
     return SteuerbelegZeile(
@@ -15919,6 +16311,21 @@ class SteuerbelegZeile extends DataClass
           ? data.belegVorhanden.value
           : this.belegVorhanden,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      herkunft: data.herkunft.present ? data.herkunft.value : this.herkunft,
+      nebenkostenNr: data.nebenkostenNr.present
+          ? data.nebenkostenNr.value
+          : this.nebenkostenNr,
+      zeitraumVon: data.zeitraumVon.present
+          ? data.zeitraumVon.value
+          : this.zeitraumVon,
+      zeitraumBis: data.zeitraumBis.present
+          ? data.zeitraumBis.value
+          : this.zeitraumBis,
+      steuerjahr: data.steuerjahr.present
+          ? data.steuerjahr.value
+          : this.steuerjahr,
+      buchungId: data.buchungId.present ? data.buchungId.value : this.buchungId,
+      zahlungId: data.zahlungId.present ? data.zahlungId.value : this.zahlungId,
     );
   }
 
@@ -15933,7 +16340,14 @@ class SteuerbelegZeile extends DataClass
           ..write('betrag: $betrag, ')
           ..write('erstattung: $erstattung, ')
           ..write('belegVorhanden: $belegVorhanden, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('herkunft: $herkunft, ')
+          ..write('nebenkostenNr: $nebenkostenNr, ')
+          ..write('zeitraumVon: $zeitraumVon, ')
+          ..write('zeitraumBis: $zeitraumBis, ')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('buchungId: $buchungId, ')
+          ..write('zahlungId: $zahlungId')
           ..write(')'))
         .toString();
   }
@@ -15949,6 +16363,13 @@ class SteuerbelegZeile extends DataClass
     erstattung,
     belegVorhanden,
     notiz,
+    herkunft,
+    nebenkostenNr,
+    zeitraumVon,
+    zeitraumBis,
+    steuerjahr,
+    buchungId,
+    zahlungId,
   );
   @override
   bool operator ==(Object other) =>
@@ -15962,7 +16383,14 @@ class SteuerbelegZeile extends DataClass
           other.betrag == this.betrag &&
           other.erstattung == this.erstattung &&
           other.belegVorhanden == this.belegVorhanden &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.herkunft == this.herkunft &&
+          other.nebenkostenNr == this.nebenkostenNr &&
+          other.zeitraumVon == this.zeitraumVon &&
+          other.zeitraumBis == this.zeitraumBis &&
+          other.steuerjahr == this.steuerjahr &&
+          other.buchungId == this.buchungId &&
+          other.zahlungId == this.zahlungId);
 }
 
 class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
@@ -15975,6 +16403,13 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
   final Value<double> erstattung;
   final Value<bool> belegVorhanden;
   final Value<String> notiz;
+  final Value<String?> herkunft;
+  final Value<int?> nebenkostenNr;
+  final Value<DateTime?> zeitraumVon;
+  final Value<DateTime?> zeitraumBis;
+  final Value<int?> steuerjahr;
+  final Value<int?> buchungId;
+  final Value<int?> zahlungId;
   const SteuerbelegeCompanion({
     this.id = const Value.absent(),
     this.datum = const Value.absent(),
@@ -15985,6 +16420,13 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
     this.erstattung = const Value.absent(),
     this.belegVorhanden = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.herkunft = const Value.absent(),
+    this.nebenkostenNr = const Value.absent(),
+    this.zeitraumVon = const Value.absent(),
+    this.zeitraumBis = const Value.absent(),
+    this.steuerjahr = const Value.absent(),
+    this.buchungId = const Value.absent(),
+    this.zahlungId = const Value.absent(),
   });
   SteuerbelegeCompanion.insert({
     this.id = const Value.absent(),
@@ -15996,6 +16438,13 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
     this.erstattung = const Value.absent(),
     this.belegVorhanden = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.herkunft = const Value.absent(),
+    this.nebenkostenNr = const Value.absent(),
+    this.zeitraumVon = const Value.absent(),
+    this.zeitraumBis = const Value.absent(),
+    this.steuerjahr = const Value.absent(),
+    this.buchungId = const Value.absent(),
+    this.zahlungId = const Value.absent(),
   }) : datum = Value(datum),
        beschreibung = Value(beschreibung),
        steuerkategorie = Value(steuerkategorie),
@@ -16010,6 +16459,13 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
     Expression<double>? erstattung,
     Expression<bool>? belegVorhanden,
     Expression<String>? notiz,
+    Expression<String>? herkunft,
+    Expression<int>? nebenkostenNr,
+    Expression<String>? zeitraumVon,
+    Expression<String>? zeitraumBis,
+    Expression<int>? steuerjahr,
+    Expression<int>? buchungId,
+    Expression<int>? zahlungId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -16021,6 +16477,13 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
       if (erstattung != null) 'erstattung': erstattung,
       if (belegVorhanden != null) 'beleg_vorhanden': belegVorhanden,
       if (notiz != null) 'notiz': notiz,
+      if (herkunft != null) 'herkunft': herkunft,
+      if (nebenkostenNr != null) 'nebenkosten_nr': nebenkostenNr,
+      if (zeitraumVon != null) 'zeitraum_von': zeitraumVon,
+      if (zeitraumBis != null) 'zeitraum_bis': zeitraumBis,
+      if (steuerjahr != null) 'steuerjahr': steuerjahr,
+      if (buchungId != null) 'buchung_id': buchungId,
+      if (zahlungId != null) 'zahlung_id': zahlungId,
     });
   }
 
@@ -16034,6 +16497,13 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
     Value<double>? erstattung,
     Value<bool>? belegVorhanden,
     Value<String>? notiz,
+    Value<String?>? herkunft,
+    Value<int?>? nebenkostenNr,
+    Value<DateTime?>? zeitraumVon,
+    Value<DateTime?>? zeitraumBis,
+    Value<int?>? steuerjahr,
+    Value<int?>? buchungId,
+    Value<int?>? zahlungId,
   }) {
     return SteuerbelegeCompanion(
       id: id ?? this.id,
@@ -16045,6 +16515,13 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
       erstattung: erstattung ?? this.erstattung,
       belegVorhanden: belegVorhanden ?? this.belegVorhanden,
       notiz: notiz ?? this.notiz,
+      herkunft: herkunft ?? this.herkunft,
+      nebenkostenNr: nebenkostenNr ?? this.nebenkostenNr,
+      zeitraumVon: zeitraumVon ?? this.zeitraumVon,
+      zeitraumBis: zeitraumBis ?? this.zeitraumBis,
+      steuerjahr: steuerjahr ?? this.steuerjahr,
+      buchungId: buchungId ?? this.buchungId,
+      zahlungId: zahlungId ?? this.zahlungId,
     );
   }
 
@@ -16080,6 +16557,31 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (herkunft.present) {
+      map['herkunft'] = Variable<String>(herkunft.value);
+    }
+    if (nebenkostenNr.present) {
+      map['nebenkosten_nr'] = Variable<int>(nebenkostenNr.value);
+    }
+    if (zeitraumVon.present) {
+      map['zeitraum_von'] = Variable<String>(
+        $SteuerbelegeTable.$converterzeitraumVonn.toSql(zeitraumVon.value),
+      );
+    }
+    if (zeitraumBis.present) {
+      map['zeitraum_bis'] = Variable<String>(
+        $SteuerbelegeTable.$converterzeitraumBisn.toSql(zeitraumBis.value),
+      );
+    }
+    if (steuerjahr.present) {
+      map['steuerjahr'] = Variable<int>(steuerjahr.value);
+    }
+    if (buchungId.present) {
+      map['buchung_id'] = Variable<int>(buchungId.value);
+    }
+    if (zahlungId.present) {
+      map['zahlung_id'] = Variable<int>(zahlungId.value);
+    }
     return map;
   }
 
@@ -16094,7 +16596,14 @@ class SteuerbelegeCompanion extends UpdateCompanion<SteuerbelegZeile> {
           ..write('betrag: $betrag, ')
           ..write('erstattung: $erstattung, ')
           ..write('belegVorhanden: $belegVorhanden, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('herkunft: $herkunft, ')
+          ..write('nebenkostenNr: $nebenkostenNr, ')
+          ..write('zeitraumVon: $zeitraumVon, ')
+          ..write('zeitraumBis: $zeitraumBis, ')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('buchungId: $buchungId, ')
+          ..write('zahlungId: $zahlungId')
           ..write(')'))
         .toString();
   }
@@ -16270,6 +16779,20 @@ class $SteuerangabenTable extends Steuerangaben
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _vorlaeufigMeta = const VerificationMeta(
+    'vorlaeufig',
+  );
+  @override
+  late final GeneratedColumn<bool> vorlaeufig = GeneratedColumn<bool>(
+    'vorlaeufig',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("vorlaeufig" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     steuerjahr,
@@ -16286,6 +16809,7 @@ class $SteuerangabenTable extends Steuerangaben
     entfernungKm,
     arbeitstage,
     homeofficeTage,
+    vorlaeufig,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -16417,6 +16941,12 @@ class $SteuerangabenTable extends Steuerangaben
         ),
       );
     }
+    if (data.containsKey('vorlaeufig')) {
+      context.handle(
+        _vorlaeufigMeta,
+        vorlaeufig.isAcceptableOrUnknown(data['vorlaeufig']!, _vorlaeufigMeta),
+      );
+    }
     return context;
   }
 
@@ -16482,6 +17012,10 @@ class $SteuerangabenTable extends Steuerangaben
         DriftSqlType.int,
         data['${effectivePrefix}homeoffice_tage'],
       )!,
+      vorlaeufig: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}vorlaeufig'],
+      ),
     );
   }
 
@@ -16511,6 +17045,10 @@ class SteuerangabenZeile extends DataClass
   final double entfernungKm;
   final int arbeitstage;
   final int homeofficeTage;
+
+  /// Die Werte sind vorläufig, etwa aus dem Vorjahr übernommen; `NULL` heißt
+  /// „nein“.
+  final bool? vorlaeufig;
   const SteuerangabenZeile({
     required this.steuerjahr,
     required this.person,
@@ -16526,6 +17064,7 @@ class SteuerangabenZeile extends DataClass
     required this.entfernungKm,
     required this.arbeitstage,
     required this.homeofficeTage,
+    this.vorlaeufig,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -16546,6 +17085,9 @@ class SteuerangabenZeile extends DataClass
     map['entfernung_km'] = Variable<double>(entfernungKm);
     map['arbeitstage'] = Variable<int>(arbeitstage);
     map['homeoffice_tage'] = Variable<int>(homeofficeTage);
+    if (!nullToAbsent || vorlaeufig != null) {
+      map['vorlaeufig'] = Variable<bool>(vorlaeufig);
+    }
     return map;
   }
 
@@ -16565,6 +17107,9 @@ class SteuerangabenZeile extends DataClass
       entfernungKm: Value(entfernungKm),
       arbeitstage: Value(arbeitstage),
       homeofficeTage: Value(homeofficeTage),
+      vorlaeufig: vorlaeufig == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vorlaeufig),
     );
   }
 
@@ -16596,6 +17141,7 @@ class SteuerangabenZeile extends DataClass
       entfernungKm: serializer.fromJson<double>(json['entfernungKm']),
       arbeitstage: serializer.fromJson<int>(json['arbeitstage']),
       homeofficeTage: serializer.fromJson<int>(json['homeofficeTage']),
+      vorlaeufig: serializer.fromJson<bool?>(json['vorlaeufig']),
     );
   }
   @override
@@ -16618,6 +17164,7 @@ class SteuerangabenZeile extends DataClass
       'entfernungKm': serializer.toJson<double>(entfernungKm),
       'arbeitstage': serializer.toJson<int>(arbeitstage),
       'homeofficeTage': serializer.toJson<int>(homeofficeTage),
+      'vorlaeufig': serializer.toJson<bool?>(vorlaeufig),
     };
   }
 
@@ -16636,6 +17183,7 @@ class SteuerangabenZeile extends DataClass
     double? entfernungKm,
     int? arbeitstage,
     int? homeofficeTage,
+    Value<bool?> vorlaeufig = const Value.absent(),
   }) => SteuerangabenZeile(
     steuerjahr: steuerjahr ?? this.steuerjahr,
     person: person ?? this.person,
@@ -16652,6 +17200,7 @@ class SteuerangabenZeile extends DataClass
     entfernungKm: entfernungKm ?? this.entfernungKm,
     arbeitstage: arbeitstage ?? this.arbeitstage,
     homeofficeTage: homeofficeTage ?? this.homeofficeTage,
+    vorlaeufig: vorlaeufig.present ? vorlaeufig.value : this.vorlaeufig,
   );
   SteuerangabenZeile copyWithCompanion(SteuerangabenCompanion data) {
     return SteuerangabenZeile(
@@ -16695,6 +17244,9 @@ class SteuerangabenZeile extends DataClass
       homeofficeTage: data.homeofficeTage.present
           ? data.homeofficeTage.value
           : this.homeofficeTage,
+      vorlaeufig: data.vorlaeufig.present
+          ? data.vorlaeufig.value
+          : this.vorlaeufig,
     );
   }
 
@@ -16714,7 +17266,8 @@ class SteuerangabenZeile extends DataClass
           ..write('arbeitslosenversicherung: $arbeitslosenversicherung, ')
           ..write('entfernungKm: $entfernungKm, ')
           ..write('arbeitstage: $arbeitstage, ')
-          ..write('homeofficeTage: $homeofficeTage')
+          ..write('homeofficeTage: $homeofficeTage, ')
+          ..write('vorlaeufig: $vorlaeufig')
           ..write(')'))
         .toString();
   }
@@ -16735,6 +17288,7 @@ class SteuerangabenZeile extends DataClass
     entfernungKm,
     arbeitstage,
     homeofficeTage,
+    vorlaeufig,
   );
   @override
   bool operator ==(Object other) =>
@@ -16753,7 +17307,8 @@ class SteuerangabenZeile extends DataClass
           other.arbeitslosenversicherung == this.arbeitslosenversicherung &&
           other.entfernungKm == this.entfernungKm &&
           other.arbeitstage == this.arbeitstage &&
-          other.homeofficeTage == this.homeofficeTage);
+          other.homeofficeTage == this.homeofficeTage &&
+          other.vorlaeufig == this.vorlaeufig);
 }
 
 class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
@@ -16771,6 +17326,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
   final Value<double> entfernungKm;
   final Value<int> arbeitstage;
   final Value<int> homeofficeTage;
+  final Value<bool?> vorlaeufig;
   final Value<int> rowid;
   const SteuerangabenCompanion({
     this.steuerjahr = const Value.absent(),
@@ -16787,6 +17343,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
     this.entfernungKm = const Value.absent(),
     this.arbeitstage = const Value.absent(),
     this.homeofficeTage = const Value.absent(),
+    this.vorlaeufig = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   SteuerangabenCompanion.insert({
@@ -16804,6 +17361,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
     this.entfernungKm = const Value.absent(),
     this.arbeitstage = const Value.absent(),
     this.homeofficeTage = const Value.absent(),
+    this.vorlaeufig = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : steuerjahr = Value(steuerjahr),
        person = Value(person);
@@ -16822,6 +17380,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
     Expression<double>? entfernungKm,
     Expression<int>? arbeitstage,
     Expression<int>? homeofficeTage,
+    Expression<bool>? vorlaeufig,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -16842,6 +17401,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
       if (entfernungKm != null) 'entfernung_km': entfernungKm,
       if (arbeitstage != null) 'arbeitstage': arbeitstage,
       if (homeofficeTage != null) 'homeoffice_tage': homeofficeTage,
+      if (vorlaeufig != null) 'vorlaeufig': vorlaeufig,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -16861,6 +17421,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
     Value<double>? entfernungKm,
     Value<int>? arbeitstage,
     Value<int>? homeofficeTage,
+    Value<bool?>? vorlaeufig,
     Value<int>? rowid,
   }) {
     return SteuerangabenCompanion(
@@ -16880,6 +17441,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
       entfernungKm: entfernungKm ?? this.entfernungKm,
       arbeitstage: arbeitstage ?? this.arbeitstage,
       homeofficeTage: homeofficeTage ?? this.homeofficeTage,
+      vorlaeufig: vorlaeufig ?? this.vorlaeufig,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -16933,6 +17495,9 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
     if (homeofficeTage.present) {
       map['homeoffice_tage'] = Variable<int>(homeofficeTage.value);
     }
+    if (vorlaeufig.present) {
+      map['vorlaeufig'] = Variable<bool>(vorlaeufig.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -16956,6 +17521,7 @@ class SteuerangabenCompanion extends UpdateCompanion<SteuerangabenZeile> {
           ..write('entfernungKm: $entfernungKm, ')
           ..write('arbeitstage: $arbeitstage, ')
           ..write('homeofficeTage: $homeofficeTage, ')
+          ..write('vorlaeufig: $vorlaeufig, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -22125,6 +22691,20 @@ class $PersonenTable extends Personen
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _elterneigenschaftMeta = const VerificationMeta(
+    'elterneigenschaft',
+  );
+  @override
+  late final GeneratedColumn<bool> elterneigenschaft = GeneratedColumn<bool>(
+    'elterneigenschaft',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("elterneigenschaft" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -22133,6 +22713,7 @@ class $PersonenTable extends Personen
     geburtsdatum,
     status,
     kirchensteuer,
+    elterneigenschaft,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -22180,6 +22761,15 @@ class $PersonenTable extends Personen
         ),
       );
     }
+    if (data.containsKey('elterneigenschaft')) {
+      context.handle(
+        _elterneigenschaftMeta,
+        elterneigenschaft.isAcceptableOrUnknown(
+          data['elterneigenschaft']!,
+          _elterneigenschaftMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -22215,6 +22805,10 @@ class $PersonenTable extends Personen
         DriftSqlType.bool,
         data['${effectivePrefix}kirchensteuer'],
       )!,
+      elterneigenschaft: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}elterneigenschaft'],
+      ),
     );
   }
 
@@ -22238,6 +22832,10 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
   final DateTime? geburtsdatum;
   final String status;
   final bool kirchensteuer;
+
+  /// Elterneigenschaft für die Pflegeversicherung; `NULL` heißt „nicht
+  /// angegeben“ – dann gilt die Zahl der Kinder.
+  final bool? elterneigenschaft;
   const PersonZeile({
     required this.id,
     required this.person,
@@ -22245,6 +22843,7 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
     this.geburtsdatum,
     required this.status,
     required this.kirchensteuer,
+    this.elterneigenschaft,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -22259,6 +22858,9 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
     }
     map['status'] = Variable<String>(status);
     map['kirchensteuer'] = Variable<bool>(kirchensteuer);
+    if (!nullToAbsent || elterneigenschaft != null) {
+      map['elterneigenschaft'] = Variable<bool>(elterneigenschaft);
+    }
     return map;
   }
 
@@ -22272,6 +22874,9 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
           : Value(geburtsdatum),
       status: Value(status),
       kirchensteuer: Value(kirchensteuer),
+      elterneigenschaft: elterneigenschaft == null && nullToAbsent
+          ? const Value.absent()
+          : Value(elterneigenschaft),
     );
   }
 
@@ -22287,6 +22892,7 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
       geburtsdatum: serializer.fromJson<DateTime?>(json['geburtsdatum']),
       status: serializer.fromJson<String>(json['status']),
       kirchensteuer: serializer.fromJson<bool>(json['kirchensteuer']),
+      elterneigenschaft: serializer.fromJson<bool?>(json['elterneigenschaft']),
     );
   }
   @override
@@ -22299,6 +22905,7 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
       'geburtsdatum': serializer.toJson<DateTime?>(geburtsdatum),
       'status': serializer.toJson<String>(status),
       'kirchensteuer': serializer.toJson<bool>(kirchensteuer),
+      'elterneigenschaft': serializer.toJson<bool?>(elterneigenschaft),
     };
   }
 
@@ -22309,6 +22916,7 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
     Value<DateTime?> geburtsdatum = const Value.absent(),
     String? status,
     bool? kirchensteuer,
+    Value<bool?> elterneigenschaft = const Value.absent(),
   }) => PersonZeile(
     id: id ?? this.id,
     person: person ?? this.person,
@@ -22316,6 +22924,9 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
     geburtsdatum: geburtsdatum.present ? geburtsdatum.value : this.geburtsdatum,
     status: status ?? this.status,
     kirchensteuer: kirchensteuer ?? this.kirchensteuer,
+    elterneigenschaft: elterneigenschaft.present
+        ? elterneigenschaft.value
+        : this.elterneigenschaft,
   );
   PersonZeile copyWithCompanion(PersonenCompanion data) {
     return PersonZeile(
@@ -22329,6 +22940,9 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
       kirchensteuer: data.kirchensteuer.present
           ? data.kirchensteuer.value
           : this.kirchensteuer,
+      elterneigenschaft: data.elterneigenschaft.present
+          ? data.elterneigenschaft.value
+          : this.elterneigenschaft,
     );
   }
 
@@ -22340,14 +22954,22 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
           ..write('name: $name, ')
           ..write('geburtsdatum: $geburtsdatum, ')
           ..write('status: $status, ')
-          ..write('kirchensteuer: $kirchensteuer')
+          ..write('kirchensteuer: $kirchensteuer, ')
+          ..write('elterneigenschaft: $elterneigenschaft')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, person, name, geburtsdatum, status, kirchensteuer);
+  int get hashCode => Object.hash(
+    id,
+    person,
+    name,
+    geburtsdatum,
+    status,
+    kirchensteuer,
+    elterneigenschaft,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -22357,7 +22979,8 @@ class PersonZeile extends DataClass implements Insertable<PersonZeile> {
           other.name == this.name &&
           other.geburtsdatum == this.geburtsdatum &&
           other.status == this.status &&
-          other.kirchensteuer == this.kirchensteuer);
+          other.kirchensteuer == this.kirchensteuer &&
+          other.elterneigenschaft == this.elterneigenschaft);
 }
 
 class PersonenCompanion extends UpdateCompanion<PersonZeile> {
@@ -22367,6 +22990,7 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
   final Value<DateTime?> geburtsdatum;
   final Value<String> status;
   final Value<bool> kirchensteuer;
+  final Value<bool?> elterneigenschaft;
   const PersonenCompanion({
     this.id = const Value.absent(),
     this.person = const Value.absent(),
@@ -22374,6 +22998,7 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
     this.geburtsdatum = const Value.absent(),
     this.status = const Value.absent(),
     this.kirchensteuer = const Value.absent(),
+    this.elterneigenschaft = const Value.absent(),
   });
   PersonenCompanion.insert({
     this.id = const Value.absent(),
@@ -22382,6 +23007,7 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
     this.geburtsdatum = const Value.absent(),
     this.status = const Value.absent(),
     this.kirchensteuer = const Value.absent(),
+    this.elterneigenschaft = const Value.absent(),
   }) : person = Value(person),
        name = Value(name);
   static Insertable<PersonZeile> custom({
@@ -22391,6 +23017,7 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
     Expression<String>? geburtsdatum,
     Expression<String>? status,
     Expression<bool>? kirchensteuer,
+    Expression<bool>? elterneigenschaft,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -22399,6 +23026,7 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
       if (geburtsdatum != null) 'geburtsdatum': geburtsdatum,
       if (status != null) 'status': status,
       if (kirchensteuer != null) 'kirchensteuer': kirchensteuer,
+      if (elterneigenschaft != null) 'elterneigenschaft': elterneigenschaft,
     });
   }
 
@@ -22409,6 +23037,7 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
     Value<DateTime?>? geburtsdatum,
     Value<String>? status,
     Value<bool>? kirchensteuer,
+    Value<bool?>? elterneigenschaft,
   }) {
     return PersonenCompanion(
       id: id ?? this.id,
@@ -22417,6 +23046,7 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
       geburtsdatum: geburtsdatum ?? this.geburtsdatum,
       status: status ?? this.status,
       kirchensteuer: kirchensteuer ?? this.kirchensteuer,
+      elterneigenschaft: elterneigenschaft ?? this.elterneigenschaft,
     );
   }
 
@@ -22443,6 +23073,9 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
     if (kirchensteuer.present) {
       map['kirchensteuer'] = Variable<bool>(kirchensteuer.value);
     }
+    if (elterneigenschaft.present) {
+      map['elterneigenschaft'] = Variable<bool>(elterneigenschaft.value);
+    }
     return map;
   }
 
@@ -22454,7 +23087,8 @@ class PersonenCompanion extends UpdateCompanion<PersonZeile> {
           ..write('name: $name, ')
           ..write('geburtsdatum: $geburtsdatum, ')
           ..write('status: $status, ')
-          ..write('kirchensteuer: $kirchensteuer')
+          ..write('kirchensteuer: $kirchensteuer, ')
+          ..write('elterneigenschaft: $elterneigenschaft')
           ..write(')'))
         .toString();
   }
@@ -26665,6 +27299,4082 @@ class ErledigteTermineCompanion extends UpdateCompanion<ErledigterTerminZeile> {
   }
 }
 
+class $SteuererklaerungenTable extends Steuererklaerungen
+    with TableInfo<$SteuererklaerungenTable, SteuererklaerungZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SteuererklaerungenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _steuerjahrMeta = const VerificationMeta(
+    'steuerjahr',
+  );
+  @override
+  late final GeneratedColumn<int> steuerjahr = GeneratedColumn<int>(
+    'steuerjahr',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _personMeta = const VerificationMeta('person');
+  @override
+  late final GeneratedColumn<String> person = GeneratedColumn<String>(
+    'person',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> abgegebenAm =
+      GeneratedColumn<String>(
+        'abgegeben_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $SteuererklaerungenTable.$converterabgegebenAmn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  keineErklaerungAm =
+      GeneratedColumn<String>(
+        'keine_erklaerung_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $SteuererklaerungenTable.$converterkeineErklaerungAmn,
+      );
+  static const VerificationMeta _beratungMeta = const VerificationMeta(
+    'beratung',
+  );
+  @override
+  late final GeneratedColumn<bool> beratung = GeneratedColumn<bool>(
+    'beratung',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("beratung" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _abgabepflichtMeta = const VerificationMeta(
+    'abgabepflicht',
+  );
+  @override
+  late final GeneratedColumn<String> abgabepflicht = GeneratedColumn<String>(
+    'abgabepflicht',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  fristAbweichend =
+      GeneratedColumn<String>(
+        'frist_abweichend',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $SteuererklaerungenTable.$converterfristAbweichendn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> bescheidVom =
+      GeneratedColumn<String>(
+        'bescheid_vom',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $SteuererklaerungenTable.$converterbescheidVomn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> zugangAm =
+      GeneratedColumn<String>(
+        'zugang_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($SteuererklaerungenTable.$converterzugangAmn);
+  static const VerificationMeta _bescheidErgebnisMeta = const VerificationMeta(
+    'bescheidErgebnis',
+  );
+  @override
+  late final GeneratedColumn<double> bescheidErgebnis = GeneratedColumn<double>(
+    'bescheid_ergebnis',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bescheidZveMeta = const VerificationMeta(
+    'bescheidZve',
+  );
+  @override
+  late final GeneratedColumn<double> bescheidZve = GeneratedColumn<double>(
+    'bescheid_zve',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bescheidEinkommensteuerMeta =
+      const VerificationMeta('bescheidEinkommensteuer');
+  @override
+  late final GeneratedColumn<double> bescheidEinkommensteuer =
+      GeneratedColumn<double>(
+        'bescheid_einkommensteuer',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _bescheidSoliMeta = const VerificationMeta(
+    'bescheidSoli',
+  );
+  @override
+  late final GeneratedColumn<double> bescheidSoli = GeneratedColumn<double>(
+    'bescheid_soli',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bescheidKirchensteuerMeta =
+      const VerificationMeta('bescheidKirchensteuer');
+  @override
+  late final GeneratedColumn<double> bescheidKirchensteuer =
+      GeneratedColumn<double>(
+        'bescheid_kirchensteuer',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> zahlbarBis =
+      GeneratedColumn<String>(
+        'zahlbar_bis',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $SteuererklaerungenTable.$converterzahlbarBisn,
+      );
+  static const VerificationMeta _abrechnungIdMeta = const VerificationMeta(
+    'abrechnungId',
+  );
+  @override
+  late final GeneratedColumn<int> abrechnungId = GeneratedColumn<int>(
+    'abrechnung_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> schaetzungAm =
+      GeneratedColumn<String>(
+        'schaetzung_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $SteuererklaerungenTable.$converterschaetzungAmn,
+      );
+  static const VerificationMeta _schaetzungErgebnisMeta =
+      const VerificationMeta('schaetzungErgebnis');
+  @override
+  late final GeneratedColumn<double> schaetzungErgebnis =
+      GeneratedColumn<double>(
+        'schaetzung_ergebnis',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _schaetzungZveMeta = const VerificationMeta(
+    'schaetzungZve',
+  );
+  @override
+  late final GeneratedColumn<double> schaetzungZve = GeneratedColumn<double>(
+    'schaetzung_zve',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _schaetzungEinkommensteuerMeta =
+      const VerificationMeta('schaetzungEinkommensteuer');
+  @override
+  late final GeneratedColumn<double> schaetzungEinkommensteuer =
+      GeneratedColumn<double>(
+        'schaetzung_einkommensteuer',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _schaetzungSoliMeta = const VerificationMeta(
+    'schaetzungSoli',
+  );
+  @override
+  late final GeneratedColumn<double> schaetzungSoli = GeneratedColumn<double>(
+    'schaetzung_soli',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _schaetzungKirchensteuerMeta =
+      const VerificationMeta('schaetzungKirchensteuer');
+  @override
+  late final GeneratedColumn<double> schaetzungKirchensteuer =
+      GeneratedColumn<double>(
+        'schaetzung_kirchensteuer',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _schaetzungAbgeltungsteuerMeta =
+      const VerificationMeta('schaetzungAbgeltungsteuer');
+  @override
+  late final GeneratedColumn<double> schaetzungAbgeltungsteuer =
+      GeneratedColumn<double>(
+        'schaetzung_abgeltungsteuer',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _schaetzungBereitsGezahltMeta =
+      const VerificationMeta('schaetzungBereitsGezahlt');
+  @override
+  late final GeneratedColumn<double> schaetzungBereitsGezahlt =
+      GeneratedColumn<double>(
+        'schaetzung_bereits_gezahlt',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _schaetzungVorlaeufigMeta =
+      const VerificationMeta('schaetzungVorlaeufig');
+  @override
+  late final GeneratedColumn<bool> schaetzungVorlaeufig = GeneratedColumn<bool>(
+    'schaetzung_vorlaeufig',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("schaetzung_vorlaeufig" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    steuerjahr,
+    person,
+    abgegebenAm,
+    keineErklaerungAm,
+    beratung,
+    abgabepflicht,
+    fristAbweichend,
+    bescheidVom,
+    zugangAm,
+    bescheidErgebnis,
+    bescheidZve,
+    bescheidEinkommensteuer,
+    bescheidSoli,
+    bescheidKirchensteuer,
+    zahlbarBis,
+    abrechnungId,
+    schaetzungAm,
+    schaetzungErgebnis,
+    schaetzungZve,
+    schaetzungEinkommensteuer,
+    schaetzungSoli,
+    schaetzungKirchensteuer,
+    schaetzungAbgeltungsteuer,
+    schaetzungBereitsGezahlt,
+    schaetzungVorlaeufig,
+    notiz,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'steuererklaerungen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SteuererklaerungZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('steuerjahr')) {
+      context.handle(
+        _steuerjahrMeta,
+        steuerjahr.isAcceptableOrUnknown(data['steuerjahr']!, _steuerjahrMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_steuerjahrMeta);
+    }
+    if (data.containsKey('person')) {
+      context.handle(
+        _personMeta,
+        person.isAcceptableOrUnknown(data['person']!, _personMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_personMeta);
+    }
+    if (data.containsKey('beratung')) {
+      context.handle(
+        _beratungMeta,
+        beratung.isAcceptableOrUnknown(data['beratung']!, _beratungMeta),
+      );
+    }
+    if (data.containsKey('abgabepflicht')) {
+      context.handle(
+        _abgabepflichtMeta,
+        abgabepflicht.isAcceptableOrUnknown(
+          data['abgabepflicht']!,
+          _abgabepflichtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('bescheid_ergebnis')) {
+      context.handle(
+        _bescheidErgebnisMeta,
+        bescheidErgebnis.isAcceptableOrUnknown(
+          data['bescheid_ergebnis']!,
+          _bescheidErgebnisMeta,
+        ),
+      );
+    }
+    if (data.containsKey('bescheid_zve')) {
+      context.handle(
+        _bescheidZveMeta,
+        bescheidZve.isAcceptableOrUnknown(
+          data['bescheid_zve']!,
+          _bescheidZveMeta,
+        ),
+      );
+    }
+    if (data.containsKey('bescheid_einkommensteuer')) {
+      context.handle(
+        _bescheidEinkommensteuerMeta,
+        bescheidEinkommensteuer.isAcceptableOrUnknown(
+          data['bescheid_einkommensteuer']!,
+          _bescheidEinkommensteuerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('bescheid_soli')) {
+      context.handle(
+        _bescheidSoliMeta,
+        bescheidSoli.isAcceptableOrUnknown(
+          data['bescheid_soli']!,
+          _bescheidSoliMeta,
+        ),
+      );
+    }
+    if (data.containsKey('bescheid_kirchensteuer')) {
+      context.handle(
+        _bescheidKirchensteuerMeta,
+        bescheidKirchensteuer.isAcceptableOrUnknown(
+          data['bescheid_kirchensteuer']!,
+          _bescheidKirchensteuerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('abrechnung_id')) {
+      context.handle(
+        _abrechnungIdMeta,
+        abrechnungId.isAcceptableOrUnknown(
+          data['abrechnung_id']!,
+          _abrechnungIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_ergebnis')) {
+      context.handle(
+        _schaetzungErgebnisMeta,
+        schaetzungErgebnis.isAcceptableOrUnknown(
+          data['schaetzung_ergebnis']!,
+          _schaetzungErgebnisMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_zve')) {
+      context.handle(
+        _schaetzungZveMeta,
+        schaetzungZve.isAcceptableOrUnknown(
+          data['schaetzung_zve']!,
+          _schaetzungZveMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_einkommensteuer')) {
+      context.handle(
+        _schaetzungEinkommensteuerMeta,
+        schaetzungEinkommensteuer.isAcceptableOrUnknown(
+          data['schaetzung_einkommensteuer']!,
+          _schaetzungEinkommensteuerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_soli')) {
+      context.handle(
+        _schaetzungSoliMeta,
+        schaetzungSoli.isAcceptableOrUnknown(
+          data['schaetzung_soli']!,
+          _schaetzungSoliMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_kirchensteuer')) {
+      context.handle(
+        _schaetzungKirchensteuerMeta,
+        schaetzungKirchensteuer.isAcceptableOrUnknown(
+          data['schaetzung_kirchensteuer']!,
+          _schaetzungKirchensteuerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_abgeltungsteuer')) {
+      context.handle(
+        _schaetzungAbgeltungsteuerMeta,
+        schaetzungAbgeltungsteuer.isAcceptableOrUnknown(
+          data['schaetzung_abgeltungsteuer']!,
+          _schaetzungAbgeltungsteuerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_bereits_gezahlt')) {
+      context.handle(
+        _schaetzungBereitsGezahltMeta,
+        schaetzungBereitsGezahlt.isAcceptableOrUnknown(
+          data['schaetzung_bereits_gezahlt']!,
+          _schaetzungBereitsGezahltMeta,
+        ),
+      );
+    }
+    if (data.containsKey('schaetzung_vorlaeufig')) {
+      context.handle(
+        _schaetzungVorlaeufigMeta,
+        schaetzungVorlaeufig.isAcceptableOrUnknown(
+          data['schaetzung_vorlaeufig']!,
+          _schaetzungVorlaeufigMeta,
+        ),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {steuerjahr, person};
+  @override
+  SteuererklaerungZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SteuererklaerungZeile(
+      steuerjahr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}steuerjahr'],
+      )!,
+      person: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}person'],
+      )!,
+      abgegebenAm: $SteuererklaerungenTable.$converterabgegebenAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}abgegeben_am'],
+        ),
+      ),
+      keineErklaerungAm: $SteuererklaerungenTable.$converterkeineErklaerungAmn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}keine_erklaerung_am'],
+            ),
+          ),
+      beratung: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}beratung'],
+      ),
+      abgabepflicht: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}abgabepflicht'],
+      ),
+      fristAbweichend: $SteuererklaerungenTable.$converterfristAbweichendn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}frist_abweichend'],
+            ),
+          ),
+      bescheidVom: $SteuererklaerungenTable.$converterbescheidVomn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bescheid_vom'],
+        ),
+      ),
+      zugangAm: $SteuererklaerungenTable.$converterzugangAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}zugang_am'],
+        ),
+      ),
+      bescheidErgebnis: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}bescheid_ergebnis'],
+      ),
+      bescheidZve: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}bescheid_zve'],
+      ),
+      bescheidEinkommensteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}bescheid_einkommensteuer'],
+      ),
+      bescheidSoli: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}bescheid_soli'],
+      ),
+      bescheidKirchensteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}bescheid_kirchensteuer'],
+      ),
+      zahlbarBis: $SteuererklaerungenTable.$converterzahlbarBisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}zahlbar_bis'],
+        ),
+      ),
+      abrechnungId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}abrechnung_id'],
+      ),
+      schaetzungAm: $SteuererklaerungenTable.$converterschaetzungAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}schaetzung_am'],
+        ),
+      ),
+      schaetzungErgebnis: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}schaetzung_ergebnis'],
+      ),
+      schaetzungZve: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}schaetzung_zve'],
+      ),
+      schaetzungEinkommensteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}schaetzung_einkommensteuer'],
+      ),
+      schaetzungSoli: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}schaetzung_soli'],
+      ),
+      schaetzungKirchensteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}schaetzung_kirchensteuer'],
+      ),
+      schaetzungAbgeltungsteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}schaetzung_abgeltungsteuer'],
+      ),
+      schaetzungBereitsGezahlt: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}schaetzung_bereits_gezahlt'],
+      ),
+      schaetzungVorlaeufig: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}schaetzung_vorlaeufig'],
+      ),
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $SteuererklaerungenTable createAlias(String alias) {
+    return $SteuererklaerungenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converterabgegebenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterabgegebenAmn =
+      NullAwareTypeConverter.wrap($converterabgegebenAm);
+  static TypeConverter<DateTime, String> $converterkeineErklaerungAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterkeineErklaerungAmn =
+      NullAwareTypeConverter.wrap($converterkeineErklaerungAm);
+  static TypeConverter<DateTime, String> $converterfristAbweichend =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterfristAbweichendn =
+      NullAwareTypeConverter.wrap($converterfristAbweichend);
+  static TypeConverter<DateTime, String> $converterbescheidVom =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbescheidVomn =
+      NullAwareTypeConverter.wrap($converterbescheidVom);
+  static TypeConverter<DateTime, String> $converterzugangAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterzugangAmn =
+      NullAwareTypeConverter.wrap($converterzugangAm);
+  static TypeConverter<DateTime, String> $converterzahlbarBis =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterzahlbarBisn =
+      NullAwareTypeConverter.wrap($converterzahlbarBis);
+  static TypeConverter<DateTime, String> $converterschaetzungAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterschaetzungAmn =
+      NullAwareTypeConverter.wrap($converterschaetzungAm);
+}
+
+class SteuererklaerungZeile extends DataClass
+    implements Insertable<SteuererklaerungZeile> {
+  final int steuerjahr;
+
+  /// „Gemeinsam“ bei einer Erklärung für den ganzen Haushalt, sonst
+  /// „Person 1“ oder „Person 2“. Unbekanntes zählt wie keine Zeile.
+  final String person;
+
+  /// `NULL` heißt „nicht abgegeben“. Haken an der Steuererklärung in
+  /// [ErledigteTermine] zählen daneben.
+  final DateTime? abgegebenAm;
+
+  /// Tag, an dem „keine Erklärung“ gewählt wurde; `NULL` heißt „nicht
+  /// gewählt“. Nie zugleich mit [abgegebenAm] gefüllt.
+  final DateTime? keineErklaerungAm;
+
+  /// Mit steuerlicher Beratung erstellt; `NULL` heißt „wie im Vorjahr, sonst
+  /// selbst“.
+  final bool? beratung;
+
+  /// Von Hand gewählt: „pflicht“ oder „freiwillig“; `NULL` und Unbekanntes
+  /// heißen „wie berechnet“.
+  final String? abgabepflicht;
+
+  /// Frist, die statt der berechneten gilt; `NULL` heißt „wie berechnet“.
+  final DateTime? fristAbweichend;
+
+  /// Datum des Steuerbescheids; `NULL` heißt „noch kein Bescheid“.
+  final DateTime? bescheidVom;
+
+  /// Tag, an dem der Bescheid ankam; `NULL` heißt „wie berechnet“.
+  final DateTime? zugangAm;
+
+  /// Erstattung positiv, Nachzahlung negativ; `NULL` heißt „noch kein
+  /// Bescheid“. Gefüllt, sobald [bescheidVom] gefüllt ist.
+  final double? bescheidErgebnis;
+
+  /// Zu versteuerndes Einkommen laut Bescheid; `NULL` heißt „nicht
+  /// eingetragen“.
+  final double? bescheidZve;
+
+  /// Einkommensteuer laut Bescheid; `NULL` heißt „nicht eingetragen“.
+  final double? bescheidEinkommensteuer;
+
+  /// Solidaritätszuschlag laut Bescheid; `NULL` heißt „nicht eingetragen“.
+  final double? bescheidSoli;
+
+  /// Kirchensteuer laut Bescheid; `NULL` heißt „nicht eingetragen“.
+  final double? bescheidKirchensteuer;
+
+  /// Zahltag der Nachzahlung laut Bescheid; `NULL` heißt „nach der Regel
+  /// gerechnet“.
+  final DateTime? zahlbarBis;
+
+  /// Einmaliger Posten zum Bescheid, ohne `references`; `NULL` heißt „keiner
+  /// angelegt“. Eine Nummer, zu der es keinen Posten gibt, zählt ebenso.
+  final int? abrechnungId;
+
+  /// Tag, an dem die Schätzung festgehalten wurde; `NULL` heißt „keine
+  /// Schätzung festgehalten“.
+  final DateTime? schaetzungAm;
+
+  /// Geschätzte Erstattung (positiv) oder Nachzahlung (negativ); `NULL` heißt
+  /// „nicht festgehalten“.
+  final double? schaetzungErgebnis;
+
+  /// Geschätztes zu versteuerndes Einkommen; `NULL` heißt „nicht
+  /// festgehalten“.
+  final double? schaetzungZve;
+
+  /// Geschätzte Einkommensteuer; `NULL` heißt „nicht festgehalten“.
+  final double? schaetzungEinkommensteuer;
+
+  /// Geschätzter Solidaritätszuschlag; `NULL` heißt „nicht festgehalten“.
+  final double? schaetzungSoli;
+
+  /// Geschätzte Kirchensteuer; `NULL` heißt „nicht festgehalten“.
+  final double? schaetzungKirchensteuer;
+
+  /// Geschätzte Abgeltungsteuer; `NULL` heißt „nicht festgehalten“.
+  final double? schaetzungAbgeltungsteuer;
+
+  /// Was bei der Schätzung schon gezahlt war; `NULL` heißt „nicht
+  /// festgehalten“.
+  final double? schaetzungBereitsGezahlt;
+
+  /// Die Schätzung beruhte auf vorläufigem Lohn; `NULL` heißt „nein“ oder
+  /// „keine Schätzung“. Ob Steuerwerte vorläufig waren, steht hier nicht.
+  final bool? schaetzungVorlaeufig;
+
+  /// '' heißt „keine Notiz“.
+  final String notiz;
+  const SteuererklaerungZeile({
+    required this.steuerjahr,
+    required this.person,
+    this.abgegebenAm,
+    this.keineErklaerungAm,
+    this.beratung,
+    this.abgabepflicht,
+    this.fristAbweichend,
+    this.bescheidVom,
+    this.zugangAm,
+    this.bescheidErgebnis,
+    this.bescheidZve,
+    this.bescheidEinkommensteuer,
+    this.bescheidSoli,
+    this.bescheidKirchensteuer,
+    this.zahlbarBis,
+    this.abrechnungId,
+    this.schaetzungAm,
+    this.schaetzungErgebnis,
+    this.schaetzungZve,
+    this.schaetzungEinkommensteuer,
+    this.schaetzungSoli,
+    this.schaetzungKirchensteuer,
+    this.schaetzungAbgeltungsteuer,
+    this.schaetzungBereitsGezahlt,
+    this.schaetzungVorlaeufig,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['steuerjahr'] = Variable<int>(steuerjahr);
+    map['person'] = Variable<String>(person);
+    if (!nullToAbsent || abgegebenAm != null) {
+      map['abgegeben_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterabgegebenAmn.toSql(abgegebenAm),
+      );
+    }
+    if (!nullToAbsent || keineErklaerungAm != null) {
+      map['keine_erklaerung_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterkeineErklaerungAmn.toSql(
+          keineErklaerungAm,
+        ),
+      );
+    }
+    if (!nullToAbsent || beratung != null) {
+      map['beratung'] = Variable<bool>(beratung);
+    }
+    if (!nullToAbsent || abgabepflicht != null) {
+      map['abgabepflicht'] = Variable<String>(abgabepflicht);
+    }
+    if (!nullToAbsent || fristAbweichend != null) {
+      map['frist_abweichend'] = Variable<String>(
+        $SteuererklaerungenTable.$converterfristAbweichendn.toSql(
+          fristAbweichend,
+        ),
+      );
+    }
+    if (!nullToAbsent || bescheidVom != null) {
+      map['bescheid_vom'] = Variable<String>(
+        $SteuererklaerungenTable.$converterbescheidVomn.toSql(bescheidVom),
+      );
+    }
+    if (!nullToAbsent || zugangAm != null) {
+      map['zugang_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterzugangAmn.toSql(zugangAm),
+      );
+    }
+    if (!nullToAbsent || bescheidErgebnis != null) {
+      map['bescheid_ergebnis'] = Variable<double>(bescheidErgebnis);
+    }
+    if (!nullToAbsent || bescheidZve != null) {
+      map['bescheid_zve'] = Variable<double>(bescheidZve);
+    }
+    if (!nullToAbsent || bescheidEinkommensteuer != null) {
+      map['bescheid_einkommensteuer'] = Variable<double>(
+        bescheidEinkommensteuer,
+      );
+    }
+    if (!nullToAbsent || bescheidSoli != null) {
+      map['bescheid_soli'] = Variable<double>(bescheidSoli);
+    }
+    if (!nullToAbsent || bescheidKirchensteuer != null) {
+      map['bescheid_kirchensteuer'] = Variable<double>(bescheidKirchensteuer);
+    }
+    if (!nullToAbsent || zahlbarBis != null) {
+      map['zahlbar_bis'] = Variable<String>(
+        $SteuererklaerungenTable.$converterzahlbarBisn.toSql(zahlbarBis),
+      );
+    }
+    if (!nullToAbsent || abrechnungId != null) {
+      map['abrechnung_id'] = Variable<int>(abrechnungId);
+    }
+    if (!nullToAbsent || schaetzungAm != null) {
+      map['schaetzung_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterschaetzungAmn.toSql(schaetzungAm),
+      );
+    }
+    if (!nullToAbsent || schaetzungErgebnis != null) {
+      map['schaetzung_ergebnis'] = Variable<double>(schaetzungErgebnis);
+    }
+    if (!nullToAbsent || schaetzungZve != null) {
+      map['schaetzung_zve'] = Variable<double>(schaetzungZve);
+    }
+    if (!nullToAbsent || schaetzungEinkommensteuer != null) {
+      map['schaetzung_einkommensteuer'] = Variable<double>(
+        schaetzungEinkommensteuer,
+      );
+    }
+    if (!nullToAbsent || schaetzungSoli != null) {
+      map['schaetzung_soli'] = Variable<double>(schaetzungSoli);
+    }
+    if (!nullToAbsent || schaetzungKirchensteuer != null) {
+      map['schaetzung_kirchensteuer'] = Variable<double>(
+        schaetzungKirchensteuer,
+      );
+    }
+    if (!nullToAbsent || schaetzungAbgeltungsteuer != null) {
+      map['schaetzung_abgeltungsteuer'] = Variable<double>(
+        schaetzungAbgeltungsteuer,
+      );
+    }
+    if (!nullToAbsent || schaetzungBereitsGezahlt != null) {
+      map['schaetzung_bereits_gezahlt'] = Variable<double>(
+        schaetzungBereitsGezahlt,
+      );
+    }
+    if (!nullToAbsent || schaetzungVorlaeufig != null) {
+      map['schaetzung_vorlaeufig'] = Variable<bool>(schaetzungVorlaeufig);
+    }
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  SteuererklaerungenCompanion toCompanion(bool nullToAbsent) {
+    return SteuererklaerungenCompanion(
+      steuerjahr: Value(steuerjahr),
+      person: Value(person),
+      abgegebenAm: abgegebenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abgegebenAm),
+      keineErklaerungAm: keineErklaerungAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(keineErklaerungAm),
+      beratung: beratung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(beratung),
+      abgabepflicht: abgabepflicht == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abgabepflicht),
+      fristAbweichend: fristAbweichend == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fristAbweichend),
+      bescheidVom: bescheidVom == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bescheidVom),
+      zugangAm: zugangAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zugangAm),
+      bescheidErgebnis: bescheidErgebnis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bescheidErgebnis),
+      bescheidZve: bescheidZve == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bescheidZve),
+      bescheidEinkommensteuer: bescheidEinkommensteuer == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bescheidEinkommensteuer),
+      bescheidSoli: bescheidSoli == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bescheidSoli),
+      bescheidKirchensteuer: bescheidKirchensteuer == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bescheidKirchensteuer),
+      zahlbarBis: zahlbarBis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlbarBis),
+      abrechnungId: abrechnungId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abrechnungId),
+      schaetzungAm: schaetzungAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungAm),
+      schaetzungErgebnis: schaetzungErgebnis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungErgebnis),
+      schaetzungZve: schaetzungZve == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungZve),
+      schaetzungEinkommensteuer:
+          schaetzungEinkommensteuer == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungEinkommensteuer),
+      schaetzungSoli: schaetzungSoli == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungSoli),
+      schaetzungKirchensteuer: schaetzungKirchensteuer == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungKirchensteuer),
+      schaetzungAbgeltungsteuer:
+          schaetzungAbgeltungsteuer == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungAbgeltungsteuer),
+      schaetzungBereitsGezahlt: schaetzungBereitsGezahlt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungBereitsGezahlt),
+      schaetzungVorlaeufig: schaetzungVorlaeufig == null && nullToAbsent
+          ? const Value.absent()
+          : Value(schaetzungVorlaeufig),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory SteuererklaerungZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SteuererklaerungZeile(
+      steuerjahr: serializer.fromJson<int>(json['steuerjahr']),
+      person: serializer.fromJson<String>(json['person']),
+      abgegebenAm: serializer.fromJson<DateTime?>(json['abgegebenAm']),
+      keineErklaerungAm: serializer.fromJson<DateTime?>(
+        json['keineErklaerungAm'],
+      ),
+      beratung: serializer.fromJson<bool?>(json['beratung']),
+      abgabepflicht: serializer.fromJson<String?>(json['abgabepflicht']),
+      fristAbweichend: serializer.fromJson<DateTime?>(json['fristAbweichend']),
+      bescheidVom: serializer.fromJson<DateTime?>(json['bescheidVom']),
+      zugangAm: serializer.fromJson<DateTime?>(json['zugangAm']),
+      bescheidErgebnis: serializer.fromJson<double?>(json['bescheidErgebnis']),
+      bescheidZve: serializer.fromJson<double?>(json['bescheidZve']),
+      bescheidEinkommensteuer: serializer.fromJson<double?>(
+        json['bescheidEinkommensteuer'],
+      ),
+      bescheidSoli: serializer.fromJson<double?>(json['bescheidSoli']),
+      bescheidKirchensteuer: serializer.fromJson<double?>(
+        json['bescheidKirchensteuer'],
+      ),
+      zahlbarBis: serializer.fromJson<DateTime?>(json['zahlbarBis']),
+      abrechnungId: serializer.fromJson<int?>(json['abrechnungId']),
+      schaetzungAm: serializer.fromJson<DateTime?>(json['schaetzungAm']),
+      schaetzungErgebnis: serializer.fromJson<double?>(
+        json['schaetzungErgebnis'],
+      ),
+      schaetzungZve: serializer.fromJson<double?>(json['schaetzungZve']),
+      schaetzungEinkommensteuer: serializer.fromJson<double?>(
+        json['schaetzungEinkommensteuer'],
+      ),
+      schaetzungSoli: serializer.fromJson<double?>(json['schaetzungSoli']),
+      schaetzungKirchensteuer: serializer.fromJson<double?>(
+        json['schaetzungKirchensteuer'],
+      ),
+      schaetzungAbgeltungsteuer: serializer.fromJson<double?>(
+        json['schaetzungAbgeltungsteuer'],
+      ),
+      schaetzungBereitsGezahlt: serializer.fromJson<double?>(
+        json['schaetzungBereitsGezahlt'],
+      ),
+      schaetzungVorlaeufig: serializer.fromJson<bool?>(
+        json['schaetzungVorlaeufig'],
+      ),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'steuerjahr': serializer.toJson<int>(steuerjahr),
+      'person': serializer.toJson<String>(person),
+      'abgegebenAm': serializer.toJson<DateTime?>(abgegebenAm),
+      'keineErklaerungAm': serializer.toJson<DateTime?>(keineErklaerungAm),
+      'beratung': serializer.toJson<bool?>(beratung),
+      'abgabepflicht': serializer.toJson<String?>(abgabepflicht),
+      'fristAbweichend': serializer.toJson<DateTime?>(fristAbweichend),
+      'bescheidVom': serializer.toJson<DateTime?>(bescheidVom),
+      'zugangAm': serializer.toJson<DateTime?>(zugangAm),
+      'bescheidErgebnis': serializer.toJson<double?>(bescheidErgebnis),
+      'bescheidZve': serializer.toJson<double?>(bescheidZve),
+      'bescheidEinkommensteuer': serializer.toJson<double?>(
+        bescheidEinkommensteuer,
+      ),
+      'bescheidSoli': serializer.toJson<double?>(bescheidSoli),
+      'bescheidKirchensteuer': serializer.toJson<double?>(
+        bescheidKirchensteuer,
+      ),
+      'zahlbarBis': serializer.toJson<DateTime?>(zahlbarBis),
+      'abrechnungId': serializer.toJson<int?>(abrechnungId),
+      'schaetzungAm': serializer.toJson<DateTime?>(schaetzungAm),
+      'schaetzungErgebnis': serializer.toJson<double?>(schaetzungErgebnis),
+      'schaetzungZve': serializer.toJson<double?>(schaetzungZve),
+      'schaetzungEinkommensteuer': serializer.toJson<double?>(
+        schaetzungEinkommensteuer,
+      ),
+      'schaetzungSoli': serializer.toJson<double?>(schaetzungSoli),
+      'schaetzungKirchensteuer': serializer.toJson<double?>(
+        schaetzungKirchensteuer,
+      ),
+      'schaetzungAbgeltungsteuer': serializer.toJson<double?>(
+        schaetzungAbgeltungsteuer,
+      ),
+      'schaetzungBereitsGezahlt': serializer.toJson<double?>(
+        schaetzungBereitsGezahlt,
+      ),
+      'schaetzungVorlaeufig': serializer.toJson<bool?>(schaetzungVorlaeufig),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  SteuererklaerungZeile copyWith({
+    int? steuerjahr,
+    String? person,
+    Value<DateTime?> abgegebenAm = const Value.absent(),
+    Value<DateTime?> keineErklaerungAm = const Value.absent(),
+    Value<bool?> beratung = const Value.absent(),
+    Value<String?> abgabepflicht = const Value.absent(),
+    Value<DateTime?> fristAbweichend = const Value.absent(),
+    Value<DateTime?> bescheidVom = const Value.absent(),
+    Value<DateTime?> zugangAm = const Value.absent(),
+    Value<double?> bescheidErgebnis = const Value.absent(),
+    Value<double?> bescheidZve = const Value.absent(),
+    Value<double?> bescheidEinkommensteuer = const Value.absent(),
+    Value<double?> bescheidSoli = const Value.absent(),
+    Value<double?> bescheidKirchensteuer = const Value.absent(),
+    Value<DateTime?> zahlbarBis = const Value.absent(),
+    Value<int?> abrechnungId = const Value.absent(),
+    Value<DateTime?> schaetzungAm = const Value.absent(),
+    Value<double?> schaetzungErgebnis = const Value.absent(),
+    Value<double?> schaetzungZve = const Value.absent(),
+    Value<double?> schaetzungEinkommensteuer = const Value.absent(),
+    Value<double?> schaetzungSoli = const Value.absent(),
+    Value<double?> schaetzungKirchensteuer = const Value.absent(),
+    Value<double?> schaetzungAbgeltungsteuer = const Value.absent(),
+    Value<double?> schaetzungBereitsGezahlt = const Value.absent(),
+    Value<bool?> schaetzungVorlaeufig = const Value.absent(),
+    String? notiz,
+  }) => SteuererklaerungZeile(
+    steuerjahr: steuerjahr ?? this.steuerjahr,
+    person: person ?? this.person,
+    abgegebenAm: abgegebenAm.present ? abgegebenAm.value : this.abgegebenAm,
+    keineErklaerungAm: keineErklaerungAm.present
+        ? keineErklaerungAm.value
+        : this.keineErklaerungAm,
+    beratung: beratung.present ? beratung.value : this.beratung,
+    abgabepflicht: abgabepflicht.present
+        ? abgabepflicht.value
+        : this.abgabepflicht,
+    fristAbweichend: fristAbweichend.present
+        ? fristAbweichend.value
+        : this.fristAbweichend,
+    bescheidVom: bescheidVom.present ? bescheidVom.value : this.bescheidVom,
+    zugangAm: zugangAm.present ? zugangAm.value : this.zugangAm,
+    bescheidErgebnis: bescheidErgebnis.present
+        ? bescheidErgebnis.value
+        : this.bescheidErgebnis,
+    bescheidZve: bescheidZve.present ? bescheidZve.value : this.bescheidZve,
+    bescheidEinkommensteuer: bescheidEinkommensteuer.present
+        ? bescheidEinkommensteuer.value
+        : this.bescheidEinkommensteuer,
+    bescheidSoli: bescheidSoli.present ? bescheidSoli.value : this.bescheidSoli,
+    bescheidKirchensteuer: bescheidKirchensteuer.present
+        ? bescheidKirchensteuer.value
+        : this.bescheidKirchensteuer,
+    zahlbarBis: zahlbarBis.present ? zahlbarBis.value : this.zahlbarBis,
+    abrechnungId: abrechnungId.present ? abrechnungId.value : this.abrechnungId,
+    schaetzungAm: schaetzungAm.present ? schaetzungAm.value : this.schaetzungAm,
+    schaetzungErgebnis: schaetzungErgebnis.present
+        ? schaetzungErgebnis.value
+        : this.schaetzungErgebnis,
+    schaetzungZve: schaetzungZve.present
+        ? schaetzungZve.value
+        : this.schaetzungZve,
+    schaetzungEinkommensteuer: schaetzungEinkommensteuer.present
+        ? schaetzungEinkommensteuer.value
+        : this.schaetzungEinkommensteuer,
+    schaetzungSoli: schaetzungSoli.present
+        ? schaetzungSoli.value
+        : this.schaetzungSoli,
+    schaetzungKirchensteuer: schaetzungKirchensteuer.present
+        ? schaetzungKirchensteuer.value
+        : this.schaetzungKirchensteuer,
+    schaetzungAbgeltungsteuer: schaetzungAbgeltungsteuer.present
+        ? schaetzungAbgeltungsteuer.value
+        : this.schaetzungAbgeltungsteuer,
+    schaetzungBereitsGezahlt: schaetzungBereitsGezahlt.present
+        ? schaetzungBereitsGezahlt.value
+        : this.schaetzungBereitsGezahlt,
+    schaetzungVorlaeufig: schaetzungVorlaeufig.present
+        ? schaetzungVorlaeufig.value
+        : this.schaetzungVorlaeufig,
+    notiz: notiz ?? this.notiz,
+  );
+  SteuererklaerungZeile copyWithCompanion(SteuererklaerungenCompanion data) {
+    return SteuererklaerungZeile(
+      steuerjahr: data.steuerjahr.present
+          ? data.steuerjahr.value
+          : this.steuerjahr,
+      person: data.person.present ? data.person.value : this.person,
+      abgegebenAm: data.abgegebenAm.present
+          ? data.abgegebenAm.value
+          : this.abgegebenAm,
+      keineErklaerungAm: data.keineErklaerungAm.present
+          ? data.keineErklaerungAm.value
+          : this.keineErklaerungAm,
+      beratung: data.beratung.present ? data.beratung.value : this.beratung,
+      abgabepflicht: data.abgabepflicht.present
+          ? data.abgabepflicht.value
+          : this.abgabepflicht,
+      fristAbweichend: data.fristAbweichend.present
+          ? data.fristAbweichend.value
+          : this.fristAbweichend,
+      bescheidVom: data.bescheidVom.present
+          ? data.bescheidVom.value
+          : this.bescheidVom,
+      zugangAm: data.zugangAm.present ? data.zugangAm.value : this.zugangAm,
+      bescheidErgebnis: data.bescheidErgebnis.present
+          ? data.bescheidErgebnis.value
+          : this.bescheidErgebnis,
+      bescheidZve: data.bescheidZve.present
+          ? data.bescheidZve.value
+          : this.bescheidZve,
+      bescheidEinkommensteuer: data.bescheidEinkommensteuer.present
+          ? data.bescheidEinkommensteuer.value
+          : this.bescheidEinkommensteuer,
+      bescheidSoli: data.bescheidSoli.present
+          ? data.bescheidSoli.value
+          : this.bescheidSoli,
+      bescheidKirchensteuer: data.bescheidKirchensteuer.present
+          ? data.bescheidKirchensteuer.value
+          : this.bescheidKirchensteuer,
+      zahlbarBis: data.zahlbarBis.present
+          ? data.zahlbarBis.value
+          : this.zahlbarBis,
+      abrechnungId: data.abrechnungId.present
+          ? data.abrechnungId.value
+          : this.abrechnungId,
+      schaetzungAm: data.schaetzungAm.present
+          ? data.schaetzungAm.value
+          : this.schaetzungAm,
+      schaetzungErgebnis: data.schaetzungErgebnis.present
+          ? data.schaetzungErgebnis.value
+          : this.schaetzungErgebnis,
+      schaetzungZve: data.schaetzungZve.present
+          ? data.schaetzungZve.value
+          : this.schaetzungZve,
+      schaetzungEinkommensteuer: data.schaetzungEinkommensteuer.present
+          ? data.schaetzungEinkommensteuer.value
+          : this.schaetzungEinkommensteuer,
+      schaetzungSoli: data.schaetzungSoli.present
+          ? data.schaetzungSoli.value
+          : this.schaetzungSoli,
+      schaetzungKirchensteuer: data.schaetzungKirchensteuer.present
+          ? data.schaetzungKirchensteuer.value
+          : this.schaetzungKirchensteuer,
+      schaetzungAbgeltungsteuer: data.schaetzungAbgeltungsteuer.present
+          ? data.schaetzungAbgeltungsteuer.value
+          : this.schaetzungAbgeltungsteuer,
+      schaetzungBereitsGezahlt: data.schaetzungBereitsGezahlt.present
+          ? data.schaetzungBereitsGezahlt.value
+          : this.schaetzungBereitsGezahlt,
+      schaetzungVorlaeufig: data.schaetzungVorlaeufig.present
+          ? data.schaetzungVorlaeufig.value
+          : this.schaetzungVorlaeufig,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuererklaerungZeile(')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('person: $person, ')
+          ..write('abgegebenAm: $abgegebenAm, ')
+          ..write('keineErklaerungAm: $keineErklaerungAm, ')
+          ..write('beratung: $beratung, ')
+          ..write('abgabepflicht: $abgabepflicht, ')
+          ..write('fristAbweichend: $fristAbweichend, ')
+          ..write('bescheidVom: $bescheidVom, ')
+          ..write('zugangAm: $zugangAm, ')
+          ..write('bescheidErgebnis: $bescheidErgebnis, ')
+          ..write('bescheidZve: $bescheidZve, ')
+          ..write('bescheidEinkommensteuer: $bescheidEinkommensteuer, ')
+          ..write('bescheidSoli: $bescheidSoli, ')
+          ..write('bescheidKirchensteuer: $bescheidKirchensteuer, ')
+          ..write('zahlbarBis: $zahlbarBis, ')
+          ..write('abrechnungId: $abrechnungId, ')
+          ..write('schaetzungAm: $schaetzungAm, ')
+          ..write('schaetzungErgebnis: $schaetzungErgebnis, ')
+          ..write('schaetzungZve: $schaetzungZve, ')
+          ..write('schaetzungEinkommensteuer: $schaetzungEinkommensteuer, ')
+          ..write('schaetzungSoli: $schaetzungSoli, ')
+          ..write('schaetzungKirchensteuer: $schaetzungKirchensteuer, ')
+          ..write('schaetzungAbgeltungsteuer: $schaetzungAbgeltungsteuer, ')
+          ..write('schaetzungBereitsGezahlt: $schaetzungBereitsGezahlt, ')
+          ..write('schaetzungVorlaeufig: $schaetzungVorlaeufig, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    steuerjahr,
+    person,
+    abgegebenAm,
+    keineErklaerungAm,
+    beratung,
+    abgabepflicht,
+    fristAbweichend,
+    bescheidVom,
+    zugangAm,
+    bescheidErgebnis,
+    bescheidZve,
+    bescheidEinkommensteuer,
+    bescheidSoli,
+    bescheidKirchensteuer,
+    zahlbarBis,
+    abrechnungId,
+    schaetzungAm,
+    schaetzungErgebnis,
+    schaetzungZve,
+    schaetzungEinkommensteuer,
+    schaetzungSoli,
+    schaetzungKirchensteuer,
+    schaetzungAbgeltungsteuer,
+    schaetzungBereitsGezahlt,
+    schaetzungVorlaeufig,
+    notiz,
+  ]);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SteuererklaerungZeile &&
+          other.steuerjahr == this.steuerjahr &&
+          other.person == this.person &&
+          other.abgegebenAm == this.abgegebenAm &&
+          other.keineErklaerungAm == this.keineErklaerungAm &&
+          other.beratung == this.beratung &&
+          other.abgabepflicht == this.abgabepflicht &&
+          other.fristAbweichend == this.fristAbweichend &&
+          other.bescheidVom == this.bescheidVom &&
+          other.zugangAm == this.zugangAm &&
+          other.bescheidErgebnis == this.bescheidErgebnis &&
+          other.bescheidZve == this.bescheidZve &&
+          other.bescheidEinkommensteuer == this.bescheidEinkommensteuer &&
+          other.bescheidSoli == this.bescheidSoli &&
+          other.bescheidKirchensteuer == this.bescheidKirchensteuer &&
+          other.zahlbarBis == this.zahlbarBis &&
+          other.abrechnungId == this.abrechnungId &&
+          other.schaetzungAm == this.schaetzungAm &&
+          other.schaetzungErgebnis == this.schaetzungErgebnis &&
+          other.schaetzungZve == this.schaetzungZve &&
+          other.schaetzungEinkommensteuer == this.schaetzungEinkommensteuer &&
+          other.schaetzungSoli == this.schaetzungSoli &&
+          other.schaetzungKirchensteuer == this.schaetzungKirchensteuer &&
+          other.schaetzungAbgeltungsteuer == this.schaetzungAbgeltungsteuer &&
+          other.schaetzungBereitsGezahlt == this.schaetzungBereitsGezahlt &&
+          other.schaetzungVorlaeufig == this.schaetzungVorlaeufig &&
+          other.notiz == this.notiz);
+}
+
+class SteuererklaerungenCompanion
+    extends UpdateCompanion<SteuererklaerungZeile> {
+  final Value<int> steuerjahr;
+  final Value<String> person;
+  final Value<DateTime?> abgegebenAm;
+  final Value<DateTime?> keineErklaerungAm;
+  final Value<bool?> beratung;
+  final Value<String?> abgabepflicht;
+  final Value<DateTime?> fristAbweichend;
+  final Value<DateTime?> bescheidVom;
+  final Value<DateTime?> zugangAm;
+  final Value<double?> bescheidErgebnis;
+  final Value<double?> bescheidZve;
+  final Value<double?> bescheidEinkommensteuer;
+  final Value<double?> bescheidSoli;
+  final Value<double?> bescheidKirchensteuer;
+  final Value<DateTime?> zahlbarBis;
+  final Value<int?> abrechnungId;
+  final Value<DateTime?> schaetzungAm;
+  final Value<double?> schaetzungErgebnis;
+  final Value<double?> schaetzungZve;
+  final Value<double?> schaetzungEinkommensteuer;
+  final Value<double?> schaetzungSoli;
+  final Value<double?> schaetzungKirchensteuer;
+  final Value<double?> schaetzungAbgeltungsteuer;
+  final Value<double?> schaetzungBereitsGezahlt;
+  final Value<bool?> schaetzungVorlaeufig;
+  final Value<String> notiz;
+  final Value<int> rowid;
+  const SteuererklaerungenCompanion({
+    this.steuerjahr = const Value.absent(),
+    this.person = const Value.absent(),
+    this.abgegebenAm = const Value.absent(),
+    this.keineErklaerungAm = const Value.absent(),
+    this.beratung = const Value.absent(),
+    this.abgabepflicht = const Value.absent(),
+    this.fristAbweichend = const Value.absent(),
+    this.bescheidVom = const Value.absent(),
+    this.zugangAm = const Value.absent(),
+    this.bescheidErgebnis = const Value.absent(),
+    this.bescheidZve = const Value.absent(),
+    this.bescheidEinkommensteuer = const Value.absent(),
+    this.bescheidSoli = const Value.absent(),
+    this.bescheidKirchensteuer = const Value.absent(),
+    this.zahlbarBis = const Value.absent(),
+    this.abrechnungId = const Value.absent(),
+    this.schaetzungAm = const Value.absent(),
+    this.schaetzungErgebnis = const Value.absent(),
+    this.schaetzungZve = const Value.absent(),
+    this.schaetzungEinkommensteuer = const Value.absent(),
+    this.schaetzungSoli = const Value.absent(),
+    this.schaetzungKirchensteuer = const Value.absent(),
+    this.schaetzungAbgeltungsteuer = const Value.absent(),
+    this.schaetzungBereitsGezahlt = const Value.absent(),
+    this.schaetzungVorlaeufig = const Value.absent(),
+    this.notiz = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SteuererklaerungenCompanion.insert({
+    required int steuerjahr,
+    required String person,
+    this.abgegebenAm = const Value.absent(),
+    this.keineErklaerungAm = const Value.absent(),
+    this.beratung = const Value.absent(),
+    this.abgabepflicht = const Value.absent(),
+    this.fristAbweichend = const Value.absent(),
+    this.bescheidVom = const Value.absent(),
+    this.zugangAm = const Value.absent(),
+    this.bescheidErgebnis = const Value.absent(),
+    this.bescheidZve = const Value.absent(),
+    this.bescheidEinkommensteuer = const Value.absent(),
+    this.bescheidSoli = const Value.absent(),
+    this.bescheidKirchensteuer = const Value.absent(),
+    this.zahlbarBis = const Value.absent(),
+    this.abrechnungId = const Value.absent(),
+    this.schaetzungAm = const Value.absent(),
+    this.schaetzungErgebnis = const Value.absent(),
+    this.schaetzungZve = const Value.absent(),
+    this.schaetzungEinkommensteuer = const Value.absent(),
+    this.schaetzungSoli = const Value.absent(),
+    this.schaetzungKirchensteuer = const Value.absent(),
+    this.schaetzungAbgeltungsteuer = const Value.absent(),
+    this.schaetzungBereitsGezahlt = const Value.absent(),
+    this.schaetzungVorlaeufig = const Value.absent(),
+    this.notiz = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : steuerjahr = Value(steuerjahr),
+       person = Value(person);
+  static Insertable<SteuererklaerungZeile> custom({
+    Expression<int>? steuerjahr,
+    Expression<String>? person,
+    Expression<String>? abgegebenAm,
+    Expression<String>? keineErklaerungAm,
+    Expression<bool>? beratung,
+    Expression<String>? abgabepflicht,
+    Expression<String>? fristAbweichend,
+    Expression<String>? bescheidVom,
+    Expression<String>? zugangAm,
+    Expression<double>? bescheidErgebnis,
+    Expression<double>? bescheidZve,
+    Expression<double>? bescheidEinkommensteuer,
+    Expression<double>? bescheidSoli,
+    Expression<double>? bescheidKirchensteuer,
+    Expression<String>? zahlbarBis,
+    Expression<int>? abrechnungId,
+    Expression<String>? schaetzungAm,
+    Expression<double>? schaetzungErgebnis,
+    Expression<double>? schaetzungZve,
+    Expression<double>? schaetzungEinkommensteuer,
+    Expression<double>? schaetzungSoli,
+    Expression<double>? schaetzungKirchensteuer,
+    Expression<double>? schaetzungAbgeltungsteuer,
+    Expression<double>? schaetzungBereitsGezahlt,
+    Expression<bool>? schaetzungVorlaeufig,
+    Expression<String>? notiz,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (steuerjahr != null) 'steuerjahr': steuerjahr,
+      if (person != null) 'person': person,
+      if (abgegebenAm != null) 'abgegeben_am': abgegebenAm,
+      if (keineErklaerungAm != null) 'keine_erklaerung_am': keineErklaerungAm,
+      if (beratung != null) 'beratung': beratung,
+      if (abgabepflicht != null) 'abgabepflicht': abgabepflicht,
+      if (fristAbweichend != null) 'frist_abweichend': fristAbweichend,
+      if (bescheidVom != null) 'bescheid_vom': bescheidVom,
+      if (zugangAm != null) 'zugang_am': zugangAm,
+      if (bescheidErgebnis != null) 'bescheid_ergebnis': bescheidErgebnis,
+      if (bescheidZve != null) 'bescheid_zve': bescheidZve,
+      if (bescheidEinkommensteuer != null)
+        'bescheid_einkommensteuer': bescheidEinkommensteuer,
+      if (bescheidSoli != null) 'bescheid_soli': bescheidSoli,
+      if (bescheidKirchensteuer != null)
+        'bescheid_kirchensteuer': bescheidKirchensteuer,
+      if (zahlbarBis != null) 'zahlbar_bis': zahlbarBis,
+      if (abrechnungId != null) 'abrechnung_id': abrechnungId,
+      if (schaetzungAm != null) 'schaetzung_am': schaetzungAm,
+      if (schaetzungErgebnis != null) 'schaetzung_ergebnis': schaetzungErgebnis,
+      if (schaetzungZve != null) 'schaetzung_zve': schaetzungZve,
+      if (schaetzungEinkommensteuer != null)
+        'schaetzung_einkommensteuer': schaetzungEinkommensteuer,
+      if (schaetzungSoli != null) 'schaetzung_soli': schaetzungSoli,
+      if (schaetzungKirchensteuer != null)
+        'schaetzung_kirchensteuer': schaetzungKirchensteuer,
+      if (schaetzungAbgeltungsteuer != null)
+        'schaetzung_abgeltungsteuer': schaetzungAbgeltungsteuer,
+      if (schaetzungBereitsGezahlt != null)
+        'schaetzung_bereits_gezahlt': schaetzungBereitsGezahlt,
+      if (schaetzungVorlaeufig != null)
+        'schaetzung_vorlaeufig': schaetzungVorlaeufig,
+      if (notiz != null) 'notiz': notiz,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SteuererklaerungenCompanion copyWith({
+    Value<int>? steuerjahr,
+    Value<String>? person,
+    Value<DateTime?>? abgegebenAm,
+    Value<DateTime?>? keineErklaerungAm,
+    Value<bool?>? beratung,
+    Value<String?>? abgabepflicht,
+    Value<DateTime?>? fristAbweichend,
+    Value<DateTime?>? bescheidVom,
+    Value<DateTime?>? zugangAm,
+    Value<double?>? bescheidErgebnis,
+    Value<double?>? bescheidZve,
+    Value<double?>? bescheidEinkommensteuer,
+    Value<double?>? bescheidSoli,
+    Value<double?>? bescheidKirchensteuer,
+    Value<DateTime?>? zahlbarBis,
+    Value<int?>? abrechnungId,
+    Value<DateTime?>? schaetzungAm,
+    Value<double?>? schaetzungErgebnis,
+    Value<double?>? schaetzungZve,
+    Value<double?>? schaetzungEinkommensteuer,
+    Value<double?>? schaetzungSoli,
+    Value<double?>? schaetzungKirchensteuer,
+    Value<double?>? schaetzungAbgeltungsteuer,
+    Value<double?>? schaetzungBereitsGezahlt,
+    Value<bool?>? schaetzungVorlaeufig,
+    Value<String>? notiz,
+    Value<int>? rowid,
+  }) {
+    return SteuererklaerungenCompanion(
+      steuerjahr: steuerjahr ?? this.steuerjahr,
+      person: person ?? this.person,
+      abgegebenAm: abgegebenAm ?? this.abgegebenAm,
+      keineErklaerungAm: keineErklaerungAm ?? this.keineErklaerungAm,
+      beratung: beratung ?? this.beratung,
+      abgabepflicht: abgabepflicht ?? this.abgabepflicht,
+      fristAbweichend: fristAbweichend ?? this.fristAbweichend,
+      bescheidVom: bescheidVom ?? this.bescheidVom,
+      zugangAm: zugangAm ?? this.zugangAm,
+      bescheidErgebnis: bescheidErgebnis ?? this.bescheidErgebnis,
+      bescheidZve: bescheidZve ?? this.bescheidZve,
+      bescheidEinkommensteuer:
+          bescheidEinkommensteuer ?? this.bescheidEinkommensteuer,
+      bescheidSoli: bescheidSoli ?? this.bescheidSoli,
+      bescheidKirchensteuer:
+          bescheidKirchensteuer ?? this.bescheidKirchensteuer,
+      zahlbarBis: zahlbarBis ?? this.zahlbarBis,
+      abrechnungId: abrechnungId ?? this.abrechnungId,
+      schaetzungAm: schaetzungAm ?? this.schaetzungAm,
+      schaetzungErgebnis: schaetzungErgebnis ?? this.schaetzungErgebnis,
+      schaetzungZve: schaetzungZve ?? this.schaetzungZve,
+      schaetzungEinkommensteuer:
+          schaetzungEinkommensteuer ?? this.schaetzungEinkommensteuer,
+      schaetzungSoli: schaetzungSoli ?? this.schaetzungSoli,
+      schaetzungKirchensteuer:
+          schaetzungKirchensteuer ?? this.schaetzungKirchensteuer,
+      schaetzungAbgeltungsteuer:
+          schaetzungAbgeltungsteuer ?? this.schaetzungAbgeltungsteuer,
+      schaetzungBereitsGezahlt:
+          schaetzungBereitsGezahlt ?? this.schaetzungBereitsGezahlt,
+      schaetzungVorlaeufig: schaetzungVorlaeufig ?? this.schaetzungVorlaeufig,
+      notiz: notiz ?? this.notiz,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (steuerjahr.present) {
+      map['steuerjahr'] = Variable<int>(steuerjahr.value);
+    }
+    if (person.present) {
+      map['person'] = Variable<String>(person.value);
+    }
+    if (abgegebenAm.present) {
+      map['abgegeben_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterabgegebenAmn.toSql(
+          abgegebenAm.value,
+        ),
+      );
+    }
+    if (keineErklaerungAm.present) {
+      map['keine_erklaerung_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterkeineErklaerungAmn.toSql(
+          keineErklaerungAm.value,
+        ),
+      );
+    }
+    if (beratung.present) {
+      map['beratung'] = Variable<bool>(beratung.value);
+    }
+    if (abgabepflicht.present) {
+      map['abgabepflicht'] = Variable<String>(abgabepflicht.value);
+    }
+    if (fristAbweichend.present) {
+      map['frist_abweichend'] = Variable<String>(
+        $SteuererklaerungenTable.$converterfristAbweichendn.toSql(
+          fristAbweichend.value,
+        ),
+      );
+    }
+    if (bescheidVom.present) {
+      map['bescheid_vom'] = Variable<String>(
+        $SteuererklaerungenTable.$converterbescheidVomn.toSql(
+          bescheidVom.value,
+        ),
+      );
+    }
+    if (zugangAm.present) {
+      map['zugang_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterzugangAmn.toSql(zugangAm.value),
+      );
+    }
+    if (bescheidErgebnis.present) {
+      map['bescheid_ergebnis'] = Variable<double>(bescheidErgebnis.value);
+    }
+    if (bescheidZve.present) {
+      map['bescheid_zve'] = Variable<double>(bescheidZve.value);
+    }
+    if (bescheidEinkommensteuer.present) {
+      map['bescheid_einkommensteuer'] = Variable<double>(
+        bescheidEinkommensteuer.value,
+      );
+    }
+    if (bescheidSoli.present) {
+      map['bescheid_soli'] = Variable<double>(bescheidSoli.value);
+    }
+    if (bescheidKirchensteuer.present) {
+      map['bescheid_kirchensteuer'] = Variable<double>(
+        bescheidKirchensteuer.value,
+      );
+    }
+    if (zahlbarBis.present) {
+      map['zahlbar_bis'] = Variable<String>(
+        $SteuererklaerungenTable.$converterzahlbarBisn.toSql(zahlbarBis.value),
+      );
+    }
+    if (abrechnungId.present) {
+      map['abrechnung_id'] = Variable<int>(abrechnungId.value);
+    }
+    if (schaetzungAm.present) {
+      map['schaetzung_am'] = Variable<String>(
+        $SteuererklaerungenTable.$converterschaetzungAmn.toSql(
+          schaetzungAm.value,
+        ),
+      );
+    }
+    if (schaetzungErgebnis.present) {
+      map['schaetzung_ergebnis'] = Variable<double>(schaetzungErgebnis.value);
+    }
+    if (schaetzungZve.present) {
+      map['schaetzung_zve'] = Variable<double>(schaetzungZve.value);
+    }
+    if (schaetzungEinkommensteuer.present) {
+      map['schaetzung_einkommensteuer'] = Variable<double>(
+        schaetzungEinkommensteuer.value,
+      );
+    }
+    if (schaetzungSoli.present) {
+      map['schaetzung_soli'] = Variable<double>(schaetzungSoli.value);
+    }
+    if (schaetzungKirchensteuer.present) {
+      map['schaetzung_kirchensteuer'] = Variable<double>(
+        schaetzungKirchensteuer.value,
+      );
+    }
+    if (schaetzungAbgeltungsteuer.present) {
+      map['schaetzung_abgeltungsteuer'] = Variable<double>(
+        schaetzungAbgeltungsteuer.value,
+      );
+    }
+    if (schaetzungBereitsGezahlt.present) {
+      map['schaetzung_bereits_gezahlt'] = Variable<double>(
+        schaetzungBereitsGezahlt.value,
+      );
+    }
+    if (schaetzungVorlaeufig.present) {
+      map['schaetzung_vorlaeufig'] = Variable<bool>(schaetzungVorlaeufig.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuererklaerungenCompanion(')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('person: $person, ')
+          ..write('abgegebenAm: $abgegebenAm, ')
+          ..write('keineErklaerungAm: $keineErklaerungAm, ')
+          ..write('beratung: $beratung, ')
+          ..write('abgabepflicht: $abgabepflicht, ')
+          ..write('fristAbweichend: $fristAbweichend, ')
+          ..write('bescheidVom: $bescheidVom, ')
+          ..write('zugangAm: $zugangAm, ')
+          ..write('bescheidErgebnis: $bescheidErgebnis, ')
+          ..write('bescheidZve: $bescheidZve, ')
+          ..write('bescheidEinkommensteuer: $bescheidEinkommensteuer, ')
+          ..write('bescheidSoli: $bescheidSoli, ')
+          ..write('bescheidKirchensteuer: $bescheidKirchensteuer, ')
+          ..write('zahlbarBis: $zahlbarBis, ')
+          ..write('abrechnungId: $abrechnungId, ')
+          ..write('schaetzungAm: $schaetzungAm, ')
+          ..write('schaetzungErgebnis: $schaetzungErgebnis, ')
+          ..write('schaetzungZve: $schaetzungZve, ')
+          ..write('schaetzungEinkommensteuer: $schaetzungEinkommensteuer, ')
+          ..write('schaetzungSoli: $schaetzungSoli, ')
+          ..write('schaetzungKirchensteuer: $schaetzungKirchensteuer, ')
+          ..write('schaetzungAbgeltungsteuer: $schaetzungAbgeltungsteuer, ')
+          ..write('schaetzungBereitsGezahlt: $schaetzungBereitsGezahlt, ')
+          ..write('schaetzungVorlaeufig: $schaetzungVorlaeufig, ')
+          ..write('notiz: $notiz, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SteuerhaushalteTable extends Steuerhaushalte
+    with TableInfo<$SteuerhaushalteTable, SteuerhaushaltZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SteuerhaushalteTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _steuerjahrMeta = const VerificationMeta(
+    'steuerjahr',
+  );
+  @override
+  late final GeneratedColumn<int> steuerjahr = GeneratedColumn<int>(
+    'steuerjahr',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _formMeta = const VerificationMeta('form');
+  @override
+  late final GeneratedColumn<String> form = GeneratedColumn<String>(
+    'form',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kinderMeta = const VerificationMeta('kinder');
+  @override
+  late final GeneratedColumn<int> kinder = GeneratedColumn<int>(
+    'kinder',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _status1Meta = const VerificationMeta(
+    'status1',
+  );
+  @override
+  late final GeneratedColumn<String> status1 = GeneratedColumn<String>(
+    'status1',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _status2Meta = const VerificationMeta(
+    'status2',
+  );
+  @override
+  late final GeneratedColumn<String> status2 = GeneratedColumn<String>(
+    'status2',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kirchensteuer1Meta = const VerificationMeta(
+    'kirchensteuer1',
+  );
+  @override
+  late final GeneratedColumn<bool> kirchensteuer1 = GeneratedColumn<bool>(
+    'kirchensteuer1',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("kirchensteuer1" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _kirchensteuer2Meta = const VerificationMeta(
+    'kirchensteuer2',
+  );
+  @override
+  late final GeneratedColumn<bool> kirchensteuer2 = GeneratedColumn<bool>(
+    'kirchensteuer2',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("kirchensteuer2" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _herkunftMeta = const VerificationMeta(
+    'herkunft',
+  );
+  @override
+  late final GeneratedColumn<String> herkunft = GeneratedColumn<String>(
+    'herkunft',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> festgehaltenAm =
+      GeneratedColumn<String>(
+        'festgehalten_am',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>($SteuerhaushalteTable.$converterfestgehaltenAm);
+  @override
+  List<GeneratedColumn> get $columns => [
+    steuerjahr,
+    form,
+    kinder,
+    status1,
+    status2,
+    kirchensteuer1,
+    kirchensteuer2,
+    herkunft,
+    festgehaltenAm,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'steuerhaushalte';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SteuerhaushaltZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('steuerjahr')) {
+      context.handle(
+        _steuerjahrMeta,
+        steuerjahr.isAcceptableOrUnknown(data['steuerjahr']!, _steuerjahrMeta),
+      );
+    }
+    if (data.containsKey('form')) {
+      context.handle(
+        _formMeta,
+        form.isAcceptableOrUnknown(data['form']!, _formMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_formMeta);
+    }
+    if (data.containsKey('kinder')) {
+      context.handle(
+        _kinderMeta,
+        kinder.isAcceptableOrUnknown(data['kinder']!, _kinderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kinderMeta);
+    }
+    if (data.containsKey('status1')) {
+      context.handle(
+        _status1Meta,
+        status1.isAcceptableOrUnknown(data['status1']!, _status1Meta),
+      );
+    } else if (isInserting) {
+      context.missing(_status1Meta);
+    }
+    if (data.containsKey('status2')) {
+      context.handle(
+        _status2Meta,
+        status2.isAcceptableOrUnknown(data['status2']!, _status2Meta),
+      );
+    } else if (isInserting) {
+      context.missing(_status2Meta);
+    }
+    if (data.containsKey('kirchensteuer1')) {
+      context.handle(
+        _kirchensteuer1Meta,
+        kirchensteuer1.isAcceptableOrUnknown(
+          data['kirchensteuer1']!,
+          _kirchensteuer1Meta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_kirchensteuer1Meta);
+    }
+    if (data.containsKey('kirchensteuer2')) {
+      context.handle(
+        _kirchensteuer2Meta,
+        kirchensteuer2.isAcceptableOrUnknown(
+          data['kirchensteuer2']!,
+          _kirchensteuer2Meta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_kirchensteuer2Meta);
+    }
+    if (data.containsKey('herkunft')) {
+      context.handle(
+        _herkunftMeta,
+        herkunft.isAcceptableOrUnknown(data['herkunft']!, _herkunftMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_herkunftMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {steuerjahr};
+  @override
+  SteuerhaushaltZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SteuerhaushaltZeile(
+      steuerjahr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}steuerjahr'],
+      )!,
+      form: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}form'],
+      )!,
+      kinder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}kinder'],
+      )!,
+      status1: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status1'],
+      )!,
+      status2: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status2'],
+      )!,
+      kirchensteuer1: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}kirchensteuer1'],
+      )!,
+      kirchensteuer2: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}kirchensteuer2'],
+      )!,
+      herkunft: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}herkunft'],
+      )!,
+      festgehaltenAm: $SteuerhaushalteTable.$converterfestgehaltenAm.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}festgehalten_am'],
+        )!,
+      ),
+    );
+  }
+
+  @override
+  $SteuerhaushalteTable createAlias(String alias) {
+    return $SteuerhaushalteTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converterfestgehaltenAm =
+      const DatumConverter();
+}
+
+class SteuerhaushaltZeile extends DataClass
+    implements Insertable<SteuerhaushaltZeile> {
+  /// Als einzige ganzzahlige Schlüsselspalte zugleich die Zeilennummer: Fehlt
+  /// das Jahr beim Einfügen, meldet SQLite nichts, sondern vergibt selbst eine
+  /// Zahl. Wer hier schreibt, muss es deshalb immer nennen.
+  final int steuerjahr;
+
+  /// „zusammen“, „einzeln“, „unverheiratet“ oder „allein“. Unbekanntes zählt
+  /// wie keine Zeile.
+  final String form;
+
+  /// Kinder mit Kindergeld; 0 heißt „keine“.
+  final int kinder;
+
+  /// Status der beiden Personen wie in [Personen]; auch bei „allein“ stehen
+  /// beide da.
+  final String status1;
+  final String status2;
+
+  /// Kirchensteuerpflicht der beiden Personen; auch bei „allein“ stehen beide
+  /// da.
+  final bool kirchensteuer1;
+  final bool kirchensteuer2;
+
+  /// „abgabe“: mit dem ersten Stand einer Erklärung des Jahres entstanden;
+  /// „bewusst“: vom Nutzer festgehalten. Unbekanntes zählt wie „bewusst“,
+  /// damit das Zurücknehmen nichts löscht.
+  final String herkunft;
+  final DateTime festgehaltenAm;
+  const SteuerhaushaltZeile({
+    required this.steuerjahr,
+    required this.form,
+    required this.kinder,
+    required this.status1,
+    required this.status2,
+    required this.kirchensteuer1,
+    required this.kirchensteuer2,
+    required this.herkunft,
+    required this.festgehaltenAm,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['steuerjahr'] = Variable<int>(steuerjahr);
+    map['form'] = Variable<String>(form);
+    map['kinder'] = Variable<int>(kinder);
+    map['status1'] = Variable<String>(status1);
+    map['status2'] = Variable<String>(status2);
+    map['kirchensteuer1'] = Variable<bool>(kirchensteuer1);
+    map['kirchensteuer2'] = Variable<bool>(kirchensteuer2);
+    map['herkunft'] = Variable<String>(herkunft);
+    {
+      map['festgehalten_am'] = Variable<String>(
+        $SteuerhaushalteTable.$converterfestgehaltenAm.toSql(festgehaltenAm),
+      );
+    }
+    return map;
+  }
+
+  SteuerhaushalteCompanion toCompanion(bool nullToAbsent) {
+    return SteuerhaushalteCompanion(
+      steuerjahr: Value(steuerjahr),
+      form: Value(form),
+      kinder: Value(kinder),
+      status1: Value(status1),
+      status2: Value(status2),
+      kirchensteuer1: Value(kirchensteuer1),
+      kirchensteuer2: Value(kirchensteuer2),
+      herkunft: Value(herkunft),
+      festgehaltenAm: Value(festgehaltenAm),
+    );
+  }
+
+  factory SteuerhaushaltZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SteuerhaushaltZeile(
+      steuerjahr: serializer.fromJson<int>(json['steuerjahr']),
+      form: serializer.fromJson<String>(json['form']),
+      kinder: serializer.fromJson<int>(json['kinder']),
+      status1: serializer.fromJson<String>(json['status1']),
+      status2: serializer.fromJson<String>(json['status2']),
+      kirchensteuer1: serializer.fromJson<bool>(json['kirchensteuer1']),
+      kirchensteuer2: serializer.fromJson<bool>(json['kirchensteuer2']),
+      herkunft: serializer.fromJson<String>(json['herkunft']),
+      festgehaltenAm: serializer.fromJson<DateTime>(json['festgehaltenAm']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'steuerjahr': serializer.toJson<int>(steuerjahr),
+      'form': serializer.toJson<String>(form),
+      'kinder': serializer.toJson<int>(kinder),
+      'status1': serializer.toJson<String>(status1),
+      'status2': serializer.toJson<String>(status2),
+      'kirchensteuer1': serializer.toJson<bool>(kirchensteuer1),
+      'kirchensteuer2': serializer.toJson<bool>(kirchensteuer2),
+      'herkunft': serializer.toJson<String>(herkunft),
+      'festgehaltenAm': serializer.toJson<DateTime>(festgehaltenAm),
+    };
+  }
+
+  SteuerhaushaltZeile copyWith({
+    int? steuerjahr,
+    String? form,
+    int? kinder,
+    String? status1,
+    String? status2,
+    bool? kirchensteuer1,
+    bool? kirchensteuer2,
+    String? herkunft,
+    DateTime? festgehaltenAm,
+  }) => SteuerhaushaltZeile(
+    steuerjahr: steuerjahr ?? this.steuerjahr,
+    form: form ?? this.form,
+    kinder: kinder ?? this.kinder,
+    status1: status1 ?? this.status1,
+    status2: status2 ?? this.status2,
+    kirchensteuer1: kirchensteuer1 ?? this.kirchensteuer1,
+    kirchensteuer2: kirchensteuer2 ?? this.kirchensteuer2,
+    herkunft: herkunft ?? this.herkunft,
+    festgehaltenAm: festgehaltenAm ?? this.festgehaltenAm,
+  );
+  SteuerhaushaltZeile copyWithCompanion(SteuerhaushalteCompanion data) {
+    return SteuerhaushaltZeile(
+      steuerjahr: data.steuerjahr.present
+          ? data.steuerjahr.value
+          : this.steuerjahr,
+      form: data.form.present ? data.form.value : this.form,
+      kinder: data.kinder.present ? data.kinder.value : this.kinder,
+      status1: data.status1.present ? data.status1.value : this.status1,
+      status2: data.status2.present ? data.status2.value : this.status2,
+      kirchensteuer1: data.kirchensteuer1.present
+          ? data.kirchensteuer1.value
+          : this.kirchensteuer1,
+      kirchensteuer2: data.kirchensteuer2.present
+          ? data.kirchensteuer2.value
+          : this.kirchensteuer2,
+      herkunft: data.herkunft.present ? data.herkunft.value : this.herkunft,
+      festgehaltenAm: data.festgehaltenAm.present
+          ? data.festgehaltenAm.value
+          : this.festgehaltenAm,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuerhaushaltZeile(')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('form: $form, ')
+          ..write('kinder: $kinder, ')
+          ..write('status1: $status1, ')
+          ..write('status2: $status2, ')
+          ..write('kirchensteuer1: $kirchensteuer1, ')
+          ..write('kirchensteuer2: $kirchensteuer2, ')
+          ..write('herkunft: $herkunft, ')
+          ..write('festgehaltenAm: $festgehaltenAm')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    steuerjahr,
+    form,
+    kinder,
+    status1,
+    status2,
+    kirchensteuer1,
+    kirchensteuer2,
+    herkunft,
+    festgehaltenAm,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SteuerhaushaltZeile &&
+          other.steuerjahr == this.steuerjahr &&
+          other.form == this.form &&
+          other.kinder == this.kinder &&
+          other.status1 == this.status1 &&
+          other.status2 == this.status2 &&
+          other.kirchensteuer1 == this.kirchensteuer1 &&
+          other.kirchensteuer2 == this.kirchensteuer2 &&
+          other.herkunft == this.herkunft &&
+          other.festgehaltenAm == this.festgehaltenAm);
+}
+
+class SteuerhaushalteCompanion extends UpdateCompanion<SteuerhaushaltZeile> {
+  final Value<int> steuerjahr;
+  final Value<String> form;
+  final Value<int> kinder;
+  final Value<String> status1;
+  final Value<String> status2;
+  final Value<bool> kirchensteuer1;
+  final Value<bool> kirchensteuer2;
+  final Value<String> herkunft;
+  final Value<DateTime> festgehaltenAm;
+  const SteuerhaushalteCompanion({
+    this.steuerjahr = const Value.absent(),
+    this.form = const Value.absent(),
+    this.kinder = const Value.absent(),
+    this.status1 = const Value.absent(),
+    this.status2 = const Value.absent(),
+    this.kirchensteuer1 = const Value.absent(),
+    this.kirchensteuer2 = const Value.absent(),
+    this.herkunft = const Value.absent(),
+    this.festgehaltenAm = const Value.absent(),
+  });
+  SteuerhaushalteCompanion.insert({
+    this.steuerjahr = const Value.absent(),
+    required String form,
+    required int kinder,
+    required String status1,
+    required String status2,
+    required bool kirchensteuer1,
+    required bool kirchensteuer2,
+    required String herkunft,
+    required DateTime festgehaltenAm,
+  }) : form = Value(form),
+       kinder = Value(kinder),
+       status1 = Value(status1),
+       status2 = Value(status2),
+       kirchensteuer1 = Value(kirchensteuer1),
+       kirchensteuer2 = Value(kirchensteuer2),
+       herkunft = Value(herkunft),
+       festgehaltenAm = Value(festgehaltenAm);
+  static Insertable<SteuerhaushaltZeile> custom({
+    Expression<int>? steuerjahr,
+    Expression<String>? form,
+    Expression<int>? kinder,
+    Expression<String>? status1,
+    Expression<String>? status2,
+    Expression<bool>? kirchensteuer1,
+    Expression<bool>? kirchensteuer2,
+    Expression<String>? herkunft,
+    Expression<String>? festgehaltenAm,
+  }) {
+    return RawValuesInsertable({
+      if (steuerjahr != null) 'steuerjahr': steuerjahr,
+      if (form != null) 'form': form,
+      if (kinder != null) 'kinder': kinder,
+      if (status1 != null) 'status1': status1,
+      if (status2 != null) 'status2': status2,
+      if (kirchensteuer1 != null) 'kirchensteuer1': kirchensteuer1,
+      if (kirchensteuer2 != null) 'kirchensteuer2': kirchensteuer2,
+      if (herkunft != null) 'herkunft': herkunft,
+      if (festgehaltenAm != null) 'festgehalten_am': festgehaltenAm,
+    });
+  }
+
+  SteuerhaushalteCompanion copyWith({
+    Value<int>? steuerjahr,
+    Value<String>? form,
+    Value<int>? kinder,
+    Value<String>? status1,
+    Value<String>? status2,
+    Value<bool>? kirchensteuer1,
+    Value<bool>? kirchensteuer2,
+    Value<String>? herkunft,
+    Value<DateTime>? festgehaltenAm,
+  }) {
+    return SteuerhaushalteCompanion(
+      steuerjahr: steuerjahr ?? this.steuerjahr,
+      form: form ?? this.form,
+      kinder: kinder ?? this.kinder,
+      status1: status1 ?? this.status1,
+      status2: status2 ?? this.status2,
+      kirchensteuer1: kirchensteuer1 ?? this.kirchensteuer1,
+      kirchensteuer2: kirchensteuer2 ?? this.kirchensteuer2,
+      herkunft: herkunft ?? this.herkunft,
+      festgehaltenAm: festgehaltenAm ?? this.festgehaltenAm,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (steuerjahr.present) {
+      map['steuerjahr'] = Variable<int>(steuerjahr.value);
+    }
+    if (form.present) {
+      map['form'] = Variable<String>(form.value);
+    }
+    if (kinder.present) {
+      map['kinder'] = Variable<int>(kinder.value);
+    }
+    if (status1.present) {
+      map['status1'] = Variable<String>(status1.value);
+    }
+    if (status2.present) {
+      map['status2'] = Variable<String>(status2.value);
+    }
+    if (kirchensteuer1.present) {
+      map['kirchensteuer1'] = Variable<bool>(kirchensteuer1.value);
+    }
+    if (kirchensteuer2.present) {
+      map['kirchensteuer2'] = Variable<bool>(kirchensteuer2.value);
+    }
+    if (herkunft.present) {
+      map['herkunft'] = Variable<String>(herkunft.value);
+    }
+    if (festgehaltenAm.present) {
+      map['festgehalten_am'] = Variable<String>(
+        $SteuerhaushalteTable.$converterfestgehaltenAm.toSql(
+          festgehaltenAm.value,
+        ),
+      );
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuerhaushalteCompanion(')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('form: $form, ')
+          ..write('kinder: $kinder, ')
+          ..write('status1: $status1, ')
+          ..write('status2: $status2, ')
+          ..write('kirchensteuer1: $kirchensteuer1, ')
+          ..write('kirchensteuer2: $kirchensteuer2, ')
+          ..write('herkunft: $herkunft, ')
+          ..write('festgehaltenAm: $festgehaltenAm')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SteuerpersonenTable extends Steuerpersonen
+    with TableInfo<$SteuerpersonenTable, SteuerpersonZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SteuerpersonenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _steuerjahrMeta = const VerificationMeta(
+    'steuerjahr',
+  );
+  @override
+  late final GeneratedColumn<int> steuerjahr = GeneratedColumn<int>(
+    'steuerjahr',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _personMeta = const VerificationMeta('person');
+  @override
+  late final GeneratedColumn<String> person = GeneratedColumn<String>(
+    'person',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _steuerklasseMeta = const VerificationMeta(
+    'steuerklasse',
+  );
+  @override
+  late final GeneratedColumn<String> steuerklasse = GeneratedColumn<String>(
+    'steuerklasse',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lohnersatzMeta = const VerificationMeta(
+    'lohnersatz',
+  );
+  @override
+  late final GeneratedColumn<double> lohnersatz = GeneratedColumn<double>(
+    'lohnersatz',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _mehrereArbeitgeberMeta =
+      const VerificationMeta('mehrereArbeitgeber');
+  @override
+  late final GeneratedColumn<bool> mehrereArbeitgeber = GeneratedColumn<bool>(
+    'mehrere_arbeitgeber',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("mehrere_arbeitgeber" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _freibetragMeta = const VerificationMeta(
+    'freibetrag',
+  );
+  @override
+  late final GeneratedColumn<bool> freibetrag = GeneratedColumn<bool>(
+    'freibetrag',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("freibetrag" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _kapitalertraegeMeta = const VerificationMeta(
+    'kapitalertraege',
+  );
+  @override
+  late final GeneratedColumn<double> kapitalertraege = GeneratedColumn<double>(
+    'kapitalertraege',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kapitalertragsteuerMeta =
+      const VerificationMeta('kapitalertragsteuer');
+  @override
+  late final GeneratedColumn<double> kapitalertragsteuer =
+      GeneratedColumn<double>(
+        'kapitalertragsteuer',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  @override
+  List<GeneratedColumn> get $columns => [
+    steuerjahr,
+    person,
+    steuerklasse,
+    lohnersatz,
+    mehrereArbeitgeber,
+    freibetrag,
+    kapitalertraege,
+    kapitalertragsteuer,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'steuerpersonen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SteuerpersonZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('steuerjahr')) {
+      context.handle(
+        _steuerjahrMeta,
+        steuerjahr.isAcceptableOrUnknown(data['steuerjahr']!, _steuerjahrMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_steuerjahrMeta);
+    }
+    if (data.containsKey('person')) {
+      context.handle(
+        _personMeta,
+        person.isAcceptableOrUnknown(data['person']!, _personMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_personMeta);
+    }
+    if (data.containsKey('steuerklasse')) {
+      context.handle(
+        _steuerklasseMeta,
+        steuerklasse.isAcceptableOrUnknown(
+          data['steuerklasse']!,
+          _steuerklasseMeta,
+        ),
+      );
+    }
+    if (data.containsKey('lohnersatz')) {
+      context.handle(
+        _lohnersatzMeta,
+        lohnersatz.isAcceptableOrUnknown(data['lohnersatz']!, _lohnersatzMeta),
+      );
+    }
+    if (data.containsKey('mehrere_arbeitgeber')) {
+      context.handle(
+        _mehrereArbeitgeberMeta,
+        mehrereArbeitgeber.isAcceptableOrUnknown(
+          data['mehrere_arbeitgeber']!,
+          _mehrereArbeitgeberMeta,
+        ),
+      );
+    }
+    if (data.containsKey('freibetrag')) {
+      context.handle(
+        _freibetragMeta,
+        freibetrag.isAcceptableOrUnknown(data['freibetrag']!, _freibetragMeta),
+      );
+    }
+    if (data.containsKey('kapitalertraege')) {
+      context.handle(
+        _kapitalertraegeMeta,
+        kapitalertraege.isAcceptableOrUnknown(
+          data['kapitalertraege']!,
+          _kapitalertraegeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kapitalertragsteuer')) {
+      context.handle(
+        _kapitalertragsteuerMeta,
+        kapitalertragsteuer.isAcceptableOrUnknown(
+          data['kapitalertragsteuer']!,
+          _kapitalertragsteuerMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {steuerjahr, person};
+  @override
+  SteuerpersonZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SteuerpersonZeile(
+      steuerjahr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}steuerjahr'],
+      )!,
+      person: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}person'],
+      )!,
+      steuerklasse: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}steuerklasse'],
+      ),
+      lohnersatz: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}lohnersatz'],
+      ),
+      mehrereArbeitgeber: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}mehrere_arbeitgeber'],
+      ),
+      freibetrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}freibetrag'],
+      ),
+      kapitalertraege: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kapitalertraege'],
+      ),
+      kapitalertragsteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kapitalertragsteuer'],
+      ),
+    );
+  }
+
+  @override
+  $SteuerpersonenTable createAlias(String alias) {
+    return $SteuerpersonenTable(attachedDatabase, alias);
+  }
+}
+
+class SteuerpersonZeile extends DataClass
+    implements Insertable<SteuerpersonZeile> {
+  final int steuerjahr;
+
+  /// „Person 1“ oder „Person 2“. Unbekanntes zählt wie keine Zeile.
+  final String person;
+
+  /// „I“, „II“, „III“, „IV“, „IV mit Faktor“, „V“ oder „VI“; `NULL` und
+  /// Unbekanntes heißen „nicht angegeben“.
+  final String? steuerklasse;
+
+  /// `NULL` heißt „nicht angegeben“, 0 „ausdrücklich keiner“.
+  final double? lohnersatz;
+
+  /// Mehrere Arbeitgeber gleichzeitig; `NULL` heißt „nicht angegeben“ und
+  /// zählt wie nein.
+  final bool? mehrereArbeitgeber;
+
+  /// Freibetrag beim Lohnsteuerabzug; `NULL` heißt „nicht angegeben“ und zählt
+  /// wie nein.
+  final bool? freibetrag;
+
+  /// Eigene Kapitalerträge; `NULL` heißt „nicht angegeben“ – dann zählt der
+  /// Anteil am Betrag des Haushalts, und zwar der Rest, wenn nur die andere
+  /// Person einen eigenen Betrag hat.
+  final double? kapitalertraege;
+
+  /// Eigene einbehaltene Kapitalertragsteuer; `NULL` zählt wie bei
+  /// [kapitalertraege], aber unabhängig davon.
+  final double? kapitalertragsteuer;
+  const SteuerpersonZeile({
+    required this.steuerjahr,
+    required this.person,
+    this.steuerklasse,
+    this.lohnersatz,
+    this.mehrereArbeitgeber,
+    this.freibetrag,
+    this.kapitalertraege,
+    this.kapitalertragsteuer,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['steuerjahr'] = Variable<int>(steuerjahr);
+    map['person'] = Variable<String>(person);
+    if (!nullToAbsent || steuerklasse != null) {
+      map['steuerklasse'] = Variable<String>(steuerklasse);
+    }
+    if (!nullToAbsent || lohnersatz != null) {
+      map['lohnersatz'] = Variable<double>(lohnersatz);
+    }
+    if (!nullToAbsent || mehrereArbeitgeber != null) {
+      map['mehrere_arbeitgeber'] = Variable<bool>(mehrereArbeitgeber);
+    }
+    if (!nullToAbsent || freibetrag != null) {
+      map['freibetrag'] = Variable<bool>(freibetrag);
+    }
+    if (!nullToAbsent || kapitalertraege != null) {
+      map['kapitalertraege'] = Variable<double>(kapitalertraege);
+    }
+    if (!nullToAbsent || kapitalertragsteuer != null) {
+      map['kapitalertragsteuer'] = Variable<double>(kapitalertragsteuer);
+    }
+    return map;
+  }
+
+  SteuerpersonenCompanion toCompanion(bool nullToAbsent) {
+    return SteuerpersonenCompanion(
+      steuerjahr: Value(steuerjahr),
+      person: Value(person),
+      steuerklasse: steuerklasse == null && nullToAbsent
+          ? const Value.absent()
+          : Value(steuerklasse),
+      lohnersatz: lohnersatz == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lohnersatz),
+      mehrereArbeitgeber: mehrereArbeitgeber == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mehrereArbeitgeber),
+      freibetrag: freibetrag == null && nullToAbsent
+          ? const Value.absent()
+          : Value(freibetrag),
+      kapitalertraege: kapitalertraege == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kapitalertraege),
+      kapitalertragsteuer: kapitalertragsteuer == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kapitalertragsteuer),
+    );
+  }
+
+  factory SteuerpersonZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SteuerpersonZeile(
+      steuerjahr: serializer.fromJson<int>(json['steuerjahr']),
+      person: serializer.fromJson<String>(json['person']),
+      steuerklasse: serializer.fromJson<String?>(json['steuerklasse']),
+      lohnersatz: serializer.fromJson<double?>(json['lohnersatz']),
+      mehrereArbeitgeber: serializer.fromJson<bool?>(
+        json['mehrereArbeitgeber'],
+      ),
+      freibetrag: serializer.fromJson<bool?>(json['freibetrag']),
+      kapitalertraege: serializer.fromJson<double?>(json['kapitalertraege']),
+      kapitalertragsteuer: serializer.fromJson<double?>(
+        json['kapitalertragsteuer'],
+      ),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'steuerjahr': serializer.toJson<int>(steuerjahr),
+      'person': serializer.toJson<String>(person),
+      'steuerklasse': serializer.toJson<String?>(steuerklasse),
+      'lohnersatz': serializer.toJson<double?>(lohnersatz),
+      'mehrereArbeitgeber': serializer.toJson<bool?>(mehrereArbeitgeber),
+      'freibetrag': serializer.toJson<bool?>(freibetrag),
+      'kapitalertraege': serializer.toJson<double?>(kapitalertraege),
+      'kapitalertragsteuer': serializer.toJson<double?>(kapitalertragsteuer),
+    };
+  }
+
+  SteuerpersonZeile copyWith({
+    int? steuerjahr,
+    String? person,
+    Value<String?> steuerklasse = const Value.absent(),
+    Value<double?> lohnersatz = const Value.absent(),
+    Value<bool?> mehrereArbeitgeber = const Value.absent(),
+    Value<bool?> freibetrag = const Value.absent(),
+    Value<double?> kapitalertraege = const Value.absent(),
+    Value<double?> kapitalertragsteuer = const Value.absent(),
+  }) => SteuerpersonZeile(
+    steuerjahr: steuerjahr ?? this.steuerjahr,
+    person: person ?? this.person,
+    steuerklasse: steuerklasse.present ? steuerklasse.value : this.steuerklasse,
+    lohnersatz: lohnersatz.present ? lohnersatz.value : this.lohnersatz,
+    mehrereArbeitgeber: mehrereArbeitgeber.present
+        ? mehrereArbeitgeber.value
+        : this.mehrereArbeitgeber,
+    freibetrag: freibetrag.present ? freibetrag.value : this.freibetrag,
+    kapitalertraege: kapitalertraege.present
+        ? kapitalertraege.value
+        : this.kapitalertraege,
+    kapitalertragsteuer: kapitalertragsteuer.present
+        ? kapitalertragsteuer.value
+        : this.kapitalertragsteuer,
+  );
+  SteuerpersonZeile copyWithCompanion(SteuerpersonenCompanion data) {
+    return SteuerpersonZeile(
+      steuerjahr: data.steuerjahr.present
+          ? data.steuerjahr.value
+          : this.steuerjahr,
+      person: data.person.present ? data.person.value : this.person,
+      steuerklasse: data.steuerklasse.present
+          ? data.steuerklasse.value
+          : this.steuerklasse,
+      lohnersatz: data.lohnersatz.present
+          ? data.lohnersatz.value
+          : this.lohnersatz,
+      mehrereArbeitgeber: data.mehrereArbeitgeber.present
+          ? data.mehrereArbeitgeber.value
+          : this.mehrereArbeitgeber,
+      freibetrag: data.freibetrag.present
+          ? data.freibetrag.value
+          : this.freibetrag,
+      kapitalertraege: data.kapitalertraege.present
+          ? data.kapitalertraege.value
+          : this.kapitalertraege,
+      kapitalertragsteuer: data.kapitalertragsteuer.present
+          ? data.kapitalertragsteuer.value
+          : this.kapitalertragsteuer,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuerpersonZeile(')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('person: $person, ')
+          ..write('steuerklasse: $steuerklasse, ')
+          ..write('lohnersatz: $lohnersatz, ')
+          ..write('mehrereArbeitgeber: $mehrereArbeitgeber, ')
+          ..write('freibetrag: $freibetrag, ')
+          ..write('kapitalertraege: $kapitalertraege, ')
+          ..write('kapitalertragsteuer: $kapitalertragsteuer')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    steuerjahr,
+    person,
+    steuerklasse,
+    lohnersatz,
+    mehrereArbeitgeber,
+    freibetrag,
+    kapitalertraege,
+    kapitalertragsteuer,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SteuerpersonZeile &&
+          other.steuerjahr == this.steuerjahr &&
+          other.person == this.person &&
+          other.steuerklasse == this.steuerklasse &&
+          other.lohnersatz == this.lohnersatz &&
+          other.mehrereArbeitgeber == this.mehrereArbeitgeber &&
+          other.freibetrag == this.freibetrag &&
+          other.kapitalertraege == this.kapitalertraege &&
+          other.kapitalertragsteuer == this.kapitalertragsteuer);
+}
+
+class SteuerpersonenCompanion extends UpdateCompanion<SteuerpersonZeile> {
+  final Value<int> steuerjahr;
+  final Value<String> person;
+  final Value<String?> steuerklasse;
+  final Value<double?> lohnersatz;
+  final Value<bool?> mehrereArbeitgeber;
+  final Value<bool?> freibetrag;
+  final Value<double?> kapitalertraege;
+  final Value<double?> kapitalertragsteuer;
+  final Value<int> rowid;
+  const SteuerpersonenCompanion({
+    this.steuerjahr = const Value.absent(),
+    this.person = const Value.absent(),
+    this.steuerklasse = const Value.absent(),
+    this.lohnersatz = const Value.absent(),
+    this.mehrereArbeitgeber = const Value.absent(),
+    this.freibetrag = const Value.absent(),
+    this.kapitalertraege = const Value.absent(),
+    this.kapitalertragsteuer = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SteuerpersonenCompanion.insert({
+    required int steuerjahr,
+    required String person,
+    this.steuerklasse = const Value.absent(),
+    this.lohnersatz = const Value.absent(),
+    this.mehrereArbeitgeber = const Value.absent(),
+    this.freibetrag = const Value.absent(),
+    this.kapitalertraege = const Value.absent(),
+    this.kapitalertragsteuer = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : steuerjahr = Value(steuerjahr),
+       person = Value(person);
+  static Insertable<SteuerpersonZeile> custom({
+    Expression<int>? steuerjahr,
+    Expression<String>? person,
+    Expression<String>? steuerklasse,
+    Expression<double>? lohnersatz,
+    Expression<bool>? mehrereArbeitgeber,
+    Expression<bool>? freibetrag,
+    Expression<double>? kapitalertraege,
+    Expression<double>? kapitalertragsteuer,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (steuerjahr != null) 'steuerjahr': steuerjahr,
+      if (person != null) 'person': person,
+      if (steuerklasse != null) 'steuerklasse': steuerklasse,
+      if (lohnersatz != null) 'lohnersatz': lohnersatz,
+      if (mehrereArbeitgeber != null) 'mehrere_arbeitgeber': mehrereArbeitgeber,
+      if (freibetrag != null) 'freibetrag': freibetrag,
+      if (kapitalertraege != null) 'kapitalertraege': kapitalertraege,
+      if (kapitalertragsteuer != null)
+        'kapitalertragsteuer': kapitalertragsteuer,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SteuerpersonenCompanion copyWith({
+    Value<int>? steuerjahr,
+    Value<String>? person,
+    Value<String?>? steuerklasse,
+    Value<double?>? lohnersatz,
+    Value<bool?>? mehrereArbeitgeber,
+    Value<bool?>? freibetrag,
+    Value<double?>? kapitalertraege,
+    Value<double?>? kapitalertragsteuer,
+    Value<int>? rowid,
+  }) {
+    return SteuerpersonenCompanion(
+      steuerjahr: steuerjahr ?? this.steuerjahr,
+      person: person ?? this.person,
+      steuerklasse: steuerklasse ?? this.steuerklasse,
+      lohnersatz: lohnersatz ?? this.lohnersatz,
+      mehrereArbeitgeber: mehrereArbeitgeber ?? this.mehrereArbeitgeber,
+      freibetrag: freibetrag ?? this.freibetrag,
+      kapitalertraege: kapitalertraege ?? this.kapitalertraege,
+      kapitalertragsteuer: kapitalertragsteuer ?? this.kapitalertragsteuer,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (steuerjahr.present) {
+      map['steuerjahr'] = Variable<int>(steuerjahr.value);
+    }
+    if (person.present) {
+      map['person'] = Variable<String>(person.value);
+    }
+    if (steuerklasse.present) {
+      map['steuerklasse'] = Variable<String>(steuerklasse.value);
+    }
+    if (lohnersatz.present) {
+      map['lohnersatz'] = Variable<double>(lohnersatz.value);
+    }
+    if (mehrereArbeitgeber.present) {
+      map['mehrere_arbeitgeber'] = Variable<bool>(mehrereArbeitgeber.value);
+    }
+    if (freibetrag.present) {
+      map['freibetrag'] = Variable<bool>(freibetrag.value);
+    }
+    if (kapitalertraege.present) {
+      map['kapitalertraege'] = Variable<double>(kapitalertraege.value);
+    }
+    if (kapitalertragsteuer.present) {
+      map['kapitalertragsteuer'] = Variable<double>(kapitalertragsteuer.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuerpersonenCompanion(')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('person: $person, ')
+          ..write('steuerklasse: $steuerklasse, ')
+          ..write('lohnersatz: $lohnersatz, ')
+          ..write('mehrereArbeitgeber: $mehrereArbeitgeber, ')
+          ..write('freibetrag: $freibetrag, ')
+          ..write('kapitalertraege: $kapitalertraege, ')
+          ..write('kapitalertragsteuer: $kapitalertragsteuer, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SteuervorauszahlungenTable extends Steuervorauszahlungen
+    with TableInfo<$SteuervorauszahlungenTable, SteuervorauszahlungZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SteuervorauszahlungenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _steuerjahrMeta = const VerificationMeta(
+    'steuerjahr',
+  );
+  @override
+  late final GeneratedColumn<int> steuerjahr = GeneratedColumn<int>(
+    'steuerjahr',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _personMeta = const VerificationMeta('person');
+  @override
+  late final GeneratedColumn<String> person = GeneratedColumn<String>(
+    'person',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime, String> faelligAm =
+      GeneratedColumn<String>(
+        'faellig_am',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<DateTime>(
+        $SteuervorauszahlungenTable.$converterfaelligAm,
+      );
+  static const VerificationMeta _einkommensteuerMeta = const VerificationMeta(
+    'einkommensteuer',
+  );
+  @override
+  late final GeneratedColumn<double> einkommensteuer = GeneratedColumn<double>(
+    'einkommensteuer',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _soliMeta = const VerificationMeta('soli');
+  @override
+  late final GeneratedColumn<double> soli = GeneratedColumn<double>(
+    'soli',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _kirchensteuerMeta = const VerificationMeta(
+    'kirchensteuer',
+  );
+  @override
+  late final GeneratedColumn<double> kirchensteuer = GeneratedColumn<double>(
+    'kirchensteuer',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> bezahltAm =
+      GeneratedColumn<String>(
+        'bezahlt_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $SteuervorauszahlungenTable.$converterbezahltAmn,
+      );
+  static const VerificationMeta _ausgabeIdMeta = const VerificationMeta(
+    'ausgabeId',
+  );
+  @override
+  late final GeneratedColumn<int> ausgabeId = GeneratedColumn<int>(
+    'ausgabe_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    steuerjahr,
+    person,
+    faelligAm,
+    einkommensteuer,
+    soli,
+    kirchensteuer,
+    bezahltAm,
+    ausgabeId,
+    notiz,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'steuervorauszahlungen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SteuervorauszahlungZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('steuerjahr')) {
+      context.handle(
+        _steuerjahrMeta,
+        steuerjahr.isAcceptableOrUnknown(data['steuerjahr']!, _steuerjahrMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_steuerjahrMeta);
+    }
+    if (data.containsKey('person')) {
+      context.handle(
+        _personMeta,
+        person.isAcceptableOrUnknown(data['person']!, _personMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_personMeta);
+    }
+    if (data.containsKey('einkommensteuer')) {
+      context.handle(
+        _einkommensteuerMeta,
+        einkommensteuer.isAcceptableOrUnknown(
+          data['einkommensteuer']!,
+          _einkommensteuerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('soli')) {
+      context.handle(
+        _soliMeta,
+        soli.isAcceptableOrUnknown(data['soli']!, _soliMeta),
+      );
+    }
+    if (data.containsKey('kirchensteuer')) {
+      context.handle(
+        _kirchensteuerMeta,
+        kirchensteuer.isAcceptableOrUnknown(
+          data['kirchensteuer']!,
+          _kirchensteuerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ausgabe_id')) {
+      context.handle(
+        _ausgabeIdMeta,
+        ausgabeId.isAcceptableOrUnknown(data['ausgabe_id']!, _ausgabeIdMeta),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  SteuervorauszahlungZeile map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SteuervorauszahlungZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      steuerjahr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}steuerjahr'],
+      )!,
+      person: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}person'],
+      )!,
+      faelligAm: $SteuervorauszahlungenTable.$converterfaelligAm.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}faellig_am'],
+        )!,
+      ),
+      einkommensteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}einkommensteuer'],
+      )!,
+      soli: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}soli'],
+      )!,
+      kirchensteuer: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}kirchensteuer'],
+      )!,
+      bezahltAm: $SteuervorauszahlungenTable.$converterbezahltAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bezahlt_am'],
+        ),
+      ),
+      ausgabeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ausgabe_id'],
+      ),
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $SteuervorauszahlungenTable createAlias(String alias) {
+    return $SteuervorauszahlungenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $converterfaelligAm =
+      const DatumConverter();
+  static TypeConverter<DateTime, String> $converterbezahltAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbezahltAmn =
+      NullAwareTypeConverter.wrap($converterbezahltAm);
+}
+
+class SteuervorauszahlungZeile extends DataClass
+    implements Insertable<SteuervorauszahlungZeile> {
+  final int id;
+
+  /// Jahr, für das gezahlt wird; [faelligAm] darf danach liegen.
+  final int steuerjahr;
+
+  /// „Gemeinsam“, „Person 1“ oder „Person 2“. Unbekanntes zählt wie keine
+  /// Zeile.
+  final String person;
+  final DateTime faelligAm;
+  final double einkommensteuer;
+  final double soli;
+  final double kirchensteuer;
+
+  /// `NULL` heißt „nicht abgehakt“.
+  final DateTime? bezahltAm;
+
+  /// Zugeordnete wiederkehrende Ausgabe, ohne `references`; `NULL` heißt
+  /// „keine“.
+  final int? ausgabeId;
+
+  /// '' heißt „keine Notiz“.
+  final String notiz;
+  const SteuervorauszahlungZeile({
+    required this.id,
+    required this.steuerjahr,
+    required this.person,
+    required this.faelligAm,
+    required this.einkommensteuer,
+    required this.soli,
+    required this.kirchensteuer,
+    this.bezahltAm,
+    this.ausgabeId,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['steuerjahr'] = Variable<int>(steuerjahr);
+    map['person'] = Variable<String>(person);
+    {
+      map['faellig_am'] = Variable<String>(
+        $SteuervorauszahlungenTable.$converterfaelligAm.toSql(faelligAm),
+      );
+    }
+    map['einkommensteuer'] = Variable<double>(einkommensteuer);
+    map['soli'] = Variable<double>(soli);
+    map['kirchensteuer'] = Variable<double>(kirchensteuer);
+    if (!nullToAbsent || bezahltAm != null) {
+      map['bezahlt_am'] = Variable<String>(
+        $SteuervorauszahlungenTable.$converterbezahltAmn.toSql(bezahltAm),
+      );
+    }
+    if (!nullToAbsent || ausgabeId != null) {
+      map['ausgabe_id'] = Variable<int>(ausgabeId);
+    }
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  SteuervorauszahlungenCompanion toCompanion(bool nullToAbsent) {
+    return SteuervorauszahlungenCompanion(
+      id: Value(id),
+      steuerjahr: Value(steuerjahr),
+      person: Value(person),
+      faelligAm: Value(faelligAm),
+      einkommensteuer: Value(einkommensteuer),
+      soli: Value(soli),
+      kirchensteuer: Value(kirchensteuer),
+      bezahltAm: bezahltAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bezahltAm),
+      ausgabeId: ausgabeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ausgabeId),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory SteuervorauszahlungZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SteuervorauszahlungZeile(
+      id: serializer.fromJson<int>(json['id']),
+      steuerjahr: serializer.fromJson<int>(json['steuerjahr']),
+      person: serializer.fromJson<String>(json['person']),
+      faelligAm: serializer.fromJson<DateTime>(json['faelligAm']),
+      einkommensteuer: serializer.fromJson<double>(json['einkommensteuer']),
+      soli: serializer.fromJson<double>(json['soli']),
+      kirchensteuer: serializer.fromJson<double>(json['kirchensteuer']),
+      bezahltAm: serializer.fromJson<DateTime?>(json['bezahltAm']),
+      ausgabeId: serializer.fromJson<int?>(json['ausgabeId']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'steuerjahr': serializer.toJson<int>(steuerjahr),
+      'person': serializer.toJson<String>(person),
+      'faelligAm': serializer.toJson<DateTime>(faelligAm),
+      'einkommensteuer': serializer.toJson<double>(einkommensteuer),
+      'soli': serializer.toJson<double>(soli),
+      'kirchensteuer': serializer.toJson<double>(kirchensteuer),
+      'bezahltAm': serializer.toJson<DateTime?>(bezahltAm),
+      'ausgabeId': serializer.toJson<int?>(ausgabeId),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  SteuervorauszahlungZeile copyWith({
+    int? id,
+    int? steuerjahr,
+    String? person,
+    DateTime? faelligAm,
+    double? einkommensteuer,
+    double? soli,
+    double? kirchensteuer,
+    Value<DateTime?> bezahltAm = const Value.absent(),
+    Value<int?> ausgabeId = const Value.absent(),
+    String? notiz,
+  }) => SteuervorauszahlungZeile(
+    id: id ?? this.id,
+    steuerjahr: steuerjahr ?? this.steuerjahr,
+    person: person ?? this.person,
+    faelligAm: faelligAm ?? this.faelligAm,
+    einkommensteuer: einkommensteuer ?? this.einkommensteuer,
+    soli: soli ?? this.soli,
+    kirchensteuer: kirchensteuer ?? this.kirchensteuer,
+    bezahltAm: bezahltAm.present ? bezahltAm.value : this.bezahltAm,
+    ausgabeId: ausgabeId.present ? ausgabeId.value : this.ausgabeId,
+    notiz: notiz ?? this.notiz,
+  );
+  SteuervorauszahlungZeile copyWithCompanion(
+    SteuervorauszahlungenCompanion data,
+  ) {
+    return SteuervorauszahlungZeile(
+      id: data.id.present ? data.id.value : this.id,
+      steuerjahr: data.steuerjahr.present
+          ? data.steuerjahr.value
+          : this.steuerjahr,
+      person: data.person.present ? data.person.value : this.person,
+      faelligAm: data.faelligAm.present ? data.faelligAm.value : this.faelligAm,
+      einkommensteuer: data.einkommensteuer.present
+          ? data.einkommensteuer.value
+          : this.einkommensteuer,
+      soli: data.soli.present ? data.soli.value : this.soli,
+      kirchensteuer: data.kirchensteuer.present
+          ? data.kirchensteuer.value
+          : this.kirchensteuer,
+      bezahltAm: data.bezahltAm.present ? data.bezahltAm.value : this.bezahltAm,
+      ausgabeId: data.ausgabeId.present ? data.ausgabeId.value : this.ausgabeId,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuervorauszahlungZeile(')
+          ..write('id: $id, ')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('person: $person, ')
+          ..write('faelligAm: $faelligAm, ')
+          ..write('einkommensteuer: $einkommensteuer, ')
+          ..write('soli: $soli, ')
+          ..write('kirchensteuer: $kirchensteuer, ')
+          ..write('bezahltAm: $bezahltAm, ')
+          ..write('ausgabeId: $ausgabeId, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    steuerjahr,
+    person,
+    faelligAm,
+    einkommensteuer,
+    soli,
+    kirchensteuer,
+    bezahltAm,
+    ausgabeId,
+    notiz,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SteuervorauszahlungZeile &&
+          other.id == this.id &&
+          other.steuerjahr == this.steuerjahr &&
+          other.person == this.person &&
+          other.faelligAm == this.faelligAm &&
+          other.einkommensteuer == this.einkommensteuer &&
+          other.soli == this.soli &&
+          other.kirchensteuer == this.kirchensteuer &&
+          other.bezahltAm == this.bezahltAm &&
+          other.ausgabeId == this.ausgabeId &&
+          other.notiz == this.notiz);
+}
+
+class SteuervorauszahlungenCompanion
+    extends UpdateCompanion<SteuervorauszahlungZeile> {
+  final Value<int> id;
+  final Value<int> steuerjahr;
+  final Value<String> person;
+  final Value<DateTime> faelligAm;
+  final Value<double> einkommensteuer;
+  final Value<double> soli;
+  final Value<double> kirchensteuer;
+  final Value<DateTime?> bezahltAm;
+  final Value<int?> ausgabeId;
+  final Value<String> notiz;
+  const SteuervorauszahlungenCompanion({
+    this.id = const Value.absent(),
+    this.steuerjahr = const Value.absent(),
+    this.person = const Value.absent(),
+    this.faelligAm = const Value.absent(),
+    this.einkommensteuer = const Value.absent(),
+    this.soli = const Value.absent(),
+    this.kirchensteuer = const Value.absent(),
+    this.bezahltAm = const Value.absent(),
+    this.ausgabeId = const Value.absent(),
+    this.notiz = const Value.absent(),
+  });
+  SteuervorauszahlungenCompanion.insert({
+    this.id = const Value.absent(),
+    required int steuerjahr,
+    required String person,
+    required DateTime faelligAm,
+    this.einkommensteuer = const Value.absent(),
+    this.soli = const Value.absent(),
+    this.kirchensteuer = const Value.absent(),
+    this.bezahltAm = const Value.absent(),
+    this.ausgabeId = const Value.absent(),
+    this.notiz = const Value.absent(),
+  }) : steuerjahr = Value(steuerjahr),
+       person = Value(person),
+       faelligAm = Value(faelligAm);
+  static Insertable<SteuervorauszahlungZeile> custom({
+    Expression<int>? id,
+    Expression<int>? steuerjahr,
+    Expression<String>? person,
+    Expression<String>? faelligAm,
+    Expression<double>? einkommensteuer,
+    Expression<double>? soli,
+    Expression<double>? kirchensteuer,
+    Expression<String>? bezahltAm,
+    Expression<int>? ausgabeId,
+    Expression<String>? notiz,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (steuerjahr != null) 'steuerjahr': steuerjahr,
+      if (person != null) 'person': person,
+      if (faelligAm != null) 'faellig_am': faelligAm,
+      if (einkommensteuer != null) 'einkommensteuer': einkommensteuer,
+      if (soli != null) 'soli': soli,
+      if (kirchensteuer != null) 'kirchensteuer': kirchensteuer,
+      if (bezahltAm != null) 'bezahlt_am': bezahltAm,
+      if (ausgabeId != null) 'ausgabe_id': ausgabeId,
+      if (notiz != null) 'notiz': notiz,
+    });
+  }
+
+  SteuervorauszahlungenCompanion copyWith({
+    Value<int>? id,
+    Value<int>? steuerjahr,
+    Value<String>? person,
+    Value<DateTime>? faelligAm,
+    Value<double>? einkommensteuer,
+    Value<double>? soli,
+    Value<double>? kirchensteuer,
+    Value<DateTime?>? bezahltAm,
+    Value<int?>? ausgabeId,
+    Value<String>? notiz,
+  }) {
+    return SteuervorauszahlungenCompanion(
+      id: id ?? this.id,
+      steuerjahr: steuerjahr ?? this.steuerjahr,
+      person: person ?? this.person,
+      faelligAm: faelligAm ?? this.faelligAm,
+      einkommensteuer: einkommensteuer ?? this.einkommensteuer,
+      soli: soli ?? this.soli,
+      kirchensteuer: kirchensteuer ?? this.kirchensteuer,
+      bezahltAm: bezahltAm ?? this.bezahltAm,
+      ausgabeId: ausgabeId ?? this.ausgabeId,
+      notiz: notiz ?? this.notiz,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (steuerjahr.present) {
+      map['steuerjahr'] = Variable<int>(steuerjahr.value);
+    }
+    if (person.present) {
+      map['person'] = Variable<String>(person.value);
+    }
+    if (faelligAm.present) {
+      map['faellig_am'] = Variable<String>(
+        $SteuervorauszahlungenTable.$converterfaelligAm.toSql(faelligAm.value),
+      );
+    }
+    if (einkommensteuer.present) {
+      map['einkommensteuer'] = Variable<double>(einkommensteuer.value);
+    }
+    if (soli.present) {
+      map['soli'] = Variable<double>(soli.value);
+    }
+    if (kirchensteuer.present) {
+      map['kirchensteuer'] = Variable<double>(kirchensteuer.value);
+    }
+    if (bezahltAm.present) {
+      map['bezahlt_am'] = Variable<String>(
+        $SteuervorauszahlungenTable.$converterbezahltAmn.toSql(bezahltAm.value),
+      );
+    }
+    if (ausgabeId.present) {
+      map['ausgabe_id'] = Variable<int>(ausgabeId.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SteuervorauszahlungenCompanion(')
+          ..write('id: $id, ')
+          ..write('steuerjahr: $steuerjahr, ')
+          ..write('person: $person, ')
+          ..write('faelligAm: $faelligAm, ')
+          ..write('einkommensteuer: $einkommensteuer, ')
+          ..write('soli: $soli, ')
+          ..write('kirchensteuer: $kirchensteuer, ')
+          ..write('bezahltAm: $bezahltAm, ')
+          ..write('ausgabeId: $ausgabeId, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $BewilligungenTable extends Bewilligungen
+    with TableInfo<$BewilligungenTable, BewilligungZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BewilligungenTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _artMeta = const VerificationMeta('art');
+  @override
+  late final GeneratedColumn<String> art = GeneratedColumn<String>(
+    'art',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> von =
+      GeneratedColumn<String>(
+        'von',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($BewilligungenTable.$convertervonn);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> bis =
+      GeneratedColumn<String>(
+        'bis',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($BewilligungenTable.$converterbisn);
+  static const VerificationMeta _betragMonatMeta = const VerificationMeta(
+    'betragMonat',
+  );
+  @override
+  late final GeneratedColumn<double> betragMonat = GeneratedColumn<double>(
+    'betrag_monat',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> beantragtAm =
+      GeneratedColumn<String>(
+        'beantragt_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($BewilligungenTable.$converterbeantragtAmn);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> bescheidVom =
+      GeneratedColumn<String>(
+        'bescheid_vom',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($BewilligungenTable.$converterbescheidVomn);
+  static const VerificationMeta _einnahmeIdMeta = const VerificationMeta(
+    'einnahmeId',
+  );
+  @override
+  late final GeneratedColumn<int> einnahmeId = GeneratedColumn<int>(
+    'einnahme_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _notizMeta = const VerificationMeta('notiz');
+  @override
+  late final GeneratedColumn<String> notiz = GeneratedColumn<String>(
+    'notiz',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    art,
+    von,
+    bis,
+    betragMonat,
+    beantragtAm,
+    bescheidVom,
+    einnahmeId,
+    notiz,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'bewilligungen';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<BewilligungZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('art')) {
+      context.handle(
+        _artMeta,
+        art.isAcceptableOrUnknown(data['art']!, _artMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_artMeta);
+    }
+    if (data.containsKey('betrag_monat')) {
+      context.handle(
+        _betragMonatMeta,
+        betragMonat.isAcceptableOrUnknown(
+          data['betrag_monat']!,
+          _betragMonatMeta,
+        ),
+      );
+    }
+    if (data.containsKey('einnahme_id')) {
+      context.handle(
+        _einnahmeIdMeta,
+        einnahmeId.isAcceptableOrUnknown(data['einnahme_id']!, _einnahmeIdMeta),
+      );
+    }
+    if (data.containsKey('notiz')) {
+      context.handle(
+        _notizMeta,
+        notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  BewilligungZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BewilligungZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      art: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}art'],
+      )!,
+      von: $BewilligungenTable.$convertervonn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}von'],
+        ),
+      ),
+      bis: $BewilligungenTable.$converterbisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bis'],
+        ),
+      ),
+      betragMonat: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}betrag_monat'],
+      ),
+      beantragtAm: $BewilligungenTable.$converterbeantragtAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}beantragt_am'],
+        ),
+      ),
+      bescheidVom: $BewilligungenTable.$converterbescheidVomn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}bescheid_vom'],
+        ),
+      ),
+      einnahmeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}einnahme_id'],
+      ),
+      notiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notiz'],
+      )!,
+    );
+  }
+
+  @override
+  $BewilligungenTable createAlias(String alias) {
+    return $BewilligungenTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertervon = const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertervonn =
+      NullAwareTypeConverter.wrap($convertervon);
+  static TypeConverter<DateTime, String> $converterbis = const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbisn =
+      NullAwareTypeConverter.wrap($converterbis);
+  static TypeConverter<DateTime, String> $converterbeantragtAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbeantragtAmn =
+      NullAwareTypeConverter.wrap($converterbeantragtAm);
+  static TypeConverter<DateTime, String> $converterbescheidVom =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbescheidVomn =
+      NullAwareTypeConverter.wrap($converterbescheidVom);
+}
+
+class BewilligungZeile extends DataClass
+    implements Insertable<BewilligungZeile> {
+  final int id;
+
+  /// „wohngeld“, „kinderzuschlag“, „grundsicherungsgeld“ oder
+  /// „grundsicherung_alter“.
+  final String art;
+
+  /// Bewilligter Zeitraum; beide `NULL` heißt „kein bewilligter Zeitraum“.
+  final DateTime? von;
+  final DateTime? bis;
+
+  /// Bewilligter Betrag im Monat; `NULL` heißt „nicht eingetragen“.
+  final double? betragMonat;
+
+  /// `NULL` heißt „kein Antrag eingetragen“.
+  final DateTime? beantragtAm;
+
+  /// `NULL` heißt „noch kein Bescheid“.
+  final DateTime? bescheidVom;
+
+  /// Zugeordnete wiederkehrende Einnahme, ohne `references`; `NULL` heißt
+  /// „keine“.
+  final int? einnahmeId;
+
+  /// '' heißt „keine Notiz“.
+  final String notiz;
+  const BewilligungZeile({
+    required this.id,
+    required this.art,
+    this.von,
+    this.bis,
+    this.betragMonat,
+    this.beantragtAm,
+    this.bescheidVom,
+    this.einnahmeId,
+    required this.notiz,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['art'] = Variable<String>(art);
+    if (!nullToAbsent || von != null) {
+      map['von'] = Variable<String>(
+        $BewilligungenTable.$convertervonn.toSql(von),
+      );
+    }
+    if (!nullToAbsent || bis != null) {
+      map['bis'] = Variable<String>(
+        $BewilligungenTable.$converterbisn.toSql(bis),
+      );
+    }
+    if (!nullToAbsent || betragMonat != null) {
+      map['betrag_monat'] = Variable<double>(betragMonat);
+    }
+    if (!nullToAbsent || beantragtAm != null) {
+      map['beantragt_am'] = Variable<String>(
+        $BewilligungenTable.$converterbeantragtAmn.toSql(beantragtAm),
+      );
+    }
+    if (!nullToAbsent || bescheidVom != null) {
+      map['bescheid_vom'] = Variable<String>(
+        $BewilligungenTable.$converterbescheidVomn.toSql(bescheidVom),
+      );
+    }
+    if (!nullToAbsent || einnahmeId != null) {
+      map['einnahme_id'] = Variable<int>(einnahmeId);
+    }
+    map['notiz'] = Variable<String>(notiz);
+    return map;
+  }
+
+  BewilligungenCompanion toCompanion(bool nullToAbsent) {
+    return BewilligungenCompanion(
+      id: Value(id),
+      art: Value(art),
+      von: von == null && nullToAbsent ? const Value.absent() : Value(von),
+      bis: bis == null && nullToAbsent ? const Value.absent() : Value(bis),
+      betragMonat: betragMonat == null && nullToAbsent
+          ? const Value.absent()
+          : Value(betragMonat),
+      beantragtAm: beantragtAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(beantragtAm),
+      bescheidVom: bescheidVom == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bescheidVom),
+      einnahmeId: einnahmeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(einnahmeId),
+      notiz: Value(notiz),
+    );
+  }
+
+  factory BewilligungZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BewilligungZeile(
+      id: serializer.fromJson<int>(json['id']),
+      art: serializer.fromJson<String>(json['art']),
+      von: serializer.fromJson<DateTime?>(json['von']),
+      bis: serializer.fromJson<DateTime?>(json['bis']),
+      betragMonat: serializer.fromJson<double?>(json['betragMonat']),
+      beantragtAm: serializer.fromJson<DateTime?>(json['beantragtAm']),
+      bescheidVom: serializer.fromJson<DateTime?>(json['bescheidVom']),
+      einnahmeId: serializer.fromJson<int?>(json['einnahmeId']),
+      notiz: serializer.fromJson<String>(json['notiz']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'art': serializer.toJson<String>(art),
+      'von': serializer.toJson<DateTime?>(von),
+      'bis': serializer.toJson<DateTime?>(bis),
+      'betragMonat': serializer.toJson<double?>(betragMonat),
+      'beantragtAm': serializer.toJson<DateTime?>(beantragtAm),
+      'bescheidVom': serializer.toJson<DateTime?>(bescheidVom),
+      'einnahmeId': serializer.toJson<int?>(einnahmeId),
+      'notiz': serializer.toJson<String>(notiz),
+    };
+  }
+
+  BewilligungZeile copyWith({
+    int? id,
+    String? art,
+    Value<DateTime?> von = const Value.absent(),
+    Value<DateTime?> bis = const Value.absent(),
+    Value<double?> betragMonat = const Value.absent(),
+    Value<DateTime?> beantragtAm = const Value.absent(),
+    Value<DateTime?> bescheidVom = const Value.absent(),
+    Value<int?> einnahmeId = const Value.absent(),
+    String? notiz,
+  }) => BewilligungZeile(
+    id: id ?? this.id,
+    art: art ?? this.art,
+    von: von.present ? von.value : this.von,
+    bis: bis.present ? bis.value : this.bis,
+    betragMonat: betragMonat.present ? betragMonat.value : this.betragMonat,
+    beantragtAm: beantragtAm.present ? beantragtAm.value : this.beantragtAm,
+    bescheidVom: bescheidVom.present ? bescheidVom.value : this.bescheidVom,
+    einnahmeId: einnahmeId.present ? einnahmeId.value : this.einnahmeId,
+    notiz: notiz ?? this.notiz,
+  );
+  BewilligungZeile copyWithCompanion(BewilligungenCompanion data) {
+    return BewilligungZeile(
+      id: data.id.present ? data.id.value : this.id,
+      art: data.art.present ? data.art.value : this.art,
+      von: data.von.present ? data.von.value : this.von,
+      bis: data.bis.present ? data.bis.value : this.bis,
+      betragMonat: data.betragMonat.present
+          ? data.betragMonat.value
+          : this.betragMonat,
+      beantragtAm: data.beantragtAm.present
+          ? data.beantragtAm.value
+          : this.beantragtAm,
+      bescheidVom: data.bescheidVom.present
+          ? data.bescheidVom.value
+          : this.bescheidVom,
+      einnahmeId: data.einnahmeId.present
+          ? data.einnahmeId.value
+          : this.einnahmeId,
+      notiz: data.notiz.present ? data.notiz.value : this.notiz,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BewilligungZeile(')
+          ..write('id: $id, ')
+          ..write('art: $art, ')
+          ..write('von: $von, ')
+          ..write('bis: $bis, ')
+          ..write('betragMonat: $betragMonat, ')
+          ..write('beantragtAm: $beantragtAm, ')
+          ..write('bescheidVom: $bescheidVom, ')
+          ..write('einnahmeId: $einnahmeId, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    art,
+    von,
+    bis,
+    betragMonat,
+    beantragtAm,
+    bescheidVom,
+    einnahmeId,
+    notiz,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BewilligungZeile &&
+          other.id == this.id &&
+          other.art == this.art &&
+          other.von == this.von &&
+          other.bis == this.bis &&
+          other.betragMonat == this.betragMonat &&
+          other.beantragtAm == this.beantragtAm &&
+          other.bescheidVom == this.bescheidVom &&
+          other.einnahmeId == this.einnahmeId &&
+          other.notiz == this.notiz);
+}
+
+class BewilligungenCompanion extends UpdateCompanion<BewilligungZeile> {
+  final Value<int> id;
+  final Value<String> art;
+  final Value<DateTime?> von;
+  final Value<DateTime?> bis;
+  final Value<double?> betragMonat;
+  final Value<DateTime?> beantragtAm;
+  final Value<DateTime?> bescheidVom;
+  final Value<int?> einnahmeId;
+  final Value<String> notiz;
+  const BewilligungenCompanion({
+    this.id = const Value.absent(),
+    this.art = const Value.absent(),
+    this.von = const Value.absent(),
+    this.bis = const Value.absent(),
+    this.betragMonat = const Value.absent(),
+    this.beantragtAm = const Value.absent(),
+    this.bescheidVom = const Value.absent(),
+    this.einnahmeId = const Value.absent(),
+    this.notiz = const Value.absent(),
+  });
+  BewilligungenCompanion.insert({
+    this.id = const Value.absent(),
+    required String art,
+    this.von = const Value.absent(),
+    this.bis = const Value.absent(),
+    this.betragMonat = const Value.absent(),
+    this.beantragtAm = const Value.absent(),
+    this.bescheidVom = const Value.absent(),
+    this.einnahmeId = const Value.absent(),
+    this.notiz = const Value.absent(),
+  }) : art = Value(art);
+  static Insertable<BewilligungZeile> custom({
+    Expression<int>? id,
+    Expression<String>? art,
+    Expression<String>? von,
+    Expression<String>? bis,
+    Expression<double>? betragMonat,
+    Expression<String>? beantragtAm,
+    Expression<String>? bescheidVom,
+    Expression<int>? einnahmeId,
+    Expression<String>? notiz,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (art != null) 'art': art,
+      if (von != null) 'von': von,
+      if (bis != null) 'bis': bis,
+      if (betragMonat != null) 'betrag_monat': betragMonat,
+      if (beantragtAm != null) 'beantragt_am': beantragtAm,
+      if (bescheidVom != null) 'bescheid_vom': bescheidVom,
+      if (einnahmeId != null) 'einnahme_id': einnahmeId,
+      if (notiz != null) 'notiz': notiz,
+    });
+  }
+
+  BewilligungenCompanion copyWith({
+    Value<int>? id,
+    Value<String>? art,
+    Value<DateTime?>? von,
+    Value<DateTime?>? bis,
+    Value<double?>? betragMonat,
+    Value<DateTime?>? beantragtAm,
+    Value<DateTime?>? bescheidVom,
+    Value<int?>? einnahmeId,
+    Value<String>? notiz,
+  }) {
+    return BewilligungenCompanion(
+      id: id ?? this.id,
+      art: art ?? this.art,
+      von: von ?? this.von,
+      bis: bis ?? this.bis,
+      betragMonat: betragMonat ?? this.betragMonat,
+      beantragtAm: beantragtAm ?? this.beantragtAm,
+      bescheidVom: bescheidVom ?? this.bescheidVom,
+      einnahmeId: einnahmeId ?? this.einnahmeId,
+      notiz: notiz ?? this.notiz,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (art.present) {
+      map['art'] = Variable<String>(art.value);
+    }
+    if (von.present) {
+      map['von'] = Variable<String>(
+        $BewilligungenTable.$convertervonn.toSql(von.value),
+      );
+    }
+    if (bis.present) {
+      map['bis'] = Variable<String>(
+        $BewilligungenTable.$converterbisn.toSql(bis.value),
+      );
+    }
+    if (betragMonat.present) {
+      map['betrag_monat'] = Variable<double>(betragMonat.value);
+    }
+    if (beantragtAm.present) {
+      map['beantragt_am'] = Variable<String>(
+        $BewilligungenTable.$converterbeantragtAmn.toSql(beantragtAm.value),
+      );
+    }
+    if (bescheidVom.present) {
+      map['bescheid_vom'] = Variable<String>(
+        $BewilligungenTable.$converterbescheidVomn.toSql(bescheidVom.value),
+      );
+    }
+    if (einnahmeId.present) {
+      map['einnahme_id'] = Variable<int>(einnahmeId.value);
+    }
+    if (notiz.present) {
+      map['notiz'] = Variable<String>(notiz.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BewilligungenCompanion(')
+          ..write('id: $id, ')
+          ..write('art: $art, ')
+          ..write('von: $von, ')
+          ..write('bis: $bis, ')
+          ..write('betragMonat: $betragMonat, ')
+          ..write('beantragtAm: $beantragtAm, ')
+          ..write('bescheidVom: $bescheidVom, ')
+          ..write('einnahmeId: $einnahmeId, ')
+          ..write('notiz: $notiz')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatenbank extends GeneratedDatabase {
   _$AppDatenbank(QueryExecutor e) : super(e);
   $AppDatenbankManager get managers => $AppDatenbankManager(this);
@@ -26737,6 +31447,15 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
   late final $ErledigteTermineTable erledigteTermine = $ErledigteTermineTable(
     this,
   );
+  late final $SteuererklaerungenTable steuererklaerungen =
+      $SteuererklaerungenTable(this);
+  late final $SteuerhaushalteTable steuerhaushalte = $SteuerhaushalteTable(
+    this,
+  );
+  late final $SteuerpersonenTable steuerpersonen = $SteuerpersonenTable(this);
+  late final $SteuervorauszahlungenTable steuervorauszahlungen =
+      $SteuervorauszahlungenTable(this);
+  late final $BewilligungenTable bewilligungen = $BewilligungenTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -26790,6 +31509,11 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
     importlaeufe,
     importverlauf,
     erledigteTermine,
+    steuererklaerungen,
+    steuerhaushalte,
+    steuerpersonen,
+    steuervorauszahlungen,
+    bewilligungen,
   ];
 }
 
@@ -34727,6 +39451,8 @@ typedef $$NebenkosteneckdatenTableCreateCompanionBuilder =
       Value<int> einheiten,
       Value<double> vorauszahlungMonat,
       Value<double> vergleichswert,
+      Value<int?> abrechnungNr,
+      Value<DateTime?> paragraf35aFestgehaltenAm,
     });
 typedef $$NebenkosteneckdatenTableUpdateCompanionBuilder =
     NebenkosteneckdatenCompanion Function({
@@ -34742,6 +39468,8 @@ typedef $$NebenkosteneckdatenTableUpdateCompanionBuilder =
       Value<int> einheiten,
       Value<double> vorauszahlungMonat,
       Value<double> vergleichswert,
+      Value<int?> abrechnungNr,
+      Value<DateTime?> paragraf35aFestgehaltenAm,
     });
 
 class $$NebenkosteneckdatenTableFilterComposer
@@ -34815,6 +39543,17 @@ class $$NebenkosteneckdatenTableFilterComposer
     column: $table.vergleichswert,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnFilters<int> get abrechnungNr => $composableBuilder(
+    column: $table.abrechnungNr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get paragraf35aFestgehaltenAm => $composableBuilder(
+    column: $table.paragraf35aFestgehaltenAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
 }
 
 class $$NebenkosteneckdatenTableOrderingComposer
@@ -34885,6 +39624,16 @@ class $$NebenkosteneckdatenTableOrderingComposer
     column: $table.vergleichswert,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get abrechnungNr => $composableBuilder(
+    column: $table.abrechnungNr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get paragraf35aFestgehaltenAm => $composableBuilder(
+    column: $table.paragraf35aFestgehaltenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$NebenkosteneckdatenTableAnnotationComposer
@@ -34944,6 +39693,17 @@ class $$NebenkosteneckdatenTableAnnotationComposer
     column: $table.vergleichswert,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get abrechnungNr => $composableBuilder(
+    column: $table.abrechnungNr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String>
+  get paragraf35aFestgehaltenAm => $composableBuilder(
+    column: $table.paragraf35aFestgehaltenAm,
+    builder: (column) => column,
+  );
 }
 
 class $$NebenkosteneckdatenTableTableManager
@@ -35001,6 +39761,9 @@ class $$NebenkosteneckdatenTableTableManager
                 Value<int> einheiten = const Value.absent(),
                 Value<double> vorauszahlungMonat = const Value.absent(),
                 Value<double> vergleichswert = const Value.absent(),
+                Value<int?> abrechnungNr = const Value.absent(),
+                Value<DateTime?> paragraf35aFestgehaltenAm =
+                    const Value.absent(),
               }) => NebenkosteneckdatenCompanion(
                 id: id,
                 wohnform: wohnform,
@@ -35014,6 +39777,8 @@ class $$NebenkosteneckdatenTableTableManager
                 einheiten: einheiten,
                 vorauszahlungMonat: vorauszahlungMonat,
                 vergleichswert: vergleichswert,
+                abrechnungNr: abrechnungNr,
+                paragraf35aFestgehaltenAm: paragraf35aFestgehaltenAm,
               ),
           createCompanionCallback:
               ({
@@ -35029,6 +39794,9 @@ class $$NebenkosteneckdatenTableTableManager
                 Value<int> einheiten = const Value.absent(),
                 Value<double> vorauszahlungMonat = const Value.absent(),
                 Value<double> vergleichswert = const Value.absent(),
+                Value<int?> abrechnungNr = const Value.absent(),
+                Value<DateTime?> paragraf35aFestgehaltenAm =
+                    const Value.absent(),
               }) => NebenkosteneckdatenCompanion.insert(
                 id: id,
                 wohnform: wohnform,
@@ -35042,6 +39810,8 @@ class $$NebenkosteneckdatenTableTableManager
                 einheiten: einheiten,
                 vorauszahlungMonat: vorauszahlungMonat,
                 vergleichswert: vergleichswert,
+                abrechnungNr: abrechnungNr,
+                paragraf35aFestgehaltenAm: paragraf35aFestgehaltenAm,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -36649,6 +41419,13 @@ typedef $$SteuerbelegeTableCreateCompanionBuilder =
       Value<double> erstattung,
       Value<bool> belegVorhanden,
       Value<String> notiz,
+      Value<String?> herkunft,
+      Value<int?> nebenkostenNr,
+      Value<DateTime?> zeitraumVon,
+      Value<DateTime?> zeitraumBis,
+      Value<int?> steuerjahr,
+      Value<int?> buchungId,
+      Value<int?> zahlungId,
     });
 typedef $$SteuerbelegeTableUpdateCompanionBuilder =
     SteuerbelegeCompanion Function({
@@ -36661,6 +41438,13 @@ typedef $$SteuerbelegeTableUpdateCompanionBuilder =
       Value<double> erstattung,
       Value<bool> belegVorhanden,
       Value<String> notiz,
+      Value<String?> herkunft,
+      Value<int?> nebenkostenNr,
+      Value<DateTime?> zeitraumVon,
+      Value<DateTime?> zeitraumBis,
+      Value<int?> steuerjahr,
+      Value<int?> buchungId,
+      Value<int?> zahlungId,
     });
 
 class $$SteuerbelegeTableFilterComposer
@@ -36715,6 +41499,43 @@ class $$SteuerbelegeTableFilterComposer
 
   ColumnFilters<String> get notiz => $composableBuilder(
     column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get herkunft => $composableBuilder(
+    column: $table.herkunft,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get nebenkostenNr => $composableBuilder(
+    column: $table.nebenkostenNr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get zeitraumVon =>
+      $composableBuilder(
+        column: $table.zeitraumVon,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get zeitraumBis =>
+      $composableBuilder(
+        column: $table.zeitraumBis,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get buchungId => $composableBuilder(
+    column: $table.buchungId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get zahlungId => $composableBuilder(
+    column: $table.zahlungId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -36772,6 +41593,41 @@ class $$SteuerbelegeTableOrderingComposer
     column: $table.notiz,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get herkunft => $composableBuilder(
+    column: $table.herkunft,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get nebenkostenNr => $composableBuilder(
+    column: $table.nebenkostenNr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zeitraumVon => $composableBuilder(
+    column: $table.zeitraumVon,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zeitraumBis => $composableBuilder(
+    column: $table.zeitraumBis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get buchungId => $composableBuilder(
+    column: $table.buchungId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get zahlungId => $composableBuilder(
+    column: $table.zahlungId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SteuerbelegeTableAnnotationComposer
@@ -36817,6 +41673,37 @@ class $$SteuerbelegeTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<String> get herkunft =>
+      $composableBuilder(column: $table.herkunft, builder: (column) => column);
+
+  GeneratedColumn<int> get nebenkostenNr => $composableBuilder(
+    column: $table.nebenkostenNr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get zeitraumVon =>
+      $composableBuilder(
+        column: $table.zeitraumVon,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get zeitraumBis =>
+      $composableBuilder(
+        column: $table.zeitraumBis,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get buchungId =>
+      $composableBuilder(column: $table.buchungId, builder: (column) => column);
+
+  GeneratedColumn<int> get zahlungId =>
+      $composableBuilder(column: $table.zahlungId, builder: (column) => column);
 }
 
 class $$SteuerbelegeTableTableManager
@@ -36863,6 +41750,13 @@ class $$SteuerbelegeTableTableManager
                 Value<double> erstattung = const Value.absent(),
                 Value<bool> belegVorhanden = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<String?> herkunft = const Value.absent(),
+                Value<int?> nebenkostenNr = const Value.absent(),
+                Value<DateTime?> zeitraumVon = const Value.absent(),
+                Value<DateTime?> zeitraumBis = const Value.absent(),
+                Value<int?> steuerjahr = const Value.absent(),
+                Value<int?> buchungId = const Value.absent(),
+                Value<int?> zahlungId = const Value.absent(),
               }) => SteuerbelegeCompanion(
                 id: id,
                 datum: datum,
@@ -36873,6 +41767,13 @@ class $$SteuerbelegeTableTableManager
                 erstattung: erstattung,
                 belegVorhanden: belegVorhanden,
                 notiz: notiz,
+                herkunft: herkunft,
+                nebenkostenNr: nebenkostenNr,
+                zeitraumVon: zeitraumVon,
+                zeitraumBis: zeitraumBis,
+                steuerjahr: steuerjahr,
+                buchungId: buchungId,
+                zahlungId: zahlungId,
               ),
           createCompanionCallback:
               ({
@@ -36885,6 +41786,13 @@ class $$SteuerbelegeTableTableManager
                 Value<double> erstattung = const Value.absent(),
                 Value<bool> belegVorhanden = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<String?> herkunft = const Value.absent(),
+                Value<int?> nebenkostenNr = const Value.absent(),
+                Value<DateTime?> zeitraumVon = const Value.absent(),
+                Value<DateTime?> zeitraumBis = const Value.absent(),
+                Value<int?> steuerjahr = const Value.absent(),
+                Value<int?> buchungId = const Value.absent(),
+                Value<int?> zahlungId = const Value.absent(),
               }) => SteuerbelegeCompanion.insert(
                 id: id,
                 datum: datum,
@@ -36895,6 +41803,13 @@ class $$SteuerbelegeTableTableManager
                 erstattung: erstattung,
                 belegVorhanden: belegVorhanden,
                 notiz: notiz,
+                herkunft: herkunft,
+                nebenkostenNr: nebenkostenNr,
+                zeitraumVon: zeitraumVon,
+                zeitraumBis: zeitraumBis,
+                steuerjahr: steuerjahr,
+                buchungId: buchungId,
+                zahlungId: zahlungId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -36946,6 +41861,7 @@ typedef $$SteuerangabenTableCreateCompanionBuilder =
       Value<double> entfernungKm,
       Value<int> arbeitstage,
       Value<int> homeofficeTage,
+      Value<bool?> vorlaeufig,
       Value<int> rowid,
     });
 typedef $$SteuerangabenTableUpdateCompanionBuilder =
@@ -36964,6 +41880,7 @@ typedef $$SteuerangabenTableUpdateCompanionBuilder =
       Value<double> entfernungKm,
       Value<int> arbeitstage,
       Value<int> homeofficeTage,
+      Value<bool?> vorlaeufig,
       Value<int> rowid,
     });
 
@@ -37043,6 +41960,11 @@ class $$SteuerangabenTableFilterComposer
 
   ColumnFilters<int> get homeofficeTage => $composableBuilder(
     column: $table.homeofficeTage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get vorlaeufig => $composableBuilder(
+    column: $table.vorlaeufig,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -37125,6 +42047,11 @@ class $$SteuerangabenTableOrderingComposer
     column: $table.homeofficeTage,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get vorlaeufig => $composableBuilder(
+    column: $table.vorlaeufig,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SteuerangabenTableAnnotationComposer
@@ -37203,6 +42130,11 @@ class $$SteuerangabenTableAnnotationComposer
     column: $table.homeofficeTage,
     builder: (column) => column,
   );
+
+  GeneratedColumn<bool> get vorlaeufig => $composableBuilder(
+    column: $table.vorlaeufig,
+    builder: (column) => column,
+  );
 }
 
 class $$SteuerangabenTableTableManager
@@ -37254,6 +42186,7 @@ class $$SteuerangabenTableTableManager
                 Value<double> entfernungKm = const Value.absent(),
                 Value<int> arbeitstage = const Value.absent(),
                 Value<int> homeofficeTage = const Value.absent(),
+                Value<bool?> vorlaeufig = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SteuerangabenCompanion(
                 steuerjahr: steuerjahr,
@@ -37270,6 +42203,7 @@ class $$SteuerangabenTableTableManager
                 entfernungKm: entfernungKm,
                 arbeitstage: arbeitstage,
                 homeofficeTage: homeofficeTage,
+                vorlaeufig: vorlaeufig,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -37288,6 +42222,7 @@ class $$SteuerangabenTableTableManager
                 Value<double> entfernungKm = const Value.absent(),
                 Value<int> arbeitstage = const Value.absent(),
                 Value<int> homeofficeTage = const Value.absent(),
+                Value<bool?> vorlaeufig = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SteuerangabenCompanion.insert(
                 steuerjahr: steuerjahr,
@@ -37304,6 +42239,7 @@ class $$SteuerangabenTableTableManager
                 entfernungKm: entfernungKm,
                 arbeitstage: arbeitstage,
                 homeofficeTage: homeofficeTage,
+                vorlaeufig: vorlaeufig,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -39886,6 +44822,7 @@ typedef $$PersonenTableCreateCompanionBuilder = PersonenCompanion Function({
   Value<DateTime?> geburtsdatum,
   Value<String> status,
   Value<bool> kirchensteuer,
+  Value<bool?> elterneigenschaft,
 });
 typedef $$PersonenTableUpdateCompanionBuilder = PersonenCompanion Function({
   Value<int> id,
@@ -39894,6 +44831,7 @@ typedef $$PersonenTableUpdateCompanionBuilder = PersonenCompanion Function({
   Value<DateTime?> geburtsdatum,
   Value<String> status,
   Value<bool> kirchensteuer,
+  Value<bool?> elterneigenschaft,
 });
 
 class $$PersonenTableFilterComposer
@@ -39933,6 +44871,11 @@ class $$PersonenTableFilterComposer
 
   ColumnFilters<bool> get kirchensteuer => $composableBuilder(
     column: $table.kirchensteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get elterneigenschaft => $composableBuilder(
+    column: $table.elterneigenschaft,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -39975,6 +44918,11 @@ class $$PersonenTableOrderingComposer
     column: $table.kirchensteuer,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get elterneigenschaft => $composableBuilder(
+    column: $table.elterneigenschaft,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$PersonenTableAnnotationComposer
@@ -40006,6 +44954,11 @@ class $$PersonenTableAnnotationComposer
 
   GeneratedColumn<bool> get kirchensteuer => $composableBuilder(
     column: $table.kirchensteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get elterneigenschaft => $composableBuilder(
+    column: $table.elterneigenschaft,
     builder: (column) => column,
   );
 }
@@ -40047,6 +45000,7 @@ class $$PersonenTableTableManager
                 Value<DateTime?> geburtsdatum = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> kirchensteuer = const Value.absent(),
+                Value<bool?> elterneigenschaft = const Value.absent(),
               }) => PersonenCompanion(
                 id: id,
                 person: person,
@@ -40054,6 +45008,7 @@ class $$PersonenTableTableManager
                 geburtsdatum: geburtsdatum,
                 status: status,
                 kirchensteuer: kirchensteuer,
+                elterneigenschaft: elterneigenschaft,
               ),
           createCompanionCallback:
               ({
@@ -40063,6 +45018,7 @@ class $$PersonenTableTableManager
                 Value<DateTime?> geburtsdatum = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> kirchensteuer = const Value.absent(),
+                Value<bool?> elterneigenschaft = const Value.absent(),
               }) => PersonenCompanion.insert(
                 id: id,
                 person: person,
@@ -40070,6 +45026,7 @@ class $$PersonenTableTableManager
                 geburtsdatum: geburtsdatum,
                 status: status,
                 kirchensteuer: kirchensteuer,
+                elterneigenschaft: elterneigenschaft,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -42392,6 +47349,1898 @@ typedef $$ErledigteTermineTableProcessedTableManager =
       ErledigterTerminZeile,
       PrefetchHooks Function()
     >;
+typedef $$SteuererklaerungenTableCreateCompanionBuilder =
+    SteuererklaerungenCompanion Function({
+      required int steuerjahr,
+      required String person,
+      Value<DateTime?> abgegebenAm,
+      Value<DateTime?> keineErklaerungAm,
+      Value<bool?> beratung,
+      Value<String?> abgabepflicht,
+      Value<DateTime?> fristAbweichend,
+      Value<DateTime?> bescheidVom,
+      Value<DateTime?> zugangAm,
+      Value<double?> bescheidErgebnis,
+      Value<double?> bescheidZve,
+      Value<double?> bescheidEinkommensteuer,
+      Value<double?> bescheidSoli,
+      Value<double?> bescheidKirchensteuer,
+      Value<DateTime?> zahlbarBis,
+      Value<int?> abrechnungId,
+      Value<DateTime?> schaetzungAm,
+      Value<double?> schaetzungErgebnis,
+      Value<double?> schaetzungZve,
+      Value<double?> schaetzungEinkommensteuer,
+      Value<double?> schaetzungSoli,
+      Value<double?> schaetzungKirchensteuer,
+      Value<double?> schaetzungAbgeltungsteuer,
+      Value<double?> schaetzungBereitsGezahlt,
+      Value<bool?> schaetzungVorlaeufig,
+      Value<String> notiz,
+      Value<int> rowid,
+    });
+typedef $$SteuererklaerungenTableUpdateCompanionBuilder =
+    SteuererklaerungenCompanion Function({
+      Value<int> steuerjahr,
+      Value<String> person,
+      Value<DateTime?> abgegebenAm,
+      Value<DateTime?> keineErklaerungAm,
+      Value<bool?> beratung,
+      Value<String?> abgabepflicht,
+      Value<DateTime?> fristAbweichend,
+      Value<DateTime?> bescheidVom,
+      Value<DateTime?> zugangAm,
+      Value<double?> bescheidErgebnis,
+      Value<double?> bescheidZve,
+      Value<double?> bescheidEinkommensteuer,
+      Value<double?> bescheidSoli,
+      Value<double?> bescheidKirchensteuer,
+      Value<DateTime?> zahlbarBis,
+      Value<int?> abrechnungId,
+      Value<DateTime?> schaetzungAm,
+      Value<double?> schaetzungErgebnis,
+      Value<double?> schaetzungZve,
+      Value<double?> schaetzungEinkommensteuer,
+      Value<double?> schaetzungSoli,
+      Value<double?> schaetzungKirchensteuer,
+      Value<double?> schaetzungAbgeltungsteuer,
+      Value<double?> schaetzungBereitsGezahlt,
+      Value<bool?> schaetzungVorlaeufig,
+      Value<String> notiz,
+      Value<int> rowid,
+    });
+
+class $$SteuererklaerungenTableFilterComposer
+    extends Composer<_$AppDatenbank, $SteuererklaerungenTable> {
+  $$SteuererklaerungenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get person => $composableBuilder(
+    column: $table.person,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get abgegebenAm =>
+      $composableBuilder(
+        column: $table.abgegebenAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get keineErklaerungAm => $composableBuilder(
+    column: $table.keineErklaerungAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<bool> get beratung => $composableBuilder(
+    column: $table.beratung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get abgabepflicht => $composableBuilder(
+    column: $table.abgabepflicht,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get fristAbweichend => $composableBuilder(
+    column: $table.fristAbweichend,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get bescheidVom =>
+      $composableBuilder(
+        column: $table.bescheidVom,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get zugangAm =>
+      $composableBuilder(
+        column: $table.zugangAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get bescheidErgebnis => $composableBuilder(
+    column: $table.bescheidErgebnis,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get bescheidZve => $composableBuilder(
+    column: $table.bescheidZve,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get bescheidEinkommensteuer => $composableBuilder(
+    column: $table.bescheidEinkommensteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get bescheidSoli => $composableBuilder(
+    column: $table.bescheidSoli,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get bescheidKirchensteuer => $composableBuilder(
+    column: $table.bescheidKirchensteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get zahlbarBis =>
+      $composableBuilder(
+        column: $table.zahlbarBis,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<int> get abrechnungId => $composableBuilder(
+    column: $table.abrechnungId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get schaetzungAm => $composableBuilder(
+    column: $table.schaetzungAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<double> get schaetzungErgebnis => $composableBuilder(
+    column: $table.schaetzungErgebnis,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get schaetzungZve => $composableBuilder(
+    column: $table.schaetzungZve,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get schaetzungEinkommensteuer => $composableBuilder(
+    column: $table.schaetzungEinkommensteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get schaetzungSoli => $composableBuilder(
+    column: $table.schaetzungSoli,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get schaetzungKirchensteuer => $composableBuilder(
+    column: $table.schaetzungKirchensteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get schaetzungAbgeltungsteuer => $composableBuilder(
+    column: $table.schaetzungAbgeltungsteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get schaetzungBereitsGezahlt => $composableBuilder(
+    column: $table.schaetzungBereitsGezahlt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get schaetzungVorlaeufig => $composableBuilder(
+    column: $table.schaetzungVorlaeufig,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SteuererklaerungenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $SteuererklaerungenTable> {
+  $$SteuererklaerungenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get person => $composableBuilder(
+    column: $table.person,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get abgegebenAm => $composableBuilder(
+    column: $table.abgegebenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get keineErklaerungAm => $composableBuilder(
+    column: $table.keineErklaerungAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get beratung => $composableBuilder(
+    column: $table.beratung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get abgabepflicht => $composableBuilder(
+    column: $table.abgabepflicht,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fristAbweichend => $composableBuilder(
+    column: $table.fristAbweichend,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bescheidVom => $composableBuilder(
+    column: $table.bescheidVom,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zugangAm => $composableBuilder(
+    column: $table.zugangAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get bescheidErgebnis => $composableBuilder(
+    column: $table.bescheidErgebnis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get bescheidZve => $composableBuilder(
+    column: $table.bescheidZve,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get bescheidEinkommensteuer => $composableBuilder(
+    column: $table.bescheidEinkommensteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get bescheidSoli => $composableBuilder(
+    column: $table.bescheidSoli,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get bescheidKirchensteuer => $composableBuilder(
+    column: $table.bescheidKirchensteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zahlbarBis => $composableBuilder(
+    column: $table.zahlbarBis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get abrechnungId => $composableBuilder(
+    column: $table.abrechnungId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get schaetzungAm => $composableBuilder(
+    column: $table.schaetzungAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get schaetzungErgebnis => $composableBuilder(
+    column: $table.schaetzungErgebnis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get schaetzungZve => $composableBuilder(
+    column: $table.schaetzungZve,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get schaetzungEinkommensteuer => $composableBuilder(
+    column: $table.schaetzungEinkommensteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get schaetzungSoli => $composableBuilder(
+    column: $table.schaetzungSoli,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get schaetzungKirchensteuer => $composableBuilder(
+    column: $table.schaetzungKirchensteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get schaetzungAbgeltungsteuer => $composableBuilder(
+    column: $table.schaetzungAbgeltungsteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get schaetzungBereitsGezahlt => $composableBuilder(
+    column: $table.schaetzungBereitsGezahlt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get schaetzungVorlaeufig => $composableBuilder(
+    column: $table.schaetzungVorlaeufig,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SteuererklaerungenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $SteuererklaerungenTable> {
+  $$SteuererklaerungenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get person =>
+      $composableBuilder(column: $table.person, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get abgegebenAm =>
+      $composableBuilder(
+        column: $table.abgegebenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get keineErklaerungAm =>
+      $composableBuilder(
+        column: $table.keineErklaerungAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<bool> get beratung =>
+      $composableBuilder(column: $table.beratung, builder: (column) => column);
+
+  GeneratedColumn<String> get abgabepflicht => $composableBuilder(
+    column: $table.abgabepflicht,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get fristAbweichend =>
+      $composableBuilder(
+        column: $table.fristAbweichend,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get bescheidVom =>
+      $composableBuilder(
+        column: $table.bescheidVom,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get zugangAm =>
+      $composableBuilder(column: $table.zugangAm, builder: (column) => column);
+
+  GeneratedColumn<double> get bescheidErgebnis => $composableBuilder(
+    column: $table.bescheidErgebnis,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get bescheidZve => $composableBuilder(
+    column: $table.bescheidZve,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get bescheidEinkommensteuer => $composableBuilder(
+    column: $table.bescheidEinkommensteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get bescheidSoli => $composableBuilder(
+    column: $table.bescheidSoli,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get bescheidKirchensteuer => $composableBuilder(
+    column: $table.bescheidKirchensteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get zahlbarBis =>
+      $composableBuilder(
+        column: $table.zahlbarBis,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get abrechnungId => $composableBuilder(
+    column: $table.abrechnungId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get schaetzungAm =>
+      $composableBuilder(
+        column: $table.schaetzungAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<double> get schaetzungErgebnis => $composableBuilder(
+    column: $table.schaetzungErgebnis,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get schaetzungZve => $composableBuilder(
+    column: $table.schaetzungZve,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get schaetzungEinkommensteuer => $composableBuilder(
+    column: $table.schaetzungEinkommensteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get schaetzungSoli => $composableBuilder(
+    column: $table.schaetzungSoli,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get schaetzungKirchensteuer => $composableBuilder(
+    column: $table.schaetzungKirchensteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get schaetzungAbgeltungsteuer => $composableBuilder(
+    column: $table.schaetzungAbgeltungsteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get schaetzungBereitsGezahlt => $composableBuilder(
+    column: $table.schaetzungBereitsGezahlt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get schaetzungVorlaeufig => $composableBuilder(
+    column: $table.schaetzungVorlaeufig,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+}
+
+class $$SteuererklaerungenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $SteuererklaerungenTable,
+          SteuererklaerungZeile,
+          $$SteuererklaerungenTableFilterComposer,
+          $$SteuererklaerungenTableOrderingComposer,
+          $$SteuererklaerungenTableAnnotationComposer,
+          $$SteuererklaerungenTableCreateCompanionBuilder,
+          $$SteuererklaerungenTableUpdateCompanionBuilder,
+          (
+            SteuererklaerungZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $SteuererklaerungenTable,
+              SteuererklaerungZeile
+            >,
+          ),
+          SteuererklaerungZeile,
+          PrefetchHooks Function()
+        > {
+  $$SteuererklaerungenTableTableManager(
+    _$AppDatenbank db,
+    $SteuererklaerungenTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SteuererklaerungenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SteuererklaerungenTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SteuererklaerungenTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> steuerjahr = const Value.absent(),
+                Value<String> person = const Value.absent(),
+                Value<DateTime?> abgegebenAm = const Value.absent(),
+                Value<DateTime?> keineErklaerungAm = const Value.absent(),
+                Value<bool?> beratung = const Value.absent(),
+                Value<String?> abgabepflicht = const Value.absent(),
+                Value<DateTime?> fristAbweichend = const Value.absent(),
+                Value<DateTime?> bescheidVom = const Value.absent(),
+                Value<DateTime?> zugangAm = const Value.absent(),
+                Value<double?> bescheidErgebnis = const Value.absent(),
+                Value<double?> bescheidZve = const Value.absent(),
+                Value<double?> bescheidEinkommensteuer = const Value.absent(),
+                Value<double?> bescheidSoli = const Value.absent(),
+                Value<double?> bescheidKirchensteuer = const Value.absent(),
+                Value<DateTime?> zahlbarBis = const Value.absent(),
+                Value<int?> abrechnungId = const Value.absent(),
+                Value<DateTime?> schaetzungAm = const Value.absent(),
+                Value<double?> schaetzungErgebnis = const Value.absent(),
+                Value<double?> schaetzungZve = const Value.absent(),
+                Value<double?> schaetzungEinkommensteuer = const Value.absent(),
+                Value<double?> schaetzungSoli = const Value.absent(),
+                Value<double?> schaetzungKirchensteuer = const Value.absent(),
+                Value<double?> schaetzungAbgeltungsteuer = const Value.absent(),
+                Value<double?> schaetzungBereitsGezahlt = const Value.absent(),
+                Value<bool?> schaetzungVorlaeufig = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SteuererklaerungenCompanion(
+                steuerjahr: steuerjahr,
+                person: person,
+                abgegebenAm: abgegebenAm,
+                keineErklaerungAm: keineErklaerungAm,
+                beratung: beratung,
+                abgabepflicht: abgabepflicht,
+                fristAbweichend: fristAbweichend,
+                bescheidVom: bescheidVom,
+                zugangAm: zugangAm,
+                bescheidErgebnis: bescheidErgebnis,
+                bescheidZve: bescheidZve,
+                bescheidEinkommensteuer: bescheidEinkommensteuer,
+                bescheidSoli: bescheidSoli,
+                bescheidKirchensteuer: bescheidKirchensteuer,
+                zahlbarBis: zahlbarBis,
+                abrechnungId: abrechnungId,
+                schaetzungAm: schaetzungAm,
+                schaetzungErgebnis: schaetzungErgebnis,
+                schaetzungZve: schaetzungZve,
+                schaetzungEinkommensteuer: schaetzungEinkommensteuer,
+                schaetzungSoli: schaetzungSoli,
+                schaetzungKirchensteuer: schaetzungKirchensteuer,
+                schaetzungAbgeltungsteuer: schaetzungAbgeltungsteuer,
+                schaetzungBereitsGezahlt: schaetzungBereitsGezahlt,
+                schaetzungVorlaeufig: schaetzungVorlaeufig,
+                notiz: notiz,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int steuerjahr,
+                required String person,
+                Value<DateTime?> abgegebenAm = const Value.absent(),
+                Value<DateTime?> keineErklaerungAm = const Value.absent(),
+                Value<bool?> beratung = const Value.absent(),
+                Value<String?> abgabepflicht = const Value.absent(),
+                Value<DateTime?> fristAbweichend = const Value.absent(),
+                Value<DateTime?> bescheidVom = const Value.absent(),
+                Value<DateTime?> zugangAm = const Value.absent(),
+                Value<double?> bescheidErgebnis = const Value.absent(),
+                Value<double?> bescheidZve = const Value.absent(),
+                Value<double?> bescheidEinkommensteuer = const Value.absent(),
+                Value<double?> bescheidSoli = const Value.absent(),
+                Value<double?> bescheidKirchensteuer = const Value.absent(),
+                Value<DateTime?> zahlbarBis = const Value.absent(),
+                Value<int?> abrechnungId = const Value.absent(),
+                Value<DateTime?> schaetzungAm = const Value.absent(),
+                Value<double?> schaetzungErgebnis = const Value.absent(),
+                Value<double?> schaetzungZve = const Value.absent(),
+                Value<double?> schaetzungEinkommensteuer = const Value.absent(),
+                Value<double?> schaetzungSoli = const Value.absent(),
+                Value<double?> schaetzungKirchensteuer = const Value.absent(),
+                Value<double?> schaetzungAbgeltungsteuer = const Value.absent(),
+                Value<double?> schaetzungBereitsGezahlt = const Value.absent(),
+                Value<bool?> schaetzungVorlaeufig = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SteuererklaerungenCompanion.insert(
+                steuerjahr: steuerjahr,
+                person: person,
+                abgegebenAm: abgegebenAm,
+                keineErklaerungAm: keineErklaerungAm,
+                beratung: beratung,
+                abgabepflicht: abgabepflicht,
+                fristAbweichend: fristAbweichend,
+                bescheidVom: bescheidVom,
+                zugangAm: zugangAm,
+                bescheidErgebnis: bescheidErgebnis,
+                bescheidZve: bescheidZve,
+                bescheidEinkommensteuer: bescheidEinkommensteuer,
+                bescheidSoli: bescheidSoli,
+                bescheidKirchensteuer: bescheidKirchensteuer,
+                zahlbarBis: zahlbarBis,
+                abrechnungId: abrechnungId,
+                schaetzungAm: schaetzungAm,
+                schaetzungErgebnis: schaetzungErgebnis,
+                schaetzungZve: schaetzungZve,
+                schaetzungEinkommensteuer: schaetzungEinkommensteuer,
+                schaetzungSoli: schaetzungSoli,
+                schaetzungKirchensteuer: schaetzungKirchensteuer,
+                schaetzungAbgeltungsteuer: schaetzungAbgeltungsteuer,
+                schaetzungBereitsGezahlt: schaetzungBereitsGezahlt,
+                schaetzungVorlaeufig: schaetzungVorlaeufig,
+                notiz: notiz,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SteuererklaerungenTable, SteuererklaerungZeile>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $SteuererklaerungenTable,
+                    SteuererklaerungZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SteuererklaerungenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $SteuererklaerungenTable,
+      SteuererklaerungZeile,
+      $$SteuererklaerungenTableFilterComposer,
+      $$SteuererklaerungenTableOrderingComposer,
+      $$SteuererklaerungenTableAnnotationComposer,
+      $$SteuererklaerungenTableCreateCompanionBuilder,
+      $$SteuererklaerungenTableUpdateCompanionBuilder,
+      (
+        SteuererklaerungZeile,
+        BaseReferences<
+          _$AppDatenbank,
+          $SteuererklaerungenTable,
+          SteuererklaerungZeile
+        >,
+      ),
+      SteuererklaerungZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$SteuerhaushalteTableCreateCompanionBuilder =
+    SteuerhaushalteCompanion Function({
+      Value<int> steuerjahr,
+      required String form,
+      required int kinder,
+      required String status1,
+      required String status2,
+      required bool kirchensteuer1,
+      required bool kirchensteuer2,
+      required String herkunft,
+      required DateTime festgehaltenAm,
+    });
+typedef $$SteuerhaushalteTableUpdateCompanionBuilder =
+    SteuerhaushalteCompanion Function({
+      Value<int> steuerjahr,
+      Value<String> form,
+      Value<int> kinder,
+      Value<String> status1,
+      Value<String> status2,
+      Value<bool> kirchensteuer1,
+      Value<bool> kirchensteuer2,
+      Value<String> herkunft,
+      Value<DateTime> festgehaltenAm,
+    });
+
+class $$SteuerhaushalteTableFilterComposer
+    extends Composer<_$AppDatenbank, $SteuerhaushalteTable> {
+  $$SteuerhaushalteTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get form => $composableBuilder(
+    column: $table.form,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kinder => $composableBuilder(
+    column: $table.kinder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status1 => $composableBuilder(
+    column: $table.status1,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status2 => $composableBuilder(
+    column: $table.status2,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get kirchensteuer1 => $composableBuilder(
+    column: $table.kirchensteuer1,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get kirchensteuer2 => $composableBuilder(
+    column: $table.kirchensteuer2,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get herkunft => $composableBuilder(
+    column: $table.herkunft,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String>
+  get festgehaltenAm => $composableBuilder(
+    column: $table.festgehaltenAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+}
+
+class $$SteuerhaushalteTableOrderingComposer
+    extends Composer<_$AppDatenbank, $SteuerhaushalteTable> {
+  $$SteuerhaushalteTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get form => $composableBuilder(
+    column: $table.form,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get kinder => $composableBuilder(
+    column: $table.kinder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status1 => $composableBuilder(
+    column: $table.status1,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status2 => $composableBuilder(
+    column: $table.status2,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get kirchensteuer1 => $composableBuilder(
+    column: $table.kirchensteuer1,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get kirchensteuer2 => $composableBuilder(
+    column: $table.kirchensteuer2,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get herkunft => $composableBuilder(
+    column: $table.herkunft,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get festgehaltenAm => $composableBuilder(
+    column: $table.festgehaltenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SteuerhaushalteTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $SteuerhaushalteTable> {
+  $$SteuerhaushalteTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get form =>
+      $composableBuilder(column: $table.form, builder: (column) => column);
+
+  GeneratedColumn<int> get kinder =>
+      $composableBuilder(column: $table.kinder, builder: (column) => column);
+
+  GeneratedColumn<String> get status1 =>
+      $composableBuilder(column: $table.status1, builder: (column) => column);
+
+  GeneratedColumn<String> get status2 =>
+      $composableBuilder(column: $table.status2, builder: (column) => column);
+
+  GeneratedColumn<bool> get kirchensteuer1 => $composableBuilder(
+    column: $table.kirchensteuer1,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get kirchensteuer2 => $composableBuilder(
+    column: $table.kirchensteuer2,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get herkunft =>
+      $composableBuilder(column: $table.herkunft, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get festgehaltenAm =>
+      $composableBuilder(
+        column: $table.festgehaltenAm,
+        builder: (column) => column,
+      );
+}
+
+class $$SteuerhaushalteTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $SteuerhaushalteTable,
+          SteuerhaushaltZeile,
+          $$SteuerhaushalteTableFilterComposer,
+          $$SteuerhaushalteTableOrderingComposer,
+          $$SteuerhaushalteTableAnnotationComposer,
+          $$SteuerhaushalteTableCreateCompanionBuilder,
+          $$SteuerhaushalteTableUpdateCompanionBuilder,
+          (
+            SteuerhaushaltZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $SteuerhaushalteTable,
+              SteuerhaushaltZeile
+            >,
+          ),
+          SteuerhaushaltZeile,
+          PrefetchHooks Function()
+        > {
+  $$SteuerhaushalteTableTableManager(
+    _$AppDatenbank db,
+    $SteuerhaushalteTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SteuerhaushalteTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SteuerhaushalteTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SteuerhaushalteTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> steuerjahr = const Value.absent(),
+                Value<String> form = const Value.absent(),
+                Value<int> kinder = const Value.absent(),
+                Value<String> status1 = const Value.absent(),
+                Value<String> status2 = const Value.absent(),
+                Value<bool> kirchensteuer1 = const Value.absent(),
+                Value<bool> kirchensteuer2 = const Value.absent(),
+                Value<String> herkunft = const Value.absent(),
+                Value<DateTime> festgehaltenAm = const Value.absent(),
+              }) => SteuerhaushalteCompanion(
+                steuerjahr: steuerjahr,
+                form: form,
+                kinder: kinder,
+                status1: status1,
+                status2: status2,
+                kirchensteuer1: kirchensteuer1,
+                kirchensteuer2: kirchensteuer2,
+                herkunft: herkunft,
+                festgehaltenAm: festgehaltenAm,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> steuerjahr = const Value.absent(),
+                required String form,
+                required int kinder,
+                required String status1,
+                required String status2,
+                required bool kirchensteuer1,
+                required bool kirchensteuer2,
+                required String herkunft,
+                required DateTime festgehaltenAm,
+              }) => SteuerhaushalteCompanion.insert(
+                steuerjahr: steuerjahr,
+                form: form,
+                kinder: kinder,
+                status1: status1,
+                status2: status2,
+                kirchensteuer1: kirchensteuer1,
+                kirchensteuer2: kirchensteuer2,
+                herkunft: herkunft,
+                festgehaltenAm: festgehaltenAm,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SteuerhaushalteTable, SteuerhaushaltZeile>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $SteuerhaushalteTable,
+                    SteuerhaushaltZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SteuerhaushalteTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $SteuerhaushalteTable,
+      SteuerhaushaltZeile,
+      $$SteuerhaushalteTableFilterComposer,
+      $$SteuerhaushalteTableOrderingComposer,
+      $$SteuerhaushalteTableAnnotationComposer,
+      $$SteuerhaushalteTableCreateCompanionBuilder,
+      $$SteuerhaushalteTableUpdateCompanionBuilder,
+      (
+        SteuerhaushaltZeile,
+        BaseReferences<
+          _$AppDatenbank,
+          $SteuerhaushalteTable,
+          SteuerhaushaltZeile
+        >,
+      ),
+      SteuerhaushaltZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$SteuerpersonenTableCreateCompanionBuilder =
+    SteuerpersonenCompanion Function({
+      required int steuerjahr,
+      required String person,
+      Value<String?> steuerklasse,
+      Value<double?> lohnersatz,
+      Value<bool?> mehrereArbeitgeber,
+      Value<bool?> freibetrag,
+      Value<double?> kapitalertraege,
+      Value<double?> kapitalertragsteuer,
+      Value<int> rowid,
+    });
+typedef $$SteuerpersonenTableUpdateCompanionBuilder =
+    SteuerpersonenCompanion Function({
+      Value<int> steuerjahr,
+      Value<String> person,
+      Value<String?> steuerklasse,
+      Value<double?> lohnersatz,
+      Value<bool?> mehrereArbeitgeber,
+      Value<bool?> freibetrag,
+      Value<double?> kapitalertraege,
+      Value<double?> kapitalertragsteuer,
+      Value<int> rowid,
+    });
+
+class $$SteuerpersonenTableFilterComposer
+    extends Composer<_$AppDatenbank, $SteuerpersonenTable> {
+  $$SteuerpersonenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get person => $composableBuilder(
+    column: $table.person,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get steuerklasse => $composableBuilder(
+    column: $table.steuerklasse,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get lohnersatz => $composableBuilder(
+    column: $table.lohnersatz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get mehrereArbeitgeber => $composableBuilder(
+    column: $table.mehrereArbeitgeber,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get freibetrag => $composableBuilder(
+    column: $table.freibetrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get kapitalertraege => $composableBuilder(
+    column: $table.kapitalertraege,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get kapitalertragsteuer => $composableBuilder(
+    column: $table.kapitalertragsteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SteuerpersonenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $SteuerpersonenTable> {
+  $$SteuerpersonenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get person => $composableBuilder(
+    column: $table.person,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get steuerklasse => $composableBuilder(
+    column: $table.steuerklasse,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get lohnersatz => $composableBuilder(
+    column: $table.lohnersatz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get mehrereArbeitgeber => $composableBuilder(
+    column: $table.mehrereArbeitgeber,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get freibetrag => $composableBuilder(
+    column: $table.freibetrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kapitalertraege => $composableBuilder(
+    column: $table.kapitalertraege,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kapitalertragsteuer => $composableBuilder(
+    column: $table.kapitalertragsteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SteuerpersonenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $SteuerpersonenTable> {
+  $$SteuerpersonenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get person =>
+      $composableBuilder(column: $table.person, builder: (column) => column);
+
+  GeneratedColumn<String> get steuerklasse => $composableBuilder(
+    column: $table.steuerklasse,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get lohnersatz => $composableBuilder(
+    column: $table.lohnersatz,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get mehrereArbeitgeber => $composableBuilder(
+    column: $table.mehrereArbeitgeber,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get freibetrag => $composableBuilder(
+    column: $table.freibetrag,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get kapitalertraege => $composableBuilder(
+    column: $table.kapitalertraege,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get kapitalertragsteuer => $composableBuilder(
+    column: $table.kapitalertragsteuer,
+    builder: (column) => column,
+  );
+}
+
+class $$SteuerpersonenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $SteuerpersonenTable,
+          SteuerpersonZeile,
+          $$SteuerpersonenTableFilterComposer,
+          $$SteuerpersonenTableOrderingComposer,
+          $$SteuerpersonenTableAnnotationComposer,
+          $$SteuerpersonenTableCreateCompanionBuilder,
+          $$SteuerpersonenTableUpdateCompanionBuilder,
+          (
+            SteuerpersonZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $SteuerpersonenTable,
+              SteuerpersonZeile
+            >,
+          ),
+          SteuerpersonZeile,
+          PrefetchHooks Function()
+        > {
+  $$SteuerpersonenTableTableManager(
+    _$AppDatenbank db,
+    $SteuerpersonenTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SteuerpersonenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SteuerpersonenTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SteuerpersonenTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> steuerjahr = const Value.absent(),
+                Value<String> person = const Value.absent(),
+                Value<String?> steuerklasse = const Value.absent(),
+                Value<double?> lohnersatz = const Value.absent(),
+                Value<bool?> mehrereArbeitgeber = const Value.absent(),
+                Value<bool?> freibetrag = const Value.absent(),
+                Value<double?> kapitalertraege = const Value.absent(),
+                Value<double?> kapitalertragsteuer = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SteuerpersonenCompanion(
+                steuerjahr: steuerjahr,
+                person: person,
+                steuerklasse: steuerklasse,
+                lohnersatz: lohnersatz,
+                mehrereArbeitgeber: mehrereArbeitgeber,
+                freibetrag: freibetrag,
+                kapitalertraege: kapitalertraege,
+                kapitalertragsteuer: kapitalertragsteuer,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required int steuerjahr,
+                required String person,
+                Value<String?> steuerklasse = const Value.absent(),
+                Value<double?> lohnersatz = const Value.absent(),
+                Value<bool?> mehrereArbeitgeber = const Value.absent(),
+                Value<bool?> freibetrag = const Value.absent(),
+                Value<double?> kapitalertraege = const Value.absent(),
+                Value<double?> kapitalertragsteuer = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SteuerpersonenCompanion.insert(
+                steuerjahr: steuerjahr,
+                person: person,
+                steuerklasse: steuerklasse,
+                lohnersatz: lohnersatz,
+                mehrereArbeitgeber: mehrereArbeitgeber,
+                freibetrag: freibetrag,
+                kapitalertraege: kapitalertraege,
+                kapitalertragsteuer: kapitalertragsteuer,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SteuerpersonenTable, SteuerpersonZeile>(table),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $SteuerpersonenTable,
+                    SteuerpersonZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SteuerpersonenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $SteuerpersonenTable,
+      SteuerpersonZeile,
+      $$SteuerpersonenTableFilterComposer,
+      $$SteuerpersonenTableOrderingComposer,
+      $$SteuerpersonenTableAnnotationComposer,
+      $$SteuerpersonenTableCreateCompanionBuilder,
+      $$SteuerpersonenTableUpdateCompanionBuilder,
+      (
+        SteuerpersonZeile,
+        BaseReferences<_$AppDatenbank, $SteuerpersonenTable, SteuerpersonZeile>,
+      ),
+      SteuerpersonZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$SteuervorauszahlungenTableCreateCompanionBuilder =
+    SteuervorauszahlungenCompanion Function({
+      Value<int> id,
+      required int steuerjahr,
+      required String person,
+      required DateTime faelligAm,
+      Value<double> einkommensteuer,
+      Value<double> soli,
+      Value<double> kirchensteuer,
+      Value<DateTime?> bezahltAm,
+      Value<int?> ausgabeId,
+      Value<String> notiz,
+    });
+typedef $$SteuervorauszahlungenTableUpdateCompanionBuilder =
+    SteuervorauszahlungenCompanion Function({
+      Value<int> id,
+      Value<int> steuerjahr,
+      Value<String> person,
+      Value<DateTime> faelligAm,
+      Value<double> einkommensteuer,
+      Value<double> soli,
+      Value<double> kirchensteuer,
+      Value<DateTime?> bezahltAm,
+      Value<int?> ausgabeId,
+      Value<String> notiz,
+    });
+
+class $$SteuervorauszahlungenTableFilterComposer
+    extends Composer<_$AppDatenbank, $SteuervorauszahlungenTable> {
+  $$SteuervorauszahlungenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get person => $composableBuilder(
+    column: $table.person,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime, DateTime, String> get faelligAm =>
+      $composableBuilder(
+        column: $table.faelligAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get einkommensteuer => $composableBuilder(
+    column: $table.einkommensteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get soli => $composableBuilder(
+    column: $table.soli,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get kirchensteuer => $composableBuilder(
+    column: $table.kirchensteuer,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get bezahltAm =>
+      $composableBuilder(
+        column: $table.bezahltAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<int> get ausgabeId => $composableBuilder(
+    column: $table.ausgabeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SteuervorauszahlungenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $SteuervorauszahlungenTable> {
+  $$SteuervorauszahlungenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get person => $composableBuilder(
+    column: $table.person,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get faelligAm => $composableBuilder(
+    column: $table.faelligAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get einkommensteuer => $composableBuilder(
+    column: $table.einkommensteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get soli => $composableBuilder(
+    column: $table.soli,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get kirchensteuer => $composableBuilder(
+    column: $table.kirchensteuer,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bezahltAm => $composableBuilder(
+    column: $table.bezahltAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get ausgabeId => $composableBuilder(
+    column: $table.ausgabeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SteuervorauszahlungenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $SteuervorauszahlungenTable> {
+  $$SteuervorauszahlungenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get steuerjahr => $composableBuilder(
+    column: $table.steuerjahr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get person =>
+      $composableBuilder(column: $table.person, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime, String> get faelligAm =>
+      $composableBuilder(column: $table.faelligAm, builder: (column) => column);
+
+  GeneratedColumn<double> get einkommensteuer => $composableBuilder(
+    column: $table.einkommensteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get soli =>
+      $composableBuilder(column: $table.soli, builder: (column) => column);
+
+  GeneratedColumn<double> get kirchensteuer => $composableBuilder(
+    column: $table.kirchensteuer,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get bezahltAm =>
+      $composableBuilder(column: $table.bezahltAm, builder: (column) => column);
+
+  GeneratedColumn<int> get ausgabeId =>
+      $composableBuilder(column: $table.ausgabeId, builder: (column) => column);
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+}
+
+class $$SteuervorauszahlungenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $SteuervorauszahlungenTable,
+          SteuervorauszahlungZeile,
+          $$SteuervorauszahlungenTableFilterComposer,
+          $$SteuervorauszahlungenTableOrderingComposer,
+          $$SteuervorauszahlungenTableAnnotationComposer,
+          $$SteuervorauszahlungenTableCreateCompanionBuilder,
+          $$SteuervorauszahlungenTableUpdateCompanionBuilder,
+          (
+            SteuervorauszahlungZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $SteuervorauszahlungenTable,
+              SteuervorauszahlungZeile
+            >,
+          ),
+          SteuervorauszahlungZeile,
+          PrefetchHooks Function()
+        > {
+  $$SteuervorauszahlungenTableTableManager(
+    _$AppDatenbank db,
+    $SteuervorauszahlungenTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SteuervorauszahlungenTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$SteuervorauszahlungenTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$SteuervorauszahlungenTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> steuerjahr = const Value.absent(),
+                Value<String> person = const Value.absent(),
+                Value<DateTime> faelligAm = const Value.absent(),
+                Value<double> einkommensteuer = const Value.absent(),
+                Value<double> soli = const Value.absent(),
+                Value<double> kirchensteuer = const Value.absent(),
+                Value<DateTime?> bezahltAm = const Value.absent(),
+                Value<int?> ausgabeId = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => SteuervorauszahlungenCompanion(
+                id: id,
+                steuerjahr: steuerjahr,
+                person: person,
+                faelligAm: faelligAm,
+                einkommensteuer: einkommensteuer,
+                soli: soli,
+                kirchensteuer: kirchensteuer,
+                bezahltAm: bezahltAm,
+                ausgabeId: ausgabeId,
+                notiz: notiz,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int steuerjahr,
+                required String person,
+                required DateTime faelligAm,
+                Value<double> einkommensteuer = const Value.absent(),
+                Value<double> soli = const Value.absent(),
+                Value<double> kirchensteuer = const Value.absent(),
+                Value<DateTime?> bezahltAm = const Value.absent(),
+                Value<int?> ausgabeId = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => SteuervorauszahlungenCompanion.insert(
+                id: id,
+                steuerjahr: steuerjahr,
+                person: person,
+                faelligAm: faelligAm,
+                einkommensteuer: einkommensteuer,
+                soli: soli,
+                kirchensteuer: kirchensteuer,
+                bezahltAm: bezahltAm,
+                ausgabeId: ausgabeId,
+                notiz: notiz,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $SteuervorauszahlungenTable,
+                    SteuervorauszahlungZeile
+                  >(table),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $SteuervorauszahlungenTable,
+                    SteuervorauszahlungZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SteuervorauszahlungenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $SteuervorauszahlungenTable,
+      SteuervorauszahlungZeile,
+      $$SteuervorauszahlungenTableFilterComposer,
+      $$SteuervorauszahlungenTableOrderingComposer,
+      $$SteuervorauszahlungenTableAnnotationComposer,
+      $$SteuervorauszahlungenTableCreateCompanionBuilder,
+      $$SteuervorauszahlungenTableUpdateCompanionBuilder,
+      (
+        SteuervorauszahlungZeile,
+        BaseReferences<
+          _$AppDatenbank,
+          $SteuervorauszahlungenTable,
+          SteuervorauszahlungZeile
+        >,
+      ),
+      SteuervorauszahlungZeile,
+      PrefetchHooks Function()
+    >;
+typedef $$BewilligungenTableCreateCompanionBuilder =
+    BewilligungenCompanion Function({
+      Value<int> id,
+      required String art,
+      Value<DateTime?> von,
+      Value<DateTime?> bis,
+      Value<double?> betragMonat,
+      Value<DateTime?> beantragtAm,
+      Value<DateTime?> bescheidVom,
+      Value<int?> einnahmeId,
+      Value<String> notiz,
+    });
+typedef $$BewilligungenTableUpdateCompanionBuilder =
+    BewilligungenCompanion Function({
+      Value<int> id,
+      Value<String> art,
+      Value<DateTime?> von,
+      Value<DateTime?> bis,
+      Value<double?> betragMonat,
+      Value<DateTime?> beantragtAm,
+      Value<DateTime?> bescheidVom,
+      Value<int?> einnahmeId,
+      Value<String> notiz,
+    });
+
+class $$BewilligungenTableFilterComposer
+    extends Composer<_$AppDatenbank, $BewilligungenTable> {
+  $$BewilligungenTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get von =>
+      $composableBuilder(
+        column: $table.von,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get bis =>
+      $composableBuilder(
+        column: $table.bis,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get betragMonat => $composableBuilder(
+    column: $table.betragMonat,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get beantragtAm =>
+      $composableBuilder(
+        column: $table.beantragtAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get bescheidVom =>
+      $composableBuilder(
+        column: $table.bescheidVom,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<int> get einnahmeId => $composableBuilder(
+    column: $table.einnahmeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$BewilligungenTableOrderingComposer
+    extends Composer<_$AppDatenbank, $BewilligungenTable> {
+  $$BewilligungenTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get von => $composableBuilder(
+    column: $table.von,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bis => $composableBuilder(
+    column: $table.bis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get betragMonat => $composableBuilder(
+    column: $table.betragMonat,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get beantragtAm => $composableBuilder(
+    column: $table.beantragtAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bescheidVom => $composableBuilder(
+    column: $table.bescheidVom,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get einnahmeId => $composableBuilder(
+    column: $table.einnahmeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notiz => $composableBuilder(
+    column: $table.notiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$BewilligungenTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $BewilligungenTable> {
+  $$BewilligungenTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get art =>
+      $composableBuilder(column: $table.art, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get von =>
+      $composableBuilder(column: $table.von, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get bis =>
+      $composableBuilder(column: $table.bis, builder: (column) => column);
+
+  GeneratedColumn<double> get betragMonat => $composableBuilder(
+    column: $table.betragMonat,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get beantragtAm =>
+      $composableBuilder(
+        column: $table.beantragtAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get bescheidVom =>
+      $composableBuilder(
+        column: $table.bescheidVom,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get einnahmeId => $composableBuilder(
+    column: $table.einnahmeId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get notiz =>
+      $composableBuilder(column: $table.notiz, builder: (column) => column);
+}
+
+class $$BewilligungenTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $BewilligungenTable,
+          BewilligungZeile,
+          $$BewilligungenTableFilterComposer,
+          $$BewilligungenTableOrderingComposer,
+          $$BewilligungenTableAnnotationComposer,
+          $$BewilligungenTableCreateCompanionBuilder,
+          $$BewilligungenTableUpdateCompanionBuilder,
+          (
+            BewilligungZeile,
+            BaseReferences<
+              _$AppDatenbank,
+              $BewilligungenTable,
+              BewilligungZeile
+            >,
+          ),
+          BewilligungZeile,
+          PrefetchHooks Function()
+        > {
+  $$BewilligungenTableTableManager(_$AppDatenbank db, $BewilligungenTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BewilligungenTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BewilligungenTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$BewilligungenTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> art = const Value.absent(),
+                Value<DateTime?> von = const Value.absent(),
+                Value<DateTime?> bis = const Value.absent(),
+                Value<double?> betragMonat = const Value.absent(),
+                Value<DateTime?> beantragtAm = const Value.absent(),
+                Value<DateTime?> bescheidVom = const Value.absent(),
+                Value<int?> einnahmeId = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => BewilligungenCompanion(
+                id: id,
+                art: art,
+                von: von,
+                bis: bis,
+                betragMonat: betragMonat,
+                beantragtAm: beantragtAm,
+                bescheidVom: bescheidVom,
+                einnahmeId: einnahmeId,
+                notiz: notiz,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String art,
+                Value<DateTime?> von = const Value.absent(),
+                Value<DateTime?> bis = const Value.absent(),
+                Value<double?> betragMonat = const Value.absent(),
+                Value<DateTime?> beantragtAm = const Value.absent(),
+                Value<DateTime?> bescheidVom = const Value.absent(),
+                Value<int?> einnahmeId = const Value.absent(),
+                Value<String> notiz = const Value.absent(),
+              }) => BewilligungenCompanion.insert(
+                id: id,
+                art: art,
+                von: von,
+                bis: bis,
+                betragMonat: betragMonat,
+                beantragtAm: beantragtAm,
+                bescheidVom: bescheidVom,
+                einnahmeId: einnahmeId,
+                notiz: notiz,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$BewilligungenTable, BewilligungZeile>(table),
+                  BaseReferences<
+                    _$AppDatenbank,
+                    $BewilligungenTable,
+                    BewilligungZeile
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$BewilligungenTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $BewilligungenTable,
+      BewilligungZeile,
+      $$BewilligungenTableFilterComposer,
+      $$BewilligungenTableOrderingComposer,
+      $$BewilligungenTableAnnotationComposer,
+      $$BewilligungenTableCreateCompanionBuilder,
+      $$BewilligungenTableUpdateCompanionBuilder,
+      (
+        BewilligungZeile,
+        BaseReferences<_$AppDatenbank, $BewilligungenTable, BewilligungZeile>,
+      ),
+      BewilligungZeile,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatenbankManager {
   final _$AppDatenbank _db;
@@ -42492,4 +49341,14 @@ class $AppDatenbankManager {
       $$ImportverlaufTableTableManager(_db, _db.importverlauf);
   $$ErledigteTermineTableTableManager get erledigteTermine =>
       $$ErledigteTermineTableTableManager(_db, _db.erledigteTermine);
+  $$SteuererklaerungenTableTableManager get steuererklaerungen =>
+      $$SteuererklaerungenTableTableManager(_db, _db.steuererklaerungen);
+  $$SteuerhaushalteTableTableManager get steuerhaushalte =>
+      $$SteuerhaushalteTableTableManager(_db, _db.steuerhaushalte);
+  $$SteuerpersonenTableTableManager get steuerpersonen =>
+      $$SteuerpersonenTableTableManager(_db, _db.steuerpersonen);
+  $$SteuervorauszahlungenTableTableManager get steuervorauszahlungen =>
+      $$SteuervorauszahlungenTableTableManager(_db, _db.steuervorauszahlungen);
+  $$BewilligungenTableTableManager get bewilligungen =>
+      $$BewilligungenTableTableManager(_db, _db.bewilligungen);
 }

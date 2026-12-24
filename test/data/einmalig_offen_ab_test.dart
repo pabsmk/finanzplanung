@@ -131,7 +131,16 @@ void main() {
 
   group('ein Altstand', () {
     test('im heutigen Stand bekommt den Tag der Uhr; alles andere bleibt, wie es war', () async {
+      // Der Altstand bringt den Tag mit; hier fehlt er, wie in einer Datenbank
+      // aus einer Version, die ihn noch nicht kannte.
+      final schluessel = Einstellung.einmaligOffenAb.schluessel;
       final kopie = altstand(AppDatenbank.schema);
+      final ohneTag = await oeffne(kopie, DateTime(2026, 12, 3, 10));
+      final geloescht = await (ohneTag.delete(ohneTag.einstellungen)
+            ..where((e) => e.schluessel.equals(schluessel)))
+          .go();
+      expect(geloescht, 1);
+      await ohneTag.close();
       final vorher = <String, _Zeilen>{};
       final db = AppDatenbank(NativeDatabase(kopie, setup: (roh) {
         for (final tabelle in roh.select(
@@ -145,8 +154,6 @@ void main() {
       addTearDown(db.close);
       await db.customSelect('SELECT 1').get();
 
-      // Der Altstand stammt aus einer Version, die den Tag noch nicht kannte.
-      final schluessel = Einstellung.einmaligOffenAb.schluessel;
       expect(vorher['einstellungen']!.map((z) => z['schluessel']), isNot(contains(schluessel)));
       expect(await db.einstellung(Einstellung.einmaligOffenAb), '2027-01-10');
       // Nichts war umzustellen.
@@ -171,7 +178,7 @@ void main() {
       }
     });
 
-    for (final stand in [14, 20]) {
+    for (final stand in [14, 20, 21]) {
       test('im Stand $stand bekommt nach der Umstellung den Tag der Uhr', () async {
         final db = await oeffne(altstand(stand), DateTime(2027, 2, 3, 22, 45));
         addTearDown(db.close);

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import '../termine/titelhinweis.dart';
 import 'datentabelle.dart';
 import 'tabellenkopf.dart';
 
@@ -43,6 +44,7 @@ class Wertetabelle extends StatelessWidget {
     this.leerText = 'Keine Einträge',
     this.onTap,
     this.mindestbreite = 1000,
+    this.kopfUmbrechend = false,
   });
 
   final String titel;
@@ -68,6 +70,11 @@ class Wertetabelle extends StatelessWidget {
   /// einem Dialog, in dem sie so breit wird wie der Platz.
   final double mindestbreite;
 
+  /// `true`: Der Kopf bleibt beim waagerechten Verschieben stehen, und fehlt der
+  /// Platz, rücken die [aktionen] unter die Zusammenfassung und untereinander –
+  /// für Köpfe, in denen Namen stehen.
+  final bool kopfUmbrechend;
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -82,9 +89,15 @@ class Wertetabelle extends StatelessWidget {
           child: Text(inhalt, style: stil),
         );
 
+    final knoepfe = [
+      for (final (beschriftung, aktion) in aktionen)
+        TextButton(onPressed: aktion, child: Text(beschriftung)),
+    ];
+
     return Datentabelle(
       rollend: false,
       zeilenhoehe: 40,
+      kopfFest: kopfUmbrechend,
       mindestbreite: mindestbreite,
       hervorgehoben: (i) => zeilen[i].summe,
       leerText: leerText,
@@ -92,15 +105,12 @@ class Wertetabelle extends StatelessWidget {
       kopf: Tabellenkopf(
         titel,
         zusammenfassung,
+        umbrechend: kopfUmbrechend,
         aktion: aktionen.isEmpty
             ? null
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final (beschriftung, aktion) in aktionen)
-                    TextButton(onPressed: aktion, child: Text(beschriftung)),
-                ],
-              ),
+            : kopfUmbrechend
+                ? Wrap(alignment: WrapAlignment.end, children: knoepfe)
+                : Row(mainAxisSize: MainAxisSize.min, children: knoepfe),
       ),
       spalten: [
         Tabellenspalte(positionTitel),
@@ -112,10 +122,19 @@ class Wertetabelle extends StatelessWidget {
         final z = zeilen[i];
         final stil = z.summe ? betont : normal;
         return [
-          Text(z.position, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil),
+          Titelhinweis(
+            titel: z.position,
+            stil: stil,
+            child: Text(z.position, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil),
+          ),
           for (final (j, s) in spalten.indexed)
             wert(j < z.werte.length ? z.werte[j] : '', s.betont ? betont : stil),
-          Text(z.hinweis, maxLines: 2, overflow: TextOverflow.ellipsis, style: klein),
+          Titelhinweis(
+            titel: z.hinweis,
+            stil: klein,
+            zeilen: 2,
+            child: Text(z.hinweis, maxLines: 2, overflow: TextOverflow.ellipsis, style: klein),
+          ),
         ];
       },
     );

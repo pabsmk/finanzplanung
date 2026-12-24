@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,19 +8,22 @@ import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
+import '../../data/steuerarchiv.dart' show Bescheidstand;
 import '../../domain/jahresabschluss/abschlusswerte.dart';
 import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/konten/kontensumme.dart' show AnfangssaldoWeichtAb;
+import '../../domain/konten/kontostand.dart' show istGueltigerBetrag;
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../design/tokens.dart';
-import '../einstellungen/einstellung_dialoge.dart' show aufzaehlung;
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
 import '../haushaltsbuch/konten_anbieter.dart' show kontenProvider, kontoabgleicheProvider;
 import '../jahresplan/abrechnung_dialog.dart' show AnfangssaldoDialog;
 import '../shell/app_shell.dart' show ausgewaehltesModulProvider;
+import '../steuer/erklaerungen_anbieter.dart' show steuererwartungProvider;
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../vermoegen/vermoegen_dialoge.dart';
+import '../widgets/aufzaehlung.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
@@ -36,6 +41,17 @@ const _maxJahr = 2100;
 /// Ab dieser Abweichung gilt ein Betrag als von Hand geändert.
 const _cent = 0.005;
 
+/// Die Hilfe eines gesperrten Felds nennt den Grund der Sperre und bleibt
+/// deshalb lesbar, statt mit dem Feld zu verblassen.
+const _hilfeGesperrt = TextStyle(color: AppFarben.textSekundaer);
+
+/// Hilfetext des Steuerfelds, wenn der Abschluss „keine Erklärung“ von Hand
+/// festhält.
+const _hilfeKeineVonHand =
+    'Gilt nur für den Jahresabschluss – im Modul Steuer bleibt die Erklärung unverändert';
+
+const _betragUngueltig = 'Der gespeicherte Betrag ist keine gültige Zahl';
+
 /// Rundet für die Anzeige auf Cent; der Kontostand laut Plan ist eine
 /// fortlaufende Summe, und ein Gleichstand soll nicht als „-0,00 €“ erscheinen.
 double _aufCent(double wert) {
@@ -47,6 +63,7 @@ double _aufCent(double wert) {
 /// null liegen (Nachzahlung, überzogenes Konto).
 String? _betragPruefen(String? text, {bool pflicht = true, bool negativ = false}) {
   if (!pflicht && (text ?? '').trim().isEmpty) return null;
+  if (zahlZuGross(text)) return zahlZuGrossText;
   final zahl = zahlAusText(text ?? '');
   if (zahl == null) return 'Bitte eine Zahl angeben';
   return !negativ && zahl < 0 ? 'Der Wert darf nicht negativ sein' : null;
@@ -60,8 +77,10 @@ Widget _betragsfeld(
   String? hilfe,
   bool gesperrt = false,
   ValueChanged<String>? onChanged,
+  Key? key,
 }) =>
     TextFormField(
+      key: key,
       controller: controller,
       enabled: !gesperrt,
       keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
@@ -69,6 +88,7 @@ Widget _betragsfeld(
         labelText: bezeichnung,
         suffixText: '€',
         helperText: hilfe,
+        helperStyle: gesperrt ? _hilfeGesperrt : null,
         // Flutter kürzte längere Hilfetexte sonst auf eine Zeile mit „…“; der
         // Hinweis „vorläufig“ braucht im schmalen Feld drei Zeilen.
         helperMaxLines: 3,
@@ -82,8 +102,10 @@ TextEditingController _betrag(double? wert) =>
 
 String _text(double? wert) => wert == null ? '' : zahlText(wert);
 
-double? _freiwillig(TextEditingController c) =>
-    c.text.trim().isEmpty ? null : zahlAusText(c.text);
+/// Der Betrag im Feld [c]; `null`, solange dort nichts steht, was das Feld annimmt.
+/// [negativ]: ob es einen Betrag unter null annimmt.
+double? _freiwillig(TextEditingController c, {bool negativ = true}) =>
+    _betragPruefen(c.text, negativ: negativ) == null ? zahlAusText(c.text) : null;
 
 /// Der Betrag im Feld [c] – genau [vorlage], solange dort noch ihr Text steht.
 /// Das Feld zeigt nur Cent; ohne das ginge ein gerundeter Wert ins Archiv.
@@ -230,6 +252,11 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
   final _anfangssaldo = TextEditingController();
   final _notiz = TextEditingController();
 
+  // Mit jeder Wahl entsteht das Auswahlfeld neu; an diesen Knoten behält es den
+  // Fokus, und Tab geht von dort weiter.
+  final _steuerauswahl = FocusNode();
+  final _nebenkostenauswahl = FocusNode();
+
   Archivquelle _quelle = Archivquelle.plan;
   Ergebnisstand _steuerStand = Ergebnisstand.vorlaeufig;
   Ergebnisstand _nebenkostenStand = Ergebnisstand.vorlaeufig;
@@ -244,6 +271,10 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
   bool _kontostandSelbst = false;
   bool _anfangssaldoSelbst = false;
   bool _steuerSelbst = false;
+
+  /// Den Steuerbetrag hat der Nutzer getippt; ein Wechsel der Auswahl lässt ihn
+  /// dann stehen. Ein vorbelegter gilt nur zusammen mit „vorläufig“.
+  bool _steuerGetippt = false;
   bool _nebenkostenSelbst = false;
 
   /// `initState` ist durch: Erst danach darf der Zuhörer neu zeichnen lassen.
@@ -272,6 +303,8 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
     ]) {
       c.dispose();
     }
+    _steuerauswahl.dispose();
+    _nebenkostenauswahl.dispose();
     super.dispose();
   }
 
@@ -285,12 +318,48 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
     if (!_werteSelbst) _werteAusQuelle(v);
     if (!_kontostandSelbst) _kontostand.text = _text(v.kontostandVorbelegung.wert);
     if (!_anfangssaldoSelbst) _anfangssaldoFolgen(v);
-    if (!_steuerSelbst) _steuer.text = _text(v.abschluss.steuerErgebnis);
+    // Was aus den Bescheiden kommt, geht jeder Eingabe vor.
+    if (v.steuer.gesperrt || !_steuerSelbst) _steuerFolgen(v);
     if (!_nebenkostenSelbst) {
       _nebenkosten.text = _text(v.nebenkosten.betrag);
       _nebenkostenStand = v.nebenkosten.stand;
     }
   }
+
+  void _steuerFolgen(Abschlussvorlage v) {
+    _steuer.text = _text(v.steuer.betrag);
+    _steuerStand = v.steuer.stand;
+    _steuerSelbst = false;
+    _steuerGetippt = false;
+  }
+
+  /// Die Auswahl neben dem Steuerbetrag. „laut Bescheid“ verlangt den Betrag des
+  /// Bescheids, deshalb verschwindet die vorbelegte Schätzung; mit „vorläufig“
+  /// kommt sie in ein leeres Feld zurück.
+  void _steuerstandWaehlen(Abschlussvorlage v, Ergebnisstand stand) {
+    // Auch die Wahl des Eintrags, der schon gilt, kommt hier an.
+    if (stand == _steuerStand) return;
+    setState(() {
+      if (stand == Ergebnisstand.vorlaeufig && _steuer.text.trim().isEmpty) {
+        _steuerFolgen(v);
+        return;
+      }
+      if (stand == Ergebnisstand.entfaellt || !_steuerGetippt) {
+        _steuer.clear();
+        _steuerGetippt = false;
+      }
+      _steuerStand = stand;
+      _steuerSelbst = true;
+    });
+  }
+
+  /// Der Steuerbetrag, wie er gespeichert wird. Eine unveränderte Vorbelegung
+  /// geht ungerundet ins Archiv, ein von Hand eingetragener Bescheid nie.
+  double? _steuerbetrag(Abschlussvorlage v) => switch (_steuerStand) {
+        Ergebnisstand.entfaellt => null,
+        Ergebnisstand.endgueltig when !v.steuer.gesperrt => _freiwillig(_steuer),
+        _ => _genau(_steuer, v.steuer.betrag),
+      };
 
   void _werteAusQuelle(Abschlussvorlage v) {
     final w = werteNachQuelle(_quelle, v.plan);
@@ -337,9 +406,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       einnahmen: _genau(_einnahmen, quelle.einnahmen)!,
       ausgaben: _genau(_ausgaben, quelle.ausgaben)!,
       kontostandIst: _genau(_kontostand, v.kontostandVorbelegung.wert),
-      steuer: _steuerStand == Ergebnisstand.entfaellt
-          ? null
-          : _genau(_steuer, v.abschluss.steuerErgebnis),
+      steuer: _steuerbetrag(v),
       steuerStand: _steuerStand,
       nebenkosten: _nebenkostenStand == Ergebnisstand.entfaellt
           ? null
@@ -355,6 +422,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       final ergebnis = await ref.read(jahresabschlussRepositoryProvider).jahrAbschliessen(
             werte: abschlusszeile(v, eingabe),
             anfangssaldo: anfangssaldo,
+            steuerErwartung: v.steuerErwartung,
           );
       if (mounted) Navigator.of(context).pop(ergebnis);
     } catch (fehler) {
@@ -540,8 +608,8 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       if (v.monate.contains(Monatsdaten.buchungen)) Archivquelle.istPlusPlan,
     ];
     final quelle = werteNachQuelle(_quelle, v.plan);
-    final einnahmen = zahlAusText(_einnahmen.text) ?? 0;
-    final ausgaben = zahlAusText(_ausgaben.text) ?? 0;
+    final einnahmen = _freiwillig(_einnahmen, negativ: false) ?? 0;
+    final ausgaben = _freiwillig(_ausgaben, negativ: false) ?? 0;
     final vonHand = (einnahmen - quelle.einnahmen).abs() >= _cent ||
         (ausgaben - quelle.ausgaben).abs() >= _cent;
     final erklaerung = switch (_quelle) {
@@ -627,7 +695,9 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
   List<Widget> _kontostandTeil(Abschlussvorlage v) {
     final plan = v.plan.kontostandJahresende;
     final ist = _freiwillig(_kontostand);
-    final abweichung = ist == null ? '–' : euroMitVorzeichen(_aufCent(ist - plan));
+    final abweichung = ist == null || !istGueltigerBetrag(ist - plan)
+        ? '–'
+        : euroMitVorzeichen(_aufCent(ist - plan));
     final k = v.kontostandVorbelegung;
     final band = _kontenband(v);
     // Steht die angebotene Summe im Feld, sagt der Hilfetext das – nach
@@ -702,12 +772,14 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
   List<Widget> _steuerUndNebenkosten(Abschlussvorlage v) {
     Widget ergebnis(
       Ergebnisstand stand,
+      FocusNode fokus,
       List<(Ergebnisstand, String)> auswahl,
-      ValueChanged<Ergebnisstand> onChanged,
+      ValueChanged<Ergebnisstand>? onChanged,
     ) =>
         DropdownButtonFormField<Ergebnisstand>(
           // Folgt die Auswahl der Vorlage, zeigt der neue Schlüssel ihren Wert.
           key: ValueKey(stand),
+          focusNode: fokus,
           isExpanded: true,
           icon: auswahlpfeil,
           initialValue: stand,
@@ -715,37 +787,45 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
           items: [
             for (final (wert, text) in auswahl) DropdownMenuItem(value: wert, child: Text(text)),
           ],
-          onChanged: (wert) {
-            if (wert != null) onChanged(wert);
-          },
+          onChanged: onChanged == null
+              ? null
+              : (wert) {
+                  if (wert != null) onChanged(wert);
+                },
         );
 
+    final steuer = v.steuer;
     return [
       const _Abschnitt('Steuer und Nebenkosten'),
       Formularzeile(felder: [
         _betragsfeld(
           _steuer,
           'Steuer: Erstattung (+)',
+          // Mit dem Stand beginnt das Feld neu: Eine alte Fehlermeldung stünde
+          // sonst dort, wo der Hilfetext den Stand erklärt.
+          key: ValueKey(('Steuer', _steuerStand, steuer.gesperrt)),
           pflicht: _steuerStand == Ergebnisstand.endgueltig,
           negativ: true,
-          gesperrt: _steuerStand == Ergebnisstand.entfaellt,
-          hilfe: v.abschluss.steuerErgebnis == null
-              ? 'Nachzahlung mit Minus'
-              : 'Schätzung aus dem Modul Steuer · Nachzahlung mit Minus',
-          onChanged: (_) => _steuerSelbst = true,
+          gesperrt: steuer.gesperrt || _steuerStand == Ergebnisstand.entfaellt,
+          hilfe: switch (_steuerStand) {
+            Ergebnisstand.endgueltig when !steuer.gesperrt => hilfeSteuerVonHand,
+            Ergebnisstand.entfaellt when !steuer.gesperrt => _hilfeKeineVonHand,
+            _ => steuer.hilfe,
+          },
+          onChanged: (_) {
+            _steuerSelbst = true;
+            _steuerGetippt = true;
+          },
         ),
         ergebnis(
           _steuerStand,
+          _steuerauswahl,
           const [
             (Ergebnisstand.vorlaeufig, 'vorläufig'),
             (Ergebnisstand.endgueltig, 'laut Bescheid'),
             (Ergebnisstand.entfaellt, 'keine Erklärung'),
           ],
-          (wert) => setState(() {
-            _steuerStand = wert;
-            _steuerSelbst = true;
-            if (wert == Ergebnisstand.entfaellt) _steuer.clear();
-          }),
+          steuer.gesperrt ? null : (wert) => _steuerstandWaehlen(v, wert),
         ),
       ]),
       Formularzeile(felder: [
@@ -760,6 +840,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
         ),
         ergebnis(
           _nebenkostenStand,
+          _nebenkostenauswahl,
           const [
             (Ergebnisstand.vorlaeufig, 'vorläufig'),
             (Ergebnisstand.endgueltig, 'laut Abrechnung'),
@@ -779,6 +860,11 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
 
 /// Dialog für ein archiviertes Jahr der Mehrjahresübersicht (Figma: „Dialog ·
 /// Jahr bearbeiten“) – zum Nachtragen früherer Jahre und zum Korrigieren.
+///
+/// Ist für das Jahr ein Steuerbescheid eingetragen, kommt das Steuerergebnis aus
+/// den Bescheiden: Das Feld ist gesperrt, und gespeichert wird es hier nicht.
+/// Dasselbe gilt beim Nachtragen eines Jahres, für das im Modul Steuer „keine
+/// Erklärung“ festgelegt ist.
 class JahrDialog extends ConsumerStatefulWidget {
   const JahrDialog({super.key, this.bisher});
 
@@ -796,7 +882,8 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
   late final _ausgaben = _betrag(widget.bisher?.ausgaben);
   late final _vermoegen = _betrag(widget.bisher?.gesamtvermoegen);
   late final _schulden = _betrag(widget.bisher?.schulden);
-  late final _steuer = _betrag(widget.bisher?.steuerErgebnis);
+  // Statt eines beschädigten Betrags ist das Feld leer.
+  late final _steuer = _betrag(_steuerBeschaedigt ? null : widget.bisher?.steuerErgebnis);
   late final _nebenkosten = _betrag(widget.bisher?.nebenkostenErgebnis);
   late final _zinsen = _betrag(widget.bisher?.zinskosten);
   late final _kontostand = _betrag(widget.bisher?.kontostandIst);
@@ -804,8 +891,14 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
   late final _notiz = TextEditingController(text: widget.bisher?.notiz ?? '');
   bool _speichert = false;
 
+  /// Ob das gespeicherte Steuerergebnis keine gültige Zahl ist.
+  late final bool _steuerBeschaedigt = !_gueltig(widget.bisher?.steuerErgebnis);
+
+  static bool _gueltig(double? betrag) => betrag == null || istGueltigerBetrag(betrag);
+
   /// Das Jahr, das beim letzten Speichern schon vergeben war.
   int? _vergeben;
+  String? _fehler;
 
   @override
   void dispose() {
@@ -818,17 +911,33 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
     super.dispose();
   }
 
-  String? _jahrPruefen(String? text) {
+  /// Das Jahr in [text]; `null`, solange dort keines der Mehrjahresübersicht steht.
+  static int? _jahrAus(String? text) {
     final jahr = int.tryParse((text ?? '').trim());
-    if (jahr == null || jahr < _minJahr || jahr > _maxJahr) {
-      return 'Jahr von $_minJahr bis $_maxJahr';
-    }
+    return jahr == null || jahr < _minJahr || jahr > _maxJahr ? null : jahr;
+  }
+
+  String? _jahrPruefen(String? text) {
+    final jahr = _jahrAus(text);
+    if (jahr == null) return 'Jahr von $_minJahr bis $_maxJahr';
     return jahr == _vergeben ? 'Für $jahr gibt es schon eine Zeile' : null;
   }
 
-  Future<void> _speichern() async {
-    if (!_formular.currentState!.validate()) return;
-    setState(() => _speichert = true);
+  /// Ob das Steuerergebnis für [jahr] aus dem Modul Steuer kommt. „Keine
+  /// Erklärung“ übernimmt nur eine Zeile, die für das Jahr neu ist; in der
+  /// vorhandenen bleibt, was der Nutzer dort einträgt.
+  bool _steuerGesperrt(int jahr, Bescheidstand bescheide) =>
+      bescheide.eingetragen > 0 ||
+      jahr != widget.bisher?.jahr && bescheide.alleOhneErklaerung;
+
+  /// Ohne [archivsteuer] steht im Feld kein gültiges Jahr – dann scheitert die
+  /// Prüfung des Formulars.
+  Future<void> _speichern(Archivsteuer? archivsteuer) async {
+    if (!_formular.currentState!.validate() || archivsteuer == null) return;
+    setState(() {
+      _speichert = true;
+      _fehler = null;
+    });
     final bisher = widget.bisher;
     final jahr = int.parse(_jahr.text.trim());
     final einnahmen = _genau(_einnahmen, bisher?.einnahmen)!;
@@ -847,7 +956,13 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
               ausgaben: Value(ausgaben),
               gesamtvermoegen: Value(_genau(_vermoegen, bisher?.gesamtvermoegen)!),
               schulden: Value(_genau(_schulden, bisher?.schulden)!),
-              steuerErgebnis: Value(_genau(_steuer, bisher?.steuerErgebnis)),
+              // Aus den Bescheiden setzt es das Repository; was von Hand davon
+              // abweicht, bleibt. Ohne Eingabe bleibt auch ein beschädigter
+              // Betrag: Leer hieße, es gäbe kein Ergebnis.
+              steuerErgebnis: _steuerGesperrt(jahr, archivsteuer.bescheide) ||
+                      _steuerBeschaedigt && _steuer.text.trim().isEmpty
+                  ? const Value.absent()
+                  : Value(_genau(_steuer, bisher?.steuerErgebnis)),
               nebenkostenErgebnis: Value(_genau(_nebenkosten, bisher?.nebenkostenErgebnis)),
               zinskosten: Value(_genau(_zinsen, bisher?.zinskosten) ?? 0),
               notiz: Value(_notiz.text.trim()),
@@ -856,6 +971,7 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
               werteVonHand: vonHand ? const Value(true) : const Value.absent(),
             ),
             bisherigesJahr: bisher?.jahr,
+            steuerErwartung: archivsteuer.erwartung,
           );
       if (mounted) Navigator.of(context).pop();
     } on JahrVergeben {
@@ -865,7 +981,59 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
         _vergeben = jahr;
       });
       _formular.currentState!.validate();
+    } catch (fehler) {
+      if (!mounted) return;
+      setState(() {
+        _speichert = false;
+        _fehler = 'Das Jahr konnte nicht gespeichert werden. (${fehlerKurz(fehler)})';
+      });
     }
+  }
+
+  /// Das gesperrte Steuerfeld: was heute in der Zeile steht, beim neuen Jahr die
+  /// Summe der Bescheide, sobald keiner mehr fehlt.
+  Widget _steuerLautBescheid(int jahr, Archivsteuer archivsteuer) {
+    final bescheide = archivsteuer.bescheide;
+    final bisher = widget.bisher;
+    // Ein Bescheid kann dazugekommen sein, seit der Dialog offen ist.
+    final zeile = ref
+            .watch(archivjahreProvider)
+            .value
+            ?.where((z) => z.jahr == bisher?.jahr)
+            .firstOrNull ??
+        bisher;
+    final wert = jahr != bisher?.jahr && bescheide.vollstaendig
+        ? bescheide.summe
+        : zeile?.steuerErgebnis;
+    final gueltig = _gueltig(wert);
+    final betrag = _text(gueltig ? wert : null);
+    const aendern = 'ändern kannst du ihn im Modul Steuer';
+    final hilfe = switch (archivsteuer.teilweise) {
+      // Auch im Modul Steuer lässt sich dieses Jahr dann nicht ändern.
+      _ when !gueltig => '$_betragUngueltig – hier hilft eine Sicherung',
+      _ when bescheide.alleOhneErklaerung => 'Im Modul Steuer als „keine Erklärung“ festgelegt',
+      (:final da, :final von) =>
+        '$da von $von Bescheiden eingetragen – den zweiten trägst du im Jahresblatt ein',
+      _ when bescheide.gleichtSumme(wert) => 'Laut Bescheid – $aendern',
+      // Ob noch einer fehlt, lässt sich gerade nicht sagen.
+      _ when !bescheide.vollstaendig =>
+        'Ein Bescheid ist eingetragen – einen weiteren trägst du im Jahresblatt ein',
+      // Der Betrag von Hand wurde neben den Bescheiden so gelassen.
+      _ => 'Laut Bescheid ${euroMitVorzeichen(bescheide.summe!)} – $aendern',
+    };
+    return TextFormField(
+      // Der Schlüssel setzt den angezeigten Wert neu, sobald er sich ändert.
+      key: ValueKey('steuer $betrag'),
+      initialValue: betrag,
+      enabled: false,
+      decoration: InputDecoration(
+        labelText: 'Steuer: Erstattung (+)',
+        suffixText: '€',
+        helperText: hilfe,
+        helperStyle: _hilfeGesperrt,
+        helperMaxLines: 3,
+      ),
+    );
   }
 
   Future<void> _loeschen() async {
@@ -875,9 +1043,21 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
       'Jahr $jahr löschen?',
       'Die Jahreswerte verschwinden aus der Mehrjahresübersicht.',
     );
-    if (!bestaetigt) return;
-    await ref.read(jahresabschlussRepositoryProvider).loescheJahr(jahr);
-    if (mounted) Navigator.of(context).pop();
+    if (!bestaetigt || !mounted) return;
+    setState(() {
+      _speichert = true;
+      _fehler = null;
+    });
+    try {
+      await ref.read(jahresabschlussRepositoryProvider).loescheJahr(jahr);
+      if (mounted) Navigator.of(context).pop();
+    } catch (fehler) {
+      if (!mounted) return;
+      setState(() {
+        _speichert = false;
+        _fehler = 'Das Jahr konnte nicht gelöscht werden. (${fehlerKurz(fehler)})';
+      });
+    }
   }
 
   @override
@@ -894,24 +1074,46 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
           kontostand: bisher.kontostandIst,
         );
     const minus = 'Nachzahlung mit Minus';
+    // Geschrieben wird mit den Steuerangaben des Jahres im Feld; bis sie da sind,
+    // ist „Speichern“ gesperrt.
+    final jahr = _jahrAus(_jahr.text);
+    final gelesen = jahr == null ? null : ref.watch(archivsteuerProvider(jahr));
+    final archivsteuer = gelesen?.value;
+    final steuerGesperrt =
+        jahr != null && archivsteuer != null && _steuerGesperrt(jahr, archivsteuer.bescheide);
+    final jahrMitBescheid = bisher != null &&
+        (ref.watch(archivsteuerProvider(bisher.jahr)).value?.bescheide.eingetragen ?? 0) > 0;
+    final fehler = _fehler ??
+        (gelesen != null && gelesen.hasError
+            ? 'Die Steuererklärungen konnten nicht gelesen werden: ${gelesen.error}'
+            : null);
     return Dialograhmen(
       titel: neu ? 'Jahr nachtragen' : 'Jahr bearbeiten',
       formular: _formular,
-      onSpeichern: _speichert ? null : _speichern,
+      onSpeichern: _speichert || jahr != null && archivsteuer == null
+          ? null
+          : () => _speichern(archivsteuer),
       onLoeschen: neu || _speichert ? null : _loeschen,
       kinder: [
         Formularzeile(felder: [
           TextFormField(
             controller: _jahr,
             autofocus: neu,
-            enabled: !abgeschlossen,
+            enabled: !abgeschlossen && !jahrMitBescheid,
             keyboardType: TextInputType.number,
             decoration: InputDecoration(
               labelText: 'Jahr',
-              helperText: abgeschlossen ? 'Ein abgeschlossenes Jahr behält seine Jahreszahl' : null,
+              helperText: abgeschlossen
+                  ? 'Ein abgeschlossenes Jahr behält seine Jahreszahl'
+                  : jahrMitBescheid
+                      ? 'Für dieses Jahr ist ein Steuerbescheid eingetragen'
+                      : null,
+              helperStyle: abgeschlossen || jahrMitBescheid ? _hilfeGesperrt : null,
               helperMaxLines: 2,
             ),
             validator: _jahrPruefen,
+            // Zu jedem Jahr gehören eigene Bescheide.
+            onChanged: (_) => setState(() {}),
           ),
           _betragsfeld(_zinsen, 'Zinskosten Kredite', pflicht: false),
         ]),
@@ -924,15 +1126,20 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
           _betragsfeld(_schulden, 'Schulden'),
         ]),
         Formularzeile(felder: [
-          _betragsfeld(
-            _steuer,
-            'Steuer: Erstattung (+)',
-            pflicht: false,
-            negativ: true,
-            hilfe: bisher?.steuerVorlaeufig ?? false
-                ? '$minus · vorläufig – den Bescheid trägst du im Jahresblatt ein'
-                : minus,
-          ),
+          if (steuerGesperrt)
+            _steuerLautBescheid(jahr, archivsteuer)
+          else
+            _betragsfeld(
+              _steuer,
+              'Steuer: Erstattung (+)',
+              pflicht: false,
+              negativ: true,
+              hilfe: _steuerBeschaedigt
+                  ? '$_betragUngueltig – trag ihn neu ein'
+                  : bisher?.steuerVorlaeufig ?? false
+                      ? '$minus · vorläufig – den Bescheid trägst du im Jahresblatt ein'
+                      : minus,
+            ),
           _betragsfeld(
             _nebenkosten,
             'Nebenkosten: Guthaben (+)',
@@ -965,6 +1172,7 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
             decoration: const InputDecoration(labelText: 'Notiz'),
           ),
         ]),
+        if (fehler != null) _kleintext(context, fehler, fehler: true, unten: Mass.abstand20),
       ],
     );
   }
@@ -1174,6 +1382,22 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
       );
 }
 
+/// Die Erwartung von [jahr], sobald sie frisch gelesen ist.
+Future<Steuererwartung> _erwartungAbwarten(WidgetRef ref, int jahr) async {
+  final fertig = Completer<Steuererwartung>();
+  final abo = ref.listenManual(steuererwartungProvider(jahr), (_, neu) {
+    if (neu.isLoading || fertig.isCompleted) return;
+    neu.hasError
+        ? fertig.completeError(neu.error!, neu.stackTrace)
+        : fertig.complete(neu.requireValue);
+  }, fireImmediately: true);
+  try {
+    return await fertig.future;
+  } finally {
+    abo.close();
+  }
+}
+
 /// Nimmt nach einer Rückfrage den letzten Abschluss zurück. [context] ist der
 /// des Bildschirms – er lebt noch, wenn ein Blatt davor schon geschlossen ist.
 /// Gibt an, ob zurückgenommen wurde.
@@ -1209,6 +1433,9 @@ Future<bool> abschlussZuruecknehmen(BuildContext context, WidgetRef ref) async {
           'dann unter „Vermögen & Sparziele“.',
   ].join(' ');
 
+  final repository = ref.read(jahresabschlussRepositoryProvider);
+  // Schon während der Rückfrage geladen, wartet danach niemand.
+  final wach = ref.listenManual(steuererwartungProvider(j), (_, _) {});
   final bestaetigt = await rueckfrage(
     context,
     titel: 'Abschluss $j zurücknehmen?',
@@ -1216,9 +1443,12 @@ Future<bool> abschlussZuruecknehmen(BuildContext context, WidgetRef ref) async {
     bestaetigen: 'Zurücknehmen',
     kritisch: true,
   );
-  if (!bestaetigt) return false;
+  if (!bestaetigt || !context.mounted) {
+    wach.close();
+    return false;
+  }
   try {
-    await ref.read(jahresabschlussRepositoryProvider).abschlussZuruecknehmen();
+    await repository.abschlussZuruecknehmen(steuerErwartung: await _erwartungAbwarten(ref, j));
   } on KeineRuecknahme {
     nichtMehr();
     return false;
@@ -1231,6 +1461,8 @@ Future<bool> abschlussZuruecknehmen(BuildContext context, WidgetRef ref) async {
       ),
     ));
     return false;
+  } finally {
+    wach.close();
   }
   messenger.showSnackBar(SnackBar(
     duration: const Duration(seconds: 8),

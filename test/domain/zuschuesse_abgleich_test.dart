@@ -2,6 +2,8 @@
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:finanzplanung/data/seed/wohngeldtabellen.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
+import 'package:finanzplanung/domain/steuer/erklaerung.dart';
+import 'package:finanzplanung/domain/steuer/steuerschaetzung.dart';
 import 'package:finanzplanung/domain/zuschuesse/wohngeld.dart';
 import 'package:finanzplanung/domain/zuschuesse/zuschuesse.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -114,19 +116,29 @@ void main() {
         final name = erwartet['leistung'] as String;
         expect(z.leistung.bezeichnung, name);
         expect(z.statustext, erwartet['status'], reason: name);
+        // Gewollt anders als die Mappe. Sie rechnet 29 % von 470 € und zeigt den Betrag je
+        // Monat. Fonds sind aber nur bis 400 € gefördert, gerundet wird je Vertrag auf volle
+        // Euro, und ausgezahlt wird meist erst nach der Sperrfrist.
+        if (z.leistung == Leistung.sparzulage) {
+          expect(erwartet['jahr'], wie(136.3));
+          expect((z.monat, z.jahr, z.zusaetzlich), (null, 123, 0));
+          continue;
+        }
         expect(z.monat, erwartet['monat'] == null ? isNull : wie(erwartet['monat']), reason: name);
         expect(z.jahr, erwartet['jahr'] == null ? isNull : wie(erwartet['jahr']), reason: name);
         expect(z.zusaetzlich, wie(erwartet['zusaetzlich']), reason: name);
       }
 
-      expect(pruefung.zusaetzlichMoeglich, wie(soll['zusaetzlichMoeglich']));
-      // So übernimmt es das Dashboard (Zeile 81) …
-      expect(pruefung.zusaetzlichMoeglich, wie(soll['dashboard']));
-      // … und so nennt es die Spezifikation (Testfall 10: 63 €).
-      expect(pruefung.zusaetzlichMoeglich.round(), 63);
+      // Die Summe der Mappe ohne ihre Sparzulage: Riester 475 € und Prämie 140 € im Jahr.
+      expect(soll['zusaetzlichMoeglich'], wie(soll['dashboard']));
+      expect(
+        pruefung.zusaetzlichMoeglich,
+        wie((soll['zusaetzlichMoeglich'] as num) - 136.3 / 12),
+      );
+      expect(pruefung.zusaetzlichMoeglich, closeTo(51.25, 1e-9));
       expect(
         pruefung.zeilen.where((z) => z.zusaetzlich > 0).map((z) => z.leistung),
-        [Leistung.riester, Leistung.sparzulage, Leistung.wohnungsbaupraemie],
+        [Leistung.riester, Leistung.wohnungsbaupraemie],
       );
     });
 
@@ -242,6 +254,7 @@ void main() {
       Einkommensangaben person2 = const Einkommensangaben(),
       double zuVersteuerndesEinkommen = 15000,
       int arbeitnehmer = 1,
+      List<Einkommensgruppe>? erklaerungen,
       bool kindergeldBezogen = false,
       bool riesterGenutzt = false,
       double nettoeinkommen = 1700,
@@ -253,9 +266,14 @@ void main() {
           kinder: kinder,
           person1: person1,
           person2: person2,
-          zuVersteuerndesEinkommen: zuVersteuerndesEinkommen,
-          zusammenveranlagung: true,
-          arbeitnehmer: arbeitnehmer,
+          erklaerungen: erklaerungen ??
+              [
+                (
+                  zuVersteuerndesEinkommen: zuVersteuerndesEinkommen,
+                  koepfe: 2,
+                  arbeitnehmer: arbeitnehmer,
+                ),
+              ],
           kindergeldBezogen: kindergeldBezogen,
           riesterGenutzt: riesterGenutzt,
           nettoeinkommen: nettoeinkommen,
@@ -289,15 +307,19 @@ void main() {
       expect(p.zeile(Leistung.sozialtarife).statustext, '● vor Ort prüfen');
 
       final riester = (175 + 2 * 300) / 12;
-      final sparzulage = 470 * 0.29 / 12;
       final praemie = 700 * 0.1 * 2 / 12;
       expect(
         p.zusaetzlichMoeglich,
         closeTo(
-          p.wohngeld.betrag + p.kinderzuschlag + 2 * 259 + riester + sparzulage + praemie,
+          p.wohngeld.betrag + p.kinderzuschlag + 2 * 259 + riester + praemie,
           1e-9,
         ),
       );
+      // Die Sparzulage ist möglich, aber keine Einnahme im Monat.
+      final sparzulage = p.zeile(Leistung.sparzulage);
+      expect((sparzulage.statustext, sparzulage.jahr), ('● möglich', 123));
+      expect(sparzulage.monat, isNull);
+      expect(sparzulage.zusaetzlich, 0);
     });
 
     test('was schon bezogen oder genutzt wird, zählt nicht als zusätzlich', () {
@@ -329,7 +351,9 @@ void main() {
       final p = pruefe(miete, grundlagen(arbeitnehmer: 0));
       expect(p.zeile(Leistung.riester).status, Zuschussstatus.entfaellt);
       expect(p.zeile(Leistung.riester).jahr, 0);
-      expect(p.zeile(Leistung.sparzulage).status, Zuschussstatus.entfaellt);
+      final sparzulage = p.zeile(Leistung.sparzulage);
+      expect(sparzulage.status, Zuschussstatus.entfaellt);
+      expect((sparzulage.monat, sparzulage.jahr), (null, 0));
       expect(p.zeile(Leistung.wohnungsbaupraemie).statustext, '● möglich');
     });
 
@@ -339,6 +363,171 @@ void main() {
       expect(mit(70000.01).zeile(Leistung.wohnungsbaupraemie).statustext, '✖ Einkommen zu hoch');
       expect(mit(80000).zeile(Leistung.sparzulage).statustext, '● möglich');
       expect(mit(80000.01).zeile(Leistung.sparzulage).statustext, '✖ Einkommen zu hoch');
+    });
+
+    /// Status, Betrag im Monat und im Jahr und was zusätzlich zählt.
+    (String, double?, double?, double) kurz(Zuschusspruefung p, Leistung leistung) {
+      final z = p.zeile(leistung);
+      return (z.statustext, z.monat, z.jahr, z.zusaetzlich);
+    }
+
+    test('Sparzulage: je Arbeitnehmer 80 € für Fonds und 43 € fürs Bausparen', () {
+      expect(pruefe(miete).fondsHoechstbetrag, 400);
+      for (final (arbeitnehmer, jahr) in [(1, 123.0), (2, 246.0)]) {
+        expect(
+          kurz(pruefe(miete, grundlagen(arbeitnehmer: arbeitnehmer)), Leistung.sparzulage),
+          ('● möglich', null, jahr, 0),
+        );
+      }
+
+      // Jeder Vertrag wird für sich auf volle Euro aufgerundet.
+      Zuschusspruefung mitWerten(Map<String, double> werte) => Zuschusspruefung.berechne(
+            eingaben: miete,
+            grundlagen: grundlagen(),
+            parameter: Parametersatz(2026, {
+              for (final p in steuerparameter2026) p.schluessel: werte[p.schluessel] ?? p.wert,
+            }),
+          );
+      expect(mitWerten({'P_VLFonds': 0.2001}).zeile(Leistung.sparzulage).jahr, 81 + 43);
+      // Der Parameter gilt nur fürs Bausparen: 9 % von 500 € sind genau 45 €.
+      expect(mitWerten({'P_VLMax': 500}).zeile(Leistung.sparzulage).jahr, 80 + 45);
+    });
+
+    group('zwei Erklärungen', () {
+      Zuschusspruefung mit(double zvE1, double zvE2, {int an1 = 1, int an2 = 1}) => pruefe(
+            miete,
+            grundlagen(erklaerungen: [
+              (zuVersteuerndesEinkommen: zvE1, koepfe: 1, arbeitnehmer: an1),
+              (zuVersteuerndesEinkommen: zvE2, koepfe: 1, arbeitnehmer: an2),
+            ]),
+          );
+
+      test('jede Person wird mit ihrem eigenen Einkommen geprüft', () {
+        // Zusammen lägen sie mit 61.000 € über beiden Grenzen.
+        final eine = mit(41000, 20000);
+        expect(
+          kurz(eine, Leistung.sparzulage),
+          ('● möglich für eine Person', null, 123, 0),
+        );
+        expect(
+          kurz(eine, Leistung.wohnungsbaupraemie),
+          ('● möglich für eine Person', 70 / 12, 70, 70 / 12),
+        );
+        expect(kurz(mit(20000, 41000), Leistung.sparzulage), kurz(eine, Leistung.sparzulage));
+
+        final beide = mit(30000, 20000);
+        expect(kurz(beide, Leistung.sparzulage), ('● möglich', null, 246, 0));
+        expect(
+          kurz(beide, Leistung.wohnungsbaupraemie),
+          ('● möglich', 140 / 12, 140, 140 / 12),
+        );
+
+        final keine = mit(41000, 50000);
+        expect(kurz(keine, Leistung.sparzulage), ('✖ Einkommen zu hoch', null, 246, 0));
+        expect(
+          kurz(keine, Leistung.wohnungsbaupraemie),
+          ('✖ Einkommen zu hoch', 140 / 12, 140, 0),
+        );
+        // Riester zählt beide Arbeitnehmer, unabhängig vom Einkommen.
+        expect(keine.zeile(Leistung.riester).jahr, 2 * 175 + 2 * 300);
+      });
+
+      test('genau auf der Grenze ist es noch möglich', () {
+        expect(mit(40000, 90000).zeile(Leistung.sparzulage).jahr, 123);
+        expect(
+          mit(40000.01, 90000).zeile(Leistung.sparzulage).statustext,
+          '✖ Einkommen zu hoch',
+        );
+        expect(mit(35000, 90000).zeile(Leistung.wohnungsbaupraemie).jahr, 70);
+        expect(
+          mit(35000.01, 90000).zeile(Leistung.wohnungsbaupraemie).statustext,
+          '✖ Einkommen zu hoch',
+        );
+      });
+
+      test('bei der Sparzulage zählt nur, wer Arbeitnehmer ist', () {
+        // Der Rentner unter der Grenze macht sie für den anderen nicht möglich.
+        expect(
+          kurz(mit(45000, 15000, an2: 0), Leistung.sparzulage),
+          ('✖ Einkommen zu hoch', null, 123, 0),
+        );
+        // Der einzige Arbeitnehmer erfüllt sie: kein Zusatz „für eine Person“.
+        expect(
+          kurz(mit(30000, 90000, an2: 0), Leistung.sparzulage),
+          ('● möglich', null, 123, 0),
+        );
+        expect(
+          mit(30000, 20000, an1: 0, an2: 0).zeile(Leistung.sparzulage).status,
+          Zuschussstatus.entfaellt,
+        );
+      });
+    });
+
+    group('Grundlagen aus der Steuerschätzung', () {
+      Zuschussgrundlagen aus(
+        Steuerform form,
+        (String, String) personenstatus, {
+        Personenangaben person2 = const Personenangaben(),
+      }) =>
+          Zuschussgrundlagen.aus(
+            steuer: Steuerschaetzung.berechne(
+              haushalt: Haushaltsangaben(steuerjahr: 2026, form: form),
+              person1: const Personenangaben(bruttolohn: 30000),
+              person2: person2,
+              belege: const [],
+              parameter: parameter,
+            ),
+            rente: rentenplanungAus(mappe),
+            personenstatus: personenstatus,
+            einnahmen: const [],
+            belegkategorien: const [],
+            kredite: const [],
+          );
+      const beide = (statusArbeitnehmer, statusArbeitnehmer);
+      // 30.000 € abzüglich 1.230 € und 36 € je Person der Erklärung.
+      const zvE = 30000.0 - 1230 - 36;
+
+      test('eine Gruppe je Erklärung, auch wenn sie in der Schätzung nicht zählt', () {
+        for (final form in [Steuerform.unverheiratet, Steuerform.einzeln]) {
+          final g = aus(form, beide);
+          expect(g.erklaerungen, [
+            (zuVersteuerndesEinkommen: zvE, koepfe: 1, arbeitnehmer: 1),
+            (zuVersteuerndesEinkommen: 0.0, koepfe: 1, arbeitnehmer: 1),
+          ]);
+          expect(g.arbeitnehmer, 2);
+          expect(pruefe(miete, g).zeile(Leistung.wohnungsbaupraemie).jahr, 140);
+        }
+        expect(aus(Steuerform.zusammen, beide).erklaerungen, [
+          (zuVersteuerndesEinkommen: zvE - 36, koepfe: 2, arbeitnehmer: 2),
+        ]);
+      });
+
+      test('der Status gehört zur Person ihrer Erklärung', () {
+        List<int> arbeitnehmer(Steuerform form, (String, String) status) =>
+            [for (final e in aus(form, status).erklaerungen) e.arbeitnehmer];
+        const erste = (statusArbeitnehmer, 'Rentner');
+        const zweite = ('Rentner', statusArbeitnehmer);
+        expect(arbeitnehmer(Steuerform.unverheiratet, erste), [1, 0]);
+        expect(arbeitnehmer(Steuerform.unverheiratet, zweite), [0, 1]);
+        expect(arbeitnehmer(Steuerform.zusammen, zweite), [1]);
+        expect(arbeitnehmer(Steuerform.allein, erste), [1]);
+        expect(arbeitnehmer(Steuerform.allein, zweite), [0]);
+      });
+
+      test('eine Person allein: Person 2 zählt nirgends mit', () {
+        final g = aus(
+          Steuerform.allein,
+          beide,
+          person2: const Personenangaben(bruttolohn: 90000),
+        );
+        expect(g.erklaerungen, [
+          (zuVersteuerndesEinkommen: zvE, koepfe: 1, arbeitnehmer: 1),
+        ]);
+        final p = pruefe(miete, g);
+        expect(kurz(p, Leistung.sparzulage), ('● möglich', null, 123, 0));
+        expect(p.zeile(Leistung.wohnungsbaupraemie).jahr, 70);
+        expect(p.zeile(Leistung.riester).jahr, 175);
+      });
     });
 
     test('Alleinerziehende: Freibetrag, Entlastungsbetrag und niedrigeres Mindesteinkommen', () {
@@ -415,7 +604,7 @@ void main() {
       final g = Zuschussgrundlagen.aus(
         steuer: steuerschaetzungAus(mappe),
         rente: rentenplanungAus(mappe),
-        personenstatus: const ['Rentner', 'Rentner mit Job'],
+        personenstatus: const ('Rentner', 'Rentner mit Job'),
         einnahmen: const [
           (kategorie: 'Gehalt', monatlich: 2000),
           (kategorie: 'Sonstiges', monatlich: 500),

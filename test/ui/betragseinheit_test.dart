@@ -159,6 +159,7 @@ void main() {
       TextEditingController controller, {
       String? hilfe,
       bool leerErlaubt = false,
+      bool begrenzt = false,
     }) async {
       final formular = GlobalKey<FormState>();
       await tester.pumpWidget(MaterialApp(
@@ -173,6 +174,7 @@ void main() {
                 bezeichnung: 'Bruttokaltmiete im Monat',
                 hilfe: hilfe,
                 leerErlaubt: leerErlaubt,
+                begrenzt: begrenzt,
               ),
             ),
           ),
@@ -314,6 +316,35 @@ void main() {
       expect(await fehler(''), 'Bitte eine Zahl angeben');
       expect(await fehler('1.200'), isNull);
       expect(Betragsfeld.wert(c), closeTo(100, 1e-9));
+    });
+
+    testWidgets('zu groß ist ein begrenzter Betrag in jeder Einheit, ein anderer nie',
+        (tester) async {
+      const zuGross = 'Die Zahl ist zu groß';
+      Future<String?> fehler(BetragController c, String text, {bool begrenzt = true}) async {
+        final formular = await zeige(tester, c, begrenzt: begrenzt);
+        await tester.enterText(feld, text);
+        formular.currentState!.validate();
+        await tester.pump();
+        return _dekoration(tester, feld).errorText;
+      }
+
+      BetragController im(Betragseinheit eingabe) {
+        final c = BetragController(gespeichert: Betragseinheit.monat);
+        if (c.eingabe != eingabe) c.wechsle();
+        return c;
+      }
+
+      // Im Monat 100 Billionen sind im Jahr 1.200 Billionen.
+      expect(await fehler(im(Betragseinheit.monat), '100.000.000.000.000'), zuGross);
+      expect(await fehler(im(Betragseinheit.monat), '83.333.333.333.333'), isNull);
+      expect(await fehler(im(Betragseinheit.jahr), '1.000.000.000.000.000'), zuGross);
+      expect(await fehler(im(Betragseinheit.jahr), '999.999.999.999.999'), isNull);
+      expect(await fehler(im(Betragseinheit.monat), '9' * 320), zuGross);
+      expect(
+        await fehler(im(Betragseinheit.monat), '100.000.000.000.000', begrenzt: false),
+        isNull,
+      );
     });
 
     testWidgets('ein leeres Feld ist mit „leer erlaubt“ gültig', (tester) async {

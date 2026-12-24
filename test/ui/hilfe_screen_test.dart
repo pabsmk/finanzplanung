@@ -5,6 +5,9 @@ import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/app/version.dart';
 import 'package:finanzplanung/data/db/datenbank.dart' show AppDatenbank, KontenCompanion;
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/steuer/erklaerung.dart';
+import 'package:finanzplanung/domain/termine/termine.dart' show inVorschau, rueckschauTage;
 import 'package:finanzplanung/ui/hilfe/hilfethemen.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
@@ -175,6 +178,13 @@ const _sicherungVorTerminen = 'Eine Sicherung aus einer Version vor 1.8.0 kennt 
     'Termine: Danach sind Haken an Terminen, Wiederholungen und Notizen eigener Termine nicht mehr '
     'da, und die Erinnerungen gelten wieder für alle Gruppen gleich.';
 
+const _sicherungVorErklaerungen = 'Eine Sicherung aus einer Version vor 1.9.0 kennt keine Abgaben '
+    'und Bescheide deiner Steuererklärungen: Danach sind sie, die Fristen, die je Steuerjahr '
+    'festgehaltenen Angaben zu Haushalt und Personen und das Festhalten der § 35a-Beträge nicht '
+    'mehr da; ein Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als abgegeben. '
+    'Prüfe danach im Modul Steuer, ob die Angabe zu gemeinsamer oder eigener Erklärung noch '
+    'stimmt.';
+
 const _verknuepfungen = 'Seit 1.7.1 meldet es auch ein Konto, das mit mehreren '
     'Vermögenspositionen verknüpft ist; „Verknüpfung entfernen“ lässt es an der ersten. Auch '
     'dafür öffnet es sich nicht von selbst.';
@@ -185,7 +195,7 @@ const _wegZurueck = 'Zurück zu einer älteren Version: Hat das Update die Daten
     'umgestellt – so von 1.7.0 auf 1.7.1 –, öffnet die ältere Version deine Daten, wie sie sind; '
     'an der Datei ist nichts zu tun. Führ in 1.7.0 dann unter „Daten prüfen“ keine geteilten '
     'Ausgaben zusammen: Es beachtet ihre Zielkonten nicht, sie gingen verloren. Hat das Update '
-    'umgestellt – so von 1.7.0 oder 1.7.1 auf 1.8.0 –, öffnet die ältere Version die Datei nicht, '
+    'umgestellt – so von 1.8.0 oder 1.8.1 auf 1.9.0 –, öffnet die ältere Version die Datei nicht, '
     'sondern meldet, dass die Datenbank aus einer neueren Version stammt. Zurück geht es dann nur '
     'von Hand: Schließ die App, benenne finanzplanung.sqlite im '
     'Datenordner um und gib der Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…) den '
@@ -277,6 +287,149 @@ const _vorlaeufigeWerte = 'Werte, deren Rechtsgrundlage beim Erscheinen der Vers
     'beschlossen war, trägt die App als „vorläufig“ ein; ein späteres Update bestätigt oder '
     'berichtigt sie. Danach zeigt die App die Übersicht der Werte einmal von selbst – mit dem, was '
     'jetzt feststeht, berichtigt oder neu ist.';
+
+// Das Thema zur Steuererklärung, Absatz für Absatz, und die Sätze dazu in anderen Themen.
+
+const _erklaerungKarte = 'Das Modul „Steuer“ schätzt grob, was bei der Steuererklärung '
+    'herauskommt; maßgeblich ist der Bescheid. Die Karte „Steuererklärung“ zeigt für jedes Jahr, '
+    'wie weit du bist: offen, abgegeben, Bescheid da oder keine Erklärung – bei zwei Erklärungen '
+    'für jede Person einzeln.';
+
+const _erklaerungArt = 'Unter „Haushalt ändern“ wählst du die Art der Erklärung: verheiratet oder '
+    'verpartnert mit einer gemeinsamen Erklärung, verheiratet oder verpartnert mit je einer '
+    'eigenen, nicht verheiratet mit je einer eigenen oder nur eine Person. Solange du nichts '
+    'wählst, rechnet die App mit einer gemeinsamen Erklärung wie bei Verheirateten. Ist die '
+    'Zusammenveranlagung von früher ausgeschaltet, nimmt sie die Art aus deinen Angaben an und '
+    'sagt das. Die Wahl der Veranlagung selbst triffst du in der Erklärung; die App sagt nicht, '
+    'was günstiger ist.';
+
+const _erklaerungHaelfte = 'Bei zwei Erklärungen rechnet die App jede Person für sich: Tarif, '
+    'Pauschbeträge und Grenzen gelten je Person. Gemeinsam erfasste Belege zählen je zur Hälfte, '
+    'ebenso Kapitalerträge und einbehaltene Steuer, solange du sie nicht je Person einträgst. Das '
+    'ist eine Annahme: Beim Finanzamt zählt, wer die Kosten schuldet und getragen hat. Willst du '
+    'es genauer, ordne den Beleg einer Person zu. Ist für eine Person selbst nichts eingetragen, '
+    'zählt ihre Erklärung nicht; die App nennt dann, welcher Teil gemeinsamer Belege und '
+    'Kapitalerträge nicht eingerechnet ist. Lebst du allein, zählen gemeinsam erfasste Belege '
+    'ganz.';
+
+const _erklaerungAbgabe = 'Mit „Abgabe eintragen“ hält die App die Schätzung dieses Tages fest. '
+    'Trägst du später den Bescheid ein, vergleicht sie beides. Gibst du für ein Jahr nichts ab, '
+    'wähl „Keine Erklärung“.';
+
+const _erklaerungBescheid = 'Vom Bescheid brauchst du nur Datum und Ergebnis, alles andere kannst '
+    'du weglassen. Das Ende der Einspruchsfrist schätzt die App aus dem Datum. Maßgeblich ist die '
+    'Rechtsbehelfsbelehrung deines Bescheids, und der Einspruch muss an diesem Tag beim Finanzamt '
+    'sein. Auch wenn du Einspruch einlegst, musst du eine Nachzahlung zunächst zahlen, außer das '
+    'Finanzamt setzt die Zahlung auf Antrag aus. Mit ELSTER-Konto kommt der Bescheid ab 2027 meist '
+    'elektronisch: Dann zählt der Tag, an dem er bereitgestellt wurde, auch wenn du ihn später '
+    'öffnest. Für Steuerjahre vor 2026 kannst du einen Bescheid nachtragen; „Abgabe eintragen“, '
+    '„Keine Erklärung“, Fristen und Termine gibt es dafür nicht.';
+
+const _erklaerungPflicht = 'Ob du abgeben musst, prüft die App nur mit den Angaben, die sie kennt. '
+    'Findet sie keinen Grund, kann trotzdem eine Abgabepflicht bestehen, zum Beispiel weil das '
+    'Finanzamt dich zur Abgabe auffordert. Gebt ihr als Ehegatten oder Lebenspartner getrennt ab, '
+    'nimmt sie vorsichtshalber für beide eine Pflicht an. Die Steuerklasse V, VI oder IV mit '
+    'Faktor zählt schon, wenn sie nur einen Monat galt. Betriebsrenten mit Lohnsteuerabzug und '
+    'Pensionen unterscheidet die App nicht von anderen Renten. Unter „Frist und Abgabepflicht“ '
+    'steht, was sie nicht prüft; dort legst du auch selbst fest, ob die Abgabe Pflicht oder '
+    'freiwillig ist – etwa bei einer Betriebsrente, von der Lohnsteuer abgeht. Im Zweifel gilt, '
+    'was das Finanzamt schreibt.';
+
+const _erklaerungFrist = 'Fällt eine Frist auf ein Wochenende oder einen bundesweiten Feiertag, '
+    'nennt die App den nächsten Werktag. Regionale Feiertage kennt sie nicht; sie können die Frist '
+    'noch einen Werktag verschieben. Die längere Frist mit Beratung gilt nur, wenn du die Beratung '
+    'wirklich beauftragt hast. Nennt dir das Finanzamt ein anderes Datum, trag es unter „Frist und '
+    'Abgabepflicht“ ein; es ersetzt die Frist der App. Eine Verlängerung gilt erst, wenn das '
+    'Finanzamt sie bewilligt hat. Bei verspäteter Abgabe kann das Finanzamt einen Zuschlag '
+    'festsetzen, bei später Abgabe können Zinsen dazukommen; beides rechnet die App nicht.';
+
+const _erklaerungLohn = 'Fehlt die Lohnsteuerbescheinigung noch, übernimmst du im Lohn-Dialog die '
+    'Werte des Vorjahres. Ist sie da, trägst du ihre Werte ein und nimmst das Häkchen „Vorläufig, '
+    'bis die Lohnsteuerbescheinigung da ist“ weg; bis dahin steht „vorläufiger Lohn“ an der '
+    'Schätzung. Lohnersatz wie Elterngeld oder Krankengeld ist steuerfrei, erhöht aber den '
+    'Steuersatz auf das übrige Einkommen. Die Schätzung enthält diesen Effekt nicht; deine '
+    'tatsächliche Steuer fällt damit meist höher aus. Auch Kinderfreibeträge und den '
+    'Altersentlastungsbetrag rechnet die App nicht.';
+
+const _erklaerungHoechstbetraege = 'Bei zwei Erklärungen rechnet die App § 35a, Kinderbetreuung '
+    'und Schulgeld je Person mit höchstens dem halben Höchstbetrag. Auch das ist eine Annahme. '
+    'Nicht verheiratete Paare können dem Finanzamt beim Höchstbetrag nach § 35a gemeinsam eine '
+    'andere Aufteilung anzeigen; bei Einzug oder Auszug im Laufe des Jahres können andere '
+    'Höchstbeträge gelten. Für Ehegatten mit getrennten Erklärungen ist die Hälfte eine '
+    'vorsichtige Annahme. Bar bezahlte Rechnungen zählen nicht. § 35a und die Förderung einer '
+    'energetischen Sanierung (§ 35c) schließen sich für dieselbe Maßnahme aus.';
+
+const _erklaerungNebenkosten = 'Die § 35a-Beträge der Nebenkostenabrechnung erscheinen von selbst '
+    'als Belege in dem Jahr, in dem du die Abrechnung bekommen hast; ohne dieses Datum zählen sie '
+    'in keinem Jahr. Halte sie in „Zähler & Nebenkosten“ mit „§ 35a für … festhalten“ fest, bevor '
+    'du die nächste Abrechnung einträgst. Mit der Abgabe oder dem Bescheid für dieses Jahr '
+    'geschieht das von selbst. Fehlt das Datum, heißt der Knopf „§ 35a festhalten“, und du wählst '
+    'das Steuerjahr selbst: ein Jahr des Abrechnungszeitraums oder, sobald es begonnen hat, das '
+    'Jahr danach. Eine Vorgabe gibt es dann nicht. Laufende Leistungen wie Reinigung darfst du '
+    'auch im Jahr der Vorauszahlungen ansetzen, aber nie doppelt. Festgehaltene Belege kannst du '
+    'ändern, einer Person zuordnen oder löschen; ein gelöschter Betrag zählt in keinem Jahr mehr, '
+    'und die App legt ihn nicht wieder an. „Festhalten lösen“ löscht die festgehaltenen Belege; '
+    'danach zählen wieder die Beträge der Abrechnung. Hat die Abrechnung § 35a-Beträge oder sind '
+    'schon welche festgehalten und änderst du einen eingetragenen Zeitraum oder Zugang, fragt die '
+    'App, ob es eine neue Abrechnung ist: Dann setzt sie die Kosten auf 0 € und nimmt deinen '
+    'Anteil als Vorjahr – außer die neuen Kosten stehen schon da. Sonst fragt sie nicht, und die '
+    'bisherigen Kosten bleiben stehen.';
+
+const _erklaerungHaushalt = 'Abgabe, Bescheid oder „Keine Erklärung“ halten die Angaben des Jahres '
+    'fest: Art der Erklärung, Kinderzahl, Status und Kirchensteuer. Änderst du sie später in den '
+    'Einstellungen oder unter „Haushalt ändern“ mit „Ab jetzt“, bleibt dieses Jahr, wie es war – '
+    'auch wenn du die Abgabe zurücknimmst. Ob es eine oder zwei Erklärungen sind, änderst du für '
+    'dieses Jahr erst wieder, wenn du den Eintrag in der Karte zurückgenommen hast. Für andere '
+    'frühere Jahre fragt die App, welche die bisherigen Angaben behalten sollen. Rente und '
+    'Versicherungscheck rechnen immer mit den Angaben von heute.';
+
+const _erklaerungTermine = 'Offene Erklärungen stehen ab dem Steuerjahr 2026 mit ihrer Frist '
+    'unter „Termine & Fristen“, sobald sie in die gewählte Vorschau fällt und bis 30 Tage danach. '
+    'Nach dem Bescheid kommen „Steuerbescheid … prüfen“ und eine Nachzahlung dazu. Auf Wunsch '
+    'übernimmt die App das Ergebnis des Bescheids als einmaligen Posten in den Jahresplan; der '
+    'eigene Termin zur Nachzahlung entfällt dann. Ein archiviertes Jahr übernimmt das Ergebnis, '
+    'sobald für jede erwartete Erklärung ein Bescheid eingetragen oder „Keine Erklärung“ gewählt '
+    'ist. Steht dort schon ein anderes endgültiges Ergebnis, das nicht aus den Bescheiden stammt, '
+    'fragt die App vorher, ob sie es ersetzen soll; mit „So lassen“ bleibt es stehen.';
+
+const _fristenDerErklaerung = 'Fristen der Steuererklärung stehen ab dem Steuerjahr 2026 für jedes '
+    'Jahr in der Liste, für das noch eine Erklärung offen ist, sobald sie in die gewählte '
+    'Vorschau fallen – auch wenn im Modul „Steuer“ ein anderes Jahr gewählt ist. Ihr Häkchen '
+    'trägt den Tag als „Abgegeben am“ im Modul „Steuer“ ein. Zurücknehmen lässt sich das, solange '
+    'kein Bescheid eingetragen ist. Ohne Haken verschwindet die Frist 30 Tage nach ihrem Datum '
+    'aus dieser Liste; im Modul „Steuer“ bleibt die Erklärung offen. Mit dem Bescheid kommt '
+    '„Steuerbescheid … prüfen“ dazu, bei einer Nachzahlung auch „Steuernachzahlung …“, solange '
+    'kein einmaliger Posten mit passendem Betrag und Tag dafür eingetragen ist. „Steuerbescheid … '
+    'prüfen“ verschwindet am Tag nach dem Ende der geschätzten Einspruchsfrist. Die Tage sind '
+    'geschätzt: Maßgeblich sind der Bescheid und seine Rechtsbehelfsbelehrung. Berücksichtigt '
+    'sind Wochenenden und die bundesweiten Feiertage. Gilt bei dir an diesem Tag ein regionaler '
+    'Feiertag, kann die Frist einen Werktag später enden.';
+
+const _sparzulage = 'Die Arbeitnehmersparzulage nennt „Zuschüsse“ nur als Höchstbetrag im Jahr, '
+    'zusammen für alle Arbeitnehmer; steht dort „möglich für eine Person“, ist es der Betrag für '
+    'diese Person. Es gibt sie auf Antrag beim Finanzamt, ausgezahlt meist erst nach der '
+    'Sperrfrist. Der Parameter mit 470 € gilt fürs Bausparen, für Fonds sind es höchstens 400 €. '
+    'Vermögenswirksame Leistungen, für die es Sparzulage gibt, zählen bei der Wohnungsbauprämie '
+    'nicht mit.';
+
+const _vorlaeufigBis = 'Die Steuer bleibt „vorläufig“, bis im Modul „Steuer“ oder im Jahresblatt '
+    'jeder erwartete Bescheid eingetragen ist, die Nebenkosten, bis du im Jahresblatt das Ergebnis '
+    'laut Abrechnung einträgst – so lange erinnert das Dashboard daran.';
+
+const _erklaerung = [
+  _erklaerungKarte,
+  _erklaerungArt,
+  _erklaerungHaelfte,
+  _erklaerungAbgabe,
+  _erklaerungBescheid,
+  _erklaerungPflicht,
+  _erklaerungFrist,
+  _erklaerungLohn,
+  _erklaerungHoechstbetraege,
+  _erklaerungNebenkosten,
+  _erklaerungHaushalt,
+  _erklaerungTermine,
+];
 
 /// Gibt dem einzigen Konto einer neuen Datenbank einen Anfangsstand.
 Future<void> _mitAnfangsstand(AppDatenbank db) => db.update(db.konten).write(KontenCompanion(
@@ -670,7 +823,7 @@ void main() {
         'Ohne Haken verschwinden sie 30 Tage nach ihrem Datum aus dieser Liste;',
         'im Jahresplan stehen sie weiter als „Überfällig“.',
         'Was schon vor dem Update fällig war, gilt als erledigt und steht hier nicht.',
-        'Das Abhaken der Steuererklärung blättert das Steuerjahr nicht weiter.',
+        '$_fristenDerErklaerung\n\n',
         'monatlich, vierteljährlich, halbjährlich, jährlich, alle 2 Jahre oder alle … Monate',
         'gilt der Monatsletzte (aus dem 31.01. wird der 28.02., danach wieder der 31.03.)',
         'Die Liste zeigt je Reihe den nächsten Termin; verstrichene Termine der letzten 30 Tage '
@@ -1004,7 +1157,8 @@ void main() {
         contains('oder löschst sie. $_gezahltVon Die Vertragsliste'),
       );
       final daten = thema('Daten, Sicherung und Updates').text;
-      expect(daten, contains('liegen. $_sicherungVorKonten $_sicherungVorTerminen\n\n'));
+      expect(daten, contains('liegen. $_sicherungVorKonten $_sicherungVorTerminen '
+          '$_sicherungVorErklaerungen\n\n'));
       // Die Meldung zu verknüpften Konten steht seitdem zwischen den Meldungen
       // und dem Weg zurück zu einer älteren Version.
       expect(daten, contains('nicht von selbst. $_neueMeldungen $_verknuepfungen Zurück zu einer'));
@@ -1017,7 +1171,7 @@ void main() {
       expect(daten, contains('Zurück zu einer älteren Version: Hat das Update die Datenbank nicht '
           'umgestellt'));
       expect(daten, contains('an der Datei ist nichts zu tun.'));
-      expect(daten, contains('Hat das Update umgestellt – so von 1.7.0 oder 1.7.1 auf 1.8.0 –, '
+      expect(daten, contains('Hat das Update umgestellt – so von 1.8.0 oder 1.8.1 auf 1.9.0 –, '
           'öffnet die ältere Version die Datei nicht'));
       expect(daten, contains('Zurück geht es dann nur von Hand:'));
       expect(daten, contains('Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…)'));
@@ -1081,14 +1235,131 @@ void main() {
       // Weg zurück zu einer älteren Version.
       final alle = [...hilfethemen.map((t) => t.text), hilfeUebertraege, hilfeKontenImPlan,
           hilfeKontenImAbschluss].join('\n\n');
-      expect('1.7.1'.allMatches(alle), hasLength(3));
+      expect('1.7.1'.allMatches(alle), hasLength(2));
       expect(alle, contains('Seit 1.7.1 meldet es auch'));
       expect(alle, contains('so von 1.7.0 auf 1.7.1 –,'));
       expect('1.8.0'.allMatches(alle), hasLength(2));
       expect(alle, contains('Sicherung aus einer Version vor 1.8.0 kennt'));
-      expect(alle, contains('so von 1.7.0 oder 1.7.1 auf 1.8.0 –,'));
-      // Den Weg zurück von der jetzigen Version nennt nur die README.
-      expect('1.8.1'.allMatches(alle), isEmpty);
+      expect('1.8.1'.allMatches(alle), hasLength(1));
+      expect('1.9.0'.allMatches(alle), hasLength(2));
+      expect(alle, contains('Sicherung aus einer Version vor 1.9.0 kennt'));
+      expect(alle, contains('so von 1.8.0 oder 1.8.1 auf 1.9.0 –,'));
+    });
+
+    test('das Thema zur Steuererklärung steht hinter dem Jahreswechsel, mit seinen Modulen', () {
+      expect(hilfethemen, hasLength(12));
+      expect(hilfethemen[8].titel, 'Jahreswechsel und Archiv');
+      expect(hilfethemen[9].titel, 'Steuererklärung');
+      expect(hilfethemen[9].module, [Modul.steuer, Modul.termine, Modul.zaehler]);
+      expect(hilfethemen[10].titel, 'Daten, Sicherung und Updates');
+    });
+
+    test('das Thema zur Steuererklärung hat alle Absätze in ihrer Reihenfolge', () {
+      expect(hilfethemen[9].text.split('\n\n'), _erklaerung);
+    });
+
+    test('unter „Steuererklärung“ stehen Bescheid, Abgabe und § 35a mit ihren Vorbehalten', () {
+      final text = hilfethemen[9].text;
+      for (final begriff in [
+        'Bescheid',
+        'Abgabe',
+        '§ 35a',
+        'maßgeblich ist der Bescheid',
+        'Maßgeblich ist die Rechtsbehelfsbelehrung',
+        'die App sagt nicht, was günstiger ist',
+        'kann trotzdem eine Abgabepflicht bestehen',
+        'Das ist eine Annahme',
+        'Regionale Feiertage kennt sie nicht',
+      ]) {
+        expect(text, contains(begriff));
+      }
+    });
+
+    test('was die Hilfe zu Art, Vorschau und Nebenkosten sagt, tut die App auch', () {
+      final text = hilfethemen[9].text;
+
+      // Ohne jede Wahl gilt eine gemeinsame Erklärung, und zwar nicht als Annahme.
+      Formergebnis form({required bool zusammen}) => steuerformFuer(
+            festgehalten: null,
+            zusammenveranlagung: zusammen,
+            haushaltsform: '',
+            person2Benutzt: true,
+          );
+      expect(form(zusammen: true), (form: Steuerform.zusammen, angenommen: false));
+      expect(form(zusammen: false).angenommen, isTrue);
+      expect(text, contains('Solange du nichts wählst, rechnet die App mit einer gemeinsamen'));
+
+      // Eine offene Frist verlässt die Liste, die Erklärung bleibt offen.
+      final frist = DateTime.utc(2027, 8, 2);
+      bool inListe(DateTime stichtag) =>
+          inVorschau(frist, stichtag: stichtag, horizontMonate: 12);
+      expect(inListe(DateTime.utc(2027, 9, 1)), isTrue);
+      expect(inListe(DateTime.utc(2027, 9, 2)), isFalse);
+      expect(text, contains('und bis $rueckschauTage Tage danach'));
+
+      // Ohne Zugang steht das Jahr nach dem Zeitraum erst zur Wahl, wenn es begonnen hat.
+      List<int> jahre(int stichtagjahr) => steuerjahreZurWahl(
+            von: DateTime.utc(2025),
+            bis: DateTime.utc(2025, 12, 31),
+            stichtagjahr: stichtagjahr,
+          );
+      expect(jahre(2025), [2025]);
+      expect(jahre(2026), [2025, 2026]);
+      expect(text, contains('oder, sobald es begonnen hat, das Jahr danach'));
+
+      // Nach einer neuen Abrechnung fragt die App nur, wenn etwas verloren gehen könnte.
+      bool fraglich({required bool hatBetraege, DateTime? zugang}) => neueAbrechnungFraglich(
+            alt: (von: null, bis: null, zugang: zugang),
+            neu: (von: null, bis: null, zugang: DateTime(2027, 10, 15)),
+            festgehalten: false,
+            hatBetraege: hatBetraege,
+          );
+      expect(fraglich(hatBetraege: true, zugang: DateTime(2026, 10, 15)), isTrue);
+      expect(fraglich(hatBetraege: false, zugang: DateTime(2026, 10, 15)), isFalse);
+      expect(fraglich(hatBetraege: true), isFalse);
+      expect(text, contains('und änderst du einen eingetragenen Zeitraum oder Zugang'));
+    });
+
+    test('kein Thema verneint die Pflicht zur Abgabe oder rät zu einer Art der Erklärung', () {
+      for (final thema in hilfethemen) {
+        final text = thema.text.toLowerCase();
+        for (final falsch in ['keine pflicht', 'keine abgabepflicht', 'nicht abgeben musst',
+            'lohnt sich', 'empfehl', 'besser gemeinsam', 'besser getrennt']) {
+          expect(text, isNot(contains(falsch)), reason: '${thema.titel}: $falsch');
+        }
+      }
+    });
+
+    test('Termine, Zuschüsse und Jahreswechsel: die Sätze zu Erklärung und Bescheid', () {
+      Hilfethema thema(String titel) => hilfethemen.singleWhere((t) => t.titel == titel);
+      final termine = thema('Termine und Benachrichtigungen').text;
+      expect(termine, contains(' $_fristenDerErklaerung\n\nEigene Termine können sich'));
+      expect(termine.split('\n\n'), hasLength(4));
+      expect(termine, isNot(contains('blättert')));
+      expect(
+        thema('Vermögen, Wohnen, Steuer und Vorsorge').text,
+        contains('der Betrag, der gespeichert wird. $_sparzulage\n\n„Stand festhalten“'),
+      );
+      final jahreswechsel = thema('Jahreswechsel und Archiv').text;
+      expect(jahreswechsel, contains('Werten zum Jahresende. $_vorlaeufigBis Nach dem Abschluss'));
+      expect(jahreswechsel, isNot(contains('Steuer und Nebenkosten bleiben')));
+      expect(jahreswechsel, isNot(contains('laut Bescheid oder Abrechnung')));
+      expect(jahreswechsel, contains('Haken werden nicht mitgenommen. Posten aus einem '
+          'Steuerbescheid schlägt sie nicht vor. Die Checkliste'));
+    });
+
+    testWidgets('das Thema zur Steuererklärung passt in 1100 × 700 und führt ins Modul Steuer',
+        (tester) async {
+      await starteApp(tester);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneHilfe(tester);
+      await _tippe(tester, find.text('Steuererklärung'));
+      expect(tester.takeException(), isNull);
+      expect(find.text(hilfethemen[9].text), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(TextButton, Modul.steuer.titel));
+      expect(_modul(tester), Modul.steuer);
+      await beendeApp(tester);
     });
 
     test('mit Anfangsstand kommen zu Auswerten und Jahreswechsel je ein Absatz', () {

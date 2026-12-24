@@ -65,6 +65,15 @@ void main() {
       expect(await db.einstellung(Einstellung.terminVorschauMonate), '24');
       expect(await db.select(db.einstellungen).get(), hasLength(Einstellung.values.length));
     });
+
+    test('nennt die Form des Haushalts noch nicht', () async {
+      final zeilen = await db.select(db.einstellungen).get();
+      expect(
+        [for (final z in zeilen) if (z.schluessel == 'haushaltsform') z.wert],
+        [''],
+      );
+      expect(await db.einstellung(Einstellung.haushaltsform), '');
+    });
   });
 
   test('eine ältere Datenbank bekommt fehlende Einstellungen beim Öffnen nachgetragen', () async {

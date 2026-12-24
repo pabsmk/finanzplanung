@@ -27,7 +27,7 @@ final erinnerungseinstellungenProvider = Provider<Erinnerungseinstellungen?>((re
 /// an die zu erinnern ist (ohne erledigte, bei Reihen jedes Vorkommen) – leer,
 /// wenn die Benachrichtigungen ausgeschaltet sind.
 final erinnerungsplanProvider = Provider<AsyncValue<List<Erinnerung>>>((ref) {
-  final liste = ref.watch(erinnerungstermineProvider);
+  final liste = ref.watch(vormerktermineProvider);
   final einstellungen = ref.watch(erinnerungseinstellungenProvider);
   if (liste.hasError) return AsyncError(liste.error!, liste.stackTrace!);
   if (!liste.hasValue || einstellungen == null) return const AsyncLoading();

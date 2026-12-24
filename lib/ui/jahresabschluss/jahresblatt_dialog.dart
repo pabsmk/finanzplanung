@@ -5,12 +5,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
-import '../../data/jahresabschluss_repository.dart';
 import '../../domain/jahresabschluss/abschlusswerte.dart' show kontostandStammtAusKonten;
 import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart' show istMonateVollstaendig;
 import '../../domain/jahresabschluss/jahresblatt.dart';
+import '../../domain/konten/kontostand.dart' show istGueltigerBetrag, unterschiedAufCent;
 import '../design/tokens.dart';
+import '../steuer/erklaerung_dialoge.dart' show zeigeBescheid;
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../widgets/detailzeile.dart';
 import '../widgets/hinweisband.dart';
@@ -180,10 +181,26 @@ class _Blatt extends ConsumerWidget {
 
   final Jahresblatt blatt;
 
-  void _ergebnis(BuildContext context, Ergebnisart art) => showDialog<void>(
-        context: context,
-        builder: (_) => ErgebnisDialog(blatt: blatt, art: art),
-      );
+  /// Je Erklärung ein Knopf, der ihren Bescheid über dem Blatt öffnet; gesperrt,
+  /// solange die Erklärungen des Jahres laden.
+  List<Widget> _steuerknoepfe(BuildContext context, WidgetRef ref, Archivsteuer? steuer) {
+    if (steuer == null) {
+      return const [
+        TextButton(onPressed: null, child: Text('Steuer: Bescheid eintragen …')),
+      ];
+    }
+    return [
+      for (final e in steuer.erklaerungen)
+        TextButton(
+          onPressed: () =>
+              zeigeBescheid(context, ref, steuerjahr: blatt.jahr, person: e.person),
+          child: Text(
+            'Steuer: Bescheid ${e.name == null ? '' : 'von ${e.name} '}'
+            '${e.hatBescheid ? 'ansehen' : 'eintragen'} …',
+          ),
+        ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -193,6 +210,13 @@ class _Blatt extends ConsumerWidget {
     final j = b.jahr;
     final zuruecknehmbar = ref.watch(zuruecknehmbaresJahrProvider) == j;
     final unterzeile = _unterzeile(b);
+    final gelesen = ref.watch(archivsteuerProvider(j));
+    final steuer = gelesen.value;
+    // Womit der Bescheid verglichen wird, wurde bei der Abgabe festgehalten. Ein
+    // Betrag von Hand gehört nicht zu dieser Schätzung.
+    final festgehalten = steuer != null && steuer.bescheide.gleichtSumme(b.steuerErgebnis)
+        ? steuer.festgehalten
+        : null;
     void schliessenMit(Jahresblattaktion aktion) => Navigator.of(context).pop(aktion);
 
     return _Rahmen(
@@ -266,8 +290,12 @@ class _Blatt extends ConsumerWidget {
             bezeichnung: 'Steuer: Erstattung (+) / Nachzahlung (–)',
             ergebnis: b.steuerErgebnis,
             status: b.steuerStatus,
-            schaetzung: b.steuerSchaetzung,
-            abweichung: b.steuerAbweichung,
+            schaetzung: festgehalten ?? b.steuerSchaetzung,
+            abweichung: b.steuerAbweichung(festgehalteneSteuer: festgehalten),
+            zusatz: switch (steuer?.teilweise) {
+              (:final da, :final von) => '$da von $von Bescheiden eingetragen',
+              null => null,
+            },
           ),
           _Ergebniszeile(
             bezeichnung: 'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
@@ -276,25 +304,32 @@ class _Blatt extends ConsumerWidget {
             schaetzung: b.nebenkostenSchaetzung,
             abweichung: b.nebenkostenAbweichung,
           ),
-          // Ein Ergebnis laut Bescheid gibt es nur für abgeschlossene Jahre; alte
-          // Zeilen korrigiert man über „Bearbeiten …“.
-          if (!b.nurSummen)
+          if (gelesen.hasError)
             Padding(
               padding: const EdgeInsets.only(top: Mass.abstand8),
-              child: Wrap(
-                spacing: Mass.abstand8,
-                children: [
-                  TextButton(
-                    onPressed: () => _ergebnis(context, Ergebnisart.steuer),
-                    child: const Text('Steuer: Ergebnis laut Bescheid eintragen …'),
-                  ),
-                  TextButton(
-                    onPressed: () => _ergebnis(context, Ergebnisart.nebenkosten),
-                    child: const Text('Nebenkosten: Ergebnis laut Abrechnung eintragen …'),
-                  ),
-                ],
+              child: Text(
+                'Die Steuererklärungen konnten nicht gelesen werden: ${gelesen.error}',
+                style: text.bodySmall?.copyWith(color: AppFarben.statusKritisch),
               ),
             ),
+          Padding(
+            padding: const EdgeInsets.only(top: Mass.abstand8),
+            child: Wrap(
+              spacing: Mass.abstand8,
+              children: [
+                if (!gelesen.hasError) ..._steuerknoepfe(context, ref, steuer),
+                // Bei alten Zeilen korrigiert man die Nebenkosten über „Bearbeiten …“.
+                if (!b.nurSummen)
+                  TextButton(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => ErgebnisDialog(blatt: b),
+                    ),
+                    child: const Text('Nebenkosten: Ergebnis laut Abrechnung eintragen …'),
+                  ),
+              ],
+            ),
+          ),
         ]),
         if (b.notiz.trim().isNotEmpty)
           ..._abschnitt(context, 'Notiz', [
@@ -305,6 +340,7 @@ class _Blatt extends ConsumerWidget {
             titel: 'Aus dem Ist neu berechnen',
             beschreibung:
                 'Einnahmen und Ausgaben aus Haushaltsbuch und Zahlungen von $j neu zusammenzählen',
+            umbrechen: true,
             letzte: !zuruecknehmbar,
             onTap: () => schliessenMit(Jahresblattaktion.neuBerechnen),
           ),
@@ -547,7 +583,8 @@ class _PlanIstTabelle extends StatelessWidget {
 }
 
 /// Wie eine Kennzahlzeile, rechts mit dem Stand des Ergebnisses als Chip;
-/// darunter bei einem endgültigen Ergebnis der Vergleich mit der Schätzung.
+/// darunter bei einem endgültigen Ergebnis der Vergleich mit der Schätzung und
+/// ein [zusatz]. Statt eines beschädigten Betrags steht dort ein Satz.
 class _Ergebniszeile extends StatelessWidget {
   const _Ergebniszeile({
     required this.bezeichnung,
@@ -555,6 +592,7 @@ class _Ergebniszeile extends StatelessWidget {
     required this.status,
     required this.schaetzung,
     required this.abweichung,
+    this.zusatz,
   });
 
   final String bezeichnung;
@@ -562,14 +600,16 @@ class _Ergebniszeile extends StatelessWidget {
   final Ergebnisstatus status;
   final double? schaetzung;
   final double? abweichung;
+  final String? zusatz;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final gueltig = ergebnis == null || istGueltigerBetrag(ergebnis!);
     final wert = switch (status) {
       Ergebnisstatus.fehlt => 'offen',
       Ergebnisstatus.keines => _strich,
-      _ => euroMitVorzeichen(ergebnis!),
+      _ => gueltig ? euroMitVorzeichen(ergebnis!) : betragNichtLesbar,
     };
     final chip = switch (status) {
       Ergebnisstatus.vorlaeufig => const StatusChip(typ: StatusTyp.warnung, text: 'vorläufig'),
@@ -602,12 +642,20 @@ class _Ergebniszeile extends StatelessWidget {
             ],
           ),
         ),
-        if (schaetzung != null && abweichung != null)
+        for (final zeile in [
+          if (!gueltig)
+            'Der gespeicherte Betrag ist keine gültige Zahl.'
+          else if (schaetzung != null && abweichung != null)
+            istGueltigerBetrag(abweichung)
+                ? 'Schätzung ${euroMitVorzeichen(schaetzung)} · '
+                    'Abweichung ${euroMitVorzeichen(unterschiedAufCent(abweichung, 0))}'
+                : 'Die gespeicherte Schätzung ist keine gültige Zahl.',
+          ?zusatz,
+        ])
           Padding(
             padding: const EdgeInsets.only(top: Mass.abstand4, bottom: Mass.abstand4),
             child: Text(
-              'Schätzung ${euroMitVorzeichen(schaetzung)} · '
-              'Abweichung ${euroMitVorzeichen(_aufCent(abweichung))}',
+              zeile,
               style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
             ),
           ),

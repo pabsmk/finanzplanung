@@ -2,6 +2,7 @@
 // Jahresabschlusses.
 import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
+import 'package:finanzplanung/domain/steuer/bescheidstand.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../fixtures/finanzmappe.dart';
@@ -102,6 +103,94 @@ void main() {
     });
   });
 
+  group('Vorbelegung der Steuer', () {
+    Bescheidstand stand({
+      int da = 0,
+      int ohne = 0,
+      int von = 2,
+      double? summe,
+      bool sicher = true,
+    }) =>
+        Bescheidstand(
+          eingetragen: da,
+          ohneErklaerung: ohne,
+          erwartet: von,
+          summe: summe,
+          vollstaendig: da + ohne == von,
+          alleOhneErklaerung: ohne == von,
+          sicher: sicher,
+        );
+
+    Steuervorbelegung vorbelegung(
+      Bescheidstand bescheide, {
+      double? erwartet = 820,
+      DateTime? vom,
+      bool rechenfehler = false,
+    }) =>
+        Steuervorbelegung.aus(
+          bescheide: bescheide,
+          erwartet: erwartet,
+          festgehalten: 790,
+          bescheidVom: vom,
+          rechenfehler: rechenfehler,
+        );
+
+    (double?, Ergebnisstand, double?, bool) werte(Steuervorbelegung v) =>
+        (v.betrag, v.stand, v.schaetzung, v.gesperrt);
+
+    test('sind alle Bescheide da, gilt ihre Summe', () {
+      final einer = vorbelegung(stand(da: 1, von: 1, summe: 380.05), vom: DateTime.utc(2027, 5, 5));
+      expect(werte(einer), (380.05, Ergebnisstand.endgueltig, 790, true));
+      expect(einer.hilfe,
+          'Aus dem Bescheid vom 05.05.2027 – ändern kannst du ihn im Modul Steuer');
+      expect(vorbelegung(stand(da: 1, von: 1, summe: 1)).hilfe,
+          'Laut Bescheid – ändern kannst du ihn im Modul Steuer');
+
+      final zwei = vorbelegung(stand(da: 2, summe: 380.05), vom: DateTime.utc(2027, 5, 5));
+      expect(werte(zwei), (380.05, Ergebnisstand.endgueltig, 790, true));
+      expect(zwei.hilfe, 'Aus 2 Bescheiden – ändern kannst du sie im Modul Steuer');
+      // Ein Bescheid geht auch einem Rechenfehler vor.
+      expect(vorbelegung(stand(da: 2, summe: 380.05), rechenfehler: true).betrag, 380.05);
+    });
+
+    test('ohne jede Erklärung entfällt das Ergebnis', () {
+      final v = vorbelegung(stand(ohne: 2));
+      expect(werte(v), (null, Ergebnisstand.entfaellt, null, true));
+      expect(v.hilfe, 'Im Modul Steuer als „keine Erklärung“ festgelegt');
+    });
+
+    test('sonst steht die Schätzung vorläufig da', () {
+      final keiner = vorbelegung(stand());
+      expect(werte(keiner), (820, Ergebnisstand.vorlaeufig, null, false));
+      expect(keiner.hilfe, 'Schätzung aus dem Modul Steuer · Nachzahlung mit Minus');
+
+      final einer = vorbelegung(stand(da: 1, summe: 500.1));
+      expect(werte(einer), (820, Ergebnisstand.vorlaeufig, null, false));
+      expect(einer.hilfe,
+          '1 von 2 Bescheiden eingetragen, der Rest geschätzt · Nachzahlung mit Minus');
+
+      final ohne = vorbelegung(stand(), erwartet: null);
+      expect(werte(ohne), (null, Ergebnisstand.vorlaeufig, null, false));
+      expect(ohne.hilfe, 'Keine Einkünfte im Modul Steuer · Nachzahlung mit Minus');
+    });
+
+    test('bei einem Rechenfehler bleibt das Feld leer', () {
+      final v = vorbelegung(stand(), rechenfehler: true);
+      expect(werte(v), (null, Ergebnisstand.vorlaeufig, null, false));
+      expect(
+        v.hilfe,
+        'Die Schätzung im Modul Steuer lässt sich gerade nicht berechnen · Nachzahlung mit Minus',
+      );
+    });
+
+    test('steht nicht fest, wer eine Erklärung abgibt, ist nichts endgültig', () {
+      expect(werte(vorbelegung(stand(da: 1, von: 1, summe: 380.05, sicher: false))),
+          (820, Ergebnisstand.vorlaeufig, null, false));
+      expect(werte(vorbelegung(stand(ohne: 2, sicher: false))),
+          (820, Ergebnisstand.vorlaeufig, null, false));
+    });
+  });
+
   group('Steuer und Nebenkosten', () {
     test('was je Auswahl gespeichert wird', () {
       expect(ergebniswerte(Ergebnisstand.vorlaeufig, 612),
@@ -111,6 +200,15 @@ void main() {
       expect(ergebniswerte(Ergebnisstand.endgueltig, -84.2),
           (ergebnis: -84.2, schaetzung: null, vorlaeufig: false));
       expect(ergebniswerte(Ergebnisstand.entfaellt, 99),
+          (ergebnis: null, schaetzung: null, vorlaeufig: false));
+    });
+
+    test('eine Schätzung von außen zählt nur neben einem endgültigen Ergebnis', () {
+      expect(ergebniswerte(Ergebnisstand.endgueltig, 380.05, schaetzung: 820),
+          (ergebnis: 380.05, schaetzung: 820.0, vorlaeufig: false));
+      expect(ergebniswerte(Ergebnisstand.vorlaeufig, 612, schaetzung: 820),
+          (ergebnis: 612.0, schaetzung: 612.0, vorlaeufig: true));
+      expect(ergebniswerte(Ergebnisstand.entfaellt, null, schaetzung: 820),
           (ergebnis: null, schaetzung: null, vorlaeufig: false));
     });
 

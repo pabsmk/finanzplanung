@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../core/format.dart';
 import '../../data/seed/wohngeldtabellen.dart' show wohngeldtabellenStand;
 import '../../domain/zuschuesse/wohngeld.dart';
@@ -14,6 +15,7 @@ import '../widgets/kennzahlen.dart';
 import '../widgets/kennzahlkarte.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/personentabelle.dart';
+import '../widgets/planjahrfehler.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
@@ -91,11 +93,13 @@ class _Zeilen {
             'Kita-Gebühren – Kommune oder Jobcenter',
         Leistung.riester => '${euroGanz(_p('P_RiesterGrund'))} je Förderberechtigtem und '
             '${euroGanz(_p('P_RiesterKind'))} je Kind; Eigenbeitrag 4 % vom Vorjahresbrutto',
-        Leistung.sparzulage => 'vermögenswirksame Leistungen über den Arbeitgeber; '
-            'Fonds ${prozent(_p('P_VLFonds'))}, Bausparen ${prozent(_p('P_VLBau'))}',
+        Leistung.sparzulage => 'VL über den Arbeitgeber: '
+            'Fonds ${prozent(_p('P_VLFonds'))} von ${euroGanz(p.fondsHoechstbetrag)}, '
+            'Bausparen ${prozent(_p('P_VLBau'))} von ${euroGanz(_p('P_VLMax'))}; '
+            'Antrag beim Finanzamt',
         Leistung.wohnungsbaupraemie =>
           '${prozent(_p('P_WoPSatz'))} auf bis zu ${euroGanz(_p('P_WoPMax'))} '
-              'Bauspareinzahlung je Person; Antrag über die Bausparkasse',
+              'eigene Bauspareinzahlung je Person; Antrag über die Bausparkasse',
         Leistung.entlastungsbetrag =>
           'Freibetrag, kein Zuschuss – mindert das zu versteuernde Einkommen',
         Leistung.grundsicherung =>
@@ -112,11 +116,18 @@ class _Zeilen {
           'Sozialticket, Stromspar-Check, Kultur – oft mit Wohngeld- oder KiZ-Bescheid',
       };
 
-  /// Leistungen, die zusätzlich möglich sind.
+  /// Leistungen, die im Monat zusätzlich möglich sind.
   List<Zuschusszeile> get zusaetzliche => [
         for (final z in p.zeilen)
           if (z.zusaetzlich > 0) z,
       ];
+
+  /// Betrag der Sparzulage im Jahr, wenn sie möglich ist, sonst `null`. Sie ist
+  /// keine laufende Einnahme und fehlt deshalb unter [zusaetzliche].
+  double? get sparzulageImJahr {
+    final zeile = p.zeile(Leistung.sparzulage);
+    return zeile.status == Zuschussstatus.moeglich ? zeile.jahr : null;
+  }
 
   /// Status des Kinderzuschlags für die Kennzahl.
   String get kinderzuschlagStatus {
@@ -140,13 +151,26 @@ class _Zeilen {
       );
     }
     final moeglich = zusaetzliche;
+    final sparzulage = switch (sparzulageImJahr) {
+      final betrag? => (
+          name: leistungText(Leistung.sparzulage),
+          betrag: 'höchstens ${euro(betrag)} im Jahr, meist erst nach der Sperrfrist ausgezahlt.',
+        ),
+      null => null,
+    };
     if (moeglich.isEmpty) {
-      return (StatusTyp.info, 'Derzeit ist keine weitere Leistung möglich.');
+      return (
+        StatusTyp.info,
+        sparzulage == null
+            ? 'Derzeit ist keine weitere Leistung möglich.'
+            : 'Zusätzlich möglich: ${sparzulage.name}, ${sparzulage.betrag}',
+      );
     }
     return (
       p.wohngeld.betrag > 0 ? StatusTyp.positiv : StatusTyp.info,
       'Zusätzlich möglich: ${_aufzaehlung([for (final z in moeglich) leistungText(z.leistung)])}'
-          ' – zusammen ${euro(p.zusaetzlichMoeglich)} im Monat.',
+          ' – zusammen ${euro(p.zusaetzlichMoeglich)} im Monat.'
+          '${sparzulage == null ? '' : ' Dazu ${sparzulage.name}: ${sparzulage.betrag}'}',
     );
   }
 
@@ -425,6 +449,7 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
   @override
   Widget build(BuildContext context) {
     final uebersicht = ref.watch(zuschussuebersichtProvider);
+    if (uebersicht.error case final PlanjahrUnlesbar fehler) return _planjahrseite(fehler);
     if (uebersicht.hasError) {
       return Center(
         child: Text('Die Zuschüsse konnten nicht geprüft werden: ${uebersicht.error}'),
@@ -441,6 +466,27 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
     );
   }
 
+  /// Ohne lesbares Planjahr bleibt nur der Kopf stehen.
+  Widget _planjahrseite(PlanjahrUnlesbar fehler) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _kopf(ref.watch(stichtagProvider)),
+          const SizedBox(height: Mass.abstand24),
+          Planjahrfehler(fehler: fehler),
+        ],
+      ),
+    );
+  }
+
+  Widget _kopf(DateTime stichtag) => Modulkopf(
+        titel: 'Zuschüsse',
+        untertitel: 'Wohngeld, Kinderzuschlag und weitere Leistungen – was für den Haushalt '
+            'möglich ist. Stand ${datumText(stichtag)}.',
+      );
+
   List<Widget> _inhalt(Zuschussuebersicht u) {
     final p = u.pruefung;
     final zeilen = _Zeilen(u);
@@ -449,41 +495,50 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
     const abstand = SizedBox(height: Mass.abstand24);
 
     return [
-      Modulkopf(
-        titel: 'Zuschüsse',
-        untertitel: 'Wohngeld, Kinderzuschlag und weitere Leistungen – was für den Haushalt '
-            'möglich ist. Stand ${datumText(u.stichtag)}.',
-      ),
+      _kopf(u.stichtag),
       abstand,
-      Row(
-        children: [
-          for (final (i, (bezeichnung, wert, zusatz)) in [
-            (
-              'Zusätzlich möglich im Monat',
-              euro(p.zusaetzlichMoeglich),
-              zusaetzliche == 0
-                  ? 'derzeit keine weitere Leistung'
-                  : '${euro(p.zusaetzlichMoeglich * 12)} im Jahr · '
-                      '${_anzahl(zusaetzliche, 'Leistung', 'Leistungen')}',
-            ),
-            (
-              p.eigenheim ? 'Lastenzuschuss im Monat' : 'Wohngeld im Monat',
-              euro(p.wohngeld.betrag),
-              p.wohngeld.status.bezeichnung,
-            ),
-            (
-              'Gesamteinkommen nach WoGG',
-              euro(p.gesamteinkommen),
-              p.wohngeld.status == Wohngeldstatus.ohneWohnkosten
-                  ? 'pro Monat, Haushalt'
-                  : 'Wohngeld bis ${euro(p.wohngeld.einkommensgrenze)} im Monat',
-            ),
-            ('Kinderzuschlag im Monat', euro(p.kinderzuschlag), zeilen.kinderzuschlagStatus),
-          ].indexed) ...[
-            if (i > 0) const SizedBox(width: Mass.abstand16),
-            Expanded(child: KpiKarte(bezeichnung: bezeichnung, wert: wert, zusatz: zusatz)),
+      // Bricht in einer Karte etwas um, bleiben alle gleich hoch.
+      IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, (bezeichnung, wert, zusatz)) in [
+              (
+                'Zusätzlich möglich im Monat',
+                euro(p.zusaetzlichMoeglich),
+                zusaetzliche > 0
+                    ? '${euro(p.zusaetzlichMoeglich * 12)} im Jahr · '
+                        '${_anzahl(zusaetzliche, 'Leistung', 'Leistungen')}'
+                    : zeilen.sparzulageImJahr == null
+                        ? 'derzeit keine weitere Leistung'
+                        : 'Sparzulage nur als Jahresbetrag',
+              ),
+              (
+                p.eigenheim ? 'Lastenzuschuss im Monat' : 'Wohngeld im Monat',
+                euro(p.wohngeld.betrag),
+                p.wohngeld.status.bezeichnung,
+              ),
+              (
+                'Gesamteinkommen nach WoGG',
+                euro(p.gesamteinkommen),
+                p.wohngeld.status == Wohngeldstatus.ohneWohnkosten
+                    ? 'pro Monat, Haushalt'
+                    : 'Wohngeld bis ${euro(p.wohngeld.einkommensgrenze)} im Monat',
+              ),
+              ('Kinderzuschlag im Monat', euro(p.kinderzuschlag), zeilen.kinderzuschlagStatus),
+            ].indexed) ...[
+              if (i > 0) const SizedBox(width: Mass.abstand16),
+              Expanded(
+                child: KpiKarte(
+                  bezeichnung: bezeichnung,
+                  wert: wert,
+                  zusatz: zusatz,
+                  umbrechen: true,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
       abstand,
       Hinweisband(
@@ -533,6 +588,8 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
               titel: 'Wohngeld nach § 19 WoGG',
               zusammenfassung: 'heute und nach eigenen Annahmen',
               hinweisbreite: 330,
+              // „Monatliches Gesamteinkommen (Y)“ steht damit immer ganz da.
+              mindestbreite: 1040,
               spalten: const [
                 Wertespalte('Aktuell', breite: 180),
                 Wertespalte('Szenario', breite: 180),
@@ -548,6 +605,7 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
                   child: Kennzahlkarte(
                     titel: 'Haushalt',
                     zeilen: zeilen.haushalt,
+                    umbrechen: true,
                     aktion: TextButton(
                       onPressed: () => _haushaltBearbeiten(u),
                       child: const Text('Haushalt ändern'),
@@ -559,6 +617,7 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
                   child: Kennzahlkarte(
                     titel: 'Wohnung',
                     zeilen: zeilen.wohnung,
+                    umbrechen: true,
                     aktion: TextButton(
                       onPressed: () => _wohnungBearbeiten(u),
                       child: const Text('Wohnung ändern'),
@@ -569,6 +628,15 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
             ),
           ],
         _Bereich.einkommen => [
+            if (u.person2NurImHaushalt) ...[
+              Hinweisband(
+                typ: StatusTyp.info,
+                text: 'Für ${u.namen.$2} sind Lohn oder Renten erfasst. Wohngeld und '
+                    'Kinderzuschlag rechnen sie mit, weil dort der Haushalt zählt. Riester, '
+                    'Sparzulage und Wohnungsbauprämie rechnen nur mit ${u.namen.$1}.',
+              ),
+              abstand,
+            ],
             Personentabelle(
               titel: 'Einkommen nach Wohngeldgesetz',
               zusammenfassung: 'pro Jahr · aus der Steuerschätzung ${u.jahr}',

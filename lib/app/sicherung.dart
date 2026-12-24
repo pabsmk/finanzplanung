@@ -17,6 +17,11 @@ const ersterStandMitKonten = 20;
 /// Wiederherstellen nichts davon.
 const ersterStandMitErledigtenTerminen = 21;
 
+/// Ab diesem Stand kennt die Datenbank Abgabe und Bescheid je Steuererklärung
+/// und Angaben je Steuerjahr. Ältere Sicherungen haben nach dem
+/// Wiederherstellen nichts davon.
+const ersterStandMitSteuererklaerungen = 22;
+
 /// Ob sich eine Sicherung mit dieser Version der App zurückholen lässt.
 enum Eignung {
   /// Sie hat den Stand dieser Version.

@@ -10,6 +10,7 @@ import '../termine/termin_dialog.dart';
 import '../termine/termine_anbieter.dart';
 import '../termine/terminstatus.dart';
 import '../termine/terminziel.dart';
+import '../termine/titelhinweis.dart';
 import '../widgets/fokuszeile.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/zweizeilig.dart';
@@ -27,6 +28,7 @@ class Terminkarte extends ConsumerWidget {
     super.key,
     required this.onModulOeffnen,
     required this.onAusgabenOeffnen,
+    required this.onSteuerOeffnen,
   });
 
   /// Öffnet das Modul, in dem die Quelle eines Termins gepflegt wird, und
@@ -36,9 +38,12 @@ class Terminkarte extends ConsumerWidget {
   /// Öffnet „Einnahmen & Ausgaben“ im Reiter „Ausgaben“.
   final VoidCallback onAusgabenOeffnen;
 
+  /// Öffnet das Modul „Steuer“ mit diesem Steuerjahr.
+  final ValueChanged<int> onSteuerOeffnen;
+
   /// Springt wie ein Klick in der Terminliste: Ein eigener Termin öffnet
-  /// seinen Dialog, eine Ausgabe den Reiter „Ausgaben“, alles andere das Modul
-  /// seiner Quelle.
+  /// seinen Dialog, eine Ausgabe den Reiter „Ausgaben“, ein Termin der Steuer
+  /// ihr Modul mit seinem Steuerjahr, alles andere das Modul seiner Quelle.
   void _oeffnen(BuildContext context, WidgetRef ref, Termin termin) {
     final id = termin.eintrag.eigenerTerminId;
     if (id != null) {
@@ -54,6 +59,10 @@ class Terminkarte extends ConsumerWidget {
     }
     if (oeffnetAusgaben(termin.eintrag)) {
       onAusgabenOeffnen();
+      return;
+    }
+    if (steuerjahrVon(termin.eintrag) case final jahr?) {
+      onSteuerOeffnen(jahr);
       return;
     }
     final modul = modulFuer(termin.eintrag.quelle);
@@ -236,23 +245,11 @@ class _Bezeichnung extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zelle = Zweizeilig(bezeichnung, unten, obenNormal: true);
-    return LayoutBuilder(builder: (context, grenzen) {
+    return Titelhinweis(
+      titel: bezeichnung,
       // Dieselbe Schrift wie die obere Zeile von [Zweizeilig].
-      final maler = TextPainter(
-        text: TextSpan(text: bezeichnung, style: Theme.of(context).textTheme.bodyMedium),
-        maxLines: 1,
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-      )..layout(maxWidth: grenzen.maxWidth);
-      final gekuerzt = maler.didExceedMaxLines;
-      maler.dispose();
-      if (!gekuerzt) return zelle;
-      return Tooltip(
-        message: bezeichnung,
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: zelle,
-      );
-    });
+      stil: Theme.of(context).textTheme.bodyMedium,
+      child: Zweizeilig(bezeichnung, unten, obenNormal: true),
+    );
   }
 }

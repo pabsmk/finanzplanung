@@ -60,8 +60,12 @@ final jeArt = <Terminart, Termineintrag>{
     vergleichAb: tag(2028, 6, 30),
     endeZinsbindung: tag(2031, 6, 30),
   ),
-  Terminart.steuererklaerung:
-      Termineintrag.steuererklaerung(steuerjahr: 2026, pflicht: true, frist: tag(2027, 7, 31)),
+  Terminart.steuererklaerung: Termineintrag.steuererklaerung(
+    steuerjahr: 2026,
+    kennung: '2026',
+    frist: tag(2027, 8, 2),
+    zusatz: 'Pflichtabgabe – Renten neben dem Lohn',
+  ),
   Terminart.sparziel:
       Termineintrag.sparziel(name: 'Notgroschen', zieldatum: tag(2027, 12, 31), sparzielId: 12),
   Terminart.eigener: Termineintrag.eigener(
@@ -102,6 +106,21 @@ final jeArt = <Terminart, Termineintrag>{
     bezeichnung: 'Ratenkauf',
     datum: tag(2027, 6, 30),
   ),
+  Terminart.bescheidPruefen: Termineintrag.bescheidPruefen(
+    steuerjahr: 2026,
+    kennung: '2026/1',
+    name: 'Markus',
+    bescheidVom: tag(2027, 5, 5),
+    tag: tag(2027, 6, 10),
+  ),
+  Terminart.steuernachzahlung: Termineintrag.steuernachzahlung(
+    steuerjahr: 2026,
+    kennung: '2026/2',
+    name: 'Petra',
+    bescheidVom: tag(2027, 5, 5),
+    zahltag: tag(2027, 6, 14),
+    betrag: 450,
+  ),
 };
 
 void main() {
@@ -131,6 +150,8 @@ void main() {
         'ausgabeFaellig',
         'einnahmeEndet',
         'ausgabeEndet',
+        'bescheidPruefen',
+        'steuernachzahlung',
       ]);
     });
 
@@ -148,6 +169,8 @@ void main() {
           Terminart.forwardDarlehen,
           Terminart.steuererklaerung,
           Terminart.eigener,
+          Terminart.bescheidPruefen,
+          Terminart.steuernachzahlung,
         },
       );
     });
@@ -245,6 +268,16 @@ void main() {
           anlass: '2027-06-30',
         ),
         Terminart.ausgabeEndet: (art: Terminart.ausgabeEndet, kennung: '17', anlass: '2027-06-30'),
+        Terminart.bescheidPruefen: (
+          art: Terminart.bescheidPruefen,
+          kennung: '2026/1',
+          anlass: '2027-05-05',
+        ),
+        Terminart.steuernachzahlung: (
+          art: Terminart.steuernachzahlung,
+          kennung: '2026/2',
+          anlass: '2027-05-05',
+        ),
       });
     });
 
@@ -407,18 +440,59 @@ void main() {
     });
 
     test('Steuererklärung: Pflicht oder freiwillig ändert nichts, das Steuerjahr schon', () {
-      final pflicht =
-          Termineintrag.steuererklaerung(steuerjahr: 2026, pflicht: true, frist: tag(2027, 7, 31));
+      final pflicht = Termineintrag.steuererklaerung(
+        steuerjahr: 2026,
+        kennung: '2026',
+        frist: tag(2027, 8, 2),
+        zusatz: 'Pflichtabgabe – Lohnersatz',
+      );
       final freiwillig = Termineintrag.steuererklaerung(
         steuerjahr: 2026,
-        pflicht: false,
+        kennung: '2026',
         frist: tag(2030, 12, 31),
+        zusatz: 'freiwillig',
       );
-      final naechstes =
-          Termineintrag.steuererklaerung(steuerjahr: 2027, pflicht: true, frist: tag(2028, 7, 31));
+      final naechstes = Termineintrag.steuererklaerung(
+        steuerjahr: 2027,
+        kennung: '2027',
+        frist: tag(2028, 7, 31),
+        zusatz: 'Pflichtabgabe – Lohnersatz',
+      );
 
       expect(freiwillig.schluessel, pflicht.schluessel);
       expect(naechstes.schluessel, isNot(pflicht.schluessel));
+    });
+
+    test('Steuerbescheid: ein neues Bescheiddatum ist neu, Tag und Betrag ändern nichts', () {
+      Termineintrag pruefen(DateTime vom, DateTime? bis, {String kennung = '2026'}) =>
+          Termineintrag.bescheidPruefen(
+            steuerjahr: 2026,
+            kennung: kennung,
+            bescheidVom: vom,
+            tag: bis,
+          );
+      Termineintrag zahlen(DateTime vom, DateTime bis, double betrag) =>
+          Termineintrag.steuernachzahlung(
+            steuerjahr: 2026,
+            kennung: '2026',
+            bescheidVom: vom,
+            zahltag: bis,
+            betrag: betrag,
+          );
+
+      final pruefung = pruefen(tag(2027, 5, 5), tag(2027, 6, 10));
+      final zahlung = zahlen(tag(2027, 5, 5), tag(2027, 6, 10), 450);
+
+      expect(pruefen(tag(2027, 5, 5), tag(2027, 6, 21)).schluessel, pruefung.schluessel);
+      expect(pruefen(tag(2027, 5, 5), null).schluessel, pruefung.schluessel);
+      expect(pruefen(tag(2027, 5, 6), tag(2027, 6, 10)).schluessel, isNot(pruefung.schluessel));
+      expect(
+        pruefen(tag(2027, 5, 5), tag(2027, 6, 10), kennung: '2026/1').schluessel,
+        isNot(pruefung.schluessel),
+      );
+      expect(zahlen(tag(2027, 5, 5), tag(2027, 6, 14), 900).schluessel, zahlung.schluessel);
+      expect(zahlen(tag(2027, 5, 6), tag(2027, 6, 10), 450).schluessel, isNot(zahlung.schluessel));
+      expect(zahlung.schluessel, isNot(pruefung.schluessel));
     });
 
     test('eigener Termin: anderer Text und Bereich gleich, anderes Datum neu', () {
@@ -525,6 +599,8 @@ void main() {
         Terminart.ausgabeFaellig: '–',
         Terminart.einnahmeEndet: '–',
         Terminart.ausgabeEndet: '–',
+        Terminart.bescheidPruefen: 'Steuerjahr 2026',
+        Terminart.steuernachzahlung: 'Steuerjahr 2026',
       });
     });
 
@@ -537,17 +613,30 @@ void main() {
     });
 
     test('ohne lesbaren Anlass ein Strich, die Steuer aus der Kennung', () {
+      const steuer = {
+        Terminart.steuererklaerung,
+        Terminart.bescheidPruefen,
+        Terminart.steuernachzahlung,
+      };
       for (final a in Terminart.values) {
         final leer = zumTermin((art: a, kennung: '2026', anlass: ''));
         final kaputt = zumTermin((art: a, kennung: '2026', anlass: '2027-02-30'));
-        final soll = a == Terminart.steuererklaerung ? 'Steuerjahr 2026' : '–';
+        final soll = steuer.contains(a) ? 'Steuerjahr 2026' : '–';
         expect(leer, soll, reason: a.name);
         expect(kaputt, soll, reason: a.name);
       }
-      expect(
-        zumTermin((art: Terminart.steuererklaerung, kennung: '', anlass: '')),
-        '–',
-      );
+      for (final a in steuer) {
+        String zum(String kennung) => zumTermin((art: a, kennung: kennung, anlass: '2027-05-05'));
+
+        expect(zum('2026/1'), 'Steuerjahr 2026', reason: a.name);
+        expect(zum('2026/2'), 'Steuerjahr 2026', reason: a.name);
+        for (final kaputt in [
+          '', '2026/3', '2026/0', '2026/', '2026/12', '2026/1/2', '/1', '26', '20260', ' 2026',
+          'abc',
+        ]) {
+          expect(zum(kaputt), '–', reason: '${a.name} $kaputt');
+        }
+      }
     });
 
     test('aus den Schlüsseln der Konstruktoren', () {
@@ -561,6 +650,8 @@ void main() {
         'Zinsbindung bis 30.06.2031',
       );
       expect(zumTermin(jeArt[Terminart.steuererklaerung]!.schluessel!), 'Steuerjahr 2026');
+      expect(zumTermin(jeArt[Terminart.bescheidPruefen]!.schluessel!), 'Steuerjahr 2026');
+      expect(zumTermin(jeArt[Terminart.steuernachzahlung]!.schluessel!), 'Steuerjahr 2026');
       expect(zumTermin(jeArt[Terminart.eigener]!.schluessel!), '31.12.2026');
       expect(zumTermin(jeArt[Terminart.letzteRate]!.schluessel!), '–');
     });

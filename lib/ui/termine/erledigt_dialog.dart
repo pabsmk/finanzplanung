@@ -5,6 +5,8 @@ import '../../app/anbieter.dart';
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../domain/steuer/abgabe.dart'
+    show hinweisEinspruchsfrist, hinweisZahlungTrotzEinspruch, hinweisZahlungstag;
 import '../../domain/termine/termine.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
 import '../design/tokens.dart';
@@ -91,8 +93,8 @@ class _ErledigtDialogState extends ConsumerState<ErledigtDialog> {
           'Am Vertrag steht danach „Verlängert bis $bis“.';
     }
     return switch (_eintrag.art) {
-      Terminart.steuererklaerung => 'Das Steuerjahr bleibt dabei stehen – weitergeblättert '
-          'wird wie bisher im Modul Steuer.',
+      Terminart.bescheidPruefen => hinweisEinspruchsfrist,
+      Terminart.steuernachzahlung => '$hinweisZahlungstag $hinweisZahlungTrotzEinspruch',
       Terminart.kuendigungsfrist => 'Am Vertrag steht danach „Frist geprüft“. Ist der Vertrag '
           'gekündigt, trag stattdessen „Endet am“ ein.',
       _ => null,

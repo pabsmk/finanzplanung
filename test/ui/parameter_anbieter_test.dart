@@ -136,6 +136,92 @@ void main() {
       expect(parameterZusatz(2025, frueher), 'Parameter Stand 2026 – für 2025 prüfen');
     });
 
+    group('zuletzt beschlossene Werte', () {
+      // Eigene Lieferungen, damit eine spätere Bestätigung der Werte nichts ändert.
+      final lieferungen = [
+        parameterlieferungen.first,
+        const Parameterlieferung(nummer: 2, jahre: {
+          2027: [
+            GelieferterWert('P_GFB', 12564, 'Entwurf', vorlaeufig: true),
+            GelieferterWert('P_ANPausch', 1230, 'beschlossen'),
+          ],
+        }),
+        const Parameterlieferung(nummer: 3, jahre: {
+          2028: [GelieferterWert('P_GFB', 12700, 'Entwurf', vorlaeufig: true)],
+        }),
+      ];
+
+      /// Ersetzt die Stände von P_GFB durch [gfb]; P_ANPausch hat auch einen für 2027, alle
+      /// anderen Werte gelten nur ab 2026.
+      Future<void> setze(Map<int, double> gfb) async {
+        await db.customStatement('DELETE FROM parameterwerte WHERE gueltig_ab_jahr > 2026 '
+            "OR schluessel = 'P_GFB'");
+        for (final (schluessel, jahr, wert) in [
+          for (final MapEntry(:key, :value) in gfb.entries) ('P_GFB', key, value),
+          ('P_ANPausch', 2027, 1230.0),
+        ]) {
+          await db.customStatement(
+            'INSERT INTO parameterwerte (schluessel, gueltig_ab_jahr, wert, bezeichnung) '
+            "VALUES (?, ?, ?, '')",
+            [schluessel, jahr, wert],
+          );
+        }
+        anbieter(overrides: [parameterlieferungenProvider.overrideWithValue(lieferungen)]);
+      }
+
+      Future<Parameterjahr> lies(int jahr) async =>
+          (await sobald(parameterjahrProvider(jahr), (p) => p.hasValue)).requireValue;
+
+      test('nur zu vorläufigen Werten, auch wenn sie später weiter gelten', () async {
+        await setze({2026: 12348, 2027: 12564});
+        final n0 = await lies(2026);
+        expect(n0.zuletztBeschlossen, isEmpty);
+        expect(parameterZusatz(2026, n0), 'Parameter Stand 2026');
+
+        final n = await lies(2027);
+        expect(n.satz.wert('P_GFB'), 12564);
+        expect(n.vorlaeufig, 1);
+        expect(n.zuletztBeschlossen, {'P_GFB': 12348});
+        expect(parameterZusatz(2027, n), '${n.anzahl - 2} Parameter ohne Stand 2027 – prüfen');
+
+        // 2028 hat keinen eigenen Stand und zählt deshalb keinen vorläufigen.
+        final n1 = await lies(2028);
+        expect(n1.satz.wert('P_GFB'), 12564);
+        expect(n1.vorlaeufig, 0);
+        expect(n1.zuletztBeschlossen, {'P_GFB': 12348});
+        expect(parameterZusatz(2028, n1), 'Parameter Stand 2027 – für 2028 prüfen');
+
+        // Vor dem ersten Stand gilt der von 2026.
+        final davor = await lies(2025);
+        expect(davor.zuletztBeschlossen, isEmpty);
+        expect(parameterZusatz(2025, davor), 'Parameter Stand 2026 – für 2025 prüfen');
+      });
+
+      test('ein eigener Wert ist nicht vorläufig', () async {
+        await setze({2026: 12348, 2027: 12600});
+        expect((await lies(2027)).satz.wert('P_GFB'), 12600);
+        expect((await lies(2027)).zuletztBeschlossen, isEmpty);
+        expect((await lies(2028)).zuletztBeschlossen, isEmpty);
+      });
+
+      test('zwei vorläufige Jahre: der jüngste beschlossene Wert davor', () async {
+        await setze({2024: 11784, 2026: 12348, 2027: 12564, 2028: 12700});
+        final p = await lies(2028);
+        expect(p.satz.wert('P_GFB'), 12700);
+        expect(p.zuletztBeschlossen, {'P_GFB': 12348});
+      });
+
+      test('ohne früheren beschlossenen Wert fehlt der Schlüssel', () async {
+        await setze({2027: 12564});
+        final p = await lies(2027);
+        expect(p.vorlaeufig, 1);
+        expect(p.zuletztBeschlossen, isEmpty);
+        // Für 2026 gilt hier der spätere, vorläufige Stand – davor gibt es nichts.
+        expect((await lies(2026)).satz.wert('P_GFB'), 12564);
+        expect((await lies(2026)).zuletztBeschlossen, isEmpty);
+      });
+    });
+
     test('Fehler der Quelle werden weitergegeben', () async {
       anbieter(overrides: [
         einstellungenRepositoryProvider.overrideWith((ref) => _Unlesbar(db)),

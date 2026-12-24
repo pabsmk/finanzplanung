@@ -8,7 +8,7 @@ enum Termingruppe {
   preise('preise', 'Preise', 'Preisgarantie, Preiswechsel'),
   ablesungen('ablesungen', 'Ablesungen und Vorräte', 'Zählerstände, Nachbestellen'),
   kredite('kredite', 'Kredite und Baufinanzierung', 'Letzte Rate, Zinsbindung'),
-  steuer('steuer', 'Steuer und Nebenkosten', 'Steuererklärung, Einwendungsfrist'),
+  steuer('steuer', 'Steuer und Nebenkosten', 'Erklärung, Bescheid, Einwendungen'),
   einnahmenAusgaben(
     'einnahmen_ausgaben',
     'Einnahmen und Ausgaben',
@@ -49,7 +49,11 @@ Termingruppe gruppeVon(Terminart art) => switch (art) {
       Terminart.endeZinsbindung ||
       Terminart.forwardDarlehen =>
         Termingruppe.kredite,
-      Terminart.steuererklaerung || Terminart.einwendungsfrist => Termingruppe.steuer,
+      Terminart.steuererklaerung ||
+      Terminart.bescheidPruefen ||
+      Terminart.steuernachzahlung ||
+      Terminart.einwendungsfrist =>
+        Termingruppe.steuer,
       Terminart.einnahmeFaellig ||
       Terminart.ausgabeFaellig ||
       Terminart.einnahmeEndet ||

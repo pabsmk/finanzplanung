@@ -3,7 +3,7 @@
 // unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
 // Aufruf aus dem Projektordner:
 //
-//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v21.sqlite"
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v22.sqlite"
 //   flutter test tool\altstand_test.dart
 import 'dart:io';
 
@@ -31,6 +31,23 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../test/ui/mappe_daten.dart';
 
+/// Die Spalten, die mit diesem Stand an vorhandene Tabellen kamen – als feste
+/// Liste, damit eine vergessene auffällt.
+const _neueSpalten = <String, List<String>>{
+  'steuerangaben': ['vorlaeufig'],
+  'steuerbelege': [
+    'herkunft',
+    'nebenkosten_nr',
+    'zeitraum_von',
+    'zeitraum_bis',
+    'steuerjahr',
+    'buchung_id',
+    'zahlung_id',
+  ],
+  'nebenkosteneckdaten': ['abrechnung_nr', 'paragraf35a_festgehalten_am'],
+  'personen': ['elterneigenschaft'],
+};
+
 void main() {
   final ziel = Platform.environment['ALTSTAND_ZIEL'];
 
@@ -39,7 +56,8 @@ void main() {
     final datei = File(ziel!);
     // Ein vorhandener Altstand bleibt, wie er ist.
     expect(datei.existsSync(), isFalse, reason: '${datei.path} gibt es schon');
-    final db = AppDatenbank(NativeDatabase(datei));
+    // Mit fester Uhr: Der Altstand hängt nicht vom Tag ab, an dem er entsteht.
+    final db = AppDatenbank(NativeDatabase(datei), uhr: () => DateTime(2026, 12, 3, 10));
     await ladeMappe(db);
     await _ergaenze(db);
     final leer = [
@@ -48,6 +66,29 @@ void main() {
           tabelle.actualTableName,
     ];
     expect(leer, isEmpty, reason: 'Jede Tabelle braucht Zeilen – in _ergaenze nachtragen');
+    // Auch jede neue Spalte braucht einen Wert, ebenso jede der neuen Tabellen.
+    final neueTabellen = <TableInfo>[
+      db.steuererklaerungen,
+      db.steuerhaushalte,
+      db.steuerpersonen,
+      db.steuervorauszahlungen,
+      db.bewilligungen,
+    ];
+    final spalten = [
+      for (final MapEntry(key: tabelle, value: namen) in _neueSpalten.entries)
+        for (final spalte in namen) (tabelle, spalte),
+      for (final tabelle in neueTabellen)
+        for (final spalte in tabelle.$columns) (tabelle.actualTableName, spalte.name),
+    ];
+    final ungefuellt = <String>[];
+    for (final (tabelle, spalte) in spalten) {
+      final zeile = await db
+          .customSelect('SELECT COUNT(*) AS n FROM "$tabelle" '
+              'WHERE "$spalte" IS NOT NULL AND "$spalte" <> \'\'')
+          .getSingle();
+      if (zeile.read<int>('n') == 0) ungefuellt.add('$tabelle.$spalte');
+    }
+    expect(ungefuellt, isEmpty, reason: 'Jede neue Spalte braucht einen Wert');
     await db.customStatement('VACUUM');
     await db.close();
     // ignore: avoid_print
@@ -657,4 +698,231 @@ Future<void> _ergaenze(AppDatenbank db) async {
   // Tag selbst.
   await db.setzeEinstellung(
       Einstellung.benachrichtigungJeGruppe, 'kuendigungen=30;ablesungen=aus;eigene=0');
+
+  await _ergaenzeSteuererklaerungen(db);
+}
+
+/// Steuererklärungen, Angaben je Steuerjahr und Person, Vorauszahlungen und
+/// Bewilligungen – direkt geschrieben, damit der Altstand nicht an den
+/// Prüfungen der Repositories hängt. Keine Nummer ist fest angenommen.
+Future<void> _ergaenzeSteuererklaerungen(AppDatenbank db) async {
+  DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+
+  // Heute zwei eigene Erklärungen, 2026 noch eine gemeinsame.
+  await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+  await db.setzeEinstellung(Einstellung.haushaltsform, 'unverheiratet');
+
+  // 2026: abgegeben, mit Bescheid, Nachzahlung und Vergleich zur Schätzung.
+  final nachzahlung = await db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+        name: 'Steuernachzahlung 2026',
+        faelligAm: Value(tag(2027, 9, 24)),
+        betrag: -312.45,
+        quelle: const Value('Steuerbescheid vom 16.08.2027'),
+        beruecksichtigen: const Value(true),
+      ));
+  await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+        steuerjahr: 2026,
+        person: 'Gemeinsam',
+        abgegebenAm: Value(tag(2027, 6, 14)),
+        beratung: const Value(true),
+        abgabepflicht: const Value('pflicht'),
+        fristAbweichend: Value(tag(2027, 9, 30)),
+        bescheidVom: Value(tag(2027, 8, 16)),
+        zugangAm: Value(tag(2027, 8, 24)),
+        bescheidErgebnis: const Value(-312.45),
+        bescheidZve: const Value(61240),
+        bescheidEinkommensteuer: const Value(9876),
+        bescheidSoli: const Value(12.3),
+        bescheidKirchensteuer: const Value(214.5),
+        zahlbarBis: Value(tag(2027, 9, 24)),
+        abrechnungId: Value(nachzahlung),
+        schaetzungAm: Value(tag(2027, 6, 14)),
+        schaetzungErgebnis: const Value(-280.1),
+        schaetzungZve: const Value(61180),
+        schaetzungEinkommensteuer: const Value(9858),
+        schaetzungSoli: const Value(11.9),
+        schaetzungKirchensteuer: const Value(213.9),
+        schaetzungAbgeltungsteuer: const Value(48.2),
+        schaetzungBereitsGezahlt: const Value(9851.9),
+        schaetzungVorlaeufig: const Value(false),
+        notiz: const Value('Per ELSTER'),
+      ));
+  // 2022: Person 2 gibt keine Erklärung ab. Für 2025 gibt es nur den Haken.
+  await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+        steuerjahr: 2022,
+        person: 'Person 2',
+        keineErklaerungAm: Value(tag(2026, 11, 30)),
+        abgabepflicht: const Value('freiwillig'),
+      ));
+
+  await db.into(db.steuerhaushalte).insert(SteuerhaushalteCompanion.insert(
+        steuerjahr: const Value(2026),
+        form: 'zusammen',
+        kinder: 1,
+        status1: 'Arbeitnehmer',
+        status2: 'Rentner mit Job',
+        kirchensteuer1: true,
+        kirchensteuer2: false,
+        herkunft: 'abgabe',
+        festgehaltenAm: tag(2027, 6, 14),
+      ));
+  await db.into(db.steuerhaushalte).insert(SteuerhaushalteCompanion.insert(
+        steuerjahr: const Value(2022),
+        form: 'unverheiratet',
+        kinder: 0,
+        status1: 'Arbeitnehmer',
+        status2: 'Nicht erwerbstätig',
+        kirchensteuer1: true,
+        kirchensteuer2: false,
+        herkunft: 'bewusst',
+        festgehaltenAm: tag(2026, 11, 30),
+      ));
+
+  await db.into(db.steuerpersonen).insert(SteuerpersonenCompanion.insert(
+        steuerjahr: 2026,
+        person: 'Person 1',
+        steuerklasse: const Value('IV mit Faktor'),
+        lohnersatz: const Value(1860),
+        mehrereArbeitgeber: const Value(false),
+        freibetrag: const Value(true),
+        kapitalertraege: const Value(640.2),
+        kapitalertragsteuer: const Value(32.01),
+      ));
+  await db.into(db.steuerpersonen).insert(SteuerpersonenCompanion.insert(
+        steuerjahr: 2026,
+        person: 'Person 2',
+        steuerklasse: const Value('IV'),
+      ));
+
+  // Vorläufiger Lohn für 2027.
+  await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+        steuerjahr: 2027,
+        person: 'Person 1',
+        bruttolohn: const Value(42000),
+        vorlaeufig: const Value(true),
+      ));
+
+  // Die zweite Nebenkostenabrechnung, ihre Beträge nach § 35a als Belege
+  // festgehalten – erhalten 2026, gewählt für das Steuerjahr 2025.
+  final eckdaten = await db.update(db.nebenkosteneckdaten).write(NebenkosteneckdatenCompanion(
+        abrechnungNr: const Value(2),
+        paragraf35aFestgehaltenAm: Value(tag(2026, 11, 20)),
+      ));
+  expect(eckdaten, 1, reason: 'Eckdaten der Nebenkosten');
+  const festgehalten = [
+    (
+      'Nebenkostenabrechnung – haushaltsnahe Dienstleistungen',
+      'Haushaltsnahe Dienstleistungen',
+      765.0,
+    ),
+    (
+      'Nebenkostenabrechnung – Handwerkerleistungen',
+      'Handwerkerleistungen (Arbeitskosten)',
+      120.0,
+    ),
+  ];
+  for (final (beschreibung, kategorie, betrag) in festgehalten) {
+    await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+          datum: tag(2026, 10, 15),
+          beschreibung: beschreibung,
+          steuerkategorie: kategorie,
+          person: const Value('Gemeinsam'),
+          betrag: betrag,
+          herkunft: const Value('nebenkosten'),
+          nebenkostenNr: const Value(2),
+          zeitraumVon: Value(tag(2025, 1, 1)),
+          zeitraumBis: Value(tag(2025, 12, 31)),
+          steuerjahr: const Value(2025),
+        ));
+  }
+
+  // Ein Beleg aus einer Buchung und ein vorhandener, der jetzt auf seine
+  // Vertragszahlung zeigt – so zählt nichts doppelt. `getSingle` verlangt
+  // jeweils genau einen Treffer.
+  final drogerie = await (db.select(db.buchungen)
+        ..where((b) => b.beschreibung.equals('Drogerie') & b.datum.equalsValue(tag(2026, 11, 18))))
+      .getSingle();
+  await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+        datum: tag(2026, 11, 18),
+        beschreibung: 'Drogerie',
+        steuerkategorie: 'Krankheitskosten',
+        person: const Value('Person 1'),
+        betrag: 91.15,
+        herkunft: const Value('buchung'),
+        buchungId: Value(drogerie.id),
+      ));
+  final beitrag = await (db.select(db.zahlungen)
+        ..where((z) =>
+            z.zahlungsart.equals(zahlungsartVertrag) &
+            z.zuordnung.equals('Privathaftpflicht') &
+            z.datum.equalsValue(tag(2026, 7, 1)) &
+            z.betrag.equals(65)))
+      .getSingle();
+  final haftpflicht = await (db.select(db.steuerbelege)
+        ..where((s) =>
+            s.beschreibung.equals('Privathaftpflicht') &
+            s.datum.equalsValue(tag(2026, 7, 1)) &
+            s.betrag.equals(65)))
+      .getSingle();
+  await (db.update(db.steuerbelege)..where((s) => s.id.equals(haftpflicht.id)))
+      .write(SteuerbelegeCompanion(
+    herkunft: const Value('zahlung'),
+    zahlungId: Value(beitrag.id),
+  ));
+
+  final eltern = await (db.update(db.personen)..where((p) => p.person.equals('Person 1')))
+      .write(const PersonenCompanion(elterneigenschaft: Value(true)));
+  expect(eltern, 1, reason: 'Person 1');
+
+  // Zwei Vorauszahlungen am selben Tag: die laufende mit ihrer Ausgabe und
+  // eine nachträglich festgesetzte.
+  final ausgabe = await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+        bezeichnung: 'Vorauszahlung Einkommensteuer',
+        kategorie: 'Sonstiges',
+        art: 'Fix',
+        betrag: 275,
+        intervall: 'vierteljährlich',
+        beginn: Value(tag(2027, 3, 10)),
+      ));
+  await db.into(db.steuervorauszahlungen).insert(SteuervorauszahlungenCompanion.insert(
+        steuerjahr: 2027,
+        person: 'Person 1',
+        faelligAm: tag(2027, 3, 10),
+        einkommensteuer: const Value(250),
+        soli: const Value(5),
+        kirchensteuer: const Value(20),
+        bezahltAm: Value(tag(2027, 3, 9)),
+        ausgabeId: Value(ausgabe),
+        notiz: const Value('laut Bescheid'),
+      ));
+  await db.into(db.steuervorauszahlungen).insert(SteuervorauszahlungenCompanion.insert(
+        steuerjahr: 2027,
+        person: 'Person 1',
+        faelligAm: tag(2027, 3, 10),
+        einkommensteuer: const Value(50),
+      ));
+
+  // Wohngeld bewilligt und als Einnahme erfasst, Kinderzuschlag nur beantragt.
+  final einnahme = await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+        bezeichnung: 'Wohngeld',
+        kategorie: 'Kindergeld & Zuschüsse',
+        betrag: 180,
+        intervall: 'monatlich',
+        beginn: Value(tag(2027, 1, 1)),
+        ende: Value(tag(2027, 12, 31)),
+      ));
+  await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+        art: 'wohngeld',
+        von: Value(tag(2027, 1, 1)),
+        bis: Value(tag(2027, 12, 31)),
+        betragMonat: const Value(180),
+        beantragtAm: Value(tag(2026, 11, 5)),
+        bescheidVom: Value(tag(2026, 12, 1)),
+        einnahmeId: Value(einnahme),
+        notiz: const Value('Wohngeldstelle, Zimmer 12'),
+      ));
+  await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+        art: 'kinderzuschlag',
+        beantragtAm: Value(tag(2026, 11, 20)),
+      ));
 }

@@ -545,6 +545,16 @@ class Nebenkosteneckdaten extends Table {
   /// Eigener Richtwert in Euro pro m² und Monat.
   RealColumn get vergleichswert => real().withDefault(const Constant(0))();
 
+  // Die Spalten ab hier kamen mit Stand 22 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Laufende Nummer der Abrechnung; `NULL` heißt 1.
+  IntColumn get abrechnungNr => integer().nullable()();
+
+  /// Tag, an dem die Beträge nach § 35a als Steuerbelege festgehalten wurden;
+  /// `NULL` heißt „nicht festgehalten“.
+  TextColumn get paragraf35aFestgehaltenAm => text().map(const DatumConverter()).nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 }
@@ -709,8 +719,9 @@ class ErledigteAufgaben extends Table {
   Set<Column> get primaryKey => {schluessel};
 }
 
-/// tblSteuerbelege – steuerlich relevante Ausgaben mit Beleg. Bereich, Anlage
-/// und Steuerjahr ergeben sich aus Steuerkategorie und Datum.
+/// tblSteuerbelege – steuerlich relevante Ausgaben mit Beleg. Bereich und
+/// Anlage ergeben sich aus der Steuerkategorie, das Steuerjahr aus
+/// [steuerjahr], sonst aus dem Datum.
 @DataClassName('SteuerbelegZeile')
 class Steuerbelege extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -726,6 +737,32 @@ class Steuerbelege extends Table {
   RealColumn get erstattung => real().withDefault(const Constant(0))();
   BoolColumn get belegVorhanden => boolean().withDefault(const Constant(true))();
   TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  // Die Spalten ab hier kamen mit Stand 22 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Woraus der Beleg entstanden ist: „nebenkosten“, „buchung“ oder „zahlung“;
+  /// `NULL` und Unbekanntes heißen „von Hand erfasst“.
+  TextColumn get herkunft => text().nullable()();
+
+  /// Nummer der Nebenkostenabrechnung, siehe [Nebenkosteneckdaten.abrechnungNr];
+  /// `NULL` heißt „nicht aus einer Nebenkostenabrechnung“.
+  IntColumn get nebenkostenNr => integer().nullable()();
+
+  /// Zeitraum der Nebenkostenabrechnung; `NULL` heißt „keiner angegeben“.
+  TextColumn get zeitraumVon => text().map(const DatumConverter()).nullable()();
+  TextColumn get zeitraumBis => text().map(const DatumConverter()).nullable()();
+
+  /// Gewähltes Steuerjahr; `NULL` heißt „das Jahr des Datums“.
+  IntColumn get steuerjahr => integer().nullable()();
+
+  /// Buchung, aus der der Beleg stammt, ohne `references`; `NULL` heißt
+  /// „keine“.
+  IntColumn get buchungId => integer().nullable()();
+
+  /// Zahlung, aus der der Beleg stammt, ohne `references`; `NULL` heißt
+  /// „keine“.
+  IntColumn get zahlungId => integer().nullable()();
 }
 
 /// Werte der Lohnsteuerbescheinigung und Wege zur Arbeit je Steuerjahr und
@@ -750,6 +787,13 @@ class Steuerangaben extends Table {
   RealColumn get entfernungKm => real().withDefault(const Constant(0))();
   IntColumn get arbeitstage => integer().withDefault(const Constant(0))();
   IntColumn get homeofficeTage => integer().withDefault(const Constant(0))();
+
+  // Die Spalten ab hier kamen mit Stand 22 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Die Werte sind vorläufig, etwa aus dem Vorjahr übernommen; `NULL` heißt
+  /// „nein“.
+  BoolColumn get vorlaeufig => boolean().nullable()();
 
   @override
   Set<Column> get primaryKey => {steuerjahr, person};
@@ -1013,6 +1057,13 @@ class Personen extends Table {
   TextColumn get geburtsdatum => text().map(const DatumConverter()).nullable()();
   TextColumn get status => text().withDefault(const Constant('Arbeitnehmer'))();
   BoolColumn get kirchensteuer => boolean().withDefault(const Constant(false))();
+
+  // Die Spalten ab hier kamen mit Stand 22 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Elterneigenschaft für die Pflegeversicherung; `NULL` heißt „nicht
+  /// angegeben“ – dann gilt die Zahl der Kinder.
+  BoolColumn get elterneigenschaft => boolean().nullable()();
 }
 
 /// tblIntervalle – Zahlungsintervall und Zahlungen pro Jahr.
@@ -1210,6 +1261,240 @@ class ErledigteTermine extends Table {
       ];
 }
 
+/// Je Steuerjahr und Erklärung eine Zeile: Abgabe, Frist, Bescheid und die bei
+/// der Abgabe festgehaltene Schätzung. Sind [abgegebenAm], [keineErklaerungAm]
+/// und [bescheidVom] leer, hat die Erklärung hier keinen Stand.
+@DataClassName('SteuererklaerungZeile')
+class Steuererklaerungen extends Table {
+  IntColumn get steuerjahr => integer()();
+
+  /// „Gemeinsam“ bei einer Erklärung für den ganzen Haushalt, sonst
+  /// „Person 1“ oder „Person 2“. Unbekanntes zählt wie keine Zeile.
+  TextColumn get person => text()();
+
+  /// `NULL` heißt „nicht abgegeben“. Haken an der Steuererklärung in
+  /// [ErledigteTermine] zählen daneben.
+  TextColumn get abgegebenAm => text().map(const DatumConverter()).nullable()();
+
+  /// Tag, an dem „keine Erklärung“ gewählt wurde; `NULL` heißt „nicht
+  /// gewählt“. Nie zugleich mit [abgegebenAm] gefüllt.
+  TextColumn get keineErklaerungAm => text().map(const DatumConverter()).nullable()();
+
+  /// Mit steuerlicher Beratung erstellt; `NULL` heißt „wie im Vorjahr, sonst
+  /// selbst“.
+  BoolColumn get beratung => boolean().nullable()();
+
+  /// Von Hand gewählt: „pflicht“ oder „freiwillig“; `NULL` und Unbekanntes
+  /// heißen „wie berechnet“.
+  TextColumn get abgabepflicht => text().nullable()();
+
+  /// Frist, die statt der berechneten gilt; `NULL` heißt „wie berechnet“.
+  TextColumn get fristAbweichend => text().map(const DatumConverter()).nullable()();
+
+  /// Datum des Steuerbescheids; `NULL` heißt „noch kein Bescheid“.
+  TextColumn get bescheidVom => text().map(const DatumConverter()).nullable()();
+
+  /// Tag, an dem der Bescheid ankam; `NULL` heißt „wie berechnet“.
+  TextColumn get zugangAm => text().map(const DatumConverter()).nullable()();
+
+  /// Erstattung positiv, Nachzahlung negativ; `NULL` heißt „noch kein
+  /// Bescheid“. Gefüllt, sobald [bescheidVom] gefüllt ist.
+  RealColumn get bescheidErgebnis => real().nullable()();
+
+  /// Zu versteuerndes Einkommen laut Bescheid; `NULL` heißt „nicht
+  /// eingetragen“.
+  RealColumn get bescheidZve => real().nullable()();
+
+  /// Einkommensteuer laut Bescheid; `NULL` heißt „nicht eingetragen“.
+  RealColumn get bescheidEinkommensteuer => real().nullable()();
+
+  /// Solidaritätszuschlag laut Bescheid; `NULL` heißt „nicht eingetragen“.
+  RealColumn get bescheidSoli => real().nullable()();
+
+  /// Kirchensteuer laut Bescheid; `NULL` heißt „nicht eingetragen“.
+  RealColumn get bescheidKirchensteuer => real().nullable()();
+
+  /// Zahltag der Nachzahlung laut Bescheid; `NULL` heißt „nach der Regel
+  /// gerechnet“.
+  TextColumn get zahlbarBis => text().map(const DatumConverter()).nullable()();
+
+  /// Einmaliger Posten zum Bescheid, ohne `references`; `NULL` heißt „keiner
+  /// angelegt“. Eine Nummer, zu der es keinen Posten gibt, zählt ebenso.
+  IntColumn get abrechnungId => integer().nullable()();
+
+  /// Tag, an dem die Schätzung festgehalten wurde; `NULL` heißt „keine
+  /// Schätzung festgehalten“.
+  TextColumn get schaetzungAm => text().map(const DatumConverter()).nullable()();
+
+  /// Geschätzte Erstattung (positiv) oder Nachzahlung (negativ); `NULL` heißt
+  /// „nicht festgehalten“.
+  RealColumn get schaetzungErgebnis => real().nullable()();
+
+  /// Geschätztes zu versteuerndes Einkommen; `NULL` heißt „nicht
+  /// festgehalten“.
+  RealColumn get schaetzungZve => real().nullable()();
+
+  /// Geschätzte Einkommensteuer; `NULL` heißt „nicht festgehalten“.
+  RealColumn get schaetzungEinkommensteuer => real().nullable()();
+
+  /// Geschätzter Solidaritätszuschlag; `NULL` heißt „nicht festgehalten“.
+  RealColumn get schaetzungSoli => real().nullable()();
+
+  /// Geschätzte Kirchensteuer; `NULL` heißt „nicht festgehalten“.
+  RealColumn get schaetzungKirchensteuer => real().nullable()();
+
+  /// Geschätzte Abgeltungsteuer; `NULL` heißt „nicht festgehalten“.
+  RealColumn get schaetzungAbgeltungsteuer => real().nullable()();
+
+  /// Was bei der Schätzung schon gezahlt war; `NULL` heißt „nicht
+  /// festgehalten“.
+  RealColumn get schaetzungBereitsGezahlt => real().nullable()();
+
+  /// Die Schätzung beruhte auf vorläufigem Lohn; `NULL` heißt „nein“ oder
+  /// „keine Schätzung“. Ob Steuerwerte vorläufig waren, steht hier nicht.
+  BoolColumn get schaetzungVorlaeufig => boolean().nullable()();
+
+  /// '' heißt „keine Notiz“.
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column> get primaryKey => {steuerjahr, person};
+}
+
+/// Für ein Steuerjahr festgehaltene Angaben des Haushalts. Keine Zeile heißt:
+/// Es gelten die Einstellungen und die Personen von heute. Eine Zeile ist
+/// immer vollständig: Keine Spalte darf leer sein, keine hat eine Vorgabe.
+@DataClassName('SteuerhaushaltZeile')
+class Steuerhaushalte extends Table {
+  /// Als einzige ganzzahlige Schlüsselspalte zugleich die Zeilennummer: Fehlt
+  /// das Jahr beim Einfügen, meldet SQLite nichts, sondern vergibt selbst eine
+  /// Zahl. Wer hier schreibt, muss es deshalb immer nennen.
+  IntColumn get steuerjahr => integer()();
+
+  /// „zusammen“, „einzeln“, „unverheiratet“ oder „allein“. Unbekanntes zählt
+  /// wie keine Zeile.
+  TextColumn get form => text()();
+
+  /// Kinder mit Kindergeld; 0 heißt „keine“.
+  IntColumn get kinder => integer()();
+
+  /// Status der beiden Personen wie in [Personen]; auch bei „allein“ stehen
+  /// beide da.
+  TextColumn get status1 => text()();
+  TextColumn get status2 => text()();
+
+  /// Kirchensteuerpflicht der beiden Personen; auch bei „allein“ stehen beide
+  /// da.
+  BoolColumn get kirchensteuer1 => boolean()();
+  BoolColumn get kirchensteuer2 => boolean()();
+
+  /// „abgabe“: mit dem ersten Stand einer Erklärung des Jahres entstanden;
+  /// „bewusst“: vom Nutzer festgehalten. Unbekanntes zählt wie „bewusst“,
+  /// damit das Zurücknehmen nichts löscht.
+  TextColumn get herkunft => text()();
+  TextColumn get festgehaltenAm => text().map(const DatumConverter())();
+
+  @override
+  Set<Column> get primaryKey => {steuerjahr};
+}
+
+/// Weitere Angaben je Steuerjahr und Person neben den Lohnwerten in
+/// [Steuerangaben]: Steuerklasse, Lohnersatz, mehrere Arbeitgeber, Freibetrag
+/// und eigene Kapitalbeträge.
+@DataClassName('SteuerpersonZeile')
+class Steuerpersonen extends Table {
+  IntColumn get steuerjahr => integer()();
+
+  /// „Person 1“ oder „Person 2“. Unbekanntes zählt wie keine Zeile.
+  TextColumn get person => text()();
+
+  /// „I“, „II“, „III“, „IV“, „IV mit Faktor“, „V“ oder „VI“; `NULL` und
+  /// Unbekanntes heißen „nicht angegeben“.
+  TextColumn get steuerklasse => text().nullable()();
+
+  /// `NULL` heißt „nicht angegeben“, 0 „ausdrücklich keiner“.
+  RealColumn get lohnersatz => real().nullable()();
+
+  /// Mehrere Arbeitgeber gleichzeitig; `NULL` heißt „nicht angegeben“ und
+  /// zählt wie nein.
+  BoolColumn get mehrereArbeitgeber => boolean().nullable()();
+
+  /// Freibetrag beim Lohnsteuerabzug; `NULL` heißt „nicht angegeben“ und zählt
+  /// wie nein.
+  BoolColumn get freibetrag => boolean().nullable()();
+
+  /// Eigene Kapitalerträge; `NULL` heißt „nicht angegeben“ – dann zählt der
+  /// Anteil am Betrag des Haushalts, und zwar der Rest, wenn nur die andere
+  /// Person einen eigenen Betrag hat.
+  RealColumn get kapitalertraege => real().nullable()();
+
+  /// Eigene einbehaltene Kapitalertragsteuer; `NULL` zählt wie bei
+  /// [kapitalertraege], aber unabhängig davon.
+  RealColumn get kapitalertragsteuer => real().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {steuerjahr, person};
+}
+
+/// Vorauszahlungen ans Finanzamt. Bewusst ohne eindeutigen Schlüssel über
+/// Jahr, Person und Fälligkeit: Eine nachträgliche Festsetzung kann auf
+/// denselben Tag fallen.
+@DataClassName('SteuervorauszahlungZeile')
+class Steuervorauszahlungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Jahr, für das gezahlt wird; [faelligAm] darf danach liegen.
+  IntColumn get steuerjahr => integer()();
+
+  /// „Gemeinsam“, „Person 1“ oder „Person 2“. Unbekanntes zählt wie keine
+  /// Zeile.
+  TextColumn get person => text()();
+  TextColumn get faelligAm => text().map(const DatumConverter())();
+  RealColumn get einkommensteuer => real().withDefault(const Constant(0))();
+  RealColumn get soli => real().withDefault(const Constant(0))();
+  RealColumn get kirchensteuer => real().withDefault(const Constant(0))();
+
+  /// `NULL` heißt „nicht abgehakt“.
+  TextColumn get bezahltAm => text().map(const DatumConverter()).nullable()();
+
+  /// Zugeordnete wiederkehrende Ausgabe, ohne `references`; `NULL` heißt
+  /// „keine“.
+  IntColumn get ausgabeId => integer().nullable()();
+
+  /// '' heißt „keine Notiz“.
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
+/// Beantragte und bewilligte Sozialleistungen.
+@DataClassName('BewilligungZeile')
+class Bewilligungen extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// „wohngeld“, „kinderzuschlag“, „grundsicherungsgeld“ oder
+  /// „grundsicherung_alter“.
+  TextColumn get art => text()();
+
+  /// Bewilligter Zeitraum; beide `NULL` heißt „kein bewilligter Zeitraum“.
+  TextColumn get von => text().map(const DatumConverter()).nullable()();
+  TextColumn get bis => text().map(const DatumConverter()).nullable()();
+
+  /// Bewilligter Betrag im Monat; `NULL` heißt „nicht eingetragen“.
+  RealColumn get betragMonat => real().nullable()();
+
+  /// `NULL` heißt „kein Antrag eingetragen“.
+  TextColumn get beantragtAm => text().map(const DatumConverter()).nullable()();
+
+  /// `NULL` heißt „noch kein Bescheid“.
+  TextColumn get bescheidVom => text().map(const DatumConverter()).nullable()();
+
+  /// Zugeordnete wiederkehrende Einnahme, ohne `references`; `NULL` heißt
+  /// „keine“.
+  IntColumn get einnahmeId => integer().nullable()();
+
+  /// '' heißt „keine Notiz“.
+  TextColumn get notiz => text().withDefault(const Constant(''))();
+}
+
 /// Namen der Auswahllisten in [Listenwerte].
 abstract final class Listen {
   static const kategorienEinnahmen = 'kategorien_einnahmen';
@@ -1263,6 +1548,10 @@ enum Einstellung {
   /// Zusammenveranlagung von Ehe- oder Lebenspartnern (`Zusammen`): „ja“
   /// oder „nein“.
   zusammenveranlagung('zusammenveranlagung', 'ja'),
+
+  /// Wie der Haushalt ohne Zusammenveranlagung abgibt: „allein“,
+  /// „unverheiratet“ oder „einzeln“; leer: abgeleitet.
+  haushaltsform('haushaltsform', ''),
 
   /// So viele Sicherungen bleiben je Ordner liegen.
   sicherungenAnzahl('sicherungen_anzahl', '14'),
@@ -1385,6 +1674,11 @@ class NeuereDatenbank implements Exception {
   Importlaeufe,
   Importverlauf,
   ErledigteTermine,
+  Steuererklaerungen,
+  Steuerhaushalte,
+  Steuerpersonen,
+  Steuervorauszahlungen,
+  Bewilligungen,
 ])
 class AppDatenbank extends _$AppDatenbank {
   AppDatenbank(super.e, {DateTime Function()? uhr}) : _uhr = uhr ?? DateTime.now;
@@ -1409,7 +1703,7 @@ class AppDatenbank extends _$AppDatenbank {
   final DateTime Function() _uhr;
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 21;
+  static const schema = 22;
 
   @override
   int get schemaVersion => schema;
@@ -1430,7 +1724,7 @@ class AppDatenbank extends _$AppDatenbank {
             await _grunddatenAnlegen();
           });
         },
-        // Regeln für jeden neuen Schritt (die Schritte bis Stand 21 sind
+        // Regeln für jeden neuen Schritt (die Schritte bis Stand 22 sind
         // veröffentlicht und bleiben, wie sie sind):
         // - Tabellen und Spalten nur über [tabelleAnlegen] und [spalteAnlegen],
         //   nie direkt über `m.createTable` / `m.addColumn`. Dann ist gleich,
@@ -1637,6 +1931,31 @@ class AppDatenbank extends _$AppDatenbank {
               final a = abrechnungen;
               await spalteAnlegen(m, a, a.bezahltAm);
               await spalteAnlegen(m, a, a.istBetrag);
+            }
+            // Stand 22: Steuererklärungen mit Abgabe und Bescheid, Angaben des
+            // Haushalts und der Personen je Steuerjahr, Vorauszahlungen ans
+            // Finanzamt und Bewilligungen; dazu leere Spalten an Lohnangaben,
+            // Steuerbelegen, Eckdaten der Nebenkosten und Personen. Keine neue
+            // Zeile; Haken an der Steuererklärung bleiben, wo sie sind.
+            if (von < 22) {
+              await tabelleAnlegen(m, steuererklaerungen);
+              await tabelleAnlegen(m, steuerhaushalte);
+              await tabelleAnlegen(m, steuerpersonen);
+              await tabelleAnlegen(m, steuervorauszahlungen);
+              await tabelleAnlegen(m, bewilligungen);
+              await spalteAnlegen(m, steuerangaben, steuerangaben.vorlaeufig);
+              final b = steuerbelege;
+              await spalteAnlegen(m, b, b.herkunft);
+              await spalteAnlegen(m, b, b.nebenkostenNr);
+              await spalteAnlegen(m, b, b.zeitraumVon);
+              await spalteAnlegen(m, b, b.zeitraumBis);
+              await spalteAnlegen(m, b, b.steuerjahr);
+              await spalteAnlegen(m, b, b.buchungId);
+              await spalteAnlegen(m, b, b.zahlungId);
+              final n = nebenkosteneckdaten;
+              await spalteAnlegen(m, n, n.abrechnungNr);
+              await spalteAnlegen(m, n, n.paragraf35aFestgehaltenAm);
+              await spalteAnlegen(m, personen, personen.elterneigenschaft);
             }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);

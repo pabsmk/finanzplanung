@@ -4,6 +4,7 @@ import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/zuschuesse_repository.dart';
 import '../../domain/kredite/kreditrechner.dart';
+import '../../domain/steuer/erklaerung.dart';
 import '../../domain/zuschuesse/zuschuesse.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
@@ -59,6 +60,7 @@ class Zuschussuebersicht {
     required this.namen,
     required this.stichtag,
     required this.parameter,
+    required this.nurPerson1Erklaert,
   });
 
   final Zuschusspruefung pruefung;
@@ -69,6 +71,14 @@ class Zuschussuebersicht {
 
   /// Die Parameter des gerechneten Jahres samt ihrem Stand.
   final Parameterjahr parameter;
+
+  /// Im Planjahr gibt nur Person 1 eine Steuererklärung ab (Form „eine Person“).
+  final bool nurPerson1Erklaert;
+
+  /// Person 2 hat Lohn oder Renten, die beim Haushalt zählen, aber nicht bei den
+  /// Leistungen, die sich nach der Steuererklärung richten.
+  bool get person2NurImHaushalt =>
+      nurPerson1Erklaert && (pruefung.person2.bruttolohn > 0 || pruefung.person2.renten > 0);
 
   /// Jahr, dessen Einkommen und Parameter die Prüfung ansetzt: das Planjahr.
   int get jahr => pruefung.parameter.jahr;
@@ -100,15 +110,16 @@ Zuschusseingaben _eingaben(ZuschussangabenZeile? z) => z == null
       );
 
 /// Die Prüfung der Zuschüsse zum Stichtag: Einkommen aus der Steuerschätzung
-/// des Planjahres, Renten aus der Rentenplanung, dazu Personen, Einnahmen,
-/// die am Stichtag laufen, Belege und Kredite.
+/// des Planjahres, Renten aus der Rentenplanung, der Status der Personen aus
+/// den Angaben des Planjahres, dazu Einnahmen, die am Stichtag laufen, Belege
+/// und Kredite.
 final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref) {
   final stichtag = ref.watch(stichtagProvider);
   final jahr = ref.watch(planjahrProvider) ?? stichtag.year;
   final angaben = ref.watch(zuschussangabenProvider);
   final steuer = ref.watch(steueruebersichtFuerProvider(jahr));
   final rente = ref.watch(rentenuebersichtProvider);
-  final personen = ref.watch(personenProvider);
+  final jahresangaben = ref.watch(jahresangabenProvider(jahr));
   final einnahmen = ref.watch(aktiveEinnahmenProvider);
   final belege = ref.watch(belegkategorienProvider);
   final kredite = ref.watch(kredituebersichtProvider);
@@ -118,7 +129,7 @@ final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref
     angaben,
     steuer,
     rente,
-    personen,
+    jahresangaben,
     einnahmen,
     belege,
     kredite,
@@ -130,6 +141,7 @@ final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref
 
   try {
     final satz = parameter.requireValue.satz;
+    final stand = jahresangaben.requireValue.angaben;
     for (final schluessel in _parameter) {
       satz.wert(schluessel);
     }
@@ -140,7 +152,8 @@ final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref
           grundlagen: Zuschussgrundlagen.aus(
             steuer: steuer.requireValue.schaetzung,
             rente: rente.requireValue.planung,
-            personenstatus: [for (final p in personen.requireValue) p.status],
+            // Gibt nur eine Person eine Erklärung ab, zählt der zweite Status nicht.
+            personenstatus: (stand.status1, stand.status2),
             einnahmen: [
               for (final p in einnahmen.requireValue)
                 (kategorie: p.posten.kategorie, monatlich: p.monatlichAmStichtag),
@@ -161,6 +174,7 @@ final zuschussuebersichtProvider = Provider<AsyncValue<Zuschussuebersicht>>((ref
         namen: ref.watch(personennamenProvider),
         stichtag: stichtag,
         parameter: parameter.requireValue,
+        nurPerson1Erklaert: steuer.requireValue.schaetzung.form == Steuerform.allein,
       ),
     );
   } on StateError catch (fehler, spur) {

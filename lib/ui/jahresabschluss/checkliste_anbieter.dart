@@ -14,6 +14,7 @@ import '../haushaltsbuch/konten_anbieter.dart' show kontenProvider, kontoabgleic
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../jahresplan/prognose_anbieter.dart' show kontensummeAmProvider;
 import '../kredite/kredite_anbieter.dart';
+import '../steuer/erklaerungen_anbieter.dart' show steuerpostenProvider;
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../zaehler/zaehler_anbieter.dart';
 import 'checkliste.dart';
@@ -124,9 +125,10 @@ final checklistenpruefungProvider = Provider<Checklistenpruefung?>((ref) {
   final kredite = ref.watch(_krediteProvider);
   final buchungen = ref.watch(buchungenProvider);
   final abrechnungen = ref.watch(abrechnungenProvider);
+  final steuerposten = ref.watch(steuerpostenProvider);
   final quellen = <AsyncValue<Object?>>[
     einstellungen, archiv, zaehler, ablesungen, positionen, staende, sparziele, kredite,
-    buchungen, abrechnungen,
+    buchungen, abrechnungen, steuerposten,
   ];
   if (quellen.any((q) => q.hasError)) return Checklistenpruefung.leer;
   // Beim Neuladen behält ein Strom seinen alten Wert – der gehörte womöglich
@@ -197,6 +199,7 @@ final checklistenpruefungProvider = Provider<Checklistenpruefung?>((ref) {
     anfangssaldo: anfangssaldo,
     kontostandIst: zeile?.kontostandIst,
     abrechnungen: [for (final a in abrechnungen.requireValue) _vorlage(a)],
+    steuerposten: steuerposten.requireValue,
     parameterFolgejahr: ref.watch(parameterjahresstandProvider(jahr + 1)),
     kontenvergleich: kontenvergleich,
   );

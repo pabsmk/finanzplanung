@@ -47,6 +47,29 @@ final karte = <Kontobewegung>[
 ];
 
 void main() {
+  test('gültig ist ein Betrag nur, wenn er sich in Cent ausdrücken lässt', () {
+    for (final betrag in [0.0, -0.01, 380.05, -1e300]) {
+      expect(istGueltigerBetrag(betrag), isTrue, reason: '$betrag');
+    }
+    // 1e308 ist selbst noch endlich, in Cent aber nicht mehr.
+    for (final betrag in [double.nan, double.infinity, double.negativeInfinity, 1e308, -1e308]) {
+      expect(istGueltigerBetrag(betrag), isFalse, reason: '$betrag');
+    }
+  });
+
+  test('der Unterschied zweier Beträge stimmt auf den Cent, auch bei sehr großen', () {
+    expect(unterschiedAufCent(790, 812.4), -22.4);
+    expect(unterschiedAufCent(0.3, 0.1), 0.2);
+    // Erst runden, dann abziehen: 0,01 minus 0,00 und nicht 0,002.
+    expect(unterschiedAufCent(0.006, 0.004), 0.01);
+    for (final (a, b) in [(812.4, 812.4), (0.001, 0.0), (-0.001, 0.0), (0.0, 0.001)]) {
+      final gleich = unterschiedAufCent(a, b);
+      expect((gleich, gleich.isNegative), (0, false), reason: '$a und $b');
+    }
+    expect(unterschiedAufCent(1e17, 1e16), 9e16);
+    expect(unterschiedAufCent(-1e17, 1e17), -2e17);
+  });
+
   group('Kontostand an einem Tag', () {
     final ersterMaerz = anfang(100.00, tag(2026, 3, 1));
     final bewegungen = [

@@ -9,6 +9,7 @@ import '../../data/termine_repository.dart';
 import '../../domain/jahresplan/einmalige_posten.dart' show Postenzustand;
 import '../../domain/kredite/kreditrechner.dart';
 import '../../domain/posten/monatswert.dart';
+import '../../domain/steuer/abgabe.dart' show abgabezusatz;
 import '../../domain/termine/termine.dart';
 import '../../domain/termine/wiederholung.dart';
 import '../../domain/termine/zahltermine.dart';
@@ -18,7 +19,7 @@ import '../baufinanzierung/baufinanzierung_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
-import '../steuer/steuer_anbieter.dart';
+import '../steuer/erklaerungen_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import '../zaehler/nebenkosten_anbieter.dart';
@@ -55,9 +56,9 @@ final erledigteTermineProvider = StreamProvider<List<ErledigterTerminZeile>>(
 /// Sonderkündigungen nach einer Erhöhung durch den Anbieter, fällige Beiträge,
 /// Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten, letzte
 /// Kreditraten, Sparziele, einmalige Posten, die Einwendungsfrist, fällige und
-/// endende Einnahmen und Ausgaben, Zinsbindung, Steuererklärung und eigene
-/// Termine. Jeder Eintrag trägt Art, Nummer der Quelle und Anlass, damit ein
-/// Haken ihn wiederfindet.
+/// endende Einnahmen und Ausgaben, Zinsbindung, die offenen Steuererklärungen
+/// aller Jahre, Steuerbescheide und eigene Termine. Jeder Eintrag trägt Art,
+/// Nummer der Quelle und Anlass, damit ein Haken ihn wiederfindet.
 ///
 /// Gelesen wird diese Liste nur von [erinnerungstermineProvider]; alles
 /// andere liest die Schichten darüber.
@@ -76,12 +77,15 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
   final ausgaben = ref.watch(postenuebersichtProvider(Postenart.ausgabe));
   final vorschau = ref.watch(terminVorschauProvider);
-  // Die Steuerschätzung hält die Liste nicht auf; ohne Lohn und Renten gibt es keine Frist.
-  final steuer = ref.watch(steueruebersichtProvider).value;
+  // Nur die gespeicherten Erklärungen und Bescheide gehören zu dem, worauf die
+  // Liste wartet. Ein Steuerjahr, das noch rechnet oder sich nicht rechnen
+  // lässt, hält sie nicht auf: Dann fehlen bloß seine Abgabefristen.
+  final erklaerungen = ref.watch(offeneErklaerungenProvider);
+  final bescheide = ref.watch(bescheidlagenProvider);
 
   for (final quelle in <AsyncValue<Object?>>[
     vertraege, kredite, abrechnungen, zustaende, eigene, sparziele, zaehler, nebenkosten,
-    baufinanzierung, einnahmen, ausgaben,
+    baufinanzierung, einnahmen, ausgaben, erklaerungen, bescheide,
   ]) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
@@ -213,12 +217,34 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
       ..._faellig(ausgabeglieder, ausgabe: true, stichtag: stichtag),
       ..._endet(einnahmeglieder, ausgabe: false, stichtag: stichtag),
       ..._endet(ausgabeglieder, ausgabe: true, stichtag: stichtag),
-      if (steuer != null && steuer.hatEinkuenfte)
+      for (final e in erklaerungen.requireValue.offen)
         Termineintrag.steuererklaerung(
-          steuerjahr: steuer.steuerjahr,
-          pflicht: steuer.schaetzung.pflichtveranlagung,
-          frist: steuer.schaetzung.abgabefrist,
+          steuerjahr: e.schluessel.steuerjahr,
+          kennung: e.kennung,
+          name: e.name,
+          frist: e.frist,
+          zusatz: abgabezusatz(e.pflicht),
         ),
+      // Erst das Prüfen, dann das Zahlen: Beides ist meist am selben Tag fällig.
+      for (final b in bescheide.requireValue)
+        Termineintrag.bescheidPruefen(
+          steuerjahr: b.schluessel.steuerjahr,
+          kennung: b.kennung,
+          name: b.name,
+          bescheidVom: b.vom,
+          // Nach dem Ende der Einspruchsfrist gibt es nichts mehr zu prüfen.
+          tag: vertragsendetag(endetAm: b.einspruchsende, stichtag: stichtag),
+        ),
+      for (final b in bescheide.requireValue)
+        if (b.zahltag case final zahltag? when !b.postenDeckt)
+          Termineintrag.steuernachzahlung(
+            steuerjahr: b.schluessel.steuerjahr,
+            kennung: b.kennung,
+            name: b.name,
+            bescheidVom: b.vom,
+            zahltag: zahltag,
+            betrag: b.ergebnis,
+          ),
       if (bau != null) ...[
         Termineintrag.endeZinsbindung(aktiv: bau.darlehen.aktiv, ende: bau.endeZinsbindung),
         Termineintrag.forwardDarlehen(
@@ -300,8 +326,11 @@ List<Termineintrag> _endet(
     ];
 
 /// Die Termine ohne die abgehakten; Reihen behalten jedes offene Vorkommen im
-/// Fenster. Daraus entstehen die Windows-Erinnerungen: Was abgehakt ist, mahnt
-/// nicht mehr.
+/// Fenster.
+///
+/// Ob eine Steuererklärung noch offen ist, sagt allein ihr Stand; ein früherer
+/// Haken am Termin wirkt nur, solange er dort mitzählt. Hier bleibt er außer
+/// Acht, sonst verbärge er eine Erklärung, die wieder offen ist.
 ///
 /// Solange der Verlauf lädt oder nicht zu lesen ist, gibt es keine Liste –
 /// sonst stünde Erledigtes für einen Augenblick wieder als offen da. Ein Haken
@@ -315,8 +344,22 @@ final erinnerungstermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   }
   return AsyncData(ohneErledigte(roh.requireValue, {
     for (final e in erledigt.requireValue)
-      ?schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass),
+      if (e.art != Terminart.steuererklaerung.name)
+        ?schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass),
   }));
+});
+
+/// Die [erinnerungstermineProvider], sobald alle Steuerjahre gerechnet sind;
+/// bis dahin lädt dies. Daraus entstehen die Windows-Erinnerungen: Jedes
+/// Vormerken ersetzt alle früheren – mit einer Liste, der noch ein Jahr fehlt,
+/// verschwänden dessen Erinnerungen. Ein Jahr, das sich nicht rechnen lässt,
+/// hält nichts auf.
+final vormerktermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
+  final termine = ref.watch(erinnerungstermineProvider);
+  final vollstaendig = ref.watch(
+    offeneErklaerungenProvider.select((e) => e.value?.vollstaendig ?? false),
+  );
+  return termine.hasValue && !vollstaendig ? const AsyncLoading() : termine;
 });
 
 /// Was die Terminliste zeigt und zählt – Tabelle, Kacheln und Untertitel –

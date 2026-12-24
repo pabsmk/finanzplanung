@@ -7,8 +7,12 @@ import '../core/excel/datum.dart';
 import '../domain/jahresabschluss/abschlusswerte.dart';
 import '../domain/jahresabschluss/archivquelle.dart';
 import '../domain/konten/kontostand.dart' show centVon;
+import '../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../domain/vermoegen/jahresendstand.dart';
 import 'db/datenbank.dart';
+import 'steuerarchiv.dart';
+
+export 'steuerarchiv.dart' show Steuererwartung;
 
 /// Für das Jahr gibt es in der Mehrjahresübersicht schon eine Zeile.
 class JahrVergeben implements Exception {
@@ -33,6 +37,20 @@ class Abschlussergebnis {
   final String? archivdatei;
 }
 
+/// Was der Merkwert eines Abschlusses von den Steuerbescheiden weiß: ihre Summe,
+/// ob für jede erwartete Erklärung „keine Erklärung“ galt, ob keine mehr fehlte,
+/// wie viele erwartet waren und ob das feststand. Ohne Summe gab es keinen
+/// Bescheid, aber mindestens eine Erklärung mit „keine Erklärung“. Ein älterer
+/// Merkwert sagt nichts zur Vollständigkeit und gilt als unvollständig; was er
+/// von [erwartet] und [sicher] nicht nennt, ist `null` und wird nicht verglichen.
+typedef Bescheidmerkwert = ({
+  double? summe,
+  bool alleOhneErklaerung,
+  bool vollstaendig,
+  int? erwartet,
+  bool? sicher,
+});
+
 /// Der Stand vor dem letzten Jahresabschluss (Einstellung `abschluss_vorher`).
 class Abschlussvorher {
   const Abschlussvorher({
@@ -43,6 +61,7 @@ class Abschlussvorher {
     required this.checklisteJahr,
     required this.abgeschlossenAm,
     this.zeileBisher,
+    this.steuerBescheide,
   });
 
   /// Das abgeschlossene Jahr.
@@ -60,6 +79,12 @@ class Abschlussvorher {
   /// (nachgetragen); `null`: Der Abschluss hat sie angelegt.
   final JahrZeile? zeileBisher;
 
+  /// Die Steuerbescheide beim Abschluss. Daran erkennt die Rücknahme, ob das
+  /// Steuerergebnis in [zeileBisher] aus ihnen stammte und ob sie sich seither
+  /// geändert haben; `null`, wenn es weder Bescheid noch „keine Erklärung“ gab
+  /// oder der Abschluss das noch nicht festhielt.
+  final Bescheidmerkwert? steuerBescheide;
+
   static const _version = 1;
 
   // Daten als Text: Als Zahl kämen sie in Ortszeit zurück.
@@ -75,6 +100,14 @@ class Abschlussvorher {
         'checklisteJahr': checklisteJahr,
         'abgeschlossenAm': const DatumConverter().toSql(abgeschlossenAm),
         'zeileBisher': zeileBisher?.toJson(serializer: _serializer),
+        if (steuerBescheide case final bescheide?)
+          'steuerBescheide': {
+            'summe': bescheide.summe,
+            'alleOhneErklaerung': bescheide.alleOhneErklaerung,
+            'vollstaendig': bescheide.vollstaendig,
+            'erwartet': bescheide.erwartet,
+            'sicher': bescheide.sicher,
+          },
       });
 
   /// Liest, was [alsJson] geschrieben hat; `null` für leer, unlesbar oder
@@ -85,6 +118,7 @@ class Abschlussvorher {
       final json = jsonDecode(text);
       if (json is! Map<String, dynamic> || json['version'] != _version) return null;
       final zeile = json['zeileBisher'];
+      final bescheide = json['steuerBescheide'] as Map<String, dynamic>?;
       final tag = json['abgeschlossenAm'] as String;
       final vorher = Abschlussvorher(
         jahr: json['jahr'] as int,
@@ -94,6 +128,15 @@ class Abschlussvorher {
         checklisteJahr: json['checklisteJahr'] as String,
         abgeschlossenAm: const DatumConverter().fromSql(tag),
         zeileBisher: zeile == null ? null : _zeileAus(zeile as Map<String, dynamic>),
+        steuerBescheide: bescheide == null
+            ? null
+            : (
+                summe: (bescheide['summe'] as num?)?.toDouble(),
+                alleOhneErklaerung: bescheide['alleOhneErklaerung'] as bool,
+                vollstaendig: bescheide['vollstaendig'] as bool? ?? false,
+                erwartet: bescheide['erwartet'] as int?,
+                sicher: bescheide['sicher'] as bool?,
+              ),
       );
       // Ein Tag, den es nicht gibt, käme verschoben zurück; eine Zeile eines
       // anderen Jahres überschriebe beim Zurücknehmen ein fremdes Jahr.
@@ -139,9 +182,6 @@ class AbschlussGescheitert implements Exception {
   String toString() => '$fehler';
 }
 
-/// Welches Ergebnis eines Jahres gemeint ist.
-enum Ergebnisart { steuer, nebenkosten }
-
 /// Archivierte Jahre, Checkliste und der Jahreswechsel.
 class JahresabschlussRepository {
   /// [archivkopie] ersetzt in Tests das Anlegen der Archivdatei.
@@ -165,9 +205,28 @@ class JahresabschlussRepository {
   /// mindestens einen Cent ändert oder die Zeile ein anderes Jahr bekommt:
   /// Dann ist er nicht mehr die Summe der Konten zum 31.12. dieses Jahres.
   /// Nennt [daten] die Quelle selbst, gilt diese.
-  Future<void> speichereJahr(JahreCompanion daten, {int? bisherigesJahr}) =>
+  ///
+  /// Eine neue Zeile und eine, die ein anderes Jahr bekommt, übernimmt die
+  /// Steuerbescheide ihres Jahres, sobald alle nach [steuerErwartung] erwarteten
+  /// da sind. Wer ein Jahr nur bearbeitet, ändert an den Bescheiden nichts;
+  /// dann bleibt das Steuerergebnis, wie [daten] es nennt – auch eines, das
+  /// bewusst von den Bescheiden abweicht. Bekommt die Zeile ein anderes Jahr,
+  /// kommt ein Ergebnis aus den Erklärungen des bisherigen nicht mit: Im neuen
+  /// Jahr sähe es aus wie von Hand eingetragen.
+  Future<void> speichereJahr(
+    JahreCompanion daten, {
+    int? bisherigesJahr,
+    required Steuererwartung steuerErwartung,
+  }) =>
       _db.transaction(() async {
         final jahr = daten.jahr.value;
+        Future<void> uebernimmBescheide() async => fuehreSteuerNach(
+              _db,
+              jahr,
+              vorher: Bescheidstand.leer,
+              nachher: await liesBescheidstand(_db, jahr, erwartung: steuerErwartung),
+              wahl: Archivwahl.ersetzen,
+            );
         if (jahr != bisherigesJahr && await _zeile(jahr) != null) throw JahrVergeben(jahr);
         if (bisherigesJahr != null) {
           final bisher = await _zeile(bisherigesJahr);
@@ -182,11 +241,35 @@ class JahresabschlussRepository {
           }
           final geaendert =
               await (_db.update(_db.jahre)..where((j) => j.jahr.equals(jahr))).write(werte);
-          if (geaendert > 0) return;
+          if (geaendert > 0) {
+            if (jahr != bisherigesJahr) {
+              await _loeseVonErklaerungen(jahr, bisherigesJahr: bisherigesJahr);
+              await uebernimmBescheide();
+            }
+            return;
+          }
         }
         // Neu – oder die Zeile ist inzwischen verschwunden: dann wie bisher neu anlegen.
         await _db.into(_db.jahre).insert(daten);
+        await uebernimmBescheide();
       });
+
+  /// Stellt ein Steuerergebnis zurück, das zu den Erklärungen von
+  /// [bisherigesJahr] gehört, nachdem dessen Zeile zu [jahr] geworden ist. Dafür
+  /// genügt, wer dort einen Stand hat; ob noch jemand fehlt, ist gleich.
+  Future<void> _loeseVonErklaerungen(int jahr, {required int bisherigesJahr}) async {
+    const jeder = Steuererwartung(
+      personen: [],
+      sicher: false,
+      personenDerForm: Belegperson.values,
+    );
+    await fuehreSteuerNach(
+      _db,
+      jahr,
+      vorher: await liesBescheidstand(_db, bisherigesJahr, erwartung: jeder),
+      nachher: bescheidstand(const [], erwartung: jeder),
+    );
+  }
 
   Future<JahrZeile?> _zeile(int jahr) =>
       (_db.select(_db.jahre)..where((j) => j.jahr.equals(jahr))).getSingleOrNull();
@@ -202,33 +285,22 @@ class JahresabschlussRepository {
   Future<void> loescheJahr(int jahr) =>
       (_db.delete(_db.jahre)..where((j) => j.jahr.equals(jahr))).go();
 
-  /// Trägt das endgültige Ergebnis [art] des archivierten Jahres [jahr] ein:
-  /// [betrag] laut Bescheid bzw. Abrechnung, `null`, wenn es keine Erklärung
-  /// bzw. keine Abrechnung gibt. Danach ist das Ergebnis nicht mehr
-  /// vorläufig; die Schätzung vom Abschluss bleibt zum Vergleich. Steht das
-  /// Jahr nicht in der Mehrjahresübersicht, gibt es einen [StateError].
-  Future<void> ergebnisEintragen({
-    required int jahr,
-    required Ergebnisart art,
-    double? betrag,
-  }) =>
-      _db.transaction(() async {
-        final werte = switch (art) {
-          Ergebnisart.steuer => JahreCompanion(
-              steuerErgebnis: Value(betrag),
-              steuerVorlaeufig: const Value(false),
-            ),
-          Ergebnisart.nebenkosten => JahreCompanion(
-              nebenkostenErgebnis: Value(betrag),
-              nebenkostenVorlaeufig: const Value(false),
-            ),
-        };
-        final geaendert =
-            await (_db.update(_db.jahre)..where((j) => j.jahr.equals(jahr))).write(werte);
-        if (geaendert == 0) {
-          throw StateError('Das Jahr $jahr steht nicht in der Mehrjahresübersicht.');
-        }
-      });
+  /// Trägt das endgültige Ergebnis der Nebenkosten des archivierten Jahres
+  /// [jahr] ein: [betrag] laut Abrechnung, `null`, wenn es keine gibt. Danach
+  /// ist es nicht mehr vorläufig; die Schätzung vom Abschluss bleibt zum
+  /// Vergleich. Steht das Jahr nicht in der Mehrjahresübersicht, gibt es einen
+  /// [StateError].
+  Future<void> nebenkostenErgebnisEintragen({required int jahr, double? betrag}) async {
+    final geaendert = await (_db.update(_db.jahre)..where((j) => j.jahr.equals(jahr))).write(
+      JahreCompanion(
+        nebenkostenErgebnis: Value(betrag),
+        nebenkostenVorlaeufig: const Value(false),
+      ),
+    );
+    if (geaendert == 0) {
+      throw StateError('Das Jahr $jahr steht nicht in der Mehrjahresübersicht.');
+    }
+  }
 
   /// Schlüssel der abgehakten Aufgaben.
   Stream<Set<String>> beobachteErledigt() => _db
@@ -260,6 +332,9 @@ class JahresabschlussRepository {
   /// lässt (siehe [abschlussZuruecknehmen]) – schon vor der Archivkopie,
   /// damit sie Zeile und Merkwert zusammen enthält.
   ///
+  /// Sind alle nach [steuerErwartung] erwarteten Steuerbescheide da, gilt ihre
+  /// Summe statt des Steuerergebnisses aus [werte] – auch schon in der Kopie.
+  ///
   /// Schlägt die Archivkopie fehl, bleibt alles, wie es war. Scheitert der
   /// Wechsel des Planjahrs danach, werden Zeile und Merkwert ebenso
   /// zurückgestellt ([AbschlussGescheitert]). Steht von einem abgebrochenen
@@ -268,6 +343,7 @@ class JahresabschlussRepository {
   Future<Abschlussergebnis> jahrAbschliessen({
     required JahreCompanion werte,
     required double anfangssaldo,
+    required Steuererwartung steuerErwartung,
   }) async {
     final jahr = werte.jahr.value;
     // Ohne Tag nur in Tests des Repositorys; der Dialog nennt ihn immer.
@@ -295,6 +371,7 @@ class JahresabschlussRepository {
           gemerkt.anfangssaldo == anfangssaldoBisher &&
           gemerkt.steuerjahr == steuerjahr &&
           gemerkt.checklisteJahr == checklisteJahr;
+      final bescheide = await liesBescheidstand(_db, jahr, erwartung: steuerErwartung);
       final vorher = Abschlussvorher(
         jahr: jahr,
         planjahr: planjahr,
@@ -303,6 +380,7 @@ class JahresabschlussRepository {
         checklisteJahr: checklisteJahr,
         abgeschlossenAm: tag,
         zeileBisher: halb ? gemerkt.zeileBisher : bisher,
+        steuerBescheide: halb ? gemerkt.steuerBescheide : _merkwert(bescheide),
       );
       await _db.into(_db.jahre).insert(
             werte.copyWith(
@@ -311,6 +389,13 @@ class JahresabschlussRepository {
             ),
             mode: InsertMode.insertOrReplace,
           );
+      await fuehreSteuerNach(
+        _db,
+        jahr,
+        vorher: Bescheidstand.leer,
+        nachher: bescheide,
+        wahl: Archivwahl.ersetzen,
+      );
       await _db.setzeEinstellung(Einstellung.abschlussVorher, vorher.alsJson());
     });
 
@@ -353,6 +438,44 @@ class JahresabschlussRepository {
     return Abschlussergebnis(jahr: jahr, neuesPlanjahr: jahr + 1, archivdatei: archivdatei);
   }
 
+  static Bescheidmerkwert? _merkwert(Bescheidstand stand) =>
+      stand.summe == null && !stand.erklaertLeeresErgebnis
+          ? null
+          : (
+              summe: stand.summe,
+              alleOhneErklaerung: stand.alleOhneErklaerung,
+              vollstaendig: stand.vollstaendig,
+              erwartet: stand.erwartet,
+              sicher: stand.sicher,
+            );
+
+  /// Ob [heute] ein anderer Stand ist als der [gemerkt]e. Dass alle drei Angaben
+  /// zum Ergebnis gleich sind, genügt nicht: War das Jahr schon beim Abschluss
+  /// unvollständig, zeigt eine neue Abgabe sich nur daran, wer erwartet wird.
+  static bool _andererStand(Bescheidmerkwert? gemerkt, Bescheidstand heute) {
+    final neu = _merkwert(heute);
+    if (neu == null || gemerkt == null) return neu != gemerkt;
+    return neu.summe != gemerkt.summe ||
+        neu.alleOhneErklaerung != gemerkt.alleOhneErklaerung ||
+        neu.vollstaendig != gemerkt.vollstaendig ||
+        neu.erwartet != (gemerkt.erwartet ?? neu.erwartet) ||
+        neu.sicher != (gemerkt.sicher ?? neu.sicher);
+  }
+
+  /// Der gemerkte Stand der Bescheide, soweit er sagt, ob ein Steuerergebnis aus
+  /// ihnen stammte. Wie viele es waren, ist dafür ohne Belang.
+  static Bescheidstand _standAus(Bescheidmerkwert? gemerkt) => gemerkt == null
+      ? Bescheidstand.leer
+      : Bescheidstand(
+          eingetragen: gemerkt.summe == null ? 0 : 1,
+          ohneErklaerung: gemerkt.summe == null ? 1 : 0,
+          erwartet: gemerkt.erwartet ?? 1,
+          summe: gemerkt.summe,
+          vollstaendig: gemerkt.vollstaendig,
+          alleOhneErklaerung: gemerkt.alleOhneErklaerung,
+          sicher: gemerkt.sicher ?? true,
+        );
+
   /// Der zweite Schritt des Abschlusses: Checkliste, Planjahr, Anfangssaldo
   /// und Steuerjahr – in einem Zug.
   Future<void> _wechsleJahr(int jahr, double anfangssaldo) => _db.transaction(() async {
@@ -381,12 +504,31 @@ class JahresabschlussRepository {
   /// Abschluss zurück, wenn es sie da schon gab. Das Steuerjahr kommt nur
   /// zurück, wenn der Abschluss es gesetzt hat und es noch dort steht; die
   /// Checkliste gehört wieder zu ihrem Jahr, ihre Haken bleiben. Archivkopie,
-  /// Buchungen und Stände bleiben, wie sie sind.
+  /// Buchungen und Stände bleiben, wie sie sind, ebenso die Steuererklärungen
+  /// mit Abgabe und Bescheid.
+  ///
+  /// Kommt eine frühere Zeile zurück, folgt ihr Steuerergebnis den heutigen
+  /// Erklärungen, wenn sich deren Stand seit dem Abschluss geändert hat – die
+  /// Summe der Bescheide, ob es für alle „keine Erklärung“ gibt, ob noch eine
+  /// fehlt oder auf wie viele das Jahr wartet und ob das feststeht. Sind alle da,
+  /// gilt ihre Summe; fehlt eine oder steht das nicht fest, wird ein Ergebnis aus
+  /// den Bescheiden von damals zurückgestellt – auch dann, wenn sich nur das Jahr
+  /// nicht mehr rechnen lässt. Ein Betrag von Hand bleibt. Ohne Änderung kommt
+  /// die Zeile unverändert zurück; nur ein vorläufiges oder fehlendes Ergebnis
+  /// weicht auch dann, wenn alle Bescheide da sind.
+  ///
+  /// Solange die Erwartung gleich bleibt, steht ein endgültiges Ergebnis danach
+  /// so da wie ohne den Abschluss. Was dazwischen wieder rückgängig gemacht
+  /// wurde, ist nicht gemerkt: Eine vorläufige Schätzung bleibt dann stehen, die
+  /// ohne den Abschluss einem Bescheid gewichen und mit ihm verschwunden wäre.
   ///
   /// Ob das geht, entscheidet die Datenbank in derselben Transaktion – nicht,
   /// was gerade angezeigt wird. Sonst gibt es [KeineRuecknahme], und nichts
   /// ändert sich. Liefert den Stand, der zurückgestellt wurde.
-  Future<Abschlussvorher> abschlussZuruecknehmen() => _db.transaction(() async {
+  Future<Abschlussvorher> abschlussZuruecknehmen({
+    required Steuererwartung steuerErwartung,
+  }) =>
+      _db.transaction(() async {
         final vorher =
             Abschlussvorher.ausJson(await _db.einstellung(Einstellung.abschlussVorher));
         if (vorher == null) throw const KeineRuecknahme();
@@ -405,6 +547,21 @@ class JahresabschlussRepository {
           await loescheJahr(jahr);
         } else {
           await _db.into(_db.jahre).insert(zeileBisher, mode: InsertMode.insertOrReplace);
+          final heute = await liesBescheidstand(_db, jahr, erwartung: steuerErwartung);
+          final geaendert = _andererStand(vorher.steuerBescheide, heute);
+          final ohneEndgueltiges = zeileBisher.steuerErgebnis == null
+              ? zeileBisher.steuerVorlaeufig != false
+              : zeileBisher.steuerVorlaeufig == true;
+          if (geaendert || ohneEndgueltiges) {
+            await fuehreSteuerNach(
+              _db,
+              jahr,
+              vorher:
+                  geaendert ? _standAus(vorher.steuerBescheide) : Bescheidstand.leer,
+              nachher: heute,
+              wahl: Archivwahl.behalten,
+            );
+          }
         }
         await _db.setzeEinstellung(Einstellung.planjahr, vorher.planjahr);
         await _db.setzeEinstellung(Einstellung.anfangssaldo, vorher.anfangssaldo);

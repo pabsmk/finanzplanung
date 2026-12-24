@@ -423,6 +423,11 @@ void main() {
           'importlaeufe': 0,
           'importverlauf': 0,
           'erledigte_termine': 0,
+          'steuererklaerungen': 0,
+          'steuerhaushalte': 0,
+          'steuerpersonen': 0,
+          'steuervorauszahlungen': 0,
+          'bewilligungen': 0,
         },
       );
       for (final tabelle

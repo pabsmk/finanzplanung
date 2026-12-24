@@ -102,6 +102,32 @@ void main() {
       // Der 28. und der 29.02.2028 landen beide auf dem 28.02.2029; dann zählt die id.
       expect(v.map((x) => x.vorlage.id), [3, 4, 1, 5]);
     });
+
+    test('„ohne“ übergeht die genannten Nummern als Vorlage, sonst nichts', () {
+      final posten = [
+        _a(1, 'Steuernachzahlung 2025', DateTime.utc(2026, 6, 10)),
+        _a(2, 'Einkommensteuer 2025', DateTime.utc(2026, 6, 30)),
+        _a(3, 'Strom', DateTime.utc(2026, 9, 15)),
+      ];
+
+      expect(abrechnungsvorschlaege(posten, 2026).map((x) => x.vorlage.id), [1, 2, 3]);
+      expect(
+        abrechnungsvorschlaege(posten, 2026, ohne: {1, 99})
+            .map((x) => (x.vorlage.id, x.neuerName, x.schonEingetragen)),
+        [(2, 'Einkommensteuer 2026', false), (3, 'Strom', false)],
+      );
+      expect(abrechnungsvorschlaege(posten, 2026, ohne: {1, 2, 3}), isEmpty);
+    });
+
+    test('im Folgejahr zählt auch ein Posten aus „ohne“ als schon eingetragen', () {
+      final v = abrechnungsvorschlaege([
+        _a(1, 'Steuernachzahlung 2025', DateTime.utc(2026, 6, 10)),
+        _a(2, 'Steuernachzahlung 2026', DateTime.utc(2027, 6, 10)),
+      ], 2026, ohne: {2});
+
+      expect(v.map((x) => (x.vorlage.id, x.schonEingetragen)), [(1, true)]);
+      expect(v.single.vorausgewaehlt, isFalse);
+    });
   });
 
   group('nameFuersFolgejahr', () {

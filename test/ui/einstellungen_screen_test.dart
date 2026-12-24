@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
-import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
+import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider, personenProvider;
+import 'package:finanzplanung/app/app.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
@@ -9,12 +12,15 @@ import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellung_dialoge.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/parameteruebersicht_dialog.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/detailzeile.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -296,6 +302,9 @@ void main() {
     await _tippe(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Status'));
     await _tippe(tester, find.text('Rentner').last);
     await _tippe(tester, find.text('Speichern'));
+    // Status und Kirchensteuer wirken auf das Steuerjahr der Beispieldaten.
+    expect(find.text('Soll 2026 die bisherigen Angaben behalten?'), findsOneWidget);
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
 
     expect(find.text('Max'), findsOneWidget);
     expect(
@@ -307,6 +316,320 @@ void main() {
     await _tippe(tester, find.text('Dashboard'));
     expect(find.text('Kredite: Ausgleich zwischen Max und Petra'), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  group('Dialog der Person und die Steuerjahre', () {
+    const mehrere = 'Sollen frühere Jahre die bisherigen Angaben behalten?';
+    const einzeln = 'Soll 2026 die bisherigen Angaben behalten?';
+    const lesefehler = 'Die Steuerjahre ließen sich nicht lesen. Gespeichert wurde nichts. Bitte '
+        'noch einmal speichern.';
+
+    /// Die Beispieldaten mit Arbeitslohn auch für 2025, offen beim Dialog von
+    /// [name].
+    Future<AppDatenbank> starte(
+      WidgetTester tester, {
+      String name = 'Markus',
+      List<int> festgehalten = const [],
+      SteuererklaerungenCompanion? erklaerung,
+      List<Override> dazu = const [],
+    }) async {
+      final db = await starteApp(
+        tester,
+        uhr: () => DateTime(2026, 12, 3, 8),
+        ueberschreiben: dazu,
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                steuerjahr: 2025,
+                person: 'Person 1',
+                bruttolohn: const Value(45000),
+                lohnsteuer: const Value(6000),
+              ));
+          for (final jahr in festgehalten) {
+            await db.into(db.steuerhaushalte).insert(SteuerhaushalteCompanion.insert(
+                  steuerjahr: Value(jahr),
+                  form: 'zusammen',
+                  kinder: 1,
+                  status1: 'Arbeitnehmer',
+                  status2: 'Arbeitnehmer',
+                  kirchensteuer1: true,
+                  kirchensteuer2: true,
+                  herkunft: 'bewusst',
+                  festgehaltenAm: DateTime.utc(2026, 2, 1),
+                ));
+          }
+          if (erklaerung != null) await db.into(db.steuererklaerungen).insert(erklaerung);
+        },
+      );
+      await _oeffne(tester, 'Personen');
+      await _tippe(tester, find.text(name));
+      return db;
+    }
+
+    Future<void> kirchensteuerNein(WidgetTester tester) async {
+      await _tippe(tester, find.widgetWithText(DropdownButtonFormField<bool>, 'Kirchensteuer'));
+      await _tippe(tester, find.text('Nein').last);
+    }
+
+    Future<List<SteuerhaushaltZeile>> zeilen(WidgetTester tester, AppDatenbank db) async =>
+        (await tester.runAsync(() => db.select(db.steuerhaushalte).get()))!;
+
+    Future<bool> kirchensteuer(WidgetTester tester, AppDatenbank db) async =>
+        (await tester.runAsync(
+          () => (db.select(db.personen)..where((p) => p.person.equals('Person 1'))).getSingle(),
+        ))!
+            .kirchensteuer;
+
+    Future<double> schaetzung(WidgetTester tester, int jahr) async {
+      final container = ProviderScope.containerOf(tester.element(find.byType(FinanzplanungApp)));
+      final abo = container.listen(steueruebersichtFuerProvider(jahr), (_, _) {});
+      await tester.pumpAndSettle();
+      final wert = abo.read().requireValue.schaetzung.erstattung;
+      abo.close();
+      return wert;
+    }
+
+    testWidgets('ein angekreuztes Jahr behält seine Schätzung', (tester) async {
+      final db = await starte(tester);
+      expect(find.textContaining('sind Status und Kirchensteuer festgehalten'), findsNothing);
+      final vorher = (await schaetzung(tester, 2025), await schaetzung(tester, 2026));
+      await kirchensteuerNein(tester);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text(mehrere), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+      expect(find.text('Person 1 bearbeiten'), findsNothing);
+
+      final fest = (await zeilen(tester, db)).single;
+      expect((fest.steuerjahr, fest.kirchensteuer1, fest.herkunft), (2025, true, 'bewusst'));
+      expect(fest.festgehaltenAm, DateTime.utc(2026, 12, 3));
+      expect(await kirchensteuer(tester, db), isFalse);
+      expect(await schaetzung(tester, 2025), vorher.$1);
+      expect(await schaetzung(tester, 2026), isNot(vorher.$2));
+
+      await _tippe(tester, find.text('Markus'));
+      expect(
+        find.text('Für 2025 sind Status und Kirchensteuer festgehalten. Eine Änderung hier gilt '
+            'dort nicht. Ändern kannst du sie im Modul „Steuer“ unter „Haushalt“.'),
+        findsOneWidget,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('schon ein neuer Status allein fragt nach den früheren Jahren', (tester) async {
+      final db = await starte(tester);
+      await _tippe(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Status'));
+      await _tippe(tester, find.text('Rentner').last);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text(mehrere), findsOneWidget);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+      expect(find.text('Person 1 bearbeiten'), findsNothing);
+      final fest = (await zeilen(tester, db)).single;
+      expect((fest.steuerjahr, fest.status1), (2025, 'Arbeitnehmer'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('mehrere festgehaltene Jahre stehen im Hinweis', (tester) async {
+      await starte(tester, name: 'Petra', festgehalten: [2025, 2024]);
+      expect(find.textContaining('Für 2024 und 2025 sind Status und Kirchensteuer'),
+          findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Abbrechen lässt den Dialog mit den Eingaben offen', (tester) async {
+      final db = await starte(tester);
+      await tester.enterText(_feld('Name'), 'Markus W.');
+      await kirchensteuerNein(tester);
+      await _tippe(tester, find.text('Speichern'));
+      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen').last);
+      expect(find.text(mehrere), findsNothing);
+      expect(find.text('Person 1 bearbeiten'), findsOneWidget);
+      expect(find.text('Markus W.'), findsOneWidget);
+      expect(await kirchensteuer(tester, db), isTrue);
+      expect(await zeilen(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Name und Geburtsdatum von Person 1 fragen nicht', (tester) async {
+      final db = await starte(tester);
+      await tester.enterText(_feld('Geburtsdatum'), '21.08.1972');
+      await _speichere(tester, 'Name', 'Markus W.');
+      expect(find.text(mehrere), findsNothing);
+      expect(find.text('Markus W.'), findsOneWidget);
+      expect(await zeilen(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    for (final (feld, wert) in const [('Name', 'Petra'), ('Geburtsdatum', '12.03.1975')]) {
+      testWidgets('bei Person 2 kann schon „$feld“ die Art der Erklärung ändern', (tester) async {
+        final db = await starteApp(
+          tester,
+          uhr: () => DateTime(2026, 12, 3, 8),
+          vorbereiten: (db) async {
+            await (db.update(db.einstellungen)
+                  ..where((e) => e.schluessel.equals('zusammenveranlagung')))
+                .write(const EinstellungenCompanion(wert: Value('nein')));
+            await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                  steuerjahr: 2025,
+                  person: 'Person 1',
+                  bruttolohn: const Value(45000),
+                  lohnsteuer: const Value(6000),
+                ));
+          },
+        );
+        Future<PersonZeile> person2() async => (await tester.runAsync(
+              () => (db.select(db.personen)..where((p) => p.person.equals('Person 2')))
+                  .getSingle(),
+            ))!;
+        final vorher = await person2();
+        await _oeffne(tester, 'Personen');
+        await _tippe(tester, find.text('Person 2').last);
+        expect(find.text('Person 2 bearbeiten'), findsOneWidget);
+        await _speichere(tester, feld, wert);
+        expect(find.text(mehrere), findsOneWidget);
+        expect(find.textContaining('bisher: eine Person · '), findsWidgets);
+
+        await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen').last);
+        expect(await person2(), vorher);
+        expect(await zeilen(tester, db), isEmpty);
+
+        await _tippe(tester, find.text('Speichern'));
+        await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+        final fest = (await zeilen(tester, db)).firstWhere((z) => z.steuerjahr == 2025);
+        expect((fest.form, fest.herkunft), ('allein', 'bewusst'));
+        expect(await person2(), isNot(vorher));
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('scheitert das Schreiben, sagt es der Dialog, und nichts ist geändert',
+        (tester) async {
+      final db = await starte(tester);
+      await kirchensteuerNein(tester);
+      await tester.runAsync(
+        () => db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON personen '
+            "BEGIN SELECT RAISE(ABORT, 'gestört'); END"),
+      );
+      await _tippe(tester, find.text('Speichern'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+      final band = tester.widget<Hinweisband>(_imDialog(find.byType(Hinweisband)));
+      expect(band.typ, StatusTyp.kritisch);
+      expect(band.text, startsWith('Das ließ sich nicht speichern. ('));
+      expect(band.text, contains('gestört'));
+      expect(await kirchensteuer(tester, db), isTrue);
+      expect(await zeilen(tester, db), isEmpty);
+      await tester.runAsync(() => db.customStatement('DROP TRIGGER stoerung'));
+      await _tippe(tester, find.text('Speichern'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+      expect(await kirchensteuer(tester, db), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei 1100 × 700 passt der Dialog mit Hinweis und Fehlerband', (tester) async {
+      var kaputt = false;
+      await starte(tester, festgehalten: [2024, 2025], dazu: [
+        personenProvider.overrideWith((ref) {
+          final db = ref.watch(datenbankProvider);
+          return kaputt ? Stream.error(StateError('kaputt')) : db.select(db.personen).watch();
+        }),
+      ]);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await kirchensteuerNein(tester);
+      kaputt = true;
+      await _tippe(tester, find.text('Speichern'));
+      for (final ziel in [
+        find.textContaining('Für 2024 und 2025 sind Status und Kirchensteuer'),
+        find.text(lesefehler),
+        find.text('Abbrechen'),
+        find.text('Speichern'),
+      ]) {
+        await tester.ensureVisible(ziel);
+        await tester.pumpAndSettle();
+        expect(ziel.hitTestable(), findsOneWidget, reason: '$ziel');
+        expect(tester.renderObject<RenderParagraph>(ziel).didExceedMaxLines, isFalse);
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein abgegebenes Jahr wird ohne Wahl festgehalten und gemeldet', (tester) async {
+      final db = await starte(
+        tester,
+        festgehalten: [2026],
+        erklaerung: SteuererklaerungenCompanion.insert(
+          steuerjahr: 2025,
+          person: 'Gemeinsam',
+          abgegebenAm: Value(DateTime.utc(2026, 5, 4)),
+        ),
+      );
+      await kirchensteuerNein(tester);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text(einzeln), findsNothing);
+      expect(
+        find.text('2025 ist schon abgegeben und behält die bisherigen Angaben.'),
+        findsOneWidget,
+      );
+      final fest = (await zeilen(tester, db)).firstWhere((z) => z.steuerjahr == 2025);
+      expect((fest.herkunft, fest.kirchensteuer1), ('abgabe', true));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Jahr ohne Erklärung heißt in der Meldung nicht abgegeben', (tester) async {
+      await starte(
+        tester,
+        festgehalten: [2026],
+        erklaerung: SteuererklaerungenCompanion.insert(
+          steuerjahr: 2025,
+          person: 'Gemeinsam',
+          keineErklaerungAm: Value(DateTime.utc(2026, 5, 4)),
+        ),
+      );
+      await kirchensteuerNein(tester);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text('Für 2025 sind die bisherigen Angaben festgehalten.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('lässt sich eine Quelle nicht lesen, wird nichts gespeichert', (tester) async {
+      var kaputt = false;
+      final db = await starte(tester, dazu: [
+        personenProvider.overrideWith((ref) {
+          final db = ref.watch(datenbankProvider);
+          return kaputt ? Stream.error(StateError('kaputt')) : db.select(db.personen).watch();
+        }),
+      ]);
+      await kirchensteuerNein(tester);
+      kaputt = true;
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text(lesefehler), findsOneWidget);
+      expect(await kirchensteuer(tester, db), isTrue);
+      kaputt = false;
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text(lesefehler), findsNothing);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+      expect(await kirchensteuer(tester, db), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('das Speichern wartet auf eine Quelle, die noch lädt', (tester) async {
+      Completer<void>? frei;
+      final db = await starte(tester, dazu: [
+        personenProvider.overrideWith((ref) async* {
+          final db = ref.watch(datenbankProvider);
+          await frei?.future;
+          yield* db.select(db.personen).watch();
+        }),
+      ]);
+      await kirchensteuerNein(tester);
+      frei = Completer<void>();
+      await tester.tap(find.text('Speichern'));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text(mehrere), findsNothing);
+      expect(await kirchensteuer(tester, db), isTrue);
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(mehrere), findsOneWidget);
+      await beendeApp(tester);
+    });
   });
 
   testWidgets('Kategorien anlegen, umbenennen und löschen', (tester) async {

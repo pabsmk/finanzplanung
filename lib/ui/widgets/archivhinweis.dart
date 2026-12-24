@@ -1,4 +1,4 @@
-import '../einstellungen/einstellung_dialoge.dart' show aufzaehlung;
+import 'aufzaehlung.dart';
 
 /// Die Jahre aus [archivjahre], die nicht vor dem Jahr von [ab] liegen –
 /// aufsteigend, ohne Doppelte.

@@ -10,7 +10,8 @@ import '../design/tokens.dart';
 /// Glatter Höchstwert der Betragsachse, z. B. 300.000 für 280.000.
 double achsenmaximum(double wert) {
   if (wert <= 0) return 1;
-  final stufe = math.pow(10, (math.log(wert) / math.ln10).floor()).toDouble();
+  // Als Kommazahl: Mit ganzen Zahlen liefe die Potenz ab 19 Stellen über.
+  final stufe = math.pow(10.0, (math.log(wert) / math.ln10).floor()).toDouble();
   for (final faktor in const [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]) {
     if (faktor * stufe >= wert) return faktor * stufe;
   }

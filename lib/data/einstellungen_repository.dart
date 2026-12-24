@@ -3,10 +3,12 @@ import 'package:drift/drift.dart';
 import '../domain/datenpruefung/datenpruefung.dart'
     show festeKategorienAusgaben, festeKategorienEinnahmen, stichworteOhneListeBeiEinnahmen;
 import '../domain/parameter/parameterlieferung.dart';
+import '../domain/steuer/jahresangaben.dart' show Festhalteauftrag;
 import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
 import 'seed/parameter_seed.dart';
 import 'seed/parameterlieferungen.dart';
+import 'steuer_repository.dart' show halteAngabenFestIn;
 
 /// Eine Auswahlliste enthält den Wert schon.
 class ListenwertVergeben implements Exception {
@@ -83,8 +85,24 @@ class EinstellungenRepository {
         }
       });
 
-  Future<void> speicherePerson(int id, PersonenCompanion daten) =>
-      (_db.update(_db.personen)..where((p) => p.id.equals(id))).write(daten);
+  /// Ändert eine Person. Status und Kirchensteuer wirken auf alle Steuerjahre
+  /// ohne festgehaltene Angaben; die Jahre in [festhalten] behalten zuvor im
+  /// selben Zug ihre dort genannten Angaben, mit [am] als Tag. Fehlt er dann,
+  /// gibt es einen [ArgumentError].
+  Future<void> speicherePerson(
+    int id,
+    PersonenCompanion daten, {
+    Map<int, Festhalteauftrag> festhalten = const {},
+    DateTime? am,
+  }) async {
+    if (festhalten.isNotEmpty && am == null) throw ArgumentError.notNull('am');
+    await _db.transaction(() async {
+      for (final MapEntry(key: jahr, value: auftrag) in festhalten.entries) {
+        await halteAngabenFestIn(_db, steuerjahr: jahr, auftrag: auftrag, am: am!);
+      }
+      await (_db.update(_db.personen)..where((p) => p.id.equals(id))).write(daten);
+    });
+  }
 
   Future<bool> _enthaelt(String liste, String wert) async {
     final treffer = await (_db.select(_db.listenwerte)

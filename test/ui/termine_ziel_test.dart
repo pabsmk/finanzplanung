@@ -72,4 +72,34 @@ void main() {
       isFalse,
     );
   });
+
+  test('ein Termin der Steuer nennt sein Steuerjahr, jeder andere keines', () {
+    final tag = DateTime.utc(2027, 6, 10);
+    Termineintrag mit(Terminart? art, String? kennung) => Termineintrag(
+          quelle: Terminquelle.steuer,
+          datum: tag,
+          bezeichnung: 'Termin',
+          art: art,
+          kennung: kennung,
+          anlasstag: tag,
+        );
+    const steuer = {
+      Terminart.steuererklaerung,
+      Terminart.bescheidPruefen,
+      Terminart.steuernachzahlung,
+    };
+    for (final art in Terminart.values) {
+      for (final kennung in ['2026', '2026/1', '2026/2']) {
+        expect(
+          steuerjahrVon(mit(art, kennung)),
+          steuer.contains(art) ? 2026 : null,
+          reason: '${art.name} $kennung',
+        );
+      }
+    }
+    for (final kennung in ['', '26', '2026/3', '2026/', ' 2026', 'Steuer', null]) {
+      expect(steuerjahrVon(mit(Terminart.steuererklaerung, kennung)), isNull, reason: '$kennung');
+    }
+    expect(steuerjahrVon(mit(null, '2026')), isNull);
+  });
 }

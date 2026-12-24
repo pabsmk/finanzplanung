@@ -82,16 +82,23 @@ String sicherungsbeschreibung(Sicherung s) {
 /// den Konten auch die Zielkonten der Sparraten und die Konten an den
 /// Vermögenspositionen verloren gehen. Eine Sicherung aus der Zeit vor den
 /// erledigten Terminen sagt, dass Haken an Terminen, Wiederholungen, Notizen
-/// eigener Termine und die Erinnerungen je Gruppe danach fehlen.
+/// eigener Termine und die Erinnerungen je Gruppe danach fehlen. Eine Sicherung
+/// aus der Zeit vor den Steuererklärungen sagt, dass Abgaben, Fristen, Bescheide
+/// und die Angaben je Steuerjahr fehlen, und bittet, die Form der Erklärung zu
+/// prüfen.
 @visibleForTesting
 String? umstellungsband(int stand, {int schema = AppDatenbank.schema}) {
   if (stand <= 0 || stand >= schema) return null;
   final ohneTermine =
       stand < ersterStandMitErledigtenTerminen && schema >= ersterStandMitErledigtenTerminen;
+  final ohneErklaerungen =
+      stand < ersterStandMitSteuererklaerungen && schema >= ersterStandMitSteuererklaerungen;
+  final erklaerungen = ohneErklaerungen ? ' $_erklaerungenFehlen' : '';
   if (stand < ersterStandMitKonten) {
-    return ohneTermine ? '$_ohneKonten $_termineFehlen' : _ohneKonten;
+    return '$_ohneKonten${ohneTermine ? ' $_termineFehlen' : ''}$erklaerungen';
   }
-  return ohneTermine ? _vorTerminen : _allgemein;
+  if (ohneTermine) return '$_vorTerminen$erklaerungen';
+  return ohneErklaerungen ? _vorErklaerungen : _allgemein;
 }
 
 const _ohneKonten = 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine Konten. '
@@ -107,6 +114,17 @@ const _termineFehlen = 'Haken an Terminen, Wiederholungen und Notizen eigener Te
 
 const _vorTerminen = 'Die Sicherung stammt aus einer Version vor 1.8.0. Nach dem '
     'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_termineFehlen';
+
+const _erklaerungenFehlen = 'Eingetragene Abgaben, Fristen und Bescheide deiner '
+    'Steuererklärungen, die je Steuerjahr festgehaltenen Angaben zu Haushalt und Personen '
+    'und das Festhalten der § 35a-Beträge sind nicht mehr da. Prüfe danach im Modul Steuer, '
+    'ob die Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
+
+/// Der Satz zum Haken steht nur hier: Noch ältere Sicherungen haben keine
+/// Haken an Terminen.
+const _vorErklaerungen = 'Die Sicherung stammt aus einer Version vor 1.9.0. Nach dem '
+    'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_erklaerungenFehlen Ein '
+    'Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als abgegeben.';
 
 const _allgemein = 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
     'Wiederherstellen stellt die App sie auf den heutigen Stand um.';

@@ -163,3 +163,9 @@ AsyncValue<T>? nochNicht<T>(List<AsyncValue<Object?>> quellen) {
   }
   return null;
 }
+
+/// Wie [nochNicht], lädt aber auch, solange eine der [quellen] neu lädt: Ihr
+/// alter Wert gehört nach dem Wiederherstellen oder einem Ordnerwechsel zur
+/// vorigen Datenbank. Für alles, wonach geschrieben wird.
+AsyncValue<T>? nochNichtFrisch<T>(List<AsyncValue<Object?>> quellen) =>
+    nochNicht<T>(quellen) ?? (quellen.any((q) => q.isLoading) ? AsyncLoading<T>() : null);

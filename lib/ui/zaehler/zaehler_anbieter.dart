@@ -202,7 +202,10 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
-  if (planjahr == null) return const AsyncLoading();
+  if (planjahr == null) {
+    final wert = einstellungen.requireValue[Einstellung.planjahr.schluessel];
+    return AsyncError(PlanjahrUnlesbar(wert), StackTrace.current);
+  }
 
   const e = Einstellung.ableseintervallTage;
   final intervall =

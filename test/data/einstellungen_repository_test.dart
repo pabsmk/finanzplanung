@@ -8,6 +8,8 @@ import 'package:finanzplanung/data/seed/listen.dart' as listen;
 import 'package:finanzplanung/data/seed/parameter_seed.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
+import 'package:finanzplanung/domain/steuer/erklaerung.dart';
+import 'package:finanzplanung/domain/steuer/jahresangaben.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -15,7 +17,7 @@ void main() {
   late EinstellungenRepository repo;
 
   setUp(() {
-    db = AppDatenbank(NativeDatabase.memory());
+    db = AppDatenbank(NativeDatabase.memory(), uhr: () => DateTime.utc(2026, 12, 23, 9));
     repo = EinstellungenRepository(db);
   });
   tearDown(() => db.close());
@@ -1415,6 +1417,68 @@ void main() {
     expect((geaendert.person, geaendert.name, geaendert.geburtsdatum, geaendert.status,
         geaendert.kirchensteuer), ('Person 1', 'Alex', DateTime.utc(1980, 5, 17), 'Rentner', true));
     expect(personen.firstWhere((p) => p.id != person1.id).name, 'Person 2');
+  });
+
+  group('Person mit festgehaltenen Steuerjahren', () {
+    const bisher = Jahresangaben(
+      form: Steuerform.zusammen,
+      kinder: 1,
+      status1: 'Arbeitnehmer',
+      status2: 'Arbeitnehmer',
+      kirche1: false,
+      kirche2: false,
+    );
+    const auftraege = <int, Festhalteauftrag>{
+      2025: (angaben: bisher, herkunft: herkunftBewusst),
+      2024: (angaben: bisher, herkunft: herkunftAbgabe),
+    };
+    const neu = PersonenCompanion(status: Value('Rentner'), kirchensteuer: Value(true));
+    final heute = DateTime.utc(2026, 12, 23);
+
+    Future<PersonZeile> person1() =>
+        (db.select(db.personen)..where((p) => p.person.equals('Person 1'))).getSingle();
+
+    test('die Jahre behalten die bisherigen Angaben, die Person bekommt die neuen', () async {
+      await repo.speicherePerson((await person1()).id, neu, festhalten: auftraege, am: heute);
+
+      final p = await person1();
+      expect((p.status, p.kirchensteuer), ('Rentner', true));
+      final zeilen = await (db.select(db.steuerhaushalte)
+            ..orderBy([(h) => OrderingTerm(expression: h.steuerjahr)]))
+          .get();
+      expect(
+        [for (final z in zeilen) (z.steuerjahr, z.herkunft, z.festgehaltenAm)],
+        [(2024, 'abgabe', heute), (2025, 'bewusst', heute)],
+      );
+      for (final z in zeilen) {
+        expect(
+          (z.form, z.kinder, z.status1, z.status2, z.kirchensteuer1, z.kirchensteuer2),
+          ('zusammen', 1, 'Arbeitnehmer', 'Arbeitnehmer', false, false),
+        );
+      }
+    });
+
+    test('ohne Tag ein Fehler, und nichts ist geschrieben', () async {
+      final vorher = await person1();
+      await expectLater(
+        repo.speicherePerson(vorher.id, neu, festhalten: auftraege),
+        throwsArgumentError,
+      );
+      expect(await person1(), vorher);
+      expect(await db.select(db.steuerhaushalte).get(), isEmpty);
+    });
+
+    test('scheitert die Person, ist auch kein Jahr festgehalten', () async {
+      final vorher = await person1();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON personen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+      await expectLater(
+        repo.speicherePerson(vorher.id, neu, festhalten: auftraege, am: heute),
+        throwsA(anything),
+      );
+      expect(await person1(), vorher);
+      expect(await db.select(db.steuerhaushalte).get(), isEmpty);
+    });
   });
 
   test('mehrere Vorgaben werden zusammen geschrieben – oder keine', () async {

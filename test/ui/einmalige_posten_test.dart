@@ -708,9 +708,12 @@ void main() {
         expect(istAusFeld('-$riesig', guthaben: guthaben), isNull, reason: 'guthaben $guthaben');
         expect(istAusFeld(grenze, guthaben: guthaben)!.isFinite, isTrue);
       }
-      expect(istPruefen(riesig), 'Betrag angeben, z. B. 180,00');
-      expect(istPruefen('-$riesig'), 'Betrag angeben, z. B. 180,00');
-      expect(istPruefen(grenze), isNull);
+      for (final text in [riesig, grenze, '9' * 320, '1${'0' * 15}']) {
+        expect(istPruefen(text), 'Die Zahl ist zu groß');
+        expect(istPruefen('-$text'), 'Die Zahl ist zu groß');
+      }
+      expect(istPruefen('999.999.999.999.999'), isNull);
+      expect(istPruefen('-999.999.999.999.999'), isNull);
       expect(istPruefen(''), isNull);
       expect(istPruefen('-30,5'), isNull);
       expect(istPruefen('0'), isNull);
@@ -1046,15 +1049,15 @@ void main() {
       await beendeApp(tester);
     });
 
-    testWidgets('ein unendlich großer tatsächlicher Betrag ist ein Feldfehler im kleinen Dialog',
+    testWidgets('ein zu großer tatsächlicher Betrag ist ein Feldfehler im kleinen Dialog',
         (tester) async {
       final db = await starteApp(tester, uhr: _maerz, vorbereiten: kaltwasser);
       await _oeffneJahresplan(tester);
       await _tippe(tester, _inZeile('Jahresabrechnung Kaltwasser', find.byTooltip('Abhaken')));
-      await tester.enterText(_feld('Tatsächlicher Betrag'), '-1${'0' * 307}');
+      await tester.enterText(_feld('Tatsächlicher Betrag'), '-1${'0' * 15}');
       await _tippe(tester, find.text('Abhaken'));
 
-      expect(find.text('Betrag angeben, z. B. 180,00'), findsOneWidget);
+      expect(find.text('Die Zahl ist zu groß'), findsOneWidget);
       expect(find.textContaining('Der Haken ließ sich nicht speichern.'), findsNothing);
       expect(find.text('Einmaligen Posten abhaken'), findsOneWidget);
       expect(await _haken(tester, db, 'Jahresabrechnung Kaltwasser'), (null, null));
@@ -1392,6 +1395,30 @@ void main() {
     });
   });
 
+  testWidgets('scheitert das Speichern, sagt es der große Dialog und lässt sich noch einmal '
+      'speichern', (tester) async {
+    final db = await starteApp(tester, uhr: _maerz, vorbereiten: _alleZustaende);
+    await _oeffneJahresplan(tester);
+    const name = 'Jahresabrechnung Kaltwasser';
+    await _tippe(tester, find.text(name));
+    await tester.enterText(_feld('Geplanter Betrag'), '140,00');
+    await tester.runAsync(() => db.customStatement('CREATE TRIGGER sperre BEFORE UPDATE ON '
+        "abrechnungen BEGIN SELECT RAISE(ABORT, 'gesperrt'); END"));
+    await _tippe(tester, find.text('Speichern'));
+
+    expect(tester.takeException(), isNull);
+    final meldung = find.textContaining('Der einmalige Posten ließ sich nicht speichern. (');
+    expect(meldung, findsOneWidget);
+    expect(find.text('Einmaligen Posten bearbeiten'), findsOneWidget);
+    expect(_inhalt(tester, 'Geplanter Betrag'), '140,00');
+
+    await tester.runAsync(() => db.customStatement('DROP TRIGGER sperre'));
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.byType(Dialog), findsNothing);
+    expect((await _lies(tester, db, name)).betrag, -140);
+    await beendeApp(tester);
+  });
+
   group('Großer Dialog', () {
     Future<void> neu(WidgetTester tester) async {
       await _oeffneJahresplan(tester);
@@ -1489,19 +1516,23 @@ void main() {
       await beendeApp(tester);
     });
 
-    testWidgets('ein unendlich großer tatsächlicher Betrag ist ein Feldfehler, kein Absturz',
+    testWidgets('ein zu großer Betrag ist ein Feldfehler und sperrt den Dialog nicht',
         (tester) async {
       final db = await starteApp(tester, uhr: _maerz, vorbereiten: _nurOffenAb);
       await neu(tester);
       await ausfuellen(tester);
       await tester.enterText(_feld('Bezahlt am'), '01.03.2027');
-      await tester.enterText(_feld('Tatsächlicher Betrag'), '1${'0' * 307}');
-      await speichern(tester);
-
-      expect(find.text('Betrag angeben, z. B. 180,00'), findsOneWidget);
-      expect(find.byType(Dialog), findsOneWidget);
+      for (final zahl in ['1${'0' * 15}', '9' * 307, '9' * 320]) {
+        await tester.enterText(_feld('Geplanter Betrag'), zahl);
+        await tester.enterText(_feld('Tatsächlicher Betrag'), zahl);
+        await speichern(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text('Die Zahl ist zu groß'), findsNWidgets(2));
+        expect(find.byType(Dialog), findsOneWidget);
+      }
       expect((await tester.runAsync(() => db.select(db.abrechnungen).get()))!, isEmpty);
-      // Gesperrt ist nichts: Mit einem lesbaren Betrag wird gespeichert.
+      // Gesperrt ist nichts: Mit brauchbaren Beträgen wird gespeichert.
+      await tester.enterText(_feld('Geplanter Betrag'), '999.999.999.999.999');
       await tester.enterText(_feld('Tatsächlicher Betrag'), '220');
       await speichern(tester);
       expect(find.byType(Dialog), findsNothing);

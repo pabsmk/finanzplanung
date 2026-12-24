@@ -3,6 +3,7 @@
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/rente/rente.dart';
+import 'package:finanzplanung/domain/steuer/abgabe.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
 import 'package:finanzplanung/domain/steuer/steuerschaetzung.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -172,10 +173,20 @@ void main() {
     });
 
     test('Abgabepflicht und Frist', () {
-      expect(s.pflichtveranlagung, (zelle('abgabepflicht', 'haushalt') as String).startsWith('⚠'));
-      expect(s.pflichtveranlagung, isTrue);
+      final pflicht = pruefePflicht(s.erklaerungen.single);
+      expect(
+        pflicht.lage == Pflichtlage.pflicht,
+        (zelle('abgabepflicht', 'haushalt') as String).startsWith('⚠'),
+      );
+      expect(pflicht.lage, Pflichtlage.pflicht);
+      expect(pflicht.gruende, [Pflichtgrund.nebeneinkuenfte]);
+      // Gewollt anders als die Mappe: Der 31.07.2027 ist ein Samstag, die Frist endet am Montag.
       final termin = (mappe.bereich('termine') as Map<String, dynamic>)['steuererklaerung'];
-      expect(s.abgabefrist, datumAus(termin['datum']));
+      expect(datumAus(termin['datum']), DateTime.utc(2027, 7, 31));
+      expect(
+        abgabefrist(steuerjahr: s.steuerjahr, lage: pflicht.lage),
+        DateTime.utc(2027, 8, 2),
+      );
     });
   });
 
@@ -307,24 +318,29 @@ void main() {
       expect(leer.erstattung, 0);
       expect(leer.durchschnittssteuersatz, 0);
       expect(leer.kirchensteuer, 0);
-      expect(leer.pflichtveranlagung, isFalse);
-      expect(leer.abgabefrist, DateTime.utc(2030, 12, 31));
+      for (final e in leer.erklaerungen) {
+        final lage = pruefePflicht(e).lage;
+        expect(lage, Pflichtlage.keinGrund);
+        expect(abgabefrist(steuerjahr: 2026, lage: lage), DateTime.utc(2030, 12, 31));
+      }
     });
 
-    test('Einzelveranlagung: Grundtarif je Person, einfacher Sparer-Pauschbetrag', () {
+    test('zwei Erklärungen: Grundtarif je Person, jede mit eigenem Sparer-Pauschbetrag', () {
       const lohn = Personenangaben(bruttolohn: 60000, lohnsteuer: 11000);
       final einzeln = rechne(person1: lohn, kapitalertraege: 1500);
-      // 60.000 € abzüglich Pauschbetrag 1.230 € und Sonderausgaben-Pauschbetrag 36 € je Person.
-      expect(einzeln.zuVersteuerndesEinkommen, 60000 - 1230 - 36 - 36);
+      // 60.000 € abzüglich Pauschbetrag 1.230 € und Sonderausgaben-Pauschbetrag 36 €. Person 2
+      // hat keine eigenen Angaben; ihre Erklärung zählt nicht.
+      expect(einzeln.zuVersteuerndesEinkommen, 60000 - 1230 - 36);
       expect(einzeln.zuVersteuerndesEinkommenVon(einzeln.person1), 60000 - 1230 - 36);
       expect(
         einzeln.einkommensteuerTarif,
         einzeln.einkommensteuerVon(einzeln.person1) + einzeln.einkommensteuerVon(einzeln.person2),
       );
       expect(einzeln.sparerPauschbetrag, 1000);
-      expect(einzeln.steuerpflichtigeKapitalertraege, 500);
-      expect(einzeln.abgeltungsteuer, 125);
-      expect(einzeln.ergebnisKapital, -125);
+      // Die Hälfte von Person 1, 750 €, liegt unter ihrem Pauschbetrag.
+      expect(einzeln.steuerpflichtigeKapitalertraege, 0);
+      expect(einzeln.abgeltungsteuer, 0);
+      expect(einzeln.ergebnisKapital, 0);
 
       // Zusammen veranlagt zahlt derselbe Haushalt weniger.
       final zusammen = rechne(person1: lohn, zusammen: true, kapitalertraege: 1500);
@@ -419,11 +435,13 @@ void main() {
               gesetzlicheRente: monatsrente,
             ),
           );
-      expect(rentner(1000).pflichtveranlagung, isFalse);
+      Pflichtlage lage(Steuerschaetzung s) => pruefePflicht(s.erklaerungen.first).lage;
+      expect(lage(rentner(1000)), Pflichtlage.keinGrund);
       final hoch = rentner(2500);
       expect(hoch.zuVersteuerndesEinkommen, greaterThan(p.wert('P_GFB')));
-      expect(hoch.pflichtveranlagung, isTrue);
-      expect(hoch.abgabefrist, DateTime.utc(2027, 7, 31));
+      expect(lage(hoch), Pflichtlage.pflicht);
+      // Montag, weil der 31.07.2027 ein Samstag ist.
+      expect(abgabefrist(steuerjahr: 2026, lage: lage(hoch)), DateTime.utc(2027, 8, 2));
     });
 
     test('zumutbare Belastung nach Familienstand und Kinderzahl', () {
@@ -480,8 +498,10 @@ void main() {
           beleg('Handwerkerleistungen (Arbeitskosten)', 2000, person: Belegperson.gemeinsam),
         ],
       );
-      expect(s.ermaessigung35a, 4000 + 400);
-      expect(s.festzusetzendeSteuer, s.einkommensteuerTarif - 4400);
+      // Bei zwei Erklärungen zählt je Person der halbe Höchstbetrag und die Hälfte der
+      // gemeinsamen Kosten; Person 2 hat keine eigenen Angaben und zählt nicht.
+      expect(s.ermaessigung35a, 2000 + 200);
+      expect(s.festzusetzendeSteuer, s.einkommensteuerTarif - 2200);
 
       final wenigSteuer = rechne(
         person1: const Personenangaben(bruttolohn: 16000),

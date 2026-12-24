@@ -13,6 +13,7 @@ import '../haushaltsbuch/haushaltsbuch_screen.dart';
 import '../haushaltsbuch/kontoimport_anbieter.dart';
 import '../hilfe/hilfe_screen.dart';
 import '../jahresabschluss/jahresabschluss_screen.dart';
+import '../steuer/steuer_anbieter.dart';
 import '../steuer/steuer_screen.dart';
 import '../jahresplan/jahresplan_screen.dart';
 import '../kredite/kredite_screen.dart';
@@ -130,6 +131,16 @@ class _AppShellState extends ConsumerState<AppShell> {
     return neu ? kuerzel.neu() : kuerzel.suchen();
   }
 
+  /// Öffnet das Modul „Steuer“ mit dem Steuerjahr [jahr]. Gilt es schon, wird
+  /// nichts gespeichert – sonst folgte das Steuerjahr nicht mehr dem Planjahr.
+  Future<void> _oeffneSteuer(int jahr) async {
+    if (ref.read(steuerjahrProvider) != jahr) {
+      await ref.read(steuerRepositoryProvider).setzeSteuerjahr(jahr);
+      if (!mounted) return;
+    }
+    ref.read(ausgewaehltesModulProvider.notifier).waehle(Modul.steuer);
+  }
+
   @override
   Widget build(BuildContext context) {
     final modul = ref.watch(ausgewaehltesModulProvider);
@@ -156,11 +167,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onModulOeffnen: waehle,
                   onKontoimportOeffnen: auswahl.oeffneKontoimport,
                   onAusgabenOeffnen: auswahl.oeffneAusgaben,
+                  onSteuerOeffnen: _oeffneSteuer,
                 ),
               Modul.jahresplan => const JahresplanScreen(),
               Modul.termine => TermineScreen(
                   onModulOeffnen: waehle,
                   onAusgabenOeffnen: auswahl.oeffneAusgaben,
+                  onSteuerOeffnen: _oeffneSteuer,
                 ),
               Modul.posten => PostenScreen(mitAusgaben: auswahl.ausgabenZuerst),
               Modul.vertraege => const VertraegeScreen(),

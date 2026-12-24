@@ -54,6 +54,10 @@ class Checklistenpruefung {
 /// Summe der Konten. Sonst – kein Vergleich, fehlende Anfangsstände oder
 /// `null` – vergleicht die Checkliste ihn mit [kontostandIst]; fehlt einer der
 /// beiden, hat die Aufgabe keinen Befund.
+///
+/// [steuerposten] sind die Nummern der einmaligen Posten zu einem
+/// Steuerbescheid. Sie wiederholen sich nicht und brauchen deshalb keinen
+/// Nachfolger im neuen Jahr.
 Checklistenpruefung pruefeCheckliste({
   required int jahr,
   required int planjahr,
@@ -69,6 +73,7 @@ Checklistenpruefung pruefeCheckliste({
   required List<AbrechnungVorlage> abrechnungen,
   required ({int anzahl, int vorlaeufig})? parameterFolgejahr,
   Anfangssaldovergleich? kontenvergleich,
+  Set<int> steuerposten = const {},
 }) {
   final heute = nurDatum(stichtag);
   final folgejahr = jahr + 1;
@@ -165,7 +170,7 @@ Checklistenpruefung pruefeCheckliste({
     }
 
     final imPlan = [
-      for (final v in abrechnungsvorschlaege(abrechnungen, jahr))
+      for (final v in abrechnungsvorschlaege(abrechnungen, jahr, ohne: steuerposten))
         if (v.vorlage.beruecksichtigen) v,
     ];
     final fehlend = imPlan.where((v) => v.vorausgewaehlt).length;

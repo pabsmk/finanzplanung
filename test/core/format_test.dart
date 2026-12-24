@@ -1,3 +1,4 @@
+import 'package:finanzplanung/core/excel/runden.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -110,6 +111,41 @@ void main() {
         expect(zahlAusText(zahlText(wert)), wert);
       }
     });
+  });
+
+  test('zu groß ist eine Zahl mit mehr als 15 Stellen vor dem Komma, auch mit Minus', () {
+    const grenze = '1.000.000.000.000.000';
+    for (final text in [
+      grenze,
+      '1000000000000000',
+      '$grenze,00 €',
+      '1e15',
+      '9' * 307,
+      '9' * 320,
+      '1e999',
+    ]) {
+      expect(zahlZuGross(text), isTrue, reason: text);
+      expect(zahlZuGross('-$text'), isTrue, reason: '-$text');
+    }
+    // Was keine Zahl ist, ist auch keine zu große.
+    for (final text in [null, '', 'abc', '0', '999.999.999.999.999', '999999999999999,4']) {
+      expect(zahlZuGross(text), isFalse, reason: '$text');
+    }
+    for (final text in ['Infinity', '-Infinity', 'NaN']) {
+      expect(zahlZuGross(text), isFalse, reason: text);
+    }
+  });
+
+  test('zu groß ist auch, was erst auf den Cent gerundet die Grenze erreicht', () {
+    // Sonst stünde ein Betrag im Feld, den es beim nächsten Speichern ablehnt.
+    for (final text in ['999.999.999.999.999,49', '999999999999999,5', '999999999999999,9']) {
+      expect(zahlZuGross(text), isTrue, reason: text);
+      expect(zahlZuGross('-$text'), isTrue, reason: '-$text');
+    }
+    for (final text in ['999999999999999,4', '99.999.999.999.999,99', '1.234,56']) {
+      final gespeichert = zahlText(round(zahlAusText(text)!, 2));
+      expect((zahlZuGross(text), zahlZuGross(gespeichert)), (false, false), reason: text);
+    }
   });
 
   group('Datum lesen', () {

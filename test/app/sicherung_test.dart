@@ -1075,27 +1075,42 @@ void main() {
       });
     });
 
-    test('eine Sicherung ohne Tag „offen ab“ bekommt den Tag des Wiederherstellens, nicht den '
-        'der laufenden Datenbank', () async {
-      final laufend = AppDatenbank(NativeDatabase(File(hauptdatei())),
-          uhr: () => DateTime(2026, 12, 1, 9));
-      addTearDown(laufend.close);
-      expect(await laufend.einstellung(Einstellung.einmaligOffenAb), '2026-12-01');
-      await laufend.close();
-      // Eine Sicherung im heutigen Stand aus einer Version, die den Tag noch
-      // nicht kannte.
-      final alt = File('test/fixtures/schema/finanzplanung-v21.sqlite')
-          .copySync(pfad(daten, sicherung('2026-11-30-120000')));
-      final gesichert = dienst().beschreibe(alt.path)!;
-      expect(gesichert.eignung, Eignung.passend);
-      jetzt = DateTime(2027, 2, 1, 23, 30);
+    // Einmal im heutigen Stand ohne den Tag, einmal aus einer Version, die ihn
+    // noch nicht kannte.
+    for (final (stand, eignung) in [
+      (AppDatenbank.schema, Eignung.passend),
+      (21, Eignung.aelter),
+    ]) {
+      test('eine Sicherung im Stand $stand ohne Tag „offen ab“ bekommt den Tag des '
+          'Wiederherstellens, nicht den der laufenden Datenbank', () async {
+        final laufend = AppDatenbank(NativeDatabase(File(hauptdatei())),
+            uhr: () => DateTime(2026, 12, 1, 9));
+        addTearDown(laufend.close);
+        expect(await laufend.einstellung(Einstellung.einmaligOffenAb), '2026-12-01');
+        await laufend.close();
+        final alt = File('test/fixtures/schema/finanzplanung-v$stand.sqlite')
+            .copySync(pfad(daten, sicherung('2026-11-30-120000')));
+        final offenAb = Einstellung.einmaligOffenAb.schluessel;
+        if (stand == AppDatenbank.schema) {
+          final ohneTag = AppDatenbank(NativeDatabase(alt), uhr: () => jetzt);
+          addTearDown(ohneTag.close);
+          final geloescht = await (ohneTag.delete(ohneTag.einstellungen)
+                ..where((e) => e.schluessel.equals(offenAb)))
+              .go();
+          expect(geloescht, 1);
+          await ohneTag.close();
+        }
+        final gesichert = dienst().beschreibe(alt.path)!;
+        expect(gesichert.eignung, eignung);
+        jetzt = DateTime(2027, 2, 1, 23, 30);
 
-      final tausch = await dienst().bereiteVor(gesichert, hauptdatei: hauptdatei());
+        final tausch = await dienst().bereiteVor(gesichert, hauptdatei: hauptdatei());
 
-      expect(await einstellungIn(tausch.teil, Einstellung.einmaligOffenAb), '2027-02-01');
-      tausch.tauschen();
-      expect(await einstellungIn(hauptdatei(), Einstellung.einmaligOffenAb), '2027-02-01');
-    });
+        expect(await einstellungIn(tausch.teil, Einstellung.einmaligOffenAb), '2027-02-01');
+        tausch.tauschen();
+        expect(await einstellungIn(hauptdatei(), Einstellung.einmaligOffenAb), '2027-02-01');
+      });
+    }
 
     test('eine Sicherung aus einer neueren Version wird abgelehnt', () async {
       final gesichert = await sichereUndSchliesse();

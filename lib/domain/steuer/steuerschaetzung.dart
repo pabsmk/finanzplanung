@@ -5,11 +5,15 @@ import '../../core/excel/runden.dart';
 import '../parameter/parametersatz.dart';
 import '../rente/rente.dart' as rente;
 import '../rente/rentenverlauf.dart';
+import 'aufteilung.dart';
 import 'einkommensteuer.dart';
+import 'erklaerung.dart';
+import 'erklaerungsschaetzung.dart';
 import 'steuerbelege.dart';
 
 /// Was eine Person für das Steuerjahr angibt: Werte der
-/// Lohnsteuerbescheinigung, Wege zur Arbeit und ihre Renten.
+/// Lohnsteuerbescheinigung, Wege zur Arbeit, ihre Renten und eigene
+/// Kapitalerträge.
 class Personenangaben {
   const Personenangaben({
     this.status = 'Arbeitnehmer',
@@ -34,6 +38,13 @@ class Personenangaben {
     this.rentenanpassungen = const [],
     this.rentenfreibetragBescheid,
     this.ertragsanteil = 0,
+    this.lohnVorlaeufig = false,
+    this.steuerklasse,
+    this.lohnersatz,
+    this.mehrereArbeitgeber = false,
+    this.freibetrag = false,
+    this.kapitalertraege,
+    this.kapitalertragsteuer,
   });
 
   /// Personenstatus aus den Einstellungen, z. B. „Rentner mit Job“.
@@ -105,20 +116,91 @@ class Personenangaben {
 
   /// Ertragsanteil der privaten Rente (0..1).
   final double ertragsanteil;
+
+  /// Die Lohnangaben sind aus dem Vorjahr übernommen und noch nicht bestätigt.
+  final bool lohnVorlaeufig;
+
+  /// „I“ bis „VI“ oder „IV mit Faktor“; `null` heißt: nicht angegeben.
+  final String? steuerklasse;
+
+  /// Lohnersatzleistungen im Jahr; `null` heißt: nicht angegeben.
+  final double? lohnersatz;
+
+  /// Arbeitslohn von mehreren Arbeitgebern gleichzeitig.
+  final bool mehrereArbeitgeber;
+
+  /// Ein Freibetrag beim Lohnsteuerabzug ist eingetragen.
+  final bool freibetrag;
+
+  /// Eigene Kapitalerträge und die davon einbehaltene Steuer; `null` heißt:
+  /// Anteil am Betrag des Haushalts, 0 ist eine eigene Angabe. Beides zählt nur
+  /// bei zwei Erklärungen.
+  final double? kapitalertraege;
+  final double? kapitalertragsteuer;
+
+  /// Gesetzliche, Betriebs- und private Rente der Rentenmonate eines Jahres.
+  double rentenImJahr(int steuerjahr) {
+    final (monate: _, :abschnitte) = _rentenbezug(this, steuerjahr);
+    return jahressumme(abschnitte, (b) => b.gesetzlich) +
+        jahressumme(abschnitte, (b) => b.betrieb) +
+        jahressumme(abschnitte, (b) => b.privat);
+  }
+
+  bool _hatEinkuenfte(int steuerjahr) =>
+      bruttolohn > 0 || rentenImJahr(steuerjahr) > 0 || (lohnersatz ?? 0) > 0;
+
+  /// Ob es für das Jahr überhaupt etwas zu dieser Person gibt – auch einen
+  /// eigenen Kapitalbetrag von 0 € oder einen Beleg ohne Wirkung.
+  bool hatIrgendeineAngabe(int steuerjahr, {required bool hatBeleg}) =>
+      _hatEinkuenfte(steuerjahr) ||
+      kapitalertraege != null ||
+      kapitalertragsteuer != null ||
+      hatBeleg;
+
+  /// Ob die Person mit eigenen Angaben eine Erklärung trägt. Hälften
+  /// gemeinsamer Beträge reichen dafür nicht.
+  bool traegtErklaerung(int steuerjahr, {required bool hatWirksamenBeleg}) =>
+      _hatEinkuenfte(steuerjahr) ||
+      (kapitalertraege ?? 0) > 0 ||
+      (kapitalertragsteuer ?? 0) > 0 ||
+      hatWirksamenBeleg;
+}
+
+/// Die Rentenmonate eines Steuerjahres und ihre Abschnitte gleicher
+/// Monatsrenten: ab dem Rentenbeginn, vorher keine.
+({int monate, List<Rentenabschnitt> abschnitte}) _rentenbezug(Personenangaben a, int steuerjahr) {
+  final beginn = a.rentenbeginn;
+  final monate = beginn == null || beginn.isAfter(datum(steuerjahr, 12, 31))
+      ? 0
+      : beginn.year < steuerjahr
+          ? 12
+          : 13 - beginn.month;
+  return (
+    monate: monate,
+    abschnitte: monate == 0
+        ? const <Rentenabschnitt>[]
+        : a.rentenverlauf.abschnitte(steuerjahr, abMonat: 13 - monate),
+  );
 }
 
 /// Was für den ganzen Haushalt gilt.
 class Haushaltsangaben {
   const Haushaltsangaben({
     required this.steuerjahr,
-    this.zusammenveranlagung = true,
+    bool zusammenveranlagung = true,
+    Steuerform? form,
     this.kinder = 0,
     this.kapitalertraege = 0,
     this.einbehalteneKapitalertragsteuer = 0,
-  });
+  }) : form = form ?? (zusammenveranlagung ? Steuerform.zusammen : Steuerform.unverheiratet);
 
   final int steuerjahr;
-  final bool zusammenveranlagung;
+
+  /// Eine oder zwei Erklärungen. Ohne ausdrückliche Form entscheidet allein,
+  /// ob zusammen veranlagt wird.
+  final Steuerform form;
+
+  bool get zusammenveranlagung => form == Steuerform.zusammen;
 
   /// Kinder mit Kindergeld.
   final int kinder;
@@ -164,13 +246,16 @@ class Personenergebnis {
   });
 
   /// Rechnet die Spalte einer Person; [belege] liefert ihren Anteil an den
-  /// Belegen eines Bereichs.
+  /// Belegen eines Bereichs. [anteilKinderhoechstbetrag] ist ihr Teil der
+  /// Höchstbeträge für Kinderbetreuung und Schulgeld; die Hälfte bei zwei
+  /// Erklärungen ist eine Annahme der App.
   factory Personenergebnis.berechne({
     required Personenangaben angaben,
     required double Function(Steuerbereich bereich) belege,
     required Parametersatz parameter,
     required int steuerjahr,
     required int kinder,
+    double anteilKinderhoechstbetrag = 0.5,
   }) {
     final a = angaben;
     final p = parameter;
@@ -191,17 +276,9 @@ class Personenergebnis {
 
     // 3. Renten.
     final beginn = a.rentenbeginn;
-    final monate = beginn == null || beginn.isAfter(jahresende)
-        ? 0
-        : beginn.year < steuerjahr
-            ? 12
-            : 13 - beginn.month;
     // Jeder Rentenmonat zählt mit dem Betrag, der in ihm gilt. Ohne Anpassung
     // ist das wie in der Mappe „Monatsrente × Rentenmonate“.
-    final verlauf = a.rentenverlauf;
-    final abschnitte = monate == 0
-        ? const <Rentenabschnitt>[]
-        : verlauf.abschnitte(steuerjahr, abMonat: 13 - monate);
+    final (:monate, :abschnitte) = _rentenbezug(a, steuerjahr);
     final gesetzlich = jahressumme(abschnitte, (b) => b.gesetzlich);
     final anteil = monate == 0 ? null : rente.besteuerungsanteil(beginn!.year);
     final bescheid = a.rentenfreibetragBescheid ?? 0;
@@ -210,7 +287,7 @@ class Personenergebnis {
     final festjahr = beginn == null ? steuerjahr : beginn.year + 1;
     final grundlageFreibetrag = steuerjahr <= festjahr
         ? gesetzlich
-        : jahressumme(verlauf.abschnitte(festjahr), (b) => b.gesetzlich);
+        : jahressumme(a.rentenverlauf.abschnitte(festjahr), (b) => b.gesetzlich);
     final freibetrag = gesetzlich == 0
         ? 0.0
         : bescheid > 0
@@ -243,11 +320,11 @@ class Personenergebnis {
     final spenden = belege(Steuerbereich.spenden);
     final kinderbetreuung = math.min(
       belege(Steuerbereich.kinderbetreuung) * p.wert('P_KBQuote'),
-      p.wert('P_KBMax') * kinder / 2,
+      p.wert('P_KBMax') * kinder * anteilKinderhoechstbetrag,
     );
     final schulgeld = math.min(
       belege(Steuerbereich.schulgeld) * p.wert('P_SchulQuote'),
-      p.wert('P_SchulMax') * kinder / 2,
+      p.wert('P_SchulMax') * kinder * anteilKinderhoechstbetrag,
     );
 
     return Personenergebnis._(
@@ -320,6 +397,9 @@ class Personenergebnis {
   /// Private Rente des Steuerjahres.
   final double privateRente;
 
+  /// Alle Renten des Steuerjahres, brutto.
+  double get rentenImJahr => gesetzlicheRente + betriebsrente + privateRente;
+
   /// `null`, solange im Steuerjahr keine Rente fließt.
   final double? besteuerungsanteil;
 
@@ -374,6 +454,10 @@ class Personenergebnis {
 
 /// Grobe Schätzung der Einkommensteuer eines Jahres nach dem Blatt „Steuer“
 /// der Finanzmappe. Ersetzt keine Steuerberatung.
+///
+/// Das Jahr besteht aus einer oder zwei Erklärungen, jede für sich gerechnet.
+/// Die Werte des Jahres reicht eine einzige Erklärung unverändert durch; bei
+/// zweien sind sie die Summe der auf den Cent gerundeten Werte der zählenden.
 class Steuerschaetzung {
   Steuerschaetzung._({
     required this.haushalt,
@@ -381,6 +465,7 @@ class Steuerschaetzung {
     required this.person1,
     required this.person2,
     required this.belege,
+    required this.erklaerungen,
   });
 
   factory Steuerschaetzung.berechne({
@@ -390,20 +475,101 @@ class Steuerschaetzung {
     required Iterable<Steuerbeleg> belege,
     required Parametersatz parameter,
   }) {
-    final auswertung = Belegauswertung(belege, haushalt.steuerjahr);
-    Personenergebnis person(Personenangaben angaben, Belegperson wer) => Personenergebnis.berechne(
+    final jahr = haushalt.steuerjahr;
+    final form = haushalt.form;
+    final auswertung = Belegauswertung(belege, jahr);
+    Personenergebnis rechne(Personenangaben angaben, Belegperson wer) => Personenergebnis.berechne(
           angaben: angaben,
-          belege: (bereich) => auswertung.anteil(bereich, wer),
+          belege: belegeFuer(auswertung, wer, form),
           parameter: parameter,
-          steuerjahr: haushalt.steuerjahr,
+          steuerjahr: jahr,
           kinder: haushalt.kinder,
+          anteilKinderhoechstbetrag: form == Steuerform.allein ? 1 : 0.5,
         );
+    final ergebnis1 = rechne(person1, Belegperson.person1);
+    final ergebnis2 = rechne(person2, Belegperson.person2);
+
+    Erklaerungsschaetzung erklaerung(
+      Belegperson wem, {
+      required double kapitalertraege,
+      required double kapitalertragsteuer,
+      required double Function(Steuerbereich bereich) kosten,
+      required bool zaehlt,
+    }) =>
+        Erklaerungsschaetzung(
+          schluessel: (steuerjahr: jahr, person: wem),
+          form: form,
+          personen: [
+            for (final wer in form.rechnendeFuer(wem))
+              wer == Belegperson.person1 ? ergebnis1 : ergebnis2,
+          ],
+          kinder: haushalt.kinder,
+          kapitalertraege: kapitalertraege,
+          einbehalteneKapitalertragsteuer: kapitalertragsteuer,
+          kostenHaushaltsnah: kosten(Steuerbereich.haushaltsnah),
+          kostenHandwerker: kosten(Steuerbereich.handwerker),
+          zaehlt: zaehlt,
+          parameter: parameter,
+        );
+
+    final List<Erklaerungsschaetzung> erklaerungen;
+    if (form.zweiErklaerungen) {
+      final (ertraege1, ertraege2) = kapitalAufteilen(
+        haushalt: haushalt.kapitalertraege,
+        person1: person1.kapitalertraege,
+        person2: person2.kapitalertraege,
+      );
+      final (steuer1, steuer2) = kapitalAufteilen(
+        haushalt: haushalt.einbehalteneKapitalertragsteuer,
+        person1: person1.kapitalertragsteuer,
+        person2: person2.kapitalertragsteuer,
+      );
+      bool traegt(Personenangaben angaben, Belegperson wer) => angaben.traegtErklaerung(
+            jahr,
+            hatWirksamenBeleg: auswertung.hatWirksamenBeleg(wer),
+          );
+      final traegt1 = traegt(person1, Belegperson.person1);
+      final traegt2 = traegt(person2, Belegperson.person2);
+      // Hat keine Person eigene Angaben, zählen beide.
+      final keine = !traegt1 && !traegt2;
+      erklaerungen = [
+        erklaerung(
+          Belegperson.person1,
+          kapitalertraege: ertraege1,
+          kapitalertragsteuer: steuer1,
+          kosten: belegeFuer(auswertung, Belegperson.person1, form),
+          zaehlt: traegt1 || keine,
+        ),
+        erklaerung(
+          Belegperson.person2,
+          kapitalertraege: ertraege2,
+          kapitalertragsteuer: steuer2,
+          kosten: belegeFuer(auswertung, Belegperson.person2, form),
+          zaehlt: traegt2 || keine,
+        ),
+      ];
+    } else {
+      erklaerungen = [
+        erklaerung(
+          Belegperson.gemeinsam,
+          kapitalertraege: haushalt.kapitalertraege,
+          kapitalertragsteuer: haushalt.einbehalteneKapitalertragsteuer,
+          // Die gemeinsame Erklärung rechnet mit der Summe aller Belege, nicht
+          // mit wieder addierten Hälften.
+          kosten: form == Steuerform.zusammen
+              ? auswertung.summe
+              : belegeFuer(auswertung, Belegperson.person1, form),
+          zaehlt: true,
+        ),
+      ];
+    }
     return Steuerschaetzung._(
       haushalt: haushalt,
       parameter: parameter,
-      person1: person(person1, Belegperson.person1),
-      person2: person(person2, Belegperson.person2),
+      person1: ergebnis1,
+      person2: ergebnis2,
       belege: auswertung,
+      erklaerungen: List.unmodifiable(erklaerungen),
     );
   }
 
@@ -415,136 +581,167 @@ class Steuerschaetzung {
   /// Die Belege des Steuerjahres.
   final Belegauswertung belege;
 
+  /// Die Erklärungen des Jahres: eine, oder je eine für Person 1 und Person 2.
+  final List<Erklaerungsschaetzung> erklaerungen;
+
+  /// Die Erklärungen, aus denen die Werte des Jahres bestehen.
+  List<Erklaerungsschaetzung> get zaehlende => [
+        for (final e in erklaerungen)
+          if (e.zaehlt) e,
+      ];
+
   int get steuerjahr => haushalt.steuerjahr;
+
+  Steuerform get form => haushalt.form;
 
   bool get _zusammen => haushalt.zusammenveranlagung;
 
-  /// Zwei Personen bei Zusammenveranlagung, sonst eine.
-  int get _koepfe => _zusammen ? 2 : 1;
-
-  /// Summe einer Zeile über beide Personen (Spalte „Haushalt“).
-  double summe(double Function(Personenergebnis person) wert) => wert(person1) + wert(person2);
-
-  // 4. Kapitalerträge.
-  double get sparerPauschbetrag => parameter.wert('P_SparerPB') * _koepfe;
-
-  double get steuerpflichtigeKapitalertraege =>
-      math.max(0, haushalt.kapitalertraege - sparerPauschbetrag);
-
-  /// 25 % Abgeltungsteuer, ohne Solidaritätszuschlag und Kirchensteuer.
-  double get abgeltungsteuer =>
-      round(steuerpflichtigeKapitalertraege * parameter.wert('P_Abgelt'), 2);
-
-  // 5. bis 8. Einkünfte und Abzüge.
-  double get summeEinkuenfte => summe((p) => p.summeEinkuenfte);
-
-  double get sonderausgaben => summe((p) => p.sonderausgaben);
-
-  double get aussergewoehnlicheBelastungen => summe((p) => p.aussergewoehnlicheBelastungen);
-
-  /// Der Teil der Belastungen, den der Haushalt selbst tragen muss –
-  /// gestaffelt nach Einkünften, Familienstand und Kinderzahl (§ 33 EStG).
-  double get zumutbareBelastung {
-    final einkuenfte = math.max(0.0, summeEinkuenfte);
-    final saetze = haushalt.kinder >= 3
-        ? const [1, 1, 2]
-        : haushalt.kinder >= 1
-            ? const [2, 3, 4]
-            : _zusammen
-                ? const [4, 5, 6]
-                : const [5, 6, 7];
-    final grenze1 = parameter.wert('P_ZB1');
-    final grenze2 = parameter.wert('P_ZB2');
-    return round(
-      math.min(einkuenfte, grenze1) * saetze[0] / 100 +
-          math.max(0, math.min(einkuenfte, grenze2) - grenze1) * saetze[1] / 100 +
-          math.max(0, einkuenfte - grenze2) * saetze[2] / 100,
-      0,
-    );
+  /// Die Erklärung, die dieser [person] gehört. Eine einzige Erklärung gehört
+  /// „Gemeinsam“, für Person 1 und Person 2 gibt es dann keine eigene.
+  Erklaerungsschaetzung? erklaerungVon(Belegperson person) {
+    for (final e in erklaerungen) {
+      if (e.schluessel.person == person) return e;
+    }
+    return null;
   }
 
-  double get abziehbareBelastungen =>
-      math.max(0, aussergewoehnlicheBelastungen - zumutbareBelastung);
+  /// Die Erklärung, in die die Angaben dieser Person eingehen.
+  Erklaerungsschaetzung? _erklaerungMit(Personenergebnis person) {
+    for (final e in erklaerungen) {
+      if (e.personen.any((p) => identical(p, person))) return e;
+    }
+    return null;
+  }
+
+  /// Irgendeine rechnende Person hat im Jahr Lohn, Rente oder Lohnersatz.
+  bool get jahrHatEinkuenfte =>
+      erklaerungen.any((e) => e.personen.any((p) => p.angaben._hatEinkuenfte(steuerjahr)));
+
+  /// Eine zählende Erklärung beruht auf vorläufigem Lohn.
+  bool get vorlaeufig => zaehlende.any((e) => e.vorlaeufig);
+
+  /// Was wegfällt, weil genau eine von zwei Erklärungen nicht zählt; `null`,
+  /// wenn beide zählen oder es nichts zu teilen gibt.
+  VerfallendeBetraege? get verfallend {
+    for (final e in erklaerungen) {
+      if (e.zaehlt) continue;
+      final person = e.schluessel.person;
+      // Eigene wirksame Belege hat sie nicht, sonst würde ihre Erklärung zählen.
+      final anteilBelege =
+          summeAufCent(Steuerbereich.wirksame.map(belegeFuer(belege, person, form)));
+      if (anteilBelege == 0 && e.kapitalertraege == 0 && e.einbehalteneKapitalertragsteuer == 0) {
+        return null;
+      }
+      return (
+        person: person,
+        belege: anteilBelege,
+        kapitalertraege: e.kapitalertraege,
+        kapitalertragsteuer: e.einbehalteneKapitalertragsteuer,
+      );
+    }
+    return null;
+  }
+
+  /// Für Person 2 gibt es Angaben, die nicht zählen, weil nur eine Person eine
+  /// Erklärung abgibt.
+  bool get person2Uebergangen =>
+      form == Steuerform.allein &&
+      person2.angaben.hatIrgendeineAngabe(
+        steuerjahr,
+        hatBeleg: belege.hatBeleg(Belegperson.person2),
+      );
+
+  /// Die eigenen Belege von Person 2, die deshalb nicht zählen; ohne die reinen
+  /// Info-Kategorien, die auch sonst nirgends eingehen.
+  double get uebergangeneBelege => form != Steuerform.allein
+      ? 0
+      : summeAufCent([
+          for (final bereich in Steuerbereich.wirksame)
+            belege.summeVon(bereich, Belegperson.person2),
+        ]);
+
+  /// Ein Geldwert des Jahres aus seinen Erklärungen.
+  double _jahreswert(double Function(Erklaerungsschaetzung erklaerung) wert) =>
+      form.zweiErklaerungen ? summeAufCent(zaehlende.map(wert)) : wert(erklaerungen.single);
+
+  /// Summe einer Zeile über die Personen der zählenden Erklärungen (Spalte
+  /// „Haushalt“).
+  double summe(double Function(Personenergebnis person) wert) =>
+      zaehlende.map((e) => e.summe(wert)).reduce((a, b) => a + b);
+
+  // 4. Kapitalerträge.
+
+  /// Die eingerechneten Kapitalerträge. Bei zwei Erklärungen können sie vom
+  /// Betrag des Haushalts abweichen.
+  double get kapitalertraege => _jahreswert((e) => e.kapitalertraege);
+
+  /// Die eingerechnete, schon einbehaltene Kapitalertragsteuer.
+  double get einbehalteneKapitalertragsteuer =>
+      _jahreswert((e) => e.einbehalteneKapitalertragsteuer);
+
+  double get sparerPauschbetrag => _jahreswert((e) => e.sparerPauschbetrag);
+
+  double get steuerpflichtigeKapitalertraege =>
+      _jahreswert((e) => e.steuerpflichtigeKapitalertraege);
+
+  /// 25 % Abgeltungsteuer, ohne Solidaritätszuschlag und Kirchensteuer.
+  double get abgeltungsteuer => _jahreswert((e) => e.abgeltungsteuer);
+
+  // 5. bis 8. Einkünfte und Abzüge.
+  double get summeEinkuenfte => _jahreswert((e) => e.summeEinkuenfte);
+
+  double get sonderausgaben => _jahreswert((e) => e.sonderausgaben);
+
+  double get aussergewoehnlicheBelastungen => _jahreswert((e) => e.aussergewoehnlicheBelastungen);
+
+  /// Der Teil der Belastungen, der selbst zu tragen ist – gestaffelt nach
+  /// Einkünften, Familienstand und Kinderzahl (§ 33 EStG).
+  double get zumutbareBelastung => _jahreswert((e) => e.zumutbareBelastung);
+
+  double get abziehbareBelastungen => _jahreswert((e) => e.abziehbareBelastungen);
 
   // 9. Steuerberechnung.
-  double get zuVersteuerndesEinkommen =>
-      math.max(0, summeEinkuenfte - sonderausgaben - abziehbareBelastungen);
+  double get zuVersteuerndesEinkommen => _jahreswert((e) => e.zuVersteuerndesEinkommen);
 
-  /// Zu versteuerndes Einkommen einer Person – von Belang nur bei
-  /// Einzelveranlagung; die Belastungen zählen je zur Hälfte.
-  double zuVersteuerndesEinkommenVon(Personenergebnis person) =>
-      math.max(0, person.summeEinkuenfte - person.sonderausgaben - abziehbareBelastungen / 2);
+  /// Zu versteuerndes Einkommen einer Person: das ihrer Erklärung, 0 ohne
+  /// Erklärung. Bei der gemeinsamen Erklärung ein Teilwert wie in der
+  /// Finanzmappe, mit der Hälfte der abziehbaren Belastungen.
+  double zuVersteuerndesEinkommenVon(Personenergebnis person) => _zusammen
+      ? math.max(0, person.summeEinkuenfte - person.sonderausgaben - abziehbareBelastungen / 2)
+      : _erklaerungMit(person)?.zuVersteuerndesEinkommen ?? 0;
 
   /// Einkommensteuer einer Person nach dem Grundtarif.
   int einkommensteuerVon(Personenergebnis person) =>
       einkommensteuerGrundtarif(zuVersteuerndesEinkommenVon(person), parameter);
 
-  /// Splittingtarif bei Zusammenveranlagung, sonst die Summe beider Personen.
-  int get einkommensteuerTarif => _zusammen
-      ? einkommensteuer(zuVersteuerndesEinkommen, parameter, zusammenveranlagung: true)
-      : einkommensteuerVon(person1) + einkommensteuerVon(person2);
+  /// Splittingtarif bei Zusammenveranlagung, sonst Grundtarif je Erklärung.
+  int get einkommensteuerTarif =>
+      zaehlende.map((e) => e.einkommensteuerTarif).reduce((a, b) => a + b);
 
   /// Ermäßigung für haushaltsnahe Dienstleistungen und Handwerkerleistungen.
-  double get ermaessigung35a => round(
-        math.min(
-              belege.summe(Steuerbereich.haushaltsnah) * parameter.wert('P_HHQuote'),
-              parameter.wert('P_HHMax'),
-            ) +
-            math.min(
-              belege.summe(Steuerbereich.handwerker) * parameter.wert('P_HWQuote'),
-              parameter.wert('P_HWMax'),
-            ),
-        0,
-      );
+  double get ermaessigung35a => _jahreswert((e) => e.ermaessigung35a);
 
-  double get festzusetzendeSteuer => math.max(0, einkommensteuerTarif - ermaessigung35a);
+  double get festzusetzendeSteuer => _jahreswert((e) => e.festzusetzendeSteuer);
 
   /// Null bis zur Freigrenze, darüber die Milderungszone.
-  double get solidaritaetszuschlag {
-    final steuer = festzusetzendeSteuer;
-    final freigrenze = parameter.wert('P_SoliFG') * _koepfe;
-    if (steuer <= freigrenze) return 0;
-    return round(
-      math.min(
-        steuer * parameter.wert('P_SoliSatz'),
-        (steuer - freigrenze) * parameter.wert('P_SoliMild'),
-      ),
-      2,
-    );
-  }
+  double get solidaritaetszuschlag => _jahreswert((e) => e.solidaritaetszuschlag);
 
-  /// Vereinfacht nach dem Anteil der Kirchenmitglieder an den Einkünften.
-  double get kirchensteuer {
-    final einkuenfte = summeEinkuenfte;
-    if (einkuenfte == 0) return 0;
-    final mitglieder = summe((p) => p.angaben.kirchenmitglied ? p.summeEinkuenfte : 0);
-    return round(festzusetzendeSteuer * parameter.wert('P_KiSt') * mitglieder / einkuenfte, 2);
-  }
+  /// Vereinfacht nach dem Anteil der Kirchenmitglieder an den Einkünften einer
+  /// Erklärung.
+  double get kirchensteuer => _jahreswert((e) => e.kirchensteuer);
 
-  double get steuerGesamt => festzusetzendeSteuer + solidaritaetszuschlag + kirchensteuer;
+  double get steuerGesamt => _jahreswert((e) => e.steuerGesamt);
 
   /// Lohnsteuer, Solidaritätszuschlag und Kirchensteuer vom Lohn.
-  double get bereitsGezahlt => summe((p) => p.bereitsGezahlt);
+  double get bereitsGezahlt => _jahreswert((e) => e.bereitsGezahlt);
 
-  double get ergebnisEinkommensteuer => bereitsGezahlt - steuerGesamt;
+  double get ergebnisEinkommensteuer => _jahreswert((e) => e.ergebnisEinkommensteuer);
 
-  double get ergebnisKapital => haushalt.einbehalteneKapitalertragsteuer - abgeltungsteuer;
+  double get ergebnisKapital => _jahreswert((e) => e.ergebnisKapital);
 
   /// Voraussichtliche Erstattung (+) oder Nachzahlung (–).
-  double get erstattung => ergebnisEinkommensteuer + ergebnisKapital;
+  double get erstattung => _jahreswert((e) => e.erstattung);
 
   double get durchschnittssteuersatz =>
       zuVersteuerndesEinkommen == 0 ? 0 : festzusetzendeSteuer / zuVersteuerndesEinkommen;
-
-  /// Pflicht zur Abgabe: bei Lohn und Renteneinkünften über 410 € oder ohne
-  /// Lohn bei einem Einkommen über dem Grundfreibetrag.
-  bool get pflichtveranlagung {
-    final lohn = summe((p) => p.steuerpflichtigerLohn);
-    return lohn > 0 && summe((p) => p.einkuenfteRente) > 410 ||
-        lohn == 0 && zuVersteuerndesEinkommen > parameter.wert('P_GFB') * _koepfe;
-  }
-
-  /// Bei Pflicht der 31.07. des Folgejahres, freiwillig vier Jahre Zeit.
-  DateTime get abgabefrist =>
-      pflichtveranlagung ? datum(steuerjahr + 1, 7, 31) : datum(steuerjahr + 4, 12, 31);
 }

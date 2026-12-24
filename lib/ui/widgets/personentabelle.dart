@@ -34,6 +34,9 @@ class Personentabelle extends StatelessWidget {
     required this.namen,
     required this.zeilen,
     this.aktionen = const [],
+    this.summentitel = 'Haushalt',
+    this.ohnePerson2 = false,
+    this.kopfUmbrechend = false,
   });
 
   final String titel;
@@ -46,21 +49,31 @@ class Personentabelle extends StatelessWidget {
   /// Buttons im Kartenkopf: Beschriftung und Aktion.
   final List<(String, VoidCallback)> aktionen;
 
+  /// Kopf der dritten Wertspalte, z. B. „Summe“ bei zwei Steuererklärungen.
+  final String summentitel;
+
+  /// Lässt die Spalte von Person 2 samt ihren Werten weg.
+  final bool ohnePerson2;
+
+  /// Siehe [Wertetabelle.kopfUmbrechend].
+  final bool kopfUmbrechend;
+
   @override
   Widget build(BuildContext context) => Wertetabelle(
         titel: titel,
         zusammenfassung: zusammenfassung,
         aktionen: aktionen,
+        kopfUmbrechend: kopfUmbrechend,
         spalten: [
           Wertespalte(namen.$1, breite: 116),
-          Wertespalte(namen.$2, breite: 116),
-          const Wertespalte('Haushalt', breite: 124, betont: true),
+          if (!ohnePerson2) Wertespalte(namen.$2, breite: 116),
+          Wertespalte(summentitel, breite: 124, betont: true),
         ],
         zeilen: [
           for (final z in zeilen)
             Wertezeile(
               z.position,
-              [z.person1, z.person2, z.haushalt],
+              [z.person1, if (!ohnePerson2) z.person2, z.haushalt],
               hinweis: z.hinweis,
               summe: z.summe,
             ),

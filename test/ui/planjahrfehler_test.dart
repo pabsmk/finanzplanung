@@ -1,4 +1,4 @@
-// Ein Planjahr, das keine Zahl ist: Verträge und Kredite zeigen einen Satz
+// Ein Planjahr, das keine Zahl ist: Verträge, Kredite, Zähler und Zuschüsse zeigen einen Satz
 // mit dem Weg in die Einstellungen statt einer Ausnahme oder eines Ladekreises,
 // das Dashboard nennt denselben Satz in seinem Fehlerzustand.
 import 'dart:async';
@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_screen.dart';
 import 'package:finanzplanung/ui/kredite/kredite_anbieter.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
@@ -87,6 +88,59 @@ void main() {
       await beendeApp(tester);
     });
   }
+
+  testWidgets('Zähler & Nebenkosten: Satz, Kopf und gesperrter Knopf statt eines Ladekreises',
+      (tester) async {
+    for (final (planjahr, satz) in [('20x6', _satz20x6), ('', _satzLeer)]) {
+      await _starte(tester, planjahr);
+      await _modul(tester, 'Zähler & Nebenkosten');
+
+      expect(find.byType(Planjahrfehler), findsOneWidget);
+      expect(find.text(satz), findsOneWidget);
+      expect(find.text('Zähler & Nebenkosten'), findsNWidgets(2));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(_knopf<FilledButton>(tester, 'Neuer Zähler'), isNull);
+      await _strgN(tester);
+      expect(find.byType(Dialog), findsNothing);
+
+      await _tippe(tester, find.widgetWithText(OutlinedButton, 'Zu den Einstellungen'));
+      expect(find.byType(EinstellungenScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    }
+  });
+
+  testWidgets('Zuschüsse: Satz und Kopf mit dem Weg in die Einstellungen', (tester) async {
+    for (final (planjahr, satz) in [('20x6', _satz20x6), ('', _satzLeer)]) {
+      await _starte(tester, planjahr);
+      await _modul(tester, 'Zuschüsse');
+
+      expect(find.byType(Planjahrfehler), findsOneWidget);
+      expect(find.text(satz), findsOneWidget);
+      expect(find.text('Zuschüsse'), findsNWidgets(2));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.textContaining('konnten nicht geprüft werden'), findsNothing);
+
+      await _tippe(tester, find.widgetWithText(OutlinedButton, 'Zu den Einstellungen'));
+      expect(find.byType(EinstellungenScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    }
+  });
+
+  testWidgets('die Steuerparameter in den Einstellungen nennen den Satz statt eines Ladekreises',
+      (tester) async {
+    await _starte(tester, '20x6');
+    await _modul(tester, 'Einstellungen');
+    await tester.tap(find.widgetWithText(AuswahlChip, 'Steuerparameter'));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Parameter konnten nicht geladen werden: $_satz20x6'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
 
   testWidgets('„Zu den Einstellungen“ öffnet die Einstellungen im Bereich „Allgemein“',
       (tester) async {
@@ -184,6 +238,18 @@ void main() {
       expect(kredite.error, same(kaputt));
     });
 
+    test('die Steuerparameter melden Planjahr und Einstellungen, die nicht lesbar sind', () async {
+      await db.setzeEinstellung(Einstellung.planjahr, '20x6');
+      final erster = container();
+      final unlesbar = await fertig(parameteruebersichtProvider);
+      expect(unlesbar.error, isA<PlanjahrUnlesbar>().having((f) => f.wert, 'wert', '20x6'));
+      erster.dispose();
+
+      final kaputt = StateError('Einstellungen nicht lesbar');
+      container([einstellungenProvider.overrideWith((ref) => Stream.error(kaputt))]);
+      expect((await fertig(parameteruebersichtProvider)).error, same(kaputt));
+    });
+
     test('die Kredite warten nur, solange die Einstellungen laden', () async {
       final einstellungen = StreamController<Map<String, String>>.broadcast();
       addTearDown(() => unawaited(einstellungen.close()));
@@ -219,8 +285,9 @@ void main() {
       expect(c.read(kredituebersichtProvider).error, same(kaputt));
     });
 
-    test('mit lesbarem Planjahr rechnen beide wie bisher', () async {
+    test('mit lesbarem Planjahr rechnen sie wie bisher', () async {
       container();
+      expect((await fertig(parameteruebersichtProvider)).value, isNotEmpty);
       expect((await fertig(kredituebersichtProvider)).value, isEmpty);
       expect((await fertig(vertragsuebersichtProvider)).value, isEmpty);
     });

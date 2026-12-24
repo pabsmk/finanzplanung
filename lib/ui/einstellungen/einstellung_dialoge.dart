@@ -11,11 +11,18 @@ import '../../data/db/datenbank.dart';
 import '../../data/einstellungen_repository.dart';
 import '../../data/seed/parameter_seed.dart';
 import '../../data/seed/parameterlieferungen.dart';
+import '../../data/steuer_repository.dart' show steuerPerson1;
 import '../../domain/parameter/parameterlieferung.dart';
 import '../design/tokens.dart';
+import '../kredite/kredite_anbieter.dart' show personennamenProvider;
+import '../steuer/erklaerungen_anbieter.dart' show steuererklaerungenProvider;
+import '../steuer/jahresangaben_rueckfrage.dart';
+import '../steuer/steuer_anbieter.dart';
+import '../widgets/aufzaehlung.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import 'einstellungen_anbieter.dart';
@@ -121,7 +128,13 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
   );
   late String _status = widget.person.status;
   late bool _kirchensteuer = widget.person.kirchensteuer;
-  bool _speichert = false;
+
+  /// Jahre mit festgehaltenen Angaben, wie zuletzt gelesen: Beim Speichern
+  /// laden sie neu, und der Hinweis soll dabei stehen bleiben.
+  List<int> _festgehalten = const [];
+
+  /// Warum der letzte Versuch zu speichern gescheitert ist.
+  String? _fehler;
 
   @override
   void dispose() {
@@ -131,29 +144,84 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
   }
 
   Future<void> _speichern() async {
+    if (_fehler != null) setState(() => _fehler = null);
     if (!_formular.currentState!.validate()) return;
-    setState(() => _speichert = true);
-    await ref.read(einstellungenRepositoryProvider).speicherePerson(
-          widget.person.id,
-          PersonenCompanion(
-            name: Value(_name.text.trim()),
-            geburtsdatum: Value(datumAusFeld(ref, _geburtsdatum.text)),
-            status: Value(_status),
-            kirchensteuer: Value(_kirchensteuer),
-          ),
-        );
-    if (mounted) Navigator.of(context).pop();
+    try {
+      await _pruefenUndSchreiben();
+    } catch (fehler) {
+      if (!mounted) return;
+      setState(() => _fehler = 'Das ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+    }
+  }
+
+  Future<void> _pruefenUndSchreiben() async {
+    final person = widget.person;
+    final daten = PersonenCompanion(
+      name: Value(_name.text.trim()),
+      geburtsdatum: Value(datumAusFeld(ref, _geburtsdatum.text)),
+      status: Value(_status),
+      kirchensteuer: Value(_kirchensteuer),
+    );
+    final repo = ref.read(einstellungenRepositoryProvider);
+    // Name und Geburtsdatum von Person 1 wirken auf keine Angabe eines
+    // Steuerjahres. Bei Person 2 können sie die Art der Erklärung ändern.
+    if (person.person == steuerPerson1 &&
+        _status == person.status &&
+        _kirchensteuer == person.kirchensteuer) {
+      await repo.speicherePerson(person.id, daten);
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+
+    final stichtag = ref.read(stichtagProvider);
+    final Jahresangabenquellen quellen;
+    try {
+      quellen = await jahresangabenquellenLesen(ref);
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _fehler = 'Die Steuerjahre ließen sich nicht lesen. Gespeichert wurde nichts. '
+            'Bitte noch einmal speichern.',
+      );
+      return;
+    }
+    if (!mounted) return;
+    final keineErklaerung =
+        jahreOhneErklaerung(ref.read(steuererklaerungenProvider).requireValue);
+    final auftraege = await jahresangabenRueckfrage(
+      context,
+      jahre: quellen.betroffen(
+        laufendesJahr: stichtag.year,
+        person: (id: person.id, daten: daten),
+      ),
+      laufendesJahr: stichtag.year,
+      namen: ref.read(personennamenProvider),
+      keineErklaerung: keineErklaerung,
+    );
+    if (auftraege == null) return;
+    await repo.speicherePerson(person.id, daten, festhalten: auftraege, am: stichtag);
+    if (!mounted) return;
+    final melder = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    if (festgehaltenMeldung(auftraege, keineErklaerung: keineErklaerung) case final meldung?) {
+      melder
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(meldung)));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final statusliste = ref.watch(listenwerteProvider(Listen.personenstatus)).value ?? const [];
     const pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
+    if (ref.watch(jahresangabenquellenProvider).value case final quellen?) {
+      _festgehalten = quellen.festgehalteneJahre;
+    }
 
     return Dialograhmen(
       titel: '${widget.person.person} bearbeiten',
       formular: _formular,
-      onSpeichern: _speichert ? null : _speichern,
+      onSpeichern: _speichern,
       kinder: [
         Formularzeile(felder: [
           TextFormField(
@@ -197,6 +265,24 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
           ),
           const SizedBox.shrink(),
         ]),
+        if (_festgehalten.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Text(
+              'Für ${aufzaehlung([for (final j in _festgehalten) '$j'])} sind Status und '
+              'Kirchensteuer festgehalten. Eine Änderung hier gilt dort nicht. Ändern kannst du '
+              'sie im Modul „Steuer“ unter „Haushalt“.',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: AppFarben.textSekundaer),
+            ),
+          ),
+        if (_fehler case final fehler?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Hinweisband(typ: StatusTyp.kritisch, text: fehler),
+          ),
       ],
     );
   }
@@ -205,13 +291,6 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
 /// „1 Eintrag“, „3 Einträge“.
 String anzahlText(int n, String einzahl, String mehrzahl) =>
     n == 1 ? '1 $einzahl' : '$n $mehrzahl';
-
-/// „a“, „a und b“, „a, b und c“.
-String aufzaehlung(List<String> teile) => switch (teile) {
-      [] => '',
-      [final einziger] => einziger,
-      [...final vordere, final letzter] => '${vordere.join(', ')} und $letzter',
-    };
 
 /// Der Satz der Rückfrage „Kategorie löschen?“ zu Budget und
 /// Budgetänderungen, mit führendem Leerzeichen; leer, wenn nichts davon

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresblatt_dialog.dart';
@@ -14,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bescheid_daten.dart';
 import 'test_app.dart';
 
 /// Das Jahr 2026 aus dem Entwurf: abgeschlossen am 14.02.2027, Quelle Ist mit
@@ -100,10 +102,14 @@ Future<AppDatenbank> _starte(
   List<JahreCompanion> jahre = const [],
   VermoegensstaendeCompanion? stand,
   int? zuruecknehmbar,
+  DateTime Function()? uhr,
+  Future<void> Function(AppDatenbank db)? dazu,
 }) =>
     starteApp(
       tester,
+      uhr: uhr,
       vorbereiten: (db) async {
+        await dazu?.call(db);
         for (final j in jahre) {
           await db.into(db.jahre).insert(j);
         }
@@ -111,6 +117,24 @@ Future<AppDatenbank> _starte(
       },
       ueberschreiben: [zuruecknehmbaresJahrProvider.overrideWith((ref) => zuruecknehmbar)],
     );
+
+/// Eine Zeile für Blätter ohne Datenbank.
+final _zeileOhneDatenbank = JahrZeile(
+  jahr: 2026,
+  einnahmen: 61200,
+  ausgaben: 49500,
+  gesamtvermoegen: 84500,
+  schulden: 11320.15,
+  steuerErgebnis: 820,
+  nebenkostenErgebnis: null,
+  zinskosten: 1240,
+  notiz: '',
+  planEinnahmen: 1234567.89,
+  planAusgaben: 48000,
+  planAbrechnungen: -300,
+  abgeschlossenAm: DateTime.utc(2027, 2, 14),
+  steuerVorlaeufig: true,
+);
 
 /// Öffnet das Blatt direkt über der App, wie es später der Bildschirm tut.
 Future<Future<Jahresblattaktion?>> _oeffnen(WidgetTester tester, [int jahr = 2026]) async {
@@ -215,7 +239,7 @@ void main() {
     expect(_wert('Nebenkosten: Guthaben (+) / Nachzahlung (–)', 'offen'), findsOneWidget);
     expect(_wert('Nebenkosten: Guthaben (+) / Nachzahlung (–)', 'fehlt noch'), findsOneWidget);
     expect(find.textContaining('Schätzung'), findsNothing);
-    expect(find.text('Steuer: Ergebnis laut Bescheid eintragen …'), findsOneWidget);
+    expect(find.text('Steuer: Bescheid eintragen …'), findsOneWidget);
     expect(find.text('Nebenkosten: Ergebnis laut Abrechnung eintragen …'), findsOneWidget);
 
     expect(find.text('Neues Auto im Mai, Urlaub teurer als geplant.'), findsOneWidget);
@@ -431,109 +455,323 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('Ergebnis laut Bescheid: der Chip verschwindet, die Abweichung erscheint',
+  const steuerzeile = 'Steuer: Erstattung (+) / Nachzahlung (–)';
+  DateTime juni2027() => DateTime(2027, 6, 1, 8);
+  Finder knopf(String text) => find.widgetWithText(TextButton, text);
+
+  testWidgets('Bescheid eintragen: der Chip verschwindet, die Abweichung erscheint',
       (tester) async {
-    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+    final db = await _starte(
+      tester,
+      jahre: [_abgeschlossen()],
+      uhr: juni2027,
+      dazu: eineErklaerung,
+    );
+    await _tippe(tester, 'Jahresabschluss');
+    await _tippe(tester, 'Mehrjahresübersicht');
+    expect(find.widgetWithText(StatusChip, 'vorläufig'), findsOneWidget);
     await _oeffnen(tester);
 
-    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
-    expect(find.text('Steuer 2026: Ergebnis laut Bescheid'), findsOneWidget);
-    expect(
-      find.text('Bisher vorläufig: +${euro(820)}. Trag das Ergebnis laut Bescheid ein. Die '
-          'Schätzung bleibt zum Vergleich stehen.'),
-      findsOneWidget,
-    );
-    expect(find.text('Keine Steuererklärung für 2026'), findsOneWidget);
-    expect(find.text('Abweichung zur Schätzung: ${euro(0)}'), findsOneWidget);
+    await _tippe(tester, 'Steuer: Bescheid eintragen …');
+    expect(find.text('Steuerbescheid 2026 eintragen'), findsOneWidget);
+    await bescheidAusfuellen(tester, vom: '05.05.2027', betrag: '1.045,30');
 
-    final feld = find.widgetWithText(TextFormField, 'Erstattung (+)');
-    await tester.enterText(feld, 'viel');
-    await tester.tap(find.text('Speichern'));
-    await tester.pumpAndSettle();
-    expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
-
-    await tester.enterText(feld, '1.045,30');
-    await tester.pump();
-    expect(find.text('Abweichung zur Schätzung: +${euro(225.3)}'), findsOneWidget);
-    await tester.tap(find.text('Speichern'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Steuer 2026: Ergebnis laut Bescheid'), findsNothing);
+    expect(find.text('Steuerbescheid 2026 eintragen'), findsNothing);
     expect(find.text('Jahresblatt 2026'), findsOneWidget);
     final zeile = await _zeile(tester, db, 2026);
     expect((zeile.steuerErgebnis, zeile.steuerVorlaeufig, zeile.steuerSchaetzung),
         (1045.3, false, 820));
-    await tester.pumpAndSettle();
-    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '+${euro(1045.3)}'), findsOneWidget);
-    expect(find.text('vorläufig'), findsNothing);
-    expect(find.text('Schätzung +${euro(820)} · Abweichung +${euro(225.3)}'), findsOneWidget);
+    expect(_wert(steuerzeile, '+${euro(1045.3)}'), findsOneWidget);
+    expect(_imBlatt(find.text('vorläufig')), findsNothing);
+    expect(knopf('Steuer: Bescheid ansehen …'), findsOneWidget);
+    expect(knopf('Steuer: Bescheid eintragen …'), findsNothing);
+    // Blatt und Tabelle dahinter folgen ohne neues Öffnen; eine Marke bleibt
+    // wegen der Nebenkosten.
+    expect(find.text(euroGanz(1045.3), skipOffstage: false), findsWidgets);
 
-    // Ein zweites Öffnen nennt das eingetragene Ergebnis.
-    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
-    expect(
-      find.text('Eingetragen ist +${euro(1045.3)} laut Bescheid. Trag das Ergebnis laut '
-          'Bescheid ein. Die Schätzung bleibt zum Vergleich stehen.'),
-      findsOneWidget,
-    );
+    // Ein zweites Öffnen zeigt den eingetragenen Bescheid.
+    await _tippe(tester, 'Steuer: Bescheid ansehen …');
+    expect(find.text('Steuerbescheid 2026 bearbeiten'), findsOneWidget);
     await beendeApp(tester);
   });
 
-  testWidgets('„Keine Steuererklärung“ leert das Feld und trägt kein Ergebnis ein',
-      (tester) async {
-    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+  testWidgets('Bescheid entfernt: wieder die vorläufige Schätzung', (tester) async {
+    final db = await _starte(
+      tester,
+      jahre: [_abgeschlossen(steuerVorlaeufig: false, steuerErgebnis: 820)],
+      uhr: juni2027,
+      dazu: (db) async {
+        await eineErklaerung(db);
+        await bescheid(db, Belegperson.gemeinsam, 820, schaetzung: 800);
+      },
+    );
     await _oeffnen(tester);
+    expect(_imBlatt(find.text('vorläufig')), findsNothing);
+    // Verglichen wird mit der bei der Abgabe festgehaltenen Schätzung.
+    expect(find.text('Schätzung +${euro(800)} · Abweichung +${euro(20)}'), findsOneWidget);
 
-    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
-    await tester.tap(find.text('Keine Steuererklärung für 2026'));
-    await tester.pump();
-    final feld = tester.widget<TextFormField>(find.widgetWithText(TextFormField, 'Erstattung (+)'));
-    expect(feld.enabled, isFalse);
-    expect(feld.controller!.text, isEmpty);
-    expect(find.textContaining('Abweichung zur Schätzung'), findsNothing);
-    await tester.tap(find.text('Speichern'));
+    await _tippe(tester, 'Steuer: Bescheid ansehen …');
+    await _tippe(tester, 'Entfernen');
+    await tester.tap(find.text('Entfernen').last);
     await tester.pumpAndSettle();
 
     final zeile = await _zeile(tester, db, 2026);
     expect((zeile.steuerErgebnis, zeile.steuerVorlaeufig, zeile.steuerSchaetzung),
-        (null, false, 820));
-    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '–'), findsOneWidget);
-    expect(find.text('vorläufig'), findsNothing);
+        (820, true, 820));
+    expect(_wert(steuerzeile, '+${euro(820)}'), findsOneWidget);
+    expect(_wert(steuerzeile, 'vorläufig'), findsOneWidget);
+    expect(knopf('Steuer: Bescheid eintragen …'), findsOneWidget);
     await beendeApp(tester);
   });
 
-  testWidgets('ohne Ergebnis und nicht vorläufig steht „Keine Steuererklärung“ schon da',
+  testWidgets('„keine Erklärung“ zeigt „–“; ein Bescheid lässt sich trotzdem eintragen',
       (tester) async {
     final db = await _starte(
       tester,
       jahre: [_abgeschlossen(steuerErgebnis: null, steuerVorlaeufig: false)],
+      uhr: juni2027,
+      dazu: (db) async {
+        await eineErklaerung(db);
+        await keineErklaerung(db, Belegperson.gemeinsam);
+      },
     );
     await _oeffnen(tester);
-    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', '–'), findsOneWidget);
+    expect(_wert(steuerzeile, '–'), findsOneWidget);
+    expect(find.textContaining('Schätzung'), findsNothing);
 
-    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
-    expect(
-      find.text('Bisher ist kein Ergebnis eingetragen. Trag das Ergebnis laut Bescheid ein.'),
-      findsOneWidget,
-    );
-    final kaestchen = find.widgetWithText(CheckboxListTile, 'Keine Steuererklärung für 2026');
-    expect(tester.widget<CheckboxListTile>(kaestchen).value, isTrue);
-    final feld = find.widgetWithText(TextFormField, 'Erstattung (+)');
-    expect(tester.widget<TextFormField>(feld).enabled, isFalse);
-    expect(tester.widget<TextFormField>(feld).controller!.text, isEmpty);
-
-    // Kommt doch ein Bescheid, gibt das Abwählen das Feld frei.
-    await tester.tap(kaestchen);
-    await tester.pump();
-    expect(tester.widget<TextFormField>(feld).enabled, isTrue);
-    await tester.enterText(feld, '-310,5');
-    await tester.tap(find.text('Speichern'));
-    await tester.pumpAndSettle();
+    await _tippe(tester, 'Steuer: Bescheid eintragen …');
+    await bescheidAusfuellen(tester, vom: '05.05.2027', betrag: '310,5', nachzahlung: true);
 
     final zeile = await _zeile(tester, db, 2026);
     expect((zeile.steuerErgebnis, zeile.steuerVorlaeufig), (-310.5, false));
-    await tester.pumpAndSettle();
-    expect(_wert('Steuer: Erstattung (+) / Nachzahlung (–)', euro(-310.5)), findsOneWidget);
+    expect(_wert(steuerzeile, euro(-310.5)), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  testWidgets('zwei Erklärungen: je Person ein Knopf, nach dem ersten Bescheid „1 von 2“',
+      (tester) async {
+    final db = await _starte(
+      tester,
+      jahre: [_abgeschlossen()],
+      uhr: juni2027,
+      dazu: (db) async {
+        await zweiErklaerungen(db);
+        await bescheid(db, Belegperson.person1, 500.1, schaetzung: 480);
+      },
+    );
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+    await _oeffnen(tester);
+
+    expect(knopf('Steuer: Bescheid von Markus ansehen …'), findsOneWidget);
+    expect(knopf('Steuer: Bescheid von Petra eintragen …'), findsOneWidget);
+    expect(find.text('1 von 2 Bescheiden eingetragen'), findsOneWidget);
+    expect(_wert(steuerzeile, 'vorläufig'), findsOneWidget);
+    expect(find.textContaining('Schätzung +'), findsNothing);
+    // Petras Knopf steht vor dem der Nebenkosten.
+    final petra = tester.getTopLeft(knopf('Steuer: Bescheid von Petra eintragen …'));
+    final nebenkosten =
+        tester.getTopLeft(knopf('Nebenkosten: Ergebnis laut Abrechnung eintragen …'));
+    expect(petra.dy, lessThanOrEqualTo(nebenkosten.dy));
+
+    await _tippe(tester, 'Steuer: Bescheid von Petra eintragen …');
+    expect(find.text('Steuerbescheid 2026 eintragen – Petra'), findsOneWidget);
+    await bescheidAusfuellen(tester, vom: '05.05.2027', betrag: '120,05', nachzahlung: true);
+    expect(_wert(steuerzeile, '+${euro(380.05)}'), findsOneWidget);
+    expect(find.text('1 von 2 Bescheiden eingetragen'), findsNothing);
+    // Zu Petras Bescheid gibt es keine Schätzung vom Tag der Abgabe.
+    final z = await tester.runAsync(() => (db.select(db.steuererklaerungen)
+          ..where((e) => e.person.equals(Belegperson.person2.bezeichnung)))
+        .getSingle());
+    final verglichen = z!.schaetzungErgebnis == null ? 820.0 : 480 + z.schaetzungErgebnis!;
+    expect(
+      find.text('Schätzung ${euroMitVorzeichen(verglichen)} · '
+          'Abweichung ${euroMitVorzeichen(380.05 - verglichen)}'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('der Vergleich nimmt die Summe der festgehaltenen Schätzungen', (tester) async {
+    await _starte(
+      tester,
+      jahre: [_abgeschlossen(steuerErgebnis: 380.05, steuerVorlaeufig: false)],
+      uhr: juni2027,
+      dazu: (db) async {
+        await zweiErklaerungen(db);
+        await bescheid(db, Belegperson.person1, 500.1, schaetzung: 480);
+        await bescheid(db, Belegperson.person2, -120.05, schaetzung: -80);
+      },
+    );
+    await _oeffnen(tester);
+    expect(
+      find.text('Schätzung +${euro(400)} · Abweichung ${euro(-19.95)}'),
+      findsOneWidget,
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('auch bei einem sehr großen Bescheid stimmt die Abweichung', (tester) async {
+    await _starte(
+      tester,
+      jahre: [_abgeschlossen(steuerErgebnis: 1e17, steuerVorlaeufig: false)],
+      uhr: juni2027,
+      dazu: (db) async {
+        await eineErklaerung(db);
+        await bescheid(db, Belegperson.gemeinsam, 1e17, schaetzung: -1e17);
+      },
+    );
+    await _oeffnen(tester);
+    expect(
+      find.text('Schätzung ${euroMitVorzeichen(-1e17)} · '
+          'Abweichung ${euroMitVorzeichen(2e17)}'),
+      findsOneWidget,
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein Betrag von Hand wird nur mit der Schätzung vom Abschluss verglichen',
+      (tester) async {
+    await _starte(
+      tester,
+      jahre: [
+        _abgeschlossen(steuerErgebnis: 500, steuerVorlaeufig: false)
+            .copyWith(steuerSchaetzung: const Value(480)),
+      ],
+      uhr: juni2027,
+      dazu: (db) async {
+        await eineErklaerung(db);
+        await bescheid(db, Belegperson.gemeinsam, 790, schaetzung: 812);
+      },
+    );
+    await _oeffnen(tester);
+    expect(_wert(steuerzeile, '+${euro(500)}'), findsOneWidget);
+    expect(find.text('Schätzung +${euro(480)} · Abweichung +${euro(20)}'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  for (final (fall, ergebnis, vorlaeufig, mitBescheid) in [
+    ('ohne Bescheid', double.infinity, false, false),
+    ('mit Bescheid', double.infinity, false, true),
+    ('vorläufig', double.negativeInfinity, true, false),
+  ]) {
+    testWidgets('ein beschädigtes Steuerergebnis steht nie als Betrag im Blatt: $fall',
+        (tester) async {
+      await _starte(
+        tester,
+        jahre: [
+          _abgeschlossen(steuerErgebnis: ergebnis, steuerVorlaeufig: vorlaeufig)
+              .copyWith(steuerSchaetzung: const Value(5)),
+        ],
+        uhr: juni2027,
+        dazu: (db) async {
+          await eineErklaerung(db);
+          if (mitBescheid) await bescheid(db, Belegperson.gemeinsam, 300, schaetzung: 280);
+        },
+      );
+      await _oeffnen(tester);
+      expect(tester.takeException(), isNull);
+      expect(_wert(steuerzeile, 'nicht lesbar'), findsOneWidget);
+      expect(find.text('Der gespeicherte Betrag ist keine gültige Zahl.'), findsOneWidget);
+      expect(_imBlatt(find.textContaining('∞')), findsNothing);
+      expect(_imBlatt(find.textContaining('Abweichung +')), findsNothing);
+      expect(
+        knopf('Steuer: Bescheid ${mitBescheid ? 'ansehen' : 'eintragen'} …'),
+        findsOneWidget,
+      );
+      await beendeApp(tester);
+    });
+  }
+
+  testWidgets('eine beschädigte Steuerschätzung steht nicht im Vergleich, das Ergebnis bleibt',
+      (tester) async {
+    await _starte(
+      tester,
+      jahre: [
+        _abgeschlossen(steuerErgebnis: 5, steuerVorlaeufig: false)
+            .copyWith(steuerSchaetzung: const Value(double.infinity)),
+      ],
+      uhr: juni2027,
+      dazu: eineErklaerung,
+    );
+    await _oeffnen(tester);
+    expect(tester.takeException(), isNull);
+    expect(_wert(steuerzeile, '+${euro(5)}'), findsOneWidget);
+    expect(find.text('Die gespeicherte Schätzung ist keine gültige Zahl.'), findsOneWidget);
+    expect(_imBlatt(find.textContaining('∞')), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein endgültiger Betrag bleibt, auch wenn inzwischen eine zweite Erklärung '
+      'erwartet wird', (tester) async {
+    await _starte(
+      tester,
+      jahre: [_abgeschlossen(steuerErgebnis: 500.1, steuerVorlaeufig: false)],
+      uhr: juni2027,
+      dazu: (db) async {
+        await zweiErklaerungen(db);
+        await bescheid(db, Belegperson.person1, 500.1);
+      },
+    );
+    await _oeffnen(tester);
+    expect(_wert(steuerzeile, '+${euro(500.1)}'), findsOneWidget);
+    expect(_imBlatt(find.text('vorläufig')), findsNothing);
+    expect(find.text('1 von 2 Bescheiden eingetragen'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein nachgetragenes Jahr nimmt den Bescheid an, die Nebenkosten nicht',
+      (tester) async {
+    final db = await _starte(
+      tester,
+      jahre: [_nachgetragen()],
+      uhr: juni2027,
+      dazu: (db) => eineErklaerung(db, jahr: 2025),
+    );
+    await _oeffnen(tester, 2025);
+    expect(knopf('Nebenkosten: Ergebnis laut Abrechnung eintragen …'), findsNothing);
+    await _tippe(tester, 'Steuer: Bescheid eintragen …');
+    expect(find.text('Steuerbescheid 2025 eintragen'), findsOneWidget);
+    // Der Betrag von Hand passt zum Bescheid – es gibt nichts zu fragen.
+    await bescheidAusfuellen(tester, vom: '05.05.2026', betrag: '1.020');
+    final zeile = await _zeile(tester, db, 2025);
+    expect((zeile.steuerErgebnis, zeile.steuerVorlaeufig), (1020, false));
+    expect(knopf('Steuer: Bescheid ansehen …'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('laden die Erklärungen noch, ist der Knopf gesperrt; ein Fehler steht da',
+      (tester) async {
+    for (final (stand, gesperrt) in [
+      (const AsyncLoading<Archivsteuer>(), true),
+      (AsyncError<Archivsteuer>('kaputt', StackTrace.empty), false),
+    ]) {
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          zuruecknehmbaresJahrProvider.overrideWith((ref) => null),
+          archivsteuerProvider.overrideWith((ref, jahr) => stand),
+          archivjahreProvider.overrideWith((ref) => Stream.value([_zeileOhneDatenbank])),
+        ],
+        child: const MaterialApp(home: JahresblattDialog(jahr: 2026)),
+      ));
+      await tester.pump();
+      await tester.pump();
+      if (gesperrt) {
+        expect(
+          tester.widget<TextButton>(knopf('Steuer: Bescheid eintragen …')).onPressed,
+          isNull,
+        );
+      } else {
+        expect(knopf('Steuer: Bescheid eintragen …'), findsNothing);
+        expect(
+          find.text('Die Steuererklärungen konnten nicht gelesen werden: kaputt'),
+          findsOneWidget,
+        );
+      }
+      expect(knopf('Nebenkosten: Ergebnis laut Abrechnung eintragen …'), findsOneWidget);
+    }
   });
 
   testWidgets('Nebenkosten: Ergebnis laut Abrechnung – fehlt noch, Enter speichert',
@@ -565,11 +803,71 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('ein zu großes Nebenkostenergebnis meldet sein Feld, der Dialog bleibt stehen',
+      (tester) async {
+    final db = await _starte(
+      tester,
+      jahre: [
+        _abgeschlossen().copyWith(
+          nebenkostenErgebnis: const Value(100),
+          nebenkostenSchaetzung: const Value(100),
+        ),
+      ],
+    );
+    await _oeffnen(tester);
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    final feld = find.widgetWithText(TextFormField, 'Guthaben (+)');
+    final abweichung = find.textContaining('Abweichung zur Schätzung');
+    for (final zahl in ['1${'0' * 15}', '-1${'0' * 15}', '9' * 307, '9' * 320]) {
+      await tester.enterText(feld, zahl);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(abweichung, findsNothing);
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(find.text('Die Zahl ist zu groß'), findsOneWidget);
+    }
+    expect((await _zeile(tester, db, 2026)).nebenkostenErgebnis, 100);
+
+    await tester.enterText(feld, '-999.999.999.999.999');
+    await tester.pumpAndSettle();
+    expect(abweichung, findsOneWidget);
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect((await _zeile(tester, db, 2026)).nebenkostenErgebnis, -999999999999999);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('mit einer beschädigten Schätzung zeigt der Ergebnis-Dialog keine Abweichung',
+      (tester) async {
+    final db = await _starte(
+      tester,
+      jahre: [
+        _abgeschlossen().copyWith(
+          nebenkostenErgebnis: const Value(100),
+          nebenkostenSchaetzung: const Value(double.infinity),
+        ),
+      ],
+    );
+    await _oeffnen(tester);
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Guthaben (+)'), '12');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Abweichung zur Schätzung'), findsNothing);
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect((await _zeile(tester, db, 2026)).nebenkostenErgebnis, 12);
+    await beendeApp(tester);
+  });
+
   testWidgets('scheitert das Speichern, bleibt der Ergebnis-Dialog mit roter Zeile offen',
       (tester) async {
     final db = await _starte(tester, jahre: [_abgeschlossen()]);
     await _oeffnen(tester);
-    await _tippe(tester, 'Steuer: Ergebnis laut Bescheid eintragen …');
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Guthaben (+)'), '12');
 
     await tester.runAsync(() => db.customStatement(
           'CREATE TRIGGER sperre BEFORE UPDATE ON jahre '
@@ -578,7 +876,7 @@ void main() {
     await tester.tap(find.text('Speichern'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Steuer 2026: Ergebnis laut Bescheid'), findsOneWidget);
+    expect(find.text('Nebenkosten 2026: Ergebnis laut Abrechnung'), findsOneWidget);
     expect(find.textContaining('Das Ergebnis konnte nicht gespeichert werden. ('), findsOneWidget);
     await beendeApp(tester);
   });
@@ -652,10 +950,15 @@ void main() {
       'den Fehler', (tester) async {
     final quelle = StreamController<List<JahrZeile>>();
     addTearDown(quelle.close);
+    // Nach einem Fehler hört der Anbieter nach kurzer Zeit noch einmal ab; ein schon
+    // abgehörter Strom ergäbe dann einen anderen Fehler.
+    var gescheitert = false;
     await tester.pumpWidget(ProviderScope(
       overrides: [
         zuruecknehmbaresJahrProvider.overrideWith((ref) => null),
-        archivjahreProvider.overrideWith((ref) => quelle.stream),
+        archivjahreProvider.overrideWith(
+          (ref) => gescheitert ? Stream.error('database is locked') : quelle.stream,
+        ),
       ],
       child: const MaterialApp(home: JahresblattDialog(jahr: 2026)),
     ));
@@ -665,6 +968,7 @@ void main() {
     expect(find.text('Bearbeiten …'), findsNothing);
     expect(find.text('Schließen'), findsOneWidget);
 
+    gescheitert = true;
     quelle.addError('database is locked');
     await tester.pump();
     await tester.pump();
@@ -690,25 +994,11 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        // Sonst läse das Blatt über den echten Anbieter die Datenbank der App.
+        // Sonst läse das Blatt über die echten Anbieter die Datenbank der App.
         zuruecknehmbaresJahrProvider.overrideWith((ref) => null),
+        archivsteuerProvider.overrideWith((ref, jahr) => const AsyncLoading()),
         archivjahreProvider.overrideWith((ref) => Stream.value([
-              JahrZeile(
-                jahr: 2026,
-                einnahmen: 61200,
-                ausgaben: 49500,
-                gesamtvermoegen: 84500,
-                schulden: 11320.15,
-                steuerErgebnis: 820,
-                nebenkostenErgebnis: null,
-                zinskosten: 1240,
-                notiz: '',
-                planEinnahmen: 1234567.89,
-                planAusgaben: 48000,
-                planAbrechnungen: -300,
-                abgeschlossenAm: DateTime.utc(2027, 2, 14),
-                steuerVorlaeufig: true,
-              ),
+              _zeileOhneDatenbank,
             ])),
       ],
       child: const MaterialApp(home: JahresblattDialog(jahr: 2026)),

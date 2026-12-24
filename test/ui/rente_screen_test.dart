@@ -3,6 +3,7 @@ import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/steuer_repository.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/termine/titelhinweis.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
@@ -45,6 +46,7 @@ Hinweisband _hinweis(WidgetTester tester) => tester.widget<Hinweisband>(find.byT
 String _text(Widget zelle) => switch (zelle) {
       Text(:final data?) => data,
       FittedBox(child: Text(:final data?)) => data,
+      Titelhinweis(:final child) => _text(child),
       _ => throw StateError('Unerwartete Zelle: $zelle'),
     };
 

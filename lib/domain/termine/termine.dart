@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
+import '../steuer/erklaerung.dart' show erklaerungAusKennung;
 
 /// Termine, die höchstens so viele Tage zurückliegen, bleiben in der Liste.
 const rueckschauTage = 30;
@@ -66,7 +67,9 @@ enum Terminart {
   einnahmeFaellig(Terminquelle.posten),
   ausgabeFaellig(Terminquelle.posten),
   einnahmeEndet(Terminquelle.posten),
-  ausgabeEndet(Terminquelle.posten);
+  ausgabeEndet(Terminquelle.posten),
+  bescheidPruefen(Terminquelle.steuer, abhakbar: true),
+  steuernachzahlung(Terminquelle.steuer, abhakbar: true);
 
   const Terminart(this.quelle, {this.abhakbar = false});
 
@@ -81,9 +84,9 @@ enum Terminart {
 }
 
 /// Woran ein abgehakter Termin wiedererkannt wird: Art, Nummer der Quelle
-/// (bei der Steuererklärung das Steuerjahr) und Anlass als `JJJJ-MM-TT`;
-/// Fehlendes steht als ''. Records vergleichen nach Wert und taugen deshalb
-/// als Element einer Menge.
+/// (bei den Terminen der Steuer das Steuerjahr, bei zwei Erklärungen mit `/1`
+/// oder `/2` dahinter) und Anlass als `JJJJ-MM-TT`; Fehlendes steht als ''.
+/// Records vergleichen nach Wert und taugen deshalb als Element einer Menge.
 typedef Terminschluessel = ({Terminart art, String kennung, String anlass});
 
 /// Der Tag als `JJJJ-MM-TT`, genau wie die Datenbank Tage speichert.
@@ -124,8 +127,12 @@ Terminschluessel? schluesselAus({
 /// Die übrigen Arten zeigen auch mit Anlass einen Strich: Ihr Anlass ist
 /// nur Teil der Kennung und sagt im Verlauf nichts Eigenes.
 String zumTermin(Terminschluessel s) {
-  if (s.art == Terminart.steuererklaerung) {
-    return s.kennung.isEmpty ? '–' : 'Steuerjahr ${s.kennung}';
+  if (s.art
+      case Terminart.steuererklaerung ||
+          Terminart.bescheidPruefen ||
+          Terminart.steuernachzahlung) {
+    final jahr = erklaerungAusKennung(s.kennung)?.steuerjahr;
+    return jahr == null ? '–' : 'Steuerjahr $jahr';
   }
   final tag = anlassTag(s.anlass);
   if (tag == null) return '–';
@@ -370,20 +377,61 @@ class Termineintrag {
           anlasstag: endeZinsbindung,
         );
 
-  /// Abgabefrist der Steuererklärung: bei Pflicht der 31.07. des Folgejahres,
-  /// sonst vier Jahre Zeit. Erkannt wird sie am Steuerjahr, damit ein Wechsel
-  /// zwischen Pflicht und freiwillig den Haken nicht verliert.
+  /// Abgabefrist einer Steuererklärung. [name] steht nur bei zwei Erklärungen
+  /// dabei, [zusatz] nennt in Klammern, ob abgegeben werden muss. Erkannt wird
+  /// der Termin allein an der [kennung], damit ein Wechsel zwischen Pflicht und
+  /// freiwillig den Haken nicht verliert.
   const Termineintrag.steuererklaerung({
     required int steuerjahr,
-    required bool pflicht,
-    required DateTime frist,
+    required String kennung,
+    String? name,
+    required DateTime? frist,
+    required String zusatz,
   }) : this(
           quelle: Terminquelle.steuer,
           datum: frist,
-          bezeichnung: 'Steuererklärung $steuerjahr '
-              '${pflicht ? '(Pflichtabgabe)' : '(freiwillig, 4 Jahre Zeit)'}',
+          bezeichnung: 'Steuererklärung $steuerjahr'
+              '${name == null ? '' : ' – $name'} ($zusatz)',
           art: Terminart.steuererklaerung,
-          kennung: '$steuerjahr',
+          kennung: kennung,
+        );
+
+  /// Ende der Einspruchsfrist: Bis dahin will ein Steuerbescheid geprüft sein.
+  /// Ohne [tag] gibt es keinen Termin mehr. Anlass ist das Datum des Bescheids:
+  /// Ein Bescheid mit neuem Datum ist neu zu prüfen, auch wenn der alte abgehakt ist.
+  const Termineintrag.bescheidPruefen({
+    required int steuerjahr,
+    required String kennung,
+    String? name,
+    required DateTime bescheidVom,
+    required DateTime? tag,
+  }) : this(
+          quelle: Terminquelle.steuer,
+          datum: tag,
+          bezeichnung: 'Steuerbescheid $steuerjahr prüfen'
+              '${name == null ? '' : ' – $name'}',
+          art: Terminart.bescheidPruefen,
+          kennung: kennung,
+          anlasstag: bescheidVom,
+        );
+
+  /// Zahltag einer Nachzahlung laut Steuerbescheid. Der [betrag] steht ohne
+  /// Minus da, gleich mit welchem Vorzeichen er kommt.
+  Termineintrag.steuernachzahlung({
+    required int steuerjahr,
+    required String kennung,
+    String? name,
+    required DateTime bescheidVom,
+    required DateTime zahltag,
+    required double betrag,
+  }) : this(
+          quelle: Terminquelle.steuer,
+          datum: zahltag,
+          bezeichnung: 'Steuernachzahlung $steuerjahr'
+              '${name == null ? '' : ' – $name'} (${euro(betrag.abs())})',
+          art: Terminart.steuernachzahlung,
+          kennung: kennung,
+          anlasstag: bescheidVom,
         );
 
   /// Zieldatum eines Sparziels.
@@ -481,7 +529,8 @@ class Termineintrag {
   /// `null` bei Einträgen ohne Art; die lassen sich nie abhaken.
   final Terminart? art;
 
-  /// Nummer der Quelle als Text, bei der Steuererklärung das Steuerjahr.
+  /// Nummer der Quelle als Text, bei den Terminen der Steuer das Steuerjahr,
+  /// siehe [Terminschluessel].
   final String? kennung;
 
   /// Tag, an dem ein abgehakter Termin wiedererkannt wird. Er ist ein Datum

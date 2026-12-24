@@ -80,6 +80,11 @@ class Umstellungspruefung {
     'importlaeufe': 'Einlesevorgänge des Kontoimports',
     'importverlauf': 'Importverlauf des Kontoimports',
     'erledigte_termine': 'Erledigte Termine',
+    'steuererklaerungen': 'Steuererklärungen',
+    'steuerhaushalte': 'Angaben des Haushalts je Steuerjahr',
+    'steuerpersonen': 'Steuerangaben je Person',
+    'steuervorauszahlungen': 'Vorauszahlungen ans Finanzamt',
+    'bewilligungen': 'Bewilligungen',
   };
 
   /// Befund, wenn SQLite an der Datei etwas auszusetzen hat.

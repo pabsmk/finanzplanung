@@ -71,6 +71,7 @@ class _Hinweis {
     this.kontoimport = false,
     this.sicherungen = false,
     this.ausgaben = false,
+    this.steuerjahr,
   });
 
   final String text;
@@ -92,9 +93,37 @@ class _Hinweis {
 
   /// Führt in „Einnahmen & Ausgaben“ direkt in den Reiter „Ausgaben“.
   final bool ausgaben;
+
+  /// Führt ins Modul „Steuer“ und stellt dort dieses Steuerjahr ein.
+  final int? steuerjahr;
 }
 
 String _anzahl(int n, String einzahl, String mehrzahl) => n == 1 ? '1 $einzahl' : '$n $mehrzahl';
+
+/// Was vor dem Ergebnis der Steuer steht: woher der Betrag kommt.
+String _steuertext(Steuerzeile s) => switch (s.quelle) {
+      Steuerquelle.keineErklaerung => 'Steuer ${s.steuerjahr}',
+      Steuerquelle.bescheid => 'Steuer ${s.steuerjahr}: Ergebnis laut Bescheid',
+      Steuerquelle.teilweiseBescheid => 'Steuer ${s.steuerjahr}: Ergebnis mit ${s.bescheide} von '
+          '${s.erklaerungen} Bescheiden',
+      Steuerquelle.abgabe => 'Steuer ${s.steuerjahr}: Schätzung vom Tag der Abgabe',
+      Steuerquelle.vorlaeufigerLohn =>
+        'Steuer ${s.steuerjahr}: Schätzung mit vorläufigem Lohn',
+      Steuerquelle.schaetzung => 'Steuer ${s.steuerjahr}: Ergebnis der Schätzung',
+    };
+
+/// Neutral, wo nichts mehr zu tun ist – um eine Nachzahlung laut Bescheid
+/// kümmert sich der Termin – oder der Betrag noch auf vorläufigem Lohn beruht.
+StatusTyp _steuertyp(Steuerzeile s) => switch (s.quelle) {
+      Steuerquelle.keineErklaerung ||
+      Steuerquelle.bescheid ||
+      Steuerquelle.vorlaeufigerLohn =>
+        StatusTyp.neutral,
+      Steuerquelle.teilweiseBescheid ||
+      Steuerquelle.abgabe ||
+      Steuerquelle.schaetzung =>
+        s.ergebnis < 0 ? StatusTyp.warnung : StatusTyp.positiv,
+    };
 
 /// Die Stufe der Ordnung zur Farbe eines Chips.
 Hinweisstufe _stufe(StatusTyp typ) => switch (typ) {
@@ -114,6 +143,7 @@ class DashboardScreen extends ConsumerWidget {
     required this.onModulOeffnen,
     required this.onKontoimportOeffnen,
     required this.onAusgabenOeffnen,
+    required this.onSteuerOeffnen,
   });
 
   /// Wechselt in das Modul, auf das ein Hinweis verweist.
@@ -124,6 +154,9 @@ class DashboardScreen extends ConsumerWidget {
 
   /// Öffnet „Einnahmen & Ausgaben“ mit dem Reiter „Ausgaben“.
   final VoidCallback onAusgabenOeffnen;
+
+  /// Öffnet das Modul „Steuer“ mit diesem Steuerjahr.
+  final ValueChanged<int> onSteuerOeffnen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -147,6 +180,7 @@ class DashboardScreen extends ConsumerWidget {
     final termine = Terminkarte(
       onModulOeffnen: onModulOeffnen,
       onAusgabenOeffnen: onAusgabenOeffnen,
+      onSteuerOeffnen: onSteuerOeffnen,
     );
 
     final kopf = Modulkuerzel(
@@ -226,6 +260,8 @@ class DashboardScreen extends ConsumerWidget {
           onKontoimportOeffnen();
         } else if (h.ausgaben) {
           onAusgabenOeffnen();
+        } else if (h.steuerjahr case final jahr?) {
+          onSteuerOeffnen(jahr);
         } else {
           onModulOeffnen(h.modul);
         }
@@ -382,7 +418,6 @@ class DashboardScreen extends ConsumerWidget {
     final postenUeberfaellig = daten.postenUeberfaellig;
     final checkliste = daten.checkliste;
     final mehrjahre = daten.mehrjahre;
-    final vorlaeufig = vorlaeufigHinweis(daten.vorlaeufig);
     final (person1, person2) = personen;
     final planjahr = jahresendstand.planjahr;
     return [
@@ -440,6 +475,16 @@ class DashboardScreen extends ConsumerWidget {
           status: _anzahl(postenUeberfaellig, 'Posten', 'Posten'),
           modul: Modul.jahresplan,
           gruppe: Hinweisgruppe.zuErledigen,
+        ),
+      for (final f in daten.abgelaufeneFristen)
+        _Hinweis(
+          text: 'Steuererklärung ${f.steuerjahr}${f.name == null ? '' : ' von ${f.name}'}: '
+              '${f.moeglich ? 'Abgabepflicht prüfen' : 'Frist abgelaufen'}',
+          typ: f.moeglich ? StatusTyp.warnung : StatusTyp.kritisch,
+          status: 'Frist war ${datumText(f.frist)}',
+          modul: Modul.steuer,
+          gruppe: Hinweisgruppe.zuErledigen,
+          steuerjahr: f.steuerjahr,
         ),
       if (einnahmen != null)
         _Hinweis(
@@ -511,10 +556,12 @@ class DashboardScreen extends ConsumerWidget {
         ),
       if (steuer != null)
         _Hinweis(
-          text: 'Steuer ${steuer.steuerjahr}: Ergebnis der Schätzung',
-          typ: steuer.erstattung < 0 ? StatusTyp.warnung : StatusTyp.positiv,
-          status: '${steuer.erstattung < 0 ? 'Nachzahlung' : 'Erstattung'} '
-              '${euro(steuer.erstattung.abs())}',
+          text: _steuertext(steuer),
+          typ: _steuertyp(steuer),
+          status: steuer.quelle == Steuerquelle.keineErklaerung
+              ? 'keine Erklärung'
+              : '${steuer.ergebnis < 0 ? 'Nachzahlung' : 'Erstattung'} '
+                  '${euro(steuer.ergebnis.abs())}',
           modul: Modul.steuer,
           gruppe: Hinweisgruppe.lage,
         ),
@@ -608,13 +655,14 @@ class DashboardScreen extends ConsumerWidget {
           gruppe: Hinweisgruppe.zuErledigen,
         ),
       // Steuer oder Nebenkosten eines abgeschlossenen Jahres warten auf Bescheid bzw. Abrechnung.
-      if (vorlaeufig != null)
+      for (final v in vorlaeufigHinweise(daten.vorlaeufig, bescheide: daten.bescheide))
         _Hinweis(
-          text: vorlaeufig.text,
-          typ: StatusTyp.info,
-          status: vorlaeufig.status,
-          modul: Modul.jahresabschluss,
+          text: v.text,
+          typ: StatusTyp.warnung,
+          status: v.status,
+          modul: v.steuerjahr == null ? Modul.jahresabschluss : Modul.steuer,
           gruppe: Hinweisgruppe.zuErledigen,
+          steuerjahr: v.steuerjahr,
         ),
       if (mehrjahre != null)
         _Hinweis(
@@ -890,11 +938,9 @@ class _Hinweiszeile extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
+            child: _Hinweistext(
               hinweis.text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+              stil: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
             ),
           ),
           const SizedBox(width: Mass.abstand12),
@@ -904,6 +950,36 @@ class _Hinweiszeile extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Der Text eines Hinweises in einer Zeile. Nur wenn er nicht hineinpasst und
+/// mit „…“ endet, steht er ganz im Tooltip – wie in der Karte „Nächste Termine“.
+class _Hinweistext extends StatelessWidget {
+  const _Hinweistext(this.text, {required this.stil});
+
+  final String text;
+  final TextStyle? stil;
+
+  @override
+  Widget build(BuildContext context) {
+    final zeile = Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
+    return LayoutBuilder(builder: (context, grenzen) {
+      final maler = TextPainter(
+        text: TextSpan(text: text, style: stil),
+        maxLines: 1,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: grenzen.maxWidth);
+      final gekuerzt = maler.didExceedMaxLines;
+      maler.dispose();
+      if (!gekuerzt) return zeile;
+      return Tooltip(
+        message: text,
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: zeile,
+      );
+    });
   }
 }
 

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../../core/excel/runden.dart';
 import '../parameter/parametersatz.dart';
 import '../rente/rentenplanung.dart';
+import '../steuer/steuerbelege.dart';
 import '../steuer/steuerschaetzung.dart';
 import 'wohngeld.dart';
 
@@ -23,6 +24,10 @@ const verwendungKonsum = 'Konsum';
 
 /// Erhöhung des Entlastungsbetrags für Alleinerziehende je weiterem Kind (§ 24b EStG).
 const _entlastungJeWeiteresKind = 240.0;
+
+/// Höchstens geförderter Betrag im Jahr für Fonds (§ 13 des 5. VermBG); der
+/// Parameter P_VLMax gilt fürs Bausparen.
+const _vlFondsMax = 400.0;
 
 /// Eingaben des Blatts Zuschüsse: Haushalt, Wohnung und das Szenario.
 class Zuschusseingaben {
@@ -136,15 +141,18 @@ class Einkommensangaben {
 /// Zinsen und Tilgung der nächsten Rate aller laufenden Kredite für das Eigenheim.
 typedef Kapitaldienst = ({double zinsen, double tilgung});
 
+/// Eine Steuererklärung, soweit die Zuschüsse sie brauchen: ihr zu versteuerndes
+/// Einkommen, die Personen darin und wie viele davon den Status „Arbeitnehmer“
+/// haben.
+typedef Einkommensgruppe = ({double zuVersteuerndesEinkommen, int koepfe, int arbeitnehmer});
+
 /// Was die anderen Module zur Prüfung beitragen.
 class Zuschussgrundlagen {
   const Zuschussgrundlagen({
     required this.kinder,
     required this.person1,
     required this.person2,
-    required this.zuVersteuerndesEinkommen,
-    required this.zusammenveranlagung,
-    required this.arbeitnehmer,
+    required this.erklaerungen,
     required this.kindergeldBezogen,
     required this.riesterGenutzt,
     required this.nettoeinkommen,
@@ -154,23 +162,35 @@ class Zuschussgrundlagen {
   });
 
   /// Aus Steuerschätzung und Rentenplanung; den Rest liefern Personen,
-  /// Einnahmen, Belege und Kredite.
+  /// Einnahmen, Belege und Kredite. [personenstatus] nennt den Status von
+  /// Person 1 und Person 2.
   factory Zuschussgrundlagen.aus({
     required Steuerschaetzung steuer,
     required Rentenplanung rente,
-    required Iterable<String> personenstatus,
+    required (String, String) personenstatus,
     required Iterable<({String kategorie, double monatlich})> einnahmen,
     required Iterable<String> belegkategorien,
     required Iterable<({String verwendung, bool laeuft, double zinsen, double tilgung})> kredite,
   }) {
     final baukredite = kredite.where((k) => k.laeuft && k.verwendung != verwendungKonsum).toList();
+    bool istArbeitnehmer(Belegperson person) =>
+        (person == Belegperson.person1 ? personenstatus.$1 : personenstatus.$2) ==
+        statusArbeitnehmer;
     return Zuschussgrundlagen(
       kinder: steuer.haushalt.kinder,
       person1: Einkommensangaben.aus(steuer.person1),
       person2: Einkommensangaben.aus(steuer.person2),
-      zuVersteuerndesEinkommen: steuer.zuVersteuerndesEinkommen,
-      zusammenveranlagung: steuer.haushalt.zusammenveranlagung,
-      arbeitnehmer: personenstatus.where((s) => s == statusArbeitnehmer).length,
+      // Auch eine Erklärung, die in der Schätzung nicht zählt: Wer keine
+      // Einkünfte hat, liegt unter jeder Einkommensgrenze.
+      erklaerungen: [
+        for (final e in steuer.erklaerungen)
+          (
+            zuVersteuerndesEinkommen: e.zuVersteuerndesEinkommen,
+            koepfe: e.koepfe,
+            arbeitnehmer:
+                e.form.rechnendeFuer(e.schluessel.person).where(istArbeitnehmer).length,
+          ),
+      ],
       kindergeldBezogen: einnahmen.any((e) => e.kategorie == kategorieKindergeld),
       riesterGenutzt: belegkategorien.contains(kategorieRiester),
       nettoeinkommen: einnahmen
@@ -192,12 +212,11 @@ class Zuschussgrundlagen {
   final Einkommensangaben person1;
   final Einkommensangaben person2;
 
-  /// Zu versteuerndes Einkommen des Haushalts laut Steuerschätzung.
-  final double zuVersteuerndesEinkommen;
-  final bool zusammenveranlagung;
+  /// Die Steuererklärungen des Jahres: eine, oder je eine für beide Personen.
+  final List<Einkommensgruppe> erklaerungen;
 
-  /// Personen mit dem Status „Arbeitnehmer“.
-  final int arbeitnehmer;
+  /// Personen mit dem Status „Arbeitnehmer“ in allen Erklärungen.
+  int get arbeitnehmer => erklaerungen.fold(0, (summe, e) => summe + e.arbeitnehmer);
 
   /// Ob unter den Einnahmen Kindergeld erfasst ist.
   final bool kindergeldBezogen;
@@ -318,7 +337,8 @@ class Zuschusszeile {
   /// Status in Worten, ohne das Zeichen der Mappe.
   final String text;
 
-  /// Betrag pro Monat und pro Jahr; `null`, wo die Mappe keinen nennt.
+  /// Betrag pro Monat und pro Jahr; `null`, wo die Mappe keinen nennt oder die
+  /// Leistung nicht laufend gezahlt wird.
   final double? monat;
   final double? jahr;
 
@@ -351,6 +371,10 @@ class Zuschusspruefung {
   final Parametersatz parameter;
 
   double _p(String schluessel) => parameter.wert(schluessel);
+
+  /// Höchstens geförderter Betrag im Jahr für Fonds, für die Voraussetzung der
+  /// Sparzulage.
+  double get fondsHoechstbetrag => _vlFondsMax;
 
   int get kinder => grundlagen.kinder;
 
@@ -496,20 +520,56 @@ class Zuschusspruefung {
   /// Was pro Monat zusätzlich möglich ist (Zuschüsse!G76).
   double get zusaetzlichMoeglich => zeilen.fold(0, (summe, z) => summe + z.zusaetzlich);
 
+  /// Status, Text und Betrag im Jahr einer Leistung mit Einkommensgrenze, die
+  /// jede Erklärung für sich bekommt. Erfüllt keine die [grenze] je Person,
+  /// steht der Betrag aller da.
+  ({Zuschussstatus status, String text, double jahr}) _jeErklaerung(
+    List<Einkommensgruppe> gruppen, {
+    required double grenze,
+    required double Function(Einkommensgruppe gruppe) betrag,
+  }) {
+    final erfuellt = [
+      for (final g in gruppen)
+        if (g.zuVersteuerndesEinkommen <= grenze * g.koepfe) g,
+    ];
+    double summe(List<Einkommensgruppe> teile) => teile.fold(0, (s, g) => s + betrag(g));
+    if (erfuellt.isEmpty) {
+      return (status: Zuschussstatus.nein, text: 'Einkommen zu hoch', jahr: summe(gruppen));
+    }
+    return (
+      status: Zuschussstatus.moeglich,
+      text: erfuellt.length < gruppen.length ? 'möglich für eine Person' : 'möglich',
+      jahr: summe(erfuellt),
+    );
+  }
+
   List<Zuschusszeile> _zeilen() {
     const moeglich = Zuschussstatus.moeglich;
     const nein = Zuschussstatus.nein;
-    final koepfe = grundlagen.zusammenveranlagung ? 2 : 1;
     final arbeitnehmer = grundlagen.arbeitnehmer;
-    final zvE = grundlagen.zuVersteuerndesEinkommen;
     final kiz = kinderzuschlag;
     final renten = grundlagen.rentenNetto;
 
     final kindergeld = _p('P_KiG') * kinder;
     final riester = arbeitnehmer * _p('P_RiesterGrund') +
         (arbeitnehmer > 0 ? kinder * _p('P_RiesterKind') : 0);
-    final sparzulage = arbeitnehmer * _p('P_VLMax') * (_p('P_VLFonds') + _p('P_VLBau'));
-    final praemie = _p('P_WoPMax') * _p('P_WoPSatz') * koepfe;
+    // Je Vertrag auf volle Euro aufgerundet. Ausgezahlt wird meist erst nach der
+    // Sperrfrist, deshalb nennt die Zeile keinen Monatsbetrag.
+    final zulageJeArbeitnehmer =
+        roundUp(_vlFondsMax * _p('P_VLFonds')) + roundUp(_p('P_VLMax') * _p('P_VLBau'));
+    final sparzulage = _jeErklaerung(
+      [
+        for (final g in grundlagen.erklaerungen)
+          if (g.arbeitnehmer > 0) g,
+      ],
+      grenze: _p('P_VLGrenze'),
+      betrag: (g) => g.arbeitnehmer * zulageJeArbeitnehmer,
+    );
+    final praemie = _jeErklaerung(
+      grundlagen.erklaerungen,
+      grenze: _p('P_WoPGrenze'),
+      betrag: (g) => _p('P_WoPMax') * _p('P_WoPSatz') * g.koepfe,
+    );
     final entlastung = eingaben.alleinerziehend
         ? _p('P_EntlAllein') + _entlastungJeWeiteresKind * math.max(0, kinder - 1)
         : 0.0;
@@ -568,21 +628,20 @@ class Zuschusspruefung {
           jahr: riester,
         ),
       if (arbeitnehmer == 0)
-        Zuschusszeile.entfaellt(Leistung.sparzulage, monat: sparzulage / 12, jahr: sparzulage)
+        Zuschusszeile.entfaellt(Leistung.sparzulage, jahr: sparzulage.jahr)
       else
         Zuschusszeile(
           Leistung.sparzulage,
-          zvE <= _p('P_VLGrenze') * koepfe ? moeglich : nein,
-          zvE <= _p('P_VLGrenze') * koepfe ? 'möglich' : 'Einkommen zu hoch',
-          monat: sparzulage / 12,
-          jahr: sparzulage,
+          sparzulage.status,
+          sparzulage.text,
+          jahr: sparzulage.jahr,
         ),
       Zuschusszeile(
         Leistung.wohnungsbaupraemie,
-        zvE <= _p('P_WoPGrenze') * koepfe ? moeglich : nein,
-        zvE <= _p('P_WoPGrenze') * koepfe ? 'möglich' : 'Einkommen zu hoch',
-        monat: praemie / 12,
-        jahr: praemie,
+        praemie.status,
+        praemie.text,
+        monat: praemie.jahr / 12,
+        jahr: praemie.jahr,
       ),
       if (eingaben.alleinerziehend)
         Zuschusszeile(

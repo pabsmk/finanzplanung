@@ -53,7 +53,7 @@ List<Override> _mit(AsyncValue<Terminliste> termine, {int? vorschau = 24}) => [
 /// Zeigt die Karte allein in der Breite [breite], oben links in einem Fenster
 /// der Größe [fenster], mit einer Datenbank im Arbeitsspeicher und der Uhr der
 /// Tests. Gibt die Ziele der Klicks zurück: den Namen des Moduls bzw.
-/// „ausgaben“ für den Reiter „Ausgaben“.
+/// „ausgaben“ für den Reiter „Ausgaben“ und „steuer“ mit dem Steuerjahr.
 ///
 /// [stichtag] ersetzt den festen Stichtag durch einen, der sich ändern lässt;
 /// [schrift] vergrößert die Schrift wie die Textgröße des Systems.
@@ -108,6 +108,7 @@ Future<List<String>> _zeige(
               child: Terminkarte(
                 onModulOeffnen: (m) => ziele.add(m.name),
                 onAusgabenOeffnen: () => ziele.add('ausgaben'),
+                onSteuerOeffnen: (jahr) => ziele.add('steuer $jahr'),
               ),
             ),
           ),
@@ -428,6 +429,33 @@ void main() {
             findsOneWidget, reason: bezeichnung);
       }
       expect(find.byType(Dialog), findsNothing);
+    });
+
+    _karteTest('ein Termin der Steuer öffnet ihr Modul mit seinem Steuerjahr', (tester) async {
+      final vom = DateTime.utc(2026, 11, 2);
+      final ziele = await _zeige(tester, ueberschreiben: _mit(AsyncData(_liste([
+        Termineintrag.steuererklaerung(
+            steuerjahr: 2025, kennung: '2025', frist: _am(1), zusatz: 'freiwillig'),
+        Termineintrag.bescheidPruefen(
+            steuerjahr: 2024, kennung: '2024/2', name: 'Petra', bescheidVom: vom, tag: _am(2)),
+        Termineintrag.steuernachzahlung(
+            steuerjahr: 2024,
+            kennung: '2024/2',
+            name: 'Petra',
+            bescheidVom: vom,
+            zahltag: _am(3),
+            betrag: -450),
+      ]))));
+
+      for (final (bezeichnung, ziel) in [
+        ('Steuererklärung 2025 (freiwillig)', 'steuer 2025'),
+        ('Steuerbescheid 2024 prüfen – Petra', 'steuer 2024'),
+        ('Steuernachzahlung 2024 – Petra (${euro(450)})', 'steuer 2024'),
+      ]) {
+        ziele.clear();
+        await _tippe(tester, find.text(bezeichnung));
+        expect(ziele, [ziel], reason: bezeichnung);
+      }
     });
 
     _karteTest('ein eigener Termin hat keinen Pfeil und öffnet „Termin bearbeiten“',

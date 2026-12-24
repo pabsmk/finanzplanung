@@ -121,6 +121,54 @@ void main() {
       }
     });
 
+    test('Haken am Steuerbescheid und an der Nachzahlung gelten je Erklärung und Bescheid', () {
+      List<String> offen(DateTime bescheidVom, Set<Terminschluessel> erledigt) => zeilen(
+            ohneErledigte(
+              liste([
+                for (final (kennung, name) in [('2026/1', 'Markus'), ('2026/2', 'Petra')]) ...[
+                  Termineintrag.bescheidPruefen(
+                    steuerjahr: 2026,
+                    kennung: kennung,
+                    name: name,
+                    bescheidVom: bescheidVom,
+                    tag: tag(2027, 6, 10),
+                  ),
+                  Termineintrag.steuernachzahlung(
+                    steuerjahr: 2026,
+                    kennung: kennung,
+                    name: name,
+                    bescheidVom: bescheidVom,
+                    zahltag: tag(2027, 6, 14),
+                    betrag: 450,
+                  ),
+                ],
+              ]),
+              erledigt,
+            ),
+          );
+      const pruefenMarkus = '10.06.2027 Steuerbescheid 2026 prüfen – Markus';
+      const pruefenPetra = '10.06.2027 Steuerbescheid 2026 prüfen – Petra';
+      final zahlenMarkus = '14.06.2027 Steuernachzahlung 2026 – Markus (${euro(450)})';
+      final zahlenPetra = '14.06.2027 Steuernachzahlung 2026 – Petra (${euro(450)})';
+      const hakenPruefen =
+          (art: Terminart.bescheidPruefen, kennung: '2026/1', anlass: '2027-05-05');
+      const hakenZahlen =
+          (art: Terminart.steuernachzahlung, kennung: '2026/2', anlass: '2027-05-05');
+      final alle = [pruefenMarkus, pruefenPetra, zahlenMarkus, zahlenPetra];
+
+      expect(offen(tag(2027, 5, 5), const {}), alle);
+      expect(
+        offen(tag(2027, 5, 5), {hakenPruefen}),
+        [pruefenPetra, zahlenMarkus, zahlenPetra],
+      );
+      expect(
+        offen(tag(2027, 5, 5), {hakenZahlen}),
+        [pruefenMarkus, pruefenPetra, zahlenMarkus],
+      );
+      // Ein neues Bescheiddatum bringt beide Termine zurück.
+      expect(offen(tag(2027, 5, 6), {hakenPruefen, hakenZahlen}), alle);
+    });
+
     test('dieselbe Kennung bei einer anderen Art filtert nichts', () {
       final gefiltert = ohneErledigte(alle, {
         (art: Terminart.sonderkuendigungZaehler, kennung: '10', anlass: '2027-01-31'),

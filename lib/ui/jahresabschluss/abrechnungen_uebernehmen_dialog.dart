@@ -8,6 +8,7 @@ import '../../domain/jahresabschluss/abrechnungsvorschlaege.dart';
 import '../../domain/jahresplan/einmalige_posten.dart';
 import '../design/tokens.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
+import '../steuer/erklaerungen_anbieter.dart' show steuerpostenProvider;
 import '../widgets/dialograhmen.dart';
 
 /// Öffnet „Einmalige Posten ins Jahr [jahr] + 1 übernehmen“ und meldet danach,
@@ -71,7 +72,8 @@ class _Zeile {
 /// Dialog „Einmalige Posten ins Jahr J + 1 übernehmen“ (Figma: „Dialog · Einmalige
 /// Posten übernehmen“): schlägt die einmaligen Posten mit Fälligkeit in [jahr] mit
 /// demselben Tag ein Jahr später vor, vorbelegt mit dem tatsächlichen Betrag, wenn
-/// einer festgehalten ist. Eingetragen wird nur, was angekreuzt ist – ohne Haken
+/// einer festgehalten ist. Posten zu einem Steuerbescheid fehlen: Sie kommen mit
+/// dem nächsten Bescheid. Eingetragen wird nur, was angekreuzt ist – ohne Haken
 /// und tatsächlichen Betrag; die alten bleiben stehen. Schließt mit der Zahl der
 /// eingetragenen Posten.
 class AbrechnungenUebernehmenDialog extends ConsumerStatefulWidget {
@@ -112,6 +114,7 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
 
   String? _betragPruefen(_Zeile zeile, String? text) {
     if (!zeile.eintragen) return null;
+    if (zahlZuGross(text)) return zahlZuGrossText;
     final betrag = zahlAusText(text ?? '');
     if (betrag == null) return 'Betrag angeben, z. B. 180,00';
     return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;
@@ -156,10 +159,17 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
     final sekundaer = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
     final jahr = widget.jahr;
     final abrechnungen = ref.watch(abrechnungenProvider);
-    if (_zeilen == null && !abrechnungen.isLoading && !abrechnungen.hasError) {
+    final steuerposten = ref.watch(steuerpostenProvider);
+    final quellen = <AsyncValue<Object?>>[abrechnungen, steuerposten];
+    final fehler = quellen.where((q) => q.hasError).firstOrNull?.error;
+    if (_zeilen == null && fehler == null && !quellen.any((q) => q.isLoading)) {
       final nachId = {for (final a in abrechnungen.requireValue) a.id: a};
       _zeilen = [
-        for (final v in abrechnungsvorschlaege(nachId.values.map(_vorlage), jahr))
+        for (final v in abrechnungsvorschlaege(
+          nachId.values.map(_vorlage),
+          jahr,
+          ohne: steuerposten.requireValue,
+        ))
           _Zeile(v, _vorschlagsbetrag(nachId[v.vorlage.id]!)),
       ];
     }
@@ -169,13 +179,13 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
     final List<Widget> inhalt;
     if (zeilen == null) {
       inhalt = [
-        if (abrechnungen.isLoading)
+        if (fehler == null)
           const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()))
         else
           Padding(
             padding: const EdgeInsets.only(bottom: Mass.abstand20),
             child: Text(
-              'Die einmaligen Posten konnten nicht gelesen werden: ${abrechnungen.error}',
+              'Die einmaligen Posten konnten nicht gelesen werden: $fehler',
               style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
             ),
           ),
@@ -345,7 +355,12 @@ class _Vorschlagszeile extends StatelessWidget {
                       enabled: !gesperrt,
                       textAlign: TextAlign.end,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(isDense: true, suffixText: '€'),
+                      // Im schmalen Feld braucht jede Meldung zwei Zeilen.
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        suffixText: '€',
+                        errorMaxLines: 3,
+                      ),
                       validator: pruefen,
                     ),
                   ),

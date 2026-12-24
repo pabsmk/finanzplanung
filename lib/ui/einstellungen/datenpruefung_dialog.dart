@@ -26,6 +26,7 @@ import '../haushaltsbuch/konten_anbieter.dart'
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
+import '../widgets/aufzaehlung.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
@@ -35,7 +36,7 @@ import '../zaehler/zaehler_hilfen.dart' show Dialogfusstext, auswahlpfeil;
 import '../zahlungen/zahlungen_anbieter.dart' show festgehaltenProvider;
 import '../zahlungen/zahlungshinweise.dart' show festhaltetext;
 import 'datenpruefung_anbieter.dart';
-import 'einstellung_dialoge.dart' show anzahlText, aufzaehlung;
+import 'einstellung_dialoge.dart' show anzahlText;
 import 'einstellungen_anbieter.dart';
 
 const _einleitung = 'Die App sucht nach Einträgen, die ins Leere zeigen: Zahlungen ohne Vertrag '

@@ -13,6 +13,18 @@ typedef Kontoabgleich = ({int id, DateTime datum, double kontostand});
 /// damit Rundungsreste von Kommazahlen nie eine Abweichung vortäuschen.
 int centVon(double euro) => (euro * 100).round();
 
+/// Ob sich ein Betrag in Cent ausdrücken lässt. Sonst ist er beschädigt:
+/// [centVon] bräche mit ihm ab, und als Betrag darf er nirgends stehen.
+bool istGueltigerBetrag(double euro) => (euro * 100).isFinite;
+
+/// [a] minus [b] in Euro, beide vorher auf den Cent gerundet; nie -0. Anders als
+/// ein Unterschied aus [centVon] stimmt er auch bei Beträgen, deren Cent nicht
+/// mehr in eine ganze Zahl von 64 Bit passen.
+double unterschiedAufCent(double a, double b) {
+  final cent = (a * 100).roundToDouble() - (b * 100).roundToDouble();
+  return cent == 0 ? 0 : cent / 100;
+}
+
 /// Der rechnerische Stand am Ende von [tag]: `null` ohne Anfang und für Tage
 /// vor dem Vortag des Anfangsdatums; am Vortag der Anfangsstand, danach der
 /// Anfangsstand plus alle Bewegungen vom Anfangsdatum bis [tag]. Die

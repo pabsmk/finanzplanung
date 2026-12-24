@@ -14,6 +14,7 @@ class Detailzeile extends StatelessWidget {
     this.wert = '',
     this.letzte = false,
     this.status,
+    this.umbrechen = false,
   });
 
   final String titel;
@@ -28,6 +29,9 @@ class Detailzeile extends StatelessWidget {
   /// Steht vor dem Wert; die Erklärung weicht ihm und wird gekürzt.
   final StatusChip? status;
 
+  /// Eine lange Erklärung bricht um, statt mit „…“ zu enden; die Zeile wächst mit.
+  final bool umbrechen;
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -35,7 +39,8 @@ class Detailzeile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Container(
-        height: 64,
+        height: umbrechen ? null : 64,
+        constraints: umbrechen ? const BoxConstraints(minHeight: 64) : null,
         padding: const EdgeInsets.symmetric(horizontal: Mass.abstand20),
         decoration: BoxDecoration(
           border: letzte
@@ -53,8 +58,8 @@ class Detailzeile extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     beschreibung,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: umbrechen ? null : 1,
+                    overflow: umbrechen ? null : TextOverflow.ellipsis,
                     style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
                   ),
                 ],

@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show OrderingTerm, driftRuntimeOptions;
+import 'package:drift/drift.dart'
+    show BooleanExpressionOperators, OrderingTerm, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart'
     show
@@ -44,6 +45,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// `finanzplanung-v21.sqlite` mit erledigten Terminen, wiederkehrenden eigenen
 /// Terminen mit Notiz und einem einmaligen Posten mit „bezahlt am“ und
 /// tatsächlichem Betrag.
+/// `finanzplanung-v22.sqlite` mit Steuererklärungen, Angaben je Steuerjahr und
+/// Person, Vorauszahlungen, Bewilligungen und festgehaltenen § 35a-Belegen.
 /// Mit jedem neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der
 /// Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
@@ -64,11 +67,15 @@ final _uhrBeimOeffnen = DateTime(2027, 3, 15, 10);
 
 /// Einstellungen, die nach dem Öffnen nicht auf ihrer Vorgabe stehen: Die
 /// Lieferung der Parameter setzt ihre Marke, und den Tag „offen ab“ legt das
-/// Öffnen mit dem Tag der Uhr an.
-final _nachDemOeffnen = {
-  Einstellung.parameterLieferung.schluessel: '${parameterlieferungen.last.nummer}',
-  Einstellung.einmaligOffenAb.schluessel: '2027-03-15',
-};
+/// Öffnen mit dem Tag der Uhr an – es sei denn, er steht schon in den
+/// Einstellungen [vorher]; dann bleibt er.
+Map<String, Object?> _nachDemOeffnen(_Zeilen vorher) {
+  final offenAb = Einstellung.einmaligOffenAb.schluessel;
+  return {
+    Einstellung.parameterLieferung.schluessel: '${parameterlieferungen.last.nummer}',
+    offenAb: {for (final z in vorher) z['schluessel']: z['wert']}[offenAb] ?? '2027-03-15',
+  };
+}
 
 typedef _Parameterzeile = (String schluessel, int jahr, double wert, String bez, String hinweis);
 
@@ -309,6 +316,12 @@ void main() {
       if (stand >= 15) {
         expect([for (final e in vorher.entries) if (e.value.isEmpty) e.key], isEmpty);
       }
+      final nachDemOeffnen = _nachDemOeffnen(vorher['einstellungen']!);
+      // Der Altstand 22 bringt den Tag „offen ab“ mit.
+      expect(
+        nachDemOeffnen[Einstellung.einmaligOffenAb.schluessel],
+        stand < 22 ? '2027-03-15' : '2026-01-01',
+      );
 
       // Jede Zeile von vorher ist noch da, mit denselben Werten in allen
       // Spalten, die es vorher und nachher gibt.
@@ -327,7 +340,7 @@ void main() {
           // selbst; um sie geht es weiter unten.
           if (tabelle.key == 'einstellungen' &&
               (alt['schluessel'] == Einstellung.umstellungsbericht.schluessel ||
-                  _nachDemOeffnen.containsKey(alt['schluessel']))) {
+                  nachDemOeffnen.containsKey(alt['schluessel']))) {
             continue;
           }
           final gemeinsam = alt.keys.where(nachher[i].containsKey);
@@ -363,8 +376,7 @@ void main() {
         };
         final neueEinstellungen =
             Einstellung.values.where((e) => !bekannteSchluessel.contains(e.schluessel)).length;
-        // Der Altstand im heutigen Stand kennt den Tag „offen ab“ noch nicht.
-        expect(neueEinstellungen, 1);
+        expect(neueEinstellungen, 0);
         for (final tabelle in vorher.entries) {
           final dazu = switch (tabelle.key) {
             'parameterwerte' => parameterErwartet.length,
@@ -395,16 +407,16 @@ void main() {
         {
           for (final e in Einstellung.values)
             if (nachgetragen(e.schluessel))
-              e.schluessel: _nachDemOeffnen[e.schluessel] ?? e.vorgabe,
+              e.schluessel: nachDemOeffnen[e.schluessel] ?? e.vorgabe,
         },
       );
       expect(
         {
           for (final zeile in einstellungen)
-            if (_nachDemOeffnen.containsKey(zeile['schluessel']))
+            if (nachDemOeffnen.containsKey(zeile['schluessel']))
               zeile['schluessel']: zeile['wert'],
         },
-        _nachDemOeffnen,
+        nachDemOeffnen,
       );
 
       // Der Aufbau gleicht dem einer neu angelegten Datenbank, und die Datei
@@ -899,7 +911,7 @@ void main() {
       }
       expect(await db.select(db.budgetstaende).get(), isEmpty);
       expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
-      expect(AppDatenbank.schema, 21);
+      expect(AppDatenbank.schema, 22);
     });
   }
 
@@ -2163,6 +2175,264 @@ void main() {
     expect(
       await db.einstellung(Einstellung.benachrichtigungJeGruppe),
       'kuendigungen=30;ablesungen=aus;eigene=0',
+    );
+    expect((db.umstellung!.von, db.umstellung!.nach), (21, AppDatenbank.schema));
+    expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
+  });
+
+  test('Stand 22: Erklärungen, Haushalt, Personen, Vorauszahlungen und Bewilligungen kommen '
+      'unverändert zurück', () async {
+    final db = AppDatenbank(NativeDatabase(lege(22)), uhr: () => _uhrBeimOeffnen);
+    addTearDown(db.close);
+    DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+
+    // Die Verweise zeigen auf den Posten, die Ausgabe, die Einnahme, die
+    // Buchung und die Zahlung, zu denen sie gehören.
+    final posten = await (db.select(db.abrechnungen)
+          ..where((a) => a.name.equals('Steuernachzahlung 2026')))
+        .getSingle();
+    expect(
+      (posten.faelligAm, posten.betrag, posten.quelle, posten.beruecksichtigen, posten.bezahltAm),
+      (tag(2027, 9, 24), -312.45, 'Steuerbescheid vom 16.08.2027', true, null),
+    );
+    final ausgabe = await (db.select(db.ausgaben)
+          ..where((a) => a.bezeichnung.equals('Vorauszahlung Einkommensteuer')))
+        .getSingle();
+    expect((ausgabe.betrag, ausgabe.intervall, ausgabe.beginn),
+        (275.0, 'vierteljährlich', tag(2027, 3, 10)));
+    final einnahme = await (db.select(db.einnahmen)
+          ..where((e) => e.bezeichnung.equals('Wohngeld')))
+        .getSingle();
+    expect((einnahme.betrag, einnahme.intervall, einnahme.beginn, einnahme.ende),
+        (180.0, 'monatlich', tag(2027, 1, 1), tag(2027, 12, 31)));
+    final drogerie = await (db.select(db.buchungen)
+          ..where((b) =>
+              b.beschreibung.equals('Drogerie') & b.datum.equalsValue(tag(2026, 11, 18))))
+        .getSingle();
+    final beitrag = await (db.select(db.zahlungen)
+          ..where((z) =>
+              z.zuordnung.equals('Privathaftpflicht') & z.datum.equalsValue(tag(2026, 7, 1))))
+        .getSingle();
+
+    expect(await _zeilen(db, 'steuererklaerungen'), [
+      {
+        'steuerjahr': 2026,
+        'person': 'Gemeinsam',
+        'abgegeben_am': '2027-06-14',
+        'keine_erklaerung_am': null,
+        'beratung': 1,
+        'abgabepflicht': 'pflicht',
+        'frist_abweichend': '2027-09-30',
+        'bescheid_vom': '2027-08-16',
+        'zugang_am': '2027-08-24',
+        'bescheid_ergebnis': -312.45,
+        'bescheid_zve': 61240.0,
+        'bescheid_einkommensteuer': 9876.0,
+        'bescheid_soli': 12.3,
+        'bescheid_kirchensteuer': 214.5,
+        'zahlbar_bis': '2027-09-24',
+        'abrechnung_id': posten.id,
+        'schaetzung_am': '2027-06-14',
+        'schaetzung_ergebnis': -280.1,
+        'schaetzung_zve': 61180.0,
+        'schaetzung_einkommensteuer': 9858.0,
+        'schaetzung_soli': 11.9,
+        'schaetzung_kirchensteuer': 213.9,
+        'schaetzung_abgeltungsteuer': 48.2,
+        'schaetzung_bereits_gezahlt': 9851.9,
+        'schaetzung_vorlaeufig': 0,
+        'notiz': 'Per ELSTER',
+      },
+      {
+        'steuerjahr': 2022,
+        'person': 'Person 2',
+        'abgegeben_am': null,
+        'keine_erklaerung_am': '2026-11-30',
+        'beratung': null,
+        'abgabepflicht': 'freiwillig',
+        'frist_abweichend': null,
+        'bescheid_vom': null,
+        'zugang_am': null,
+        'bescheid_ergebnis': null,
+        'bescheid_zve': null,
+        'bescheid_einkommensteuer': null,
+        'bescheid_soli': null,
+        'bescheid_kirchensteuer': null,
+        'zahlbar_bis': null,
+        'abrechnung_id': null,
+        'schaetzung_am': null,
+        'schaetzung_ergebnis': null,
+        'schaetzung_zve': null,
+        'schaetzung_einkommensteuer': null,
+        'schaetzung_soli': null,
+        'schaetzung_kirchensteuer': null,
+        'schaetzung_abgeltungsteuer': null,
+        'schaetzung_bereits_gezahlt': null,
+        'schaetzung_vorlaeufig': null,
+        'notiz': '',
+      },
+    ]);
+    // Die festgehaltene Schätzung geht in sich auf.
+    expect(9851.9 - (9858 + 11.9 + 213.9 + 48.2), closeTo(-280.1, 0.005));
+
+    // Nach dem Steuerjahr geordnet, weil es hier zugleich die Zeilennummer ist.
+    expect(
+      [
+        for (final h in await db.select(db.steuerhaushalte).get())
+          (
+            (h.steuerjahr, h.form, h.kinder, h.herkunft, h.festgehaltenAm),
+            (h.status1, h.status2, h.kirchensteuer1, h.kirchensteuer2),
+          ),
+      ],
+      [
+        (
+          (2022, 'unverheiratet', 0, 'bewusst', tag(2026, 11, 30)),
+          ('Arbeitnehmer', 'Nicht erwerbstätig', true, false),
+        ),
+        (
+          (2026, 'zusammen', 1, 'abgabe', tag(2027, 6, 14)),
+          ('Arbeitnehmer', 'Rentner mit Job', true, false),
+        ),
+      ],
+    );
+    expect(await db.einstellung(Einstellung.zusammenveranlagung), 'nein');
+    expect(await db.einstellung(Einstellung.haushaltsform), 'unverheiratet');
+
+    expect(
+      [
+        for (final p in await db.select(db.steuerpersonen).get())
+          (
+            (p.steuerjahr, p.person, p.steuerklasse, p.lohnersatz),
+            (p.mehrereArbeitgeber, p.freibetrag, p.kapitalertraege, p.kapitalertragsteuer),
+          ),
+      ],
+      [
+        ((2026, 'Person 1', 'IV mit Faktor', 1860.0), (false, true, 640.2, 32.01)),
+        ((2026, 'Person 2', 'IV', null), (null, null, null, null)),
+      ],
+    );
+
+    expect(
+      [
+        for (final v in await db.select(db.steuervorauszahlungen).get())
+          (
+            (v.steuerjahr, v.person, v.faelligAm),
+            (v.einkommensteuer, v.soli, v.kirchensteuer),
+            (v.bezahltAm, v.ausgabeId, v.notiz),
+          ),
+      ],
+      [
+        (
+          (2027, 'Person 1', tag(2027, 3, 10)),
+          (250.0, 5.0, 20.0),
+          (tag(2027, 3, 9), ausgabe.id, 'laut Bescheid'),
+        ),
+        ((2027, 'Person 1', tag(2027, 3, 10)), (50.0, 0.0, 0.0), (null, null, '')),
+      ],
+    );
+
+    expect(
+      [
+        for (final b in await db.select(db.bewilligungen).get())
+          (
+            (b.art, b.von, b.bis, b.betragMonat),
+            (b.beantragtAm, b.bescheidVom, b.einnahmeId, b.notiz),
+          ),
+      ],
+      [
+        (
+          ('wohngeld', tag(2027, 1, 1), tag(2027, 12, 31), 180.0),
+          (tag(2026, 11, 5), tag(2026, 12, 1), einnahme.id, 'Wohngeldstelle, Zimmer 12'),
+        ),
+        (('kinderzuschlag', null, null, null), (tag(2026, 11, 20), null, null, '')),
+      ],
+    );
+
+    // Die neuen Spalten vorhandener Tabellen: Alle übrigen Zeilen haben dort
+    // nichts.
+    expect(
+      {
+        for (final a in await db.select(db.steuerangaben).get())
+          if (a.vorlaeufig != null) (a.steuerjahr, a.person): (a.bruttolohn, a.vorlaeufig),
+      },
+      {(2027, 'Person 1'): (42000.0, true)},
+    );
+    final eckdaten = await db.select(db.nebenkosteneckdaten).getSingle();
+    expect((eckdaten.abrechnungNr, eckdaten.paragraf35aFestgehaltenAm), (2, tag(2026, 11, 20)));
+    expect(
+      {for (final p in await db.select(db.personen).get()) p.person: p.elterneigenschaft},
+      {'Person 1': true, 'Person 2': null},
+    );
+    final belege = await (db.select(db.steuerbelege)
+          ..orderBy([(b) => OrderingTerm(expression: b.id)]))
+        .get();
+    final zeitraum = (tag(2025, 1, 1), tag(2025, 12, 31));
+    expect(
+      [
+        for (final b in belege)
+          if (b.herkunft != null)
+            (
+              (b.beschreibung, b.steuerkategorie, b.person, b.datum, b.betrag),
+              (b.herkunft, b.nebenkostenNr, b.steuerjahr, b.buchungId, b.zahlungId),
+              (b.zeitraumVon, b.zeitraumBis),
+            ),
+      ],
+      [
+        (
+          (
+            'Privathaftpflicht',
+            'Sonstige Vorsorge (Haftpflicht, BU, Unfall)',
+            'Gemeinsam',
+            tag(2026, 7, 1),
+            65.0,
+          ),
+          ('zahlung', null, null, null, beitrag.id),
+          (null, null),
+        ),
+        (
+          (
+            'Nebenkostenabrechnung – haushaltsnahe Dienstleistungen',
+            'Haushaltsnahe Dienstleistungen',
+            'Gemeinsam',
+            tag(2026, 10, 15),
+            765.0,
+          ),
+          ('nebenkosten', 2, 2025, null, null),
+          zeitraum,
+        ),
+        (
+          (
+            'Nebenkostenabrechnung – Handwerkerleistungen',
+            'Handwerkerleistungen (Arbeitskosten)',
+            'Gemeinsam',
+            tag(2026, 10, 15),
+            120.0,
+          ),
+          ('nebenkosten', 2, 2025, null, null),
+          zeitraum,
+        ),
+        (
+          ('Drogerie', 'Krankheitskosten', 'Person 1', tag(2026, 11, 18), 91.15),
+          ('buchung', null, null, drogerie.id, null),
+          (null, null),
+        ),
+      ],
+    );
+    for (final b in belege.where((b) => b.herkunft == null)) {
+      expect(
+        (b.nebenkostenNr, b.zeitraumVon, b.zeitraumBis, b.steuerjahr, b.buchungId, b.zahlungId),
+        (null, null, null, null, null, null),
+        reason: b.beschreibung,
+      );
+    }
+
+    // Der Haken für 2025 steht allein, ohne Zeile bei den Erklärungen.
+    expect(
+      [
+        for (final e in await db.select(db.erledigteTermine).get())
+          if (e.art == 'steuererklaerung') e.kennung,
+      ],
+      ['2025'],
     );
     expect(db.umstellung, isNull);
     expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);

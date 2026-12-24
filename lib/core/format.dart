@@ -1,5 +1,7 @@
 import 'package:intl/intl.dart';
 
+import 'excel/runden.dart';
+
 final _datum = DateFormat('dd.MM.yyyy');
 final _euro = NumberFormat.currency(locale: 'de_DE', symbol: '€');
 final _euroGanz = NumberFormat.currency(locale: 'de_DE', symbol: '€', decimalDigits: 0);
@@ -131,6 +133,32 @@ String prozent(double anteil, {int nachkommastellen = 0}) =>
 /// Dezimalpunkt, sonst sind Punkte Tausendertrennzeichen. Unlesbares oder nicht
 /// Endliches („Infinity“, „NaN“, `1e999`) ergibt `null`.
 double? zahlAusText(String text) {
+  final zahl = _zahlAus(text);
+  return zahl != null && zahl.isFinite ? zahl : null;
+}
+
+/// Ab hier ist eine Zahl für ein Betragsfeld zu groß: mehr als 15 Stellen vor dem
+/// Komma.
+const _zuGrossAb = 1e15;
+
+/// Die Meldung am Feld, wenn [zahlZuGross] zutrifft.
+const zahlZuGrossText = 'Die Zahl ist zu groß';
+
+/// Ob in [text] eine Zahl steht, die ein Betragsfeld nicht annimmt, weil sie –
+/// ohne Vorzeichen – zu groß ist. Darüber gehen Cent verloren, und Summen, die
+/// daraus entstehen, werden falsch oder unendlich. Das gilt auch für so viele
+/// Ziffern, dass [zahlAusText] sie nicht mehr lesen kann, und für eine Zahl knapp
+/// darunter, die auf den Cent gerundet – so wird sie gespeichert – zu groß ist.
+bool zahlZuGross(String? text) {
+  final zahl = _zahlAus(text ?? '');
+  if (zahl == null) return false;
+  final zuGross = zahl.abs() >= _zuGrossAb || round(zahl.abs(), 2) >= _zuGrossAb;
+  // „Infinity“ ist keine Zahl, sondern ein Wort.
+  return zuGross && text!.contains(RegExp(r'\d'));
+}
+
+/// Die Zahl in [text], auch wenn sie nicht endlich ist.
+double? _zahlAus(String text) {
   var t = text.replaceAll(RegExp(r'[\s\u00A0€%]'), '');
   if (t.isEmpty) return null;
   if (t.contains(',')) {
@@ -138,8 +166,7 @@ double? zahlAusText(String text) {
   } else if (!RegExp(r'^-?\d+\.\d{1,2}$').hasMatch(t)) {
     t = t.replaceAll('.', '');
   }
-  final zahl = double.tryParse(t);
-  return zahl != null && zahl.isFinite ? zahl : null;
+  return double.tryParse(t);
 }
 
 /// Wie ein Datumsfeld eine Kurzform ohne Jahr („5.12.“) versteht.

@@ -606,7 +606,7 @@ void main() {
       await db.customStatement("UPDATE jahre SET kontostand_quelle = 'konten'");
       final repo = JahresabschlussRepository(db);
 
-      await repo.ergebnisEintragen(jahr: 2025, art: Ergebnisart.steuer, betrag: 820);
+      await repo.nebenkostenErgebnisEintragen(jahr: 2025, betrag: 820);
       await repo.ausIstNeuBerechnen(
         2025,
         ist: const Istjahr(
@@ -614,7 +614,7 @@ void main() {
       );
 
       final zeile = (await db.select(db.jahre).get()).single;
-      expect((zeile.steuerErgebnis, zeile.einnahmen, zeile.kontostandQuelle),
+      expect((zeile.nebenkostenErgebnis, zeile.einnahmen, zeile.kontostandQuelle),
           (820, 71000, 'konten'));
     });
   });

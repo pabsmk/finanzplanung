@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 
 import '../core/excel/datum.dart' show nurDatum;
+import '../domain/steuer/erklaerung.dart' show erklaerungAusKennung;
+import '../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../domain/termine/termine.dart';
 import 'db/datenbank.dart';
 
@@ -19,6 +21,14 @@ class ErledigteTermineRepository {
   /// Ob [anlass] als Anlass taugt: leer oder ein Tag `JJJJ-MM-TT`, den es im
   /// Kalender gibt.
   static bool anlassGueltig(String anlass) => anlass.isEmpty || anlassTag(anlass) != null;
+
+  /// Ob [zeile] der frühere Haken einer Steuererklärung ist, der zum Stand ihres
+  /// Jahres gehört. Lässt sich das Jahr an der Kennung nicht ablesen, gehört er
+  /// zu keiner und ist ein Eintrag wie jeder andere.
+  static bool gehoertZurErklaerung(ErledigterTerminZeile zeile) =>
+      zeile.art == Terminart.steuererklaerung.name &&
+      zeile.anlass.isEmpty &&
+      erklaerungAusKennung(zeile.kennung)?.person == Belegperson.gemeinsam;
 
   /// Alle erledigten Termine, der zuletzt erledigte zuerst; am selben Tag der
   /// zuletzt angelegte zuerst.
@@ -42,8 +52,8 @@ class ErledigteTermineRepository {
   /// „Frist geprüft“ am Vertrag gesetzt. Hier bliebe die Warnung am Vertrag
   /// stehen, obwohl der Verlauf den Haken zeigt.
   ///
-  /// Einen einmaligen Posten hakt man am Posten ab; dafür wirft dies
-  /// [ArgumentError], ohne etwas zu schreiben.
+  /// Einen einmaligen Posten hakt man am Posten ab und die Steuererklärung an
+  /// der Erklärung; dafür wirft dies [ArgumentError], ohne etwas zu schreiben.
   Future<int> abhaken({
     required Terminschluessel schluessel,
     required DateTime erledigtAm,
@@ -55,6 +65,7 @@ class ErledigteTermineRepository {
       throw ArgumentError.value(
           schluessel.art.name, 'schluessel', 'Einmalige Posten hakt man am Posten ab');
     }
+    if (schluessel.art == Terminart.steuererklaerung) throw _anDerErklaerung();
     _pruefeAnlass(schluessel.anlass);
     return _db.transaction(() => _abhaken(
           schluessel,
@@ -66,30 +77,39 @@ class ErledigteTermineRepository {
   }
 
   /// Ändert Datum und Notiz des Eintrags [id]. Wirft [StateError], wenn es
-  /// ihn nicht mehr gibt.
-  Future<void> aendern(int id, {required DateTime erledigtAm, required String notiz}) async {
-    final geaendert = await (_db.update(_db.erledigteTermine)..where((e) => e.id.equals(id)))
-        .write(ErledigteTermineCompanion(
-      erledigtAm: Value(nurDatum(erledigtAm)),
-      notiz: Value(notiz.trim()),
-    ));
-    if (geaendert == 0) throw StateError('Den erledigten Termin gibt es nicht mehr.');
-  }
+  /// ihn nicht mehr gibt, und [ArgumentError], wenn der Haken zu einer
+  /// Steuererklärung gehört ([gehoertZurErklaerung]).
+  Future<void> aendern(int id, {required DateTime erledigtAm, required String notiz}) =>
+      _db.transaction(() async {
+        final zeile = await _zeile(id);
+        if (zeile == null) throw StateError('Den erledigten Termin gibt es nicht mehr.');
+        if (gehoertZurErklaerung(zeile)) throw _anDerErklaerung();
+        await (_db.update(_db.erledigteTermine)..where((e) => e.id.equals(id)))
+            .write(ErledigteTermineCompanion(
+          erledigtAm: Value(nurDatum(erledigtAm)),
+          notiz: Value(notiz.trim()),
+        ));
+      });
 
   /// Nimmt den Haken [id] zurück – auch wenn es seine Quelle nicht mehr gibt –
   /// und gibt die gelöschte Zeile zurück; `null`, wenn es sie nicht gab. Bei
   /// einer Kündigungsfrist nimmt das im selben Zug „Frist geprüft“ am Vertrag
   /// zurück, sofern die Prüfung genau diesem Ende gilt.
+  ///
+  /// Gehört der Haken zu einer Steuererklärung ([gehoertZurErklaerung]), wirft
+  /// dies [ArgumentError], ohne etwas zu schreiben.
   Future<ErledigterTerminZeile?> zuruecknehmen(int id) => _db.transaction(() async {
-        final zeile = await (_db.select(_db.erledigteTermine)..where((e) => e.id.equals(id)))
-            .getSingleOrNull();
-        if (zeile != null) await _zuruecknehmen(zeile);
+        final zeile = await _zeile(id);
+        if (zeile == null) return null;
+        if (gehoertZurErklaerung(zeile)) throw _anDerErklaerung();
+        await _zuruecknehmen(zeile);
         return zeile;
       });
 
-  /// Wie [zuruecknehmen], aber über den Schlüssel. Ein ungültiger Anlass wirft
-  /// [ArgumentError].
+  /// Wie [zuruecknehmen], aber über den Schlüssel. Auch ein ungültiger Anlass
+  /// wirft [ArgumentError], ebenso jeder Schlüssel einer Steuererklärung.
   Future<ErledigterTerminZeile?> zuruecknehmenSchluessel(Terminschluessel s) async {
+    if (s.art == Terminart.steuererklaerung) throw _anDerErklaerung();
     _pruefeAnlass(s.anlass);
     return _db.transaction(() async {
       final zeile = await finde(s);
@@ -146,6 +166,9 @@ class ErledigteTermineRepository {
   // Die privaten Hilfen öffnen keinen eigenen Zug; sie laufen im Zug der
   // öffentlichen Methode, die sie ruft.
 
+  Future<ErledigterTerminZeile?> _zeile(int id) =>
+      (_db.select(_db.erledigteTermine)..where((e) => e.id.equals(id))).getSingleOrNull();
+
   /// Erst lesen, dann ändern oder anlegen: So behält ein erneuter Haken seine
   /// Nummer. Ein Upsert nähme ohne ausdrückliches Ziel den Primärschlüssel.
   Future<int> _abhaken(
@@ -190,6 +213,12 @@ class ErledigteTermineRepository {
 
   static Expression<bool> _zumSchluessel($ErledigteTermineTable e, Terminschluessel s) =>
       e.art.equals(s.art.name) & e.kennung.equals(s.kennung) & e.anlass.equals(s.anlass);
+
+  /// Ob eine Steuererklärung abgegeben ist, sagt allein ihr eigener Stand; ein
+  /// Haken daneben widerspräche ihm. Die früheren Haken ändert nur noch das
+  /// Repository der Steuererklärungen.
+  static ArgumentError _anDerErklaerung() => ArgumentError.value(Terminart.steuererklaerung.name,
+      'schluessel', 'Die Steuererklärung hakt man an der Erklärung ab');
 
   static void _pruefeAnlass(String anlass) {
     if (!anlassGueltig(anlass)) {

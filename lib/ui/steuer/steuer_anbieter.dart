@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
@@ -8,12 +11,21 @@ import '../../domain/nebenkosten/nebenkosten.dart';
 import '../../domain/posten/monatswert.dart';
 import '../../domain/rente/rente.dart';
 import '../../domain/rente/rentenverlauf.dart';
+import '../../domain/steuer/abgabe.dart';
+import '../../domain/steuer/erklaerung.dart';
+import '../../domain/steuer/erklaerungsschaetzung.dart';
+import '../../domain/steuer/jahresangaben.dart';
 import '../../domain/steuer/steuerbelege.dart';
 import '../../domain/steuer/steuerschaetzung.dart';
+import '../../domain/zuschuesse/zuschuesse.dart' show statusArbeitnehmer;
 import '../einstellungen/einstellungen_anbieter.dart';
+import '../jahresabschluss/jahresabschluss_anbieter.dart' show archivjahreProvider;
+import '../jahresplan/jahresplan_anbieter.dart' show abrechnungenProvider, postenzustaendeProvider;
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
+import '../termine/termine_anbieter.dart' show erledigteTermineProvider;
 import '../zaehler/nebenkosten_anbieter.dart';
+import 'erklaerungen_anbieter.dart';
 
 /// Kategorie der Einnahmen, aus der die Kapitalerträge des Jahres stammen.
 const kategorieKapitalertraege = 'Kapitalerträge';
@@ -41,6 +53,7 @@ const _erklaerteParameter = [
   'P_Abgelt',
   'P_HHQuote',
   'P_HHMax',
+  'P_HWQuote',
   'P_HWMax',
   'P_GFB',
 ];
@@ -70,6 +83,14 @@ final _angabenProvider = StreamProvider<List<SteuerangabenZeile>>(
 
 final _steuerjahreProvider = StreamProvider<List<SteuerjahrZeile>>(
   (ref) => ref.watch(steuerRepositoryProvider).beobachteSteuerjahre(),
+);
+
+final _haushalteProvider = StreamProvider<List<SteuerhaushaltZeile>>(
+  (ref) => ref.watch(steuerRepositoryProvider).beobachteHaushalte(),
+);
+
+final _steuerpersonenProvider = StreamProvider<List<SteuerpersonZeile>>(
+  (ref) => ref.watch(steuerRepositoryProvider).beobachteSteuerpersonen(),
 );
 
 /// Die gespeicherten Renten und Annahmen zur Versorgungslücke beider Personen.
@@ -120,12 +141,462 @@ final steuerjahrProvider = Provider<int?>((ref) {
       ref.watch(planjahrProvider);
 });
 
+Steuerbeleg _belegAus(SteuerbelegZeile b) => Steuerbeleg(
+  id: b.id,
+  datum: b.datum,
+  beschreibung: b.beschreibung,
+  kategorie: b.steuerkategorie,
+  person: Belegperson.von(b.person),
+  betrag: b.betrag,
+  erstattung: b.erstattung,
+  belegVorhanden: b.belegVorhanden,
+  notiz: b.notiz,
+  gewaehltesSteuerjahr: b.steuerjahr,
+  herkunft: b.herkunft,
+);
+
+/// Alles, woraus sich die Angaben eines Jahres ergeben: die festgehaltenen
+/// Zeilen, die Einstellungen und Personen von heute und was über Person 2
+/// gespeichert ist.
+class _Angabenquellen {
+  _Angabenquellen({
+    required this.personen,
+    required this.einstellungen,
+    required this.haushalte,
+    required this.lohn,
+    required this.steuerpersonen,
+    required Iterable<SteuerbelegZeile> belege,
+    required this.renten,
+    required this.anpassungen,
+  }) : belege = [for (final b in belege) _belegAus(b)];
+
+  final List<PersonZeile> personen;
+  final Map<String, String> einstellungen;
+  final List<SteuerhaushaltZeile> haushalte;
+  final List<SteuerangabenZeile> lohn;
+  final List<SteuerpersonZeile> steuerpersonen;
+
+  /// Die gespeicherten Belege aller Jahre, neueste zuerst.
+  final List<Steuerbeleg> belege;
+  final List<RentenangabenZeile> renten;
+  final List<RentenanpassungZeile> anpassungen;
+
+  String _einstellung(Einstellung e) => einstellungen[e.schluessel] ?? e.vorgabe!;
+
+  static PersonZeile? _person(Iterable<PersonZeile> personen, String rolle) =>
+      personen.where((p) => p.person == rolle).firstOrNull;
+
+  PersonZeile? person(String rolle) => _person(personen, rolle);
+
+  SteuerangabenZeile? lohnVon(int jahr, String rolle) =>
+      lohn.where((a) => a.steuerjahr == jahr && a.person == rolle).firstOrNull;
+
+  SteuerpersonZeile? steuerpersonVon(int jahr, String rolle) =>
+      steuerpersonen.where((p) => p.steuerjahr == jahr && p.person == rolle).firstOrNull;
+
+  RentenangabenZeile? renteVon(String rolle) =>
+      renten.where((r) => r.person == rolle).firstOrNull;
+
+  /// Die festgehaltene Zeile des Jahres. Ein unbekannter Text der Form zählt wie
+  /// keine Zeile.
+  ({SteuerhaushaltZeile zeile, Steuerform form})? festgehalten(int jahr) {
+    for (final h in haushalte) {
+      if (h.steuerjahr != jahr) continue;
+      if (Steuerform.vonText(h.form) case final form?) return (zeile: h, form: form);
+    }
+    return null;
+  }
+
+  /// Was die Person im Jahr angibt; Status und Kirche sagen die Angaben des
+  /// Jahres, nicht die Person von heute.
+  Personenangaben personenangaben(
+    int jahr,
+    PersonZeile? person,
+    String rolle, {
+    required String status,
+    required bool kirchenmitglied,
+  }) {
+    final l = lohnVon(jahr, rolle);
+    final s = steuerpersonVon(jahr, rolle);
+    final rente = renteVon(rolle);
+    final regelaltersrente = regelaltersrenteVon(person);
+    return Personenangaben(
+      status: status,
+      kirchenmitglied: kirchenmitglied,
+      regelaltersrenteAb: regelaltersrente,
+      rentenbeginn: rente?.rentenbeginn ?? regelaltersrente,
+      bruttolohn: l?.bruttolohn ?? 0,
+      lohnsteuer: l?.lohnsteuer ?? 0,
+      solidaritaetszuschlag: l?.solidaritaetszuschlag ?? 0,
+      kirchensteuer: l?.kirchensteuer ?? 0,
+      rvArbeitnehmer: l?.rvArbeitnehmer ?? 0,
+      rvArbeitgeber: l?.rvArbeitgeber ?? 0,
+      krankenversicherung: l?.krankenversicherung ?? 0,
+      pflegeversicherung: l?.pflegeversicherung ?? 0,
+      arbeitslosenversicherung: l?.arbeitslosenversicherung ?? 0,
+      entfernungKm: l?.entfernungKm ?? 0,
+      arbeitstage: l?.arbeitstage ?? 0,
+      homeofficeTage: l?.homeofficeTage ?? 0,
+      gesetzlicheRente: rente?.gesetzlicheRente ?? 0,
+      betriebsrente: rente?.betriebsrente ?? 0,
+      privateRente: rente?.privateRente ?? 0,
+      rentenanpassungen: rentenanpassungenVon(anpassungen, rolle),
+      rentenfreibetragBescheid: rente?.rentenfreibetrag,
+      ertragsanteil: rente?.ertragsanteil ?? 0,
+      lohnVorlaeufig: l?.vorlaeufig ?? false,
+      steuerklasse: s?.steuerklasse,
+      lohnersatz: s?.lohnersatz,
+      mehrereArbeitgeber: s?.mehrereArbeitgeber ?? false,
+      freibetrag: s?.freibetrag ?? false,
+      kapitalertraege: s?.kapitalertraege,
+      kapitalertragsteuer: s?.kapitalertragsteuer,
+    );
+  }
+
+  static DateTime? regelaltersrenteVon(PersonZeile? person) {
+    final geburtsdatum = person?.geburtsdatum;
+    return geburtsdatum == null ? null : regelaltersrenteAb(geburtsdatum);
+  }
+
+  bool person2BenutztIn(int jahr, PersonZeile? person) => person2Benutzt(
+    name: person?.name ?? steuerPerson2,
+    geburtsdatum: person?.geburtsdatum,
+    hatIrgendeineAngabe: personenangaben(
+      jahr,
+      person,
+      steuerPerson2,
+      status: person?.status ?? statusArbeitnehmer,
+      kirchenmitglied: person?.kirchensteuer ?? false,
+    ).hatIrgendeineAngabe(
+      jahr,
+      hatBeleg: Belegauswertung(belege, jahr).hatBeleg(Belegperson.person2),
+    ),
+  );
+
+  /// Was ohne festgehaltene Zeile für das Jahr gilt. Mit [form], [kinder] und
+  /// [person] so, als wären diese Angaben schon gespeichert.
+  ({Jahresangaben angaben, bool formAngenommen}) ohneZeile(
+    int jahr, {
+    Steuerform? form,
+    int? kinder,
+    ({int id, PersonenCompanion daten})? person,
+  }) {
+    final dann = [
+      for (final p in personen)
+        person != null && p.id == person.id ? p.copyWithCompanion(person.daten) : p,
+    ];
+    final person1 = _person(dann, steuerPerson1);
+    final person2 = _person(dann, steuerPerson2);
+    final geltend = form != null
+        ? (form: form, angenommen: false)
+        : steuerformFuer(
+            festgehalten: null,
+            zusammenveranlagung:
+                _einstellung(Einstellung.zusammenveranlagung) != zusammenveranlagungNein,
+            haushaltsform: _einstellung(Einstellung.haushaltsform),
+            person2Benutzt: person2BenutztIn(jahr, person2),
+          );
+    return (
+      angaben: Jahresangaben(
+        form: geltend.form,
+        kinder: kinder ?? int.tryParse(_einstellung(Einstellung.anzahlKinder)) ?? 0,
+        status1: person1?.status ?? statusArbeitnehmer,
+        status2: person2?.status ?? statusArbeitnehmer,
+        kirche1: person1?.kirchensteuer ?? false,
+        kirche2: person2?.kirchensteuer ?? false,
+      ),
+      formAngenommen: geltend.angenommen,
+    );
+  }
+
+  /// Die Angaben des Jahres: alle sechs Werte aus der festgehaltenen Zeile oder
+  /// alle aus dem, was heute gilt – nie gemischt.
+  Jahresstand stand(int jahr) {
+    if (festgehalten(jahr) case (:final zeile, :final form)) {
+      return (
+        angaben: Jahresangaben(
+          form: form,
+          kinder: zeile.kinder,
+          status1: zeile.status1,
+          status2: zeile.status2,
+          kirche1: zeile.kirchensteuer1,
+          kirche2: zeile.kirchensteuer2,
+        ),
+        formAngenommen: false,
+        herkunft: zeile.herkunft,
+        festgehaltenAm: zeile.festgehaltenAm,
+      );
+    }
+    final heute = ohneZeile(jahr);
+    return (
+      angaben: heute.angaben,
+      formAngenommen: heute.formAngenommen,
+      herkunft: null,
+      festgehaltenAm: null,
+    );
+  }
+}
+
+/// Die Ströme hinter [_Angabenquellen].
+List<AsyncValue<Object?>> _angabenstroeme(Ref ref) => [
+  ref.watch(personenProvider),
+  ref.watch(einstellungenProvider),
+  ref.watch(_haushalteProvider),
+  ref.watch(_angabenProvider),
+  ref.watch(_steuerpersonenProvider),
+  ref.watch(_belegeProvider),
+  ref.watch(rentenangabenProvider),
+  ref.watch(rentenanpassungenProvider),
+];
+
+/// Behält beim Neuladen den alten Wert, damit die Schätzung stehen bleibt.
+final _angabenquellenProvider = Provider<AsyncValue<_Angabenquellen>>(
+  (ref) =>
+      nochNicht<_Angabenquellen>(_angabenstroeme(ref)) ??
+      AsyncData(
+        _Angabenquellen(
+          personen: ref.watch(personenProvider).requireValue,
+          einstellungen: ref.watch(einstellungenProvider).requireValue,
+          haushalte: ref.watch(_haushalteProvider).requireValue,
+          lohn: ref.watch(_angabenProvider).requireValue,
+          steuerpersonen: ref.watch(_steuerpersonenProvider).requireValue,
+          belege: ref.watch(_belegeProvider).requireValue,
+          renten: ref.watch(rentenangabenProvider).requireValue,
+          anpassungen: ref.watch(rentenanpassungenProvider).requireValue,
+        ),
+      ),
+);
+
+/// Dasselbe, lädt aber auch, solange eine Quelle neu lädt: Nach diesen Angaben
+/// wird geschrieben.
+final _frischeAngabenquellenProvider = Provider<AsyncValue<_Angabenquellen>>(
+  (ref) =>
+      nochNichtFrisch<_Angabenquellen>(_angabenstroeme(ref)) ??
+      ref.watch(_angabenquellenProvider),
+);
+
+/// Die Angaben eines Steuerjahres – Art der Erklärung, Kinder, Status und
+/// Kirche beider Personen: die festgehaltenen, sonst was heute gilt. Wer
+/// wissen will, was in einem Jahr gilt, liest nur hier.
+final jahresangabenProvider = Provider.family<AsyncValue<Jahresstand>, int>(
+  (ref, jahr) => ref.watch(_frischeAngabenquellenProvider).whenData((q) => q.stand(jahr)),
+);
+
+/// Was für ein Steuerjahr ohne festgehaltene Zeile gälte.
+final jahresangabenOhneZeileProvider = Provider.family<AsyncValue<Jahresangaben>, int>(
+  (ref, jahr) =>
+      ref.watch(_frischeAngabenquellenProvider).whenData((q) => q.ohneZeile(jahr).angaben),
+);
+
+/// Eine Momentaufnahme aller Quellen, aus denen die Rückfrage zu früheren
+/// Jahren entsteht: Welche Jahre änderten sich, wenn Einstellungen oder
+/// Personen andere wären?
+class Jahresangabenquellen {
+  Jahresangabenquellen._(
+    this._quellen, {
+    required this.jahreMitDaten,
+    required this.jahreMitStand,
+  });
+
+  final _Angabenquellen _quellen;
+
+  /// Jahre mit Arbeitslohn, Lohnersatz, einem Beleg – auch einem automatischen –
+  /// oder einem eingetragenen Kapitalbetrag, dazu die Jahre mit einer offenen
+  /// Erklärung. Ein Jahr, das sich nicht rechnen lässt, zählt vorsichtig mit:
+  /// Ob dort etwas offen ist, steht nicht fest.
+  final Set<int> jahreMitDaten;
+
+  /// Jahre, in denen eine Erklärung einen eigenen Stand hat oder das frühere
+  /// Häkchen gilt. Ein Stand allein aus dem Jahresabschluss zählt nicht.
+  final Set<int> jahreMitStand;
+
+  /// Jahre, für die Angaben festgehalten sind, aufsteigend.
+  List<int> get festgehalteneJahre => [
+    for (final h in _quellen.haushalte)
+      if (_quellen.festgehalten(h.steuerjahr) != null) h.steuerjahr,
+  ]..sort();
+
+  Jahresstand stand(int jahr) => _quellen.stand(jahr);
+
+  /// Was ohne festgehaltene Zeile gälte, auf Wunsch mit gedachten neuen Angaben.
+  Jahresangaben ohneZeile(
+    int jahr, {
+    Steuerform? form,
+    int? kinder,
+    ({int id, PersonenCompanion daten})? person,
+  }) => _quellen.ohneZeile(jahr, form: form, kinder: kinder, person: person).angaben;
+
+  /// Die Jahre bis [laufendesJahr], deren Angaben sich mit den gedachten neuen
+  /// verschieben würden; [ohneJahr] ist das gerade bearbeitete.
+  List<BetroffenesJahr> betroffen({
+    required int laufendesJahr,
+    Steuerform? form,
+    int? kinder,
+    ({int id, PersonenCompanion daten})? person,
+    int? ohneJahr,
+  }) => betroffeneJahre(
+    jahreMitDaten: jahreMitDaten,
+    jahreMitStand: jahreMitStand,
+    jahreMitZeile: festgehalteneJahre.toSet(),
+    vorher: ohneZeile,
+    nachher: (jahr) => ohneZeile(jahr, form: form, kinder: kinder, person: person),
+    laufendesJahr: laufendesJahr,
+    ohneJahr: ohneJahr,
+  );
+}
+
+/// Lädt, bis jede Quelle frisch gelesen und jedes Jahr mit Terminen gerechnet
+/// oder gescheitert ist. Wer hiervon abhängt, darf keine Angaben eines Jahres
+/// liefern: Die offenen Erklärungen entstehen selbst daraus.
+final jahresangabenquellenProvider = Provider<AsyncValue<Jahresangabenquellen>>((ref) {
+  final angaben = ref.watch(_frischeAngabenquellenProvider);
+  final steuerjahre = ref.watch(_steuerjahreProvider);
+  final paragraf35a = ref.watch(paragraf35aStandProvider);
+  final erklaerungen = ref.watch(steuererklaerungenProvider);
+  final haken = ref.watch(erledigteTermineProvider);
+  final archivjahre = ref.watch(archivjahreProvider);
+  final posten = ref.watch(abrechnungenProvider);
+  final zustaende = ref.watch(postenzustaendeProvider);
+  final offene = ref.watch(offeneErklaerungenProvider);
+  final offen = nochNichtFrisch<Jahresangabenquellen>([
+    angaben,
+    steuerjahre,
+    paragraf35a,
+    erklaerungen,
+    haken,
+    archivjahre,
+    posten,
+    zustaende,
+    offene,
+  ]);
+  if (offen != null) return offen;
+  if (!offene.requireValue.vollstaendig) return const AsyncLoading();
+  // Nur ein Rechenfehler zählt vorsichtig als Jahr. Ließ sich etwas nicht lesen,
+  // ist über die Jahre nichts bekannt.
+  for (final jahr in offene.requireValue.fehler.keys) {
+    final gelesen = nochNichtFrisch<Jahresangabenquellen>([
+      ref.watch(steuerquellenProvider(jahr)),
+    ]);
+    if (gelesen != null) return gelesen;
+  }
+
+  final q = angaben.requireValue;
+  final abrechnung = paragraf35a.requireValue;
+  return AsyncData(
+    Jahresangabenquellen._(
+      q,
+      jahreMitDaten: {
+        for (final l in q.lohn)
+          if (l.bruttolohn > 0) l.steuerjahr,
+        for (final p in q.steuerpersonen)
+          if ((p.lohnersatz ?? 0) > 0 || p.kapitalertraege != null || p.kapitalertragsteuer != null)
+            p.steuerjahr,
+        for (final s in steuerjahre.requireValue)
+          if (s.kapitalertraege != null || s.kapitalertragsteuer != 0) s.steuerjahr,
+        for (final b in q.belege) b.steuerjahr,
+        for (final b in _belegeAusNebenkosten(
+          betraege: abrechnung.betraege,
+          zugang: abrechnung.zugang,
+          festgehaltenAm: abrechnung.festgehaltenAm,
+        ))
+          b.steuerjahr,
+        for (final e in offene.requireValue.offen) e.schluessel.steuerjahr,
+        ...offene.requireValue.fehler.keys,
+      },
+      jahreMitStand: jahreMitStand(erklaerungen.requireValue, haken.requireValue),
+    ),
+  );
+});
+
+/// Alle Ströme, aus denen [jahresangabenquellenProvider] am Ende entsteht.
+List<StreamProvider<Object?>> _quellstroeme() => [
+  personenProvider,
+  einstellungenProvider,
+  _haushalteProvider,
+  _angabenProvider,
+  _steuerpersonenProvider,
+  _belegeProvider,
+  rentenangabenProvider,
+  rentenanpassungenProvider,
+  _steuerjahreProvider,
+  steuererklaerungenProvider,
+  erledigteTermineProvider,
+  archivjahreProvider,
+  abrechnungenProvider,
+  postenzeilenProvider(Postenart.einnahme),
+  betragsstaendeProvider(Postenart.einnahme),
+  intervalleProvider,
+  parameterzeilenProvider,
+  ...nebenkostenstroeme,
+];
+
+/// Liest alles für die Rückfrage frisch und wartet auf den vollständigen Wert
+/// von [jahresangabenquellenProvider]. Scheitert eine Quelle, endet das Future
+/// mit ihrem Fehler – „nicht lesbar“ heißt nie „keine Jahre betroffen“. Der
+/// nächste Aufruf liest sie neu; der alte Fehler zählt dann nicht mehr.
+Future<Jahresangabenquellen> jahresangabenquellenLesen(WidgetRef ref) async {
+  // Am Container und nicht am Widget: Ein Dialog hinter einem anderen Fenster
+  // hört sonst nicht mehr zu, und das Future endete nie.
+  final container = ProviderScope.containerOf(ref.context, listen: false);
+  final abos = <ProviderSubscription<Object?>>[];
+
+  Future<T> warte<T>(
+    ProviderListenable<AsyncValue<T>> quelle,
+    bool Function(AsyncValue<T> wert) fertig,
+  ) {
+    final ergebnis = Completer<T>();
+    abos.add(
+      container.listen<AsyncValue<T>>(quelle, (_, wert) {
+        if (ergebnis.isCompleted || !fertig(wert)) return;
+        if (wert.hasError) {
+          ergebnis.completeError(wert.error!, wert.stackTrace);
+        } else {
+          ergebnis.complete(wert.requireValue);
+        }
+      }, fireImmediately: true),
+    );
+    return ergebnis.future;
+  }
+
+  // Ein Strom, dem niemand zuhört, steht still und lieferte zuerst seinen alten
+  // Wert – ein inzwischen eingetragenes Jahr fehlte dann in der Rückfrage.
+  final gescheitert = <StreamProvider<Object?>, Object>{};
+  for (final strom in _quellstroeme()) {
+    if (container.read(strom).error case final fehler?) gescheitert[strom] = fehler;
+    container.invalidate(strom);
+  }
+  try {
+    // Ein Strom behält beim Neuladen auch seinen alten Fehler. Erst wenn er
+    // einen Wert oder einen neuen Fehler hat, sagen die Anbieter dahinter etwas.
+    // An „lädt“ allein ist das nicht zu sehen: Riverpod versucht es nach einer
+    // Ausnahme von selbst wieder und meldet so lange beides.
+    if (gescheitert.isNotEmpty) {
+      await Future.wait([
+        for (final MapEntry(key: strom, value: alt) in gescheitert.entries)
+          warte(strom, (wert) => !wert.isLoading || wert.hasError && !identical(wert.error, alt)),
+      ]);
+    }
+    return await warte(
+      jahresangabenquellenProvider,
+      (wert) => wert.hasError || wert.hasValue && !wert.isLoading,
+    );
+  } finally {
+    for (final abo in abos) {
+      abo.close();
+    }
+  }
+}
+
 /// Die Steuerschätzung eines Jahres mit allem, was die Oberfläche dazu zeigt.
 class Steueruebersicht {
   const Steueruebersicht({
     required this.schaetzung,
+    required this.jahresstand,
+    required this.person2Benutzt,
     required this.namen,
     required this.lohn,
+    required this.lohnVorjahr,
+    required this.steuerpersonen,
     required this.renten,
     required this.rentenanpassungen,
     required this.regelaltersrente,
@@ -137,12 +608,27 @@ class Steueruebersicht {
 
   final Steuerschaetzung schaetzung;
 
+  /// Die Angaben des Jahres, mit denen gerechnet ist, und ob sie festgehalten
+  /// oder angenommen sind.
+  final Jahresstand jahresstand;
+
+  /// Ob über Person 2 etwas bekannt ist: ein eigener Name, ein Geburtsdatum
+  /// oder irgendeine Angabe im Steuerjahr.
+  final bool person2Benutzt;
+
   /// Anzeigenamen von Person 1 und Person 2.
   final (String, String) namen;
 
   /// Die gespeicherten Lohnangaben des Steuerjahres; `null`, solange für die
   /// Person nichts erfasst ist.
   final (SteuerangabenZeile?, SteuerangabenZeile?) lohn;
+
+  /// Dasselbe für das Jahr davor.
+  final (SteuerangabenZeile?, SteuerangabenZeile?) lohnVorjahr;
+
+  /// Steuerklasse, Lohnersatz, eigene Kapitalbeträge und was sonst je Person
+  /// zum Steuerjahr gehört; `null`, solange für sie nichts erfasst ist.
+  final (SteuerpersonZeile?, SteuerpersonZeile?) steuerpersonen;
 
   /// Die gespeicherten Renten; `null`, solange für die Person nichts erfasst ist.
   final (RentenangabenZeile?, RentenangabenZeile?) renten;
@@ -174,13 +660,65 @@ class Steueruebersicht {
   /// Die Belege des Steuerjahres, neueste zuerst.
   List<Steuerbeleg> get belege => schaetzung.belege.belege;
 
+  /// Wessen Angaben in diesem Jahr überhaupt eingehen können.
+  bool _rechnet(Belegperson person) =>
+      person == Belegperson.person1 || schaetzung.form != Steuerform.allein;
+
   /// Ob es für das Jahr Arbeitslohn oder Renten gibt – ohne sie sagt die
-  /// Schätzung nichts aus.
-  bool get hatEinkuenfte =>
-      schaetzung.summe(
-        (p) => p.angaben.bruttolohn + p.gesetzlicheRente + p.betriebsrente + p.privateRente,
-      ) >
-      0;
+  /// Schätzung nichts aus. Gibt nur eine Person im Haushalt eine Erklärung ab,
+  /// zählt allein sie.
+  bool get hatEinkuenfte => [
+    schaetzung.person1,
+    if (_rechnet(Belegperson.person2)) schaetzung.person2,
+  ].any((p) => p.angaben.bruttolohn + p.rentenImJahr > 0);
+
+  bool get zweiErklaerungen => schaetzung.form.zweiErklaerungen;
+
+  /// Niemand hat die Art der Erklärung gewählt; die App hat sie angenommen.
+  bool get formAngenommen => jahresstand.formAngenommen;
+
+  /// Person 2 kommt nicht vor, weil „eine Person“ gewählt oder festgehalten
+  /// ist. Bei einer bloßen Annahme bleibt sie stehen – sonst ließe sich für sie
+  /// nichts eintragen.
+  bool get ohnePerson2 => schaetzung.form == Steuerform.allein && !formAngenommen;
+
+  /// Gerechnet wird eine gemeinsame Erklärung, über Person 2 ist aber nichts
+  /// bekannt. Die App weist darauf hin und stellt nichts um.
+  bool get zusammenOhnePerson2 => schaetzung.form == Steuerform.zusammen && !person2Benutzt;
+
+  /// Ob der Arbeitslohn von Person 1 und Person 2 noch vorläufig ist.
+  (bool, bool) get lohnVorlaeufig {
+    bool vorlaeufig(Belegperson person, Personenergebnis p) =>
+        _rechnet(person) && p.angaben.lohnVorlaeufig && p.angaben.bruttolohn > 0;
+    return (
+      vorlaeufig(Belegperson.person1, schaetzung.person1),
+      vorlaeufig(Belegperson.person2, schaetzung.person2),
+    );
+  }
+
+  /// Ob der Arbeitslohn von Person 1 und Person 2 vermutlich noch fehlt: Kein
+  /// Lohnbetrag ist eingetragen, und entweder gab es im Vorjahr Lohn, oder die
+  /// Person ist Arbeitnehmer ohne Renten, und das Jahr hat sonst Einkünfte. Ist
+  /// über Person 2 nichts bekannt ([zusammenOhnePerson2]), genügt der Hinweis
+  /// darauf; fehlender Lohn wird für sie dann nicht gemeldet.
+  (bool, bool) get lohnFehlt {
+    bool fehlt(Belegperson person, Personenergebnis p, SteuerangabenZeile? vorjahr) =>
+        _rechnet(person) &&
+        ohneLohnbetraege(p.angaben) &&
+        ((vorjahr?.bruttolohn ?? 0) > 0 ||
+            p.angaben.status == statusArbeitnehmer &&
+                p.rentenImJahr == 0 &&
+                schaetzung.jahrHatEinkuenfte);
+    return (
+      fehlt(Belegperson.person1, schaetzung.person1, lohnVorjahr.$1),
+      !zusammenOhnePerson2 &&
+          fehlt(Belegperson.person2, schaetzung.person2, lohnVorjahr.$2),
+    );
+  }
+
+  /// Der zuletzt beschlossene Grundfreibetrag; `null`, wenn die Schätzung schon
+  /// mit einem beschlossenen rechnet.
+  double? get grundfreibetragBeschlossen => parameter.zuletztBeschlossen['P_GFB'];
 
   /// Anzeigename für die Person eines Belegs.
   String personenname(Belegperson person) => switch (person) {
@@ -190,106 +728,74 @@ class Steueruebersicht {
   };
 }
 
-Personenangaben _personenangaben(
-  PersonZeile? person,
-  SteuerangabenZeile? lohn,
-  RentenangabenZeile? rente,
-  List<Rentenanpassung> rentenanpassungen,
-  DateTime? regelaltersrente,
-) => Personenangaben(
-  status: person?.status ?? 'Arbeitnehmer',
-  kirchenmitglied: person?.kirchensteuer ?? false,
-  regelaltersrenteAb: regelaltersrente,
-  rentenbeginn: rente?.rentenbeginn ?? regelaltersrente,
-  bruttolohn: lohn?.bruttolohn ?? 0,
-  lohnsteuer: lohn?.lohnsteuer ?? 0,
-  solidaritaetszuschlag: lohn?.solidaritaetszuschlag ?? 0,
-  kirchensteuer: lohn?.kirchensteuer ?? 0,
-  rvArbeitnehmer: lohn?.rvArbeitnehmer ?? 0,
-  rvArbeitgeber: lohn?.rvArbeitgeber ?? 0,
-  krankenversicherung: lohn?.krankenversicherung ?? 0,
-  pflegeversicherung: lohn?.pflegeversicherung ?? 0,
-  arbeitslosenversicherung: lohn?.arbeitslosenversicherung ?? 0,
-  entfernungKm: lohn?.entfernungKm ?? 0,
-  arbeitstage: lohn?.arbeitstage ?? 0,
-  homeofficeTage: lohn?.homeofficeTage ?? 0,
-  gesetzlicheRente: rente?.gesetzlicheRente ?? 0,
-  betriebsrente: rente?.betriebsrente ?? 0,
-  privateRente: rente?.privateRente ?? 0,
-  rentenanpassungen: rentenanpassungen,
-  rentenfreibetragBescheid: rente?.rentenfreibetrag,
-  ertragsanteil: rente?.ertragsanteil ?? 0,
-);
-
-/// Die Belege, die sich aus der Nebenkostenabrechnung ergeben: Kosten nach
-/// § 35a, datiert auf den Zugang der Abrechnung (Steuerbelege, letzte Zeilen).
-List<Steuerbeleg> _belegeAusNebenkosten(Nebenkostenergebnis ergebnis) {
-  final erhalten = ergebnis.eckdaten.erhaltenAm;
-  if (erhalten == null) return const [];
-  Steuerbeleg beleg(Paragraf35a art, String kategorie, String was) => Steuerbeleg(
-    datum: erhalten,
-    beschreibung: 'Nebenkostenabrechnung – $was',
-    kategorie: kategorie,
-    person: Belegperson.gemeinsam,
-    betrag: ergebnis.summe35a(art),
-    notiz: notizAusNebenkosten,
-    automatisch: true,
-  );
+/// Die Belege, die sich aus der laufenden Nebenkostenabrechnung ergeben: Kosten
+/// nach § 35a, datiert auf den Zugang der Abrechnung (Steuerbelege, letzte
+/// Zeilen). Sobald sie festgehalten sind, gibt es sie nicht mehr – auch dann
+/// nicht, wenn die festgehaltenen Belege gelöscht wurden.
+List<Steuerbeleg> _belegeAusNebenkosten({
+  required List<Paragraf35aBetrag> betraege,
+  required DateTime? zugang,
+  required DateTime? festgehaltenAm,
+}) {
+  if (zugang == null || festgehaltenAm != null) return const [];
   return [
-    beleg(
-      Paragraf35a.haushaltsnah,
-      'Haushaltsnahe Dienstleistungen',
-      'haushaltsnahe Dienstleistungen',
-    ),
-    beleg(Paragraf35a.handwerker, 'Handwerkerleistungen (Arbeitskosten)', 'Handwerkerleistungen'),
-  ].where((b) => b.betrag > 0).toList();
+    for (final (:art, :betrag) in betraege)
+      if (belegtexte35a(art) case (:final beschreibung, :final kategorie))
+        Steuerbeleg(
+          datum: zugang,
+          beschreibung: beschreibung,
+          kategorie: kategorie,
+          person: Belegperson.gemeinsam,
+          betrag: betrag,
+          notiz: notizAusNebenkosten,
+          automatisch: true,
+        ),
+  ];
 }
+
+/// Ob alles frisch gelesen ist, womit [steueruebersichtFuerProvider] ein Jahr
+/// rechnet: Ein Fehler hier ist ein Lesefehler. Hat nur die Übersicht einen,
+/// lässt sich das Jahr nicht rechnen, etwa weil ein Steuerparameter fehlt.
+/// Anders als die Übersicht lädt dies auch beim Neuladen.
+final steuerquellenProvider = Provider.family<AsyncValue<void>, int>((ref, jahr) {
+  final offen = nochNichtFrisch<void>([
+    ..._angabenstroeme(ref),
+    ref.watch(_steuerjahreProvider),
+    // Die Übersicht der Einnahmen und die Parameter des Jahres behalten beim
+    // Neuladen ihren alten Wert; erst ihre Ströme sagen, wann es so weit ist.
+    ref.watch(postenzeilenProvider(Postenart.einnahme)),
+    ref.watch(betragsstaendeProvider(Postenart.einnahme)),
+    ref.watch(intervalleProvider),
+    ref.watch(parameterzeilenProvider),
+    ref.watch(postenuebersichtProvider(Postenart.einnahme)),
+    ref.watch(paragraf35aStandProvider),
+    ref.watch(parameterjahrProvider(jahr)),
+  ]);
+  return offen ?? const AsyncData(null);
+});
 
 /// Die Steuerschätzung für ein beliebiges Jahr.
 final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht>, int>((
   ref,
   jahr,
 ) {
-  final personen = ref.watch(personenProvider);
-  final belege = ref.watch(_belegeProvider);
-  final angaben = ref.watch(_angabenProvider);
+  final angaben = ref.watch(_angabenquellenProvider);
   final steuerjahre = ref.watch(_steuerjahreProvider);
-  final renten = ref.watch(rentenangabenProvider);
-  final anpassungen = ref.watch(rentenanpassungenProvider);
-  final einstellungen = ref.watch(einstellungenProvider);
   final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
   final intervalle = ref.watch(intervalleProvider);
   final nebenkosten = ref.watch(nebenkostenProvider);
   final parameter = ref.watch(parameterjahrProvider(jahr));
-
-  for (final quelle in <AsyncValue<Object?>>[
-    personen,
-    belege,
+  final offen = nochNicht<Steueruebersicht>([
     angaben,
     steuerjahre,
-    renten,
-    anpassungen,
-    einstellungen,
     einnahmen,
     intervalle,
     nebenkosten,
     parameter,
-  ]) {
-    if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
-    if (!quelle.hasValue) return const AsyncLoading();
-  }
-
-  String einstellung(Einstellung e) => einstellungen.requireValue[e.schluessel] ?? e.vorgabe!;
-  PersonZeile? person(String rolle) =>
-      personen.requireValue.where((p) => p.person == rolle).firstOrNull;
-  SteuerangabenZeile? lohn(String rolle) =>
-      angaben.requireValue.where((a) => a.steuerjahr == jahr && a.person == rolle).firstOrNull;
-  RentenangabenZeile? rente(String rolle) =>
-      renten.requireValue.where((r) => r.person == rolle).firstOrNull;
-  DateTime? regelaltersrente(String rolle) {
-    final geburtsdatum = person(rolle)?.geburtsdatum;
-    return geburtsdatum == null ? null : regelaltersrenteAb(geburtsdatum);
-  }
+  ]);
+  if (offen != null) return offen;
+  final q = angaben.requireValue;
+  final stand = q.stand(jahr);
 
   final haushalt = steuerjahre.requireValue.where((s) => s.steuerjahr == jahr).firstOrNull;
   // Jede Einnahme zählt mit dem Teil, der im Steuerjahr anfällt: monatliche und
@@ -324,25 +830,18 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
       monateImJahr(beginn: abschnitt.beginn, ende: abschnitt.ende, jahr: jahr) > 0 &&
           (imJahr[i] - abschnitt.monatlich * 12).abs() > 0.005,
   ].any((abweichend) => abweichend);
-  final nk = nebenkosten.requireValue;
 
+  final nk = nebenkosten.requireValue;
   // Gespeicherte Belege kommen neueste zuerst; die automatischen reihen sich
   // nach ihrem Datum ein.
   final alle =
       [
-        for (final b in belege.requireValue)
-          Steuerbeleg(
-            id: b.id,
-            datum: b.datum,
-            beschreibung: b.beschreibung,
-            kategorie: b.steuerkategorie,
-            person: Belegperson.von(b.person),
-            betrag: b.betrag,
-            erstattung: b.erstattung,
-            belegVorhanden: b.belegVorhanden,
-            notiz: b.notiz,
-          ),
-        if (nk.positionen.isNotEmpty) ..._belegeAusNebenkosten(nk.ergebnis),
+        ...q.belege,
+        ..._belegeAusNebenkosten(
+          betraege: paragraf35aBetraege(nk.ergebnis),
+          zugang: nk.eckdaten?.erhaltenAm,
+          festgehaltenAm: nk.eckdaten?.paragraf35aFestgehaltenAm,
+        ),
       ].indexed.toList()..sort((a, b) {
         final nachDatum = b.$2.datum.compareTo(a.$2.datum);
         return nachDatum != 0 ? nachDatum : a.$1.compareTo(b.$1);
@@ -353,52 +852,74 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
     for (final schluessel in _erklaerteParameter) {
       satz.wert(schluessel);
     }
+    final werte = stand.angaben;
     final schaetzung = Steuerschaetzung.berechne(
       haushalt: Haushaltsangaben(
         steuerjahr: jahr,
-        zusammenveranlagung:
-            einstellung(Einstellung.zusammenveranlagung) != zusammenveranlagungNein,
-        kinder: int.tryParse(einstellung(Einstellung.anzahlKinder)) ?? 0,
+        form: werte.form,
+        kinder: werte.kinder,
         kapitalertraege: haushalt?.kapitalertraege ?? ausEinnahmen,
         einbehalteneKapitalertragsteuer: haushalt?.kapitalertragsteuer ?? 0,
       ),
-      person1: _personenangaben(
-        person(steuerPerson1),
-        lohn(steuerPerson1),
-        rente(steuerPerson1),
-        rentenanpassungenVon(anpassungen.requireValue, steuerPerson1),
-        regelaltersrente(steuerPerson1),
+      person1: q.personenangaben(
+        jahr,
+        q.person(steuerPerson1),
+        steuerPerson1,
+        status: werte.status1,
+        kirchenmitglied: werte.kirche1,
       ),
-      person2: _personenangaben(
-        person(steuerPerson2),
-        lohn(steuerPerson2),
-        rente(steuerPerson2),
-        rentenanpassungenVon(anpassungen.requireValue, steuerPerson2),
-        regelaltersrente(steuerPerson2),
+      person2: q.personenangaben(
+        jahr,
+        q.person(steuerPerson2),
+        steuerPerson2,
+        status: werte.status2,
+        kirchenmitglied: werte.kirche2,
       ),
       belege: [for (final (_, b) in alle) b],
       parameter: satz,
     );
-    // Rechnet alles einmal durch – auch Tarif, Solidaritätszuschlag und Abgabepflicht.
-    if (schaetzung.erstattung.isNaN || schaetzung.abgabefrist.year < jahr) {
-      throw StateError('Die Steuerschätzung für $jahr ergibt keinen Wert');
-    }
-    return AsyncData(
-      Steueruebersicht(
-        schaetzung: schaetzung,
-        namen: ref.watch(personennamenProvider),
-        lohn: (lohn(steuerPerson1), lohn(steuerPerson2)),
-        renten: (rente(steuerPerson1), rente(steuerPerson2)),
-        rentenanpassungen: anpassungen.requireValue,
-        regelaltersrente: (regelaltersrente(steuerPerson1), regelaltersrente(steuerPerson2)),
-        kapitalertraegeAusEinnahmen: ausEinnahmen,
-        kapitalertraegeAnteilig: anteilig,
-        kapitalertraegeEigene: haushalt?.kapitalertraege,
-        parameter: parameter.requireValue,
+    final uebersicht = Steueruebersicht(
+      schaetzung: schaetzung,
+      jahresstand: stand,
+      person2Benutzt: q.person2BenutztIn(jahr, q.person(steuerPerson2)),
+      namen: ref.watch(personennamenProvider),
+      lohn: (q.lohnVon(jahr, steuerPerson1), q.lohnVon(jahr, steuerPerson2)),
+      lohnVorjahr: (q.lohnVon(jahr - 1, steuerPerson1), q.lohnVon(jahr - 1, steuerPerson2)),
+      steuerpersonen: (
+        q.steuerpersonVon(jahr, steuerPerson1),
+        q.steuerpersonVon(jahr, steuerPerson2),
       ),
+      renten: (q.renteVon(steuerPerson1), q.renteVon(steuerPerson2)),
+      rentenanpassungen: q.anpassungen,
+      regelaltersrente: (
+        _Angabenquellen.regelaltersrenteVon(q.person(steuerPerson1)),
+        _Angabenquellen.regelaltersrenteVon(q.person(steuerPerson2)),
+      ),
+      kapitalertraegeAusEinnahmen: ausEinnahmen,
+      kapitalertraegeAnteilig: anteilig,
+      kapitalertraegeEigene: haushalt?.kapitalertraege,
+      parameter: parameter.requireValue,
     );
+    // Rechnet jede Erklärung einmal ganz durch, auch eine, die nicht zählt:
+    // Tarif, Solidaritätszuschlag, Abgabepflicht und Frist. Fehlt ein Parameter,
+    // fällt es hier auf und nicht erst beim Zeichnen.
+    for (final e in schaetzung.erklaerungen) {
+      final pflicht = pruefePflicht(
+        e,
+        grundfreibetragBeschlossen: uebersicht.grundfreibetragBeschlossen,
+      );
+      final frist = abgabefrist(steuerjahr: jahr, lage: pflicht.lage);
+      if (e.erstattung.isNaN || frist != null && frist.year <= jahr) {
+        throw StateError('Die Steuerschätzung für $jahr ergibt keinen Wert');
+      }
+    }
+    return AsyncData(uebersicht);
   } on StateError catch (fehler, spur) {
     // Ein Steuerparameter fehlt in den Einstellungen.
+    return AsyncError(fehler, spur);
+  } on UnsupportedError catch (fehler, spur) {
+    // Ein gespeicherter Betrag ist unendlich und lässt sich nicht runden. Das
+    // betrifft nur dieses Jahr.
     return AsyncError(fehler, spur);
   }
 });
@@ -406,5 +927,11 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
 /// Die Steuerschätzung des gewählten Steuerjahres.
 final steueruebersichtProvider = Provider<AsyncValue<Steueruebersicht>>((ref) {
   final jahr = ref.watch(steuerjahrProvider);
-  return jahr == null ? const AsyncLoading() : ref.watch(steueruebersichtFuerProvider(jahr));
+  if (jahr == null) {
+    // Die Angaben hängen nicht am Jahr und laden schon, während die
+    // Einstellungen noch sagen müssen, welches gemeint ist.
+    ref.watch(_angabenquellenProvider);
+    return const AsyncLoading();
+  }
+  return ref.watch(steueruebersichtFuerProvider(jahr));
 });

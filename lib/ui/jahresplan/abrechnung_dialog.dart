@@ -7,9 +7,9 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/konten/kontensumme.dart';
 import '../design/tokens.dart';
-import '../einstellungen/einstellung_dialoge.dart' show aufzaehlung;
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart' show buchungenProvider;
 import '../haushaltsbuch/konten_anbieter.dart' show kontenProvider, kontoabgleicheProvider;
+import '../widgets/aufzaehlung.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -113,13 +113,15 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
             ),
             id: bisher?.id,
           );
-    } on StateError {
-      // So meldet das Repository einen Posten, der inzwischen gelöscht ist;
-      // der Dialog bleibt offen, damit nichts still verloren geht.
+    } catch (fehler) {
+      // Der Dialog bleibt offen, damit nichts still verloren geht. Mit einem
+      // StateError meldet das Repository einen Posten, der inzwischen gelöscht ist.
       if (mounted) {
         setState(() {
           _speichert = false;
-          _fehler = postenGibtEsNicht;
+          _fehler = fehler is StateError
+              ? postenGibtEsNicht
+              : 'Der einmalige Posten ließ sich nicht speichern. (${fehlerKurz(fehler)})';
         });
         postenfehlerInsBild(_fehlerstelle);
       }
@@ -202,6 +204,7 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
                     errorMaxLines: 3,
                   ),
                   validator: (t) {
+                    if (zahlZuGross(t)) return zahlZuGrossText;
                     final betrag = zahlAusText(t ?? '');
                     if (betrag == null) return 'Betrag angeben, z. B. 180,00';
                     return betrag <= 0 ? 'Betrag muss größer als 0 sein' : null;

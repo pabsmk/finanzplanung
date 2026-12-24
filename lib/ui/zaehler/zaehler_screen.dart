@@ -10,6 +10,7 @@ import '../shell/modulkuerzel.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
+import '../widgets/planjahrfehler.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/zweizeilig.dart';
@@ -126,11 +127,41 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
   Widget build(BuildContext context) {
     return ref.watch(zaehleruebersichtProvider).when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (fehler, _) =>
-              Center(child: Text('Die Zähler konnten nicht geladen werden: $fehler')),
+          error: (fehler, _) => fehler is PlanjahrUnlesbar
+              ? _planjahrseite(fehler)
+              : Center(child: Text('Die Zähler konnten nicht geladen werden: $fehler')),
           data: _inhalt,
         );
   }
+
+  /// Ohne lesbares Planjahr bleibt der Kopf stehen, aber nichts lässt sich
+  /// anlegen; auch Strg+N tut dann nichts.
+  Widget _planjahrseite(PlanjahrUnlesbar fehler) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Modulkuerzel(child: _kopf(null)),
+          const SizedBox(height: Mass.abstand24),
+          Planjahrfehler(fehler: fehler),
+        ],
+      ),
+    );
+  }
+
+  Widget _kopf(VoidCallback? neu) => Modulkopf(
+        titel: 'Zähler & Nebenkosten',
+        untertitel: 'Zähler und Vorräte mit Preisverlauf, Ablesungen, Abrechnungen und '
+            'Nebenkostenabrechnung',
+        aktionen: [
+          FilledButton.icon(
+            onPressed: neu,
+            icon: const Icon(Icons.add, size: 20),
+            label: Text(_bereich.neu),
+          ),
+        ],
+      );
 
   Widget _inhalt(List<ZaehlerMitStand> zaehler) {
     final zeilen = [for (final z in zaehler) z.zeile];
@@ -183,18 +214,7 @@ class _ZaehlerScreenState extends ConsumerState<ZaehlerScreen> {
         children: [
           Modulkuerzel(
             onNeu: neu,
-            child: Modulkopf(
-              titel: 'Zähler & Nebenkosten',
-              untertitel: 'Zähler und Vorräte mit Preisverlauf, Ablesungen, Abrechnungen und '
-                  'Nebenkostenabrechnung',
-              aktionen: [
-                FilledButton.icon(
-                  onPressed: neu,
-                  icon: const Icon(Icons.add, size: 20),
-                  label: Text(_bereich.neu),
-                ),
-              ],
-            ),
+            child: _kopf(neu),
           ),
           const SizedBox(height: Mass.abstand24),
           if (_bereich == _Bereich.nebenkosten)

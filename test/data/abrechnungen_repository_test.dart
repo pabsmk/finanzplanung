@@ -2,6 +2,8 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/abrechnungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/erledigte_termine_repository.dart';
+import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -16,7 +18,7 @@ void main() {
       );
 
   setUp(() {
-    db = AppDatenbank(NativeDatabase.memory());
+    db = AppDatenbank(NativeDatabase.memory(), uhr: () => DateTime(2027, 6, 15, 10));
     repo = AbrechnungenRepository(db);
   });
   tearDown(() => db.close());
@@ -52,6 +54,23 @@ void main() {
     await repo.loeschen(steuer.id);
     liste = await repo.beobachteAbrechnungen().first;
     expect(liste.single.name, 'Nebenkosten');
+  });
+
+  test('speichern gibt die Nummer der Abrechnung zurück, beim Anlegen wie beim Ändern', () async {
+    final erste = await repo.speichern(abrechnung('Steuer', DateTime.utc(2026, 6, 30), 420));
+    final zweite = await repo.speichern(abrechnung('Strom', DateTime.utc(2026, 7, 16), 80));
+    // Eine Nummer größer als die Zahl geänderter Zeilen, damit beides nicht
+    // verwechselt werden kann.
+    expect(zweite, greaterThan(erste));
+    expect(
+      {for (final a in await db.select(db.abrechnungen).get()) a.id: a.name},
+      {erste: 'Steuer', zweite: 'Strom'},
+    );
+
+    expect(
+      await repo.speichern(const AbrechnungenCompanion(betrag: Value(90)), id: zweite),
+      zweite,
+    );
   });
 
   group('uebernehmen', () {
@@ -325,6 +344,29 @@ void main() {
       expect(await zeile(id), vorher);
     });
 
+    test('auch der geplante Betrag muss endlich sein, beim Anlegen, Ändern und Übernehmen',
+        () async {
+      final id = await lege('Nebenkosten', -200);
+      final vorher = await alle();
+
+      for (final wert in [double.nan, double.infinity, double.negativeInfinity]) {
+        final daten = abrechnung('Steuer', DateTime.utc(2027, 6, 10), wert);
+        await expectLater(repo.speichern(daten), throwsArgumentError);
+        await expectLater(repo.speichern(daten, id: id), throwsArgumentError);
+        await expectLater(
+          repo.uebernehmen([abrechnung('Strom', DateTime.utc(2027, 3, 15), -86), daten]),
+          throwsArgumentError,
+        );
+      }
+
+      expect(await alle(), vorher);
+    });
+
+    test('der geplante Betrag behält alle Nachkommastellen', () async {
+      final id = await repo.speichern(abrechnung('Strom', DateTime.utc(2027, 7, 16), 112.40437));
+      expect((await zeile(id)).betrag, 112.40437);
+    });
+
     test('was nicht mitkommt, bleibt stehen', () async {
       final id = await lege('Nebenkosten', -200);
       await repo.alsBezahltAbhaken(id, bezahltAm: DateTime.utc(2026, 12, 5), istBetrag: -238.9);
@@ -416,6 +458,243 @@ void main() {
       expect(anzahl, 1);
       final z = (await alle()).single;
       expect((z.bezahltAm, z.istBetrag), (null, null));
+    });
+  });
+
+  group('loeschen eines Postens zu einem Steuerbescheid', () {
+    final bescheidVom = DateTime.utc(2027, 5, 5);
+
+    /// Ein Posten zur Nachzahlung von 450 €; ohne [bezahltAm] unbezahlt.
+    Future<int> steuerposten({
+      double betrag = -450,
+      DateTime? bezahltAm,
+      double? istBetrag,
+      DateTime? faelligAm,
+      bool beruecksichtigen = true,
+    }) =>
+        repo.speichern(AbrechnungenCompanion(
+          name: const Value('Steuernachzahlung 2026 – Petra'),
+          faelligAm: Value(faelligAm ?? DateTime.utc(2027, 6, 10)),
+          betrag: Value(betrag),
+          bezahltAm: Value(bezahltAm),
+          istBetrag: Value(istBetrag),
+          beruecksichtigen: Value(beruecksichtigen),
+        ));
+
+    Future<void> erklaerung(
+      int? abrechnungId, {
+      int jahr = 2026,
+      String person = 'Gemeinsam',
+      double? ergebnis = -450,
+      DateTime? vom,
+      bool ohneBescheid = false,
+    }) =>
+        db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+              steuerjahr: jahr,
+              person: person,
+              abgegebenAm: Value(DateTime.utc(2027, 3, 1)),
+              bescheidVom: Value(ohneBescheid ? null : vom ?? bescheidVom),
+              bescheidErgebnis: Value(ergebnis),
+              abrechnungId: Value(abrechnungId),
+              notiz: const Value('Per ELSTER'),
+            ));
+
+    Future<List<SteuererklaerungZeile>> erklaerungen() => db.select(db.steuererklaerungen).get();
+
+    Future<List<ErledigterTerminZeile>> haken() => db.select(db.erledigteTermine).get();
+
+    final bezahlt = DateTime.utc(2027, 6, 8);
+
+    test('leert nur den Verweis; Bescheid und andere Erklärungen bleiben', () async {
+      final id = await steuerposten();
+      final anderer = await lege('Steuererstattung 2026', 120);
+      await erklaerung(id, person: 'Person 1');
+      await erklaerung(anderer, person: 'Person 2', ergebnis: 120);
+      final vorher = await erklaerungen();
+
+      await repo.loeschen(id);
+
+      expect(await erklaerungen(), [
+        vorher[0].copyWith(abrechnungId: const Value(null)),
+        vorher[1],
+      ]);
+      expect((await alle()).map((a) => a.id), [anderer]);
+      expect(await haken(), isEmpty);
+    });
+
+    for (final (person, kennung) in [
+      ('Gemeinsam', '2026'),
+      ('Person 1', '2026/1'),
+      ('Person 2', '2026/2'),
+    ]) {
+      test('war er bezahlt, bleibt der Haken an der Nachzahlung – $person', () async {
+        final id = await steuerposten(bezahltAm: bezahlt);
+        await erklaerung(id, person: person);
+
+        await repo.loeschen(id);
+
+        final z = (await haken()).single;
+        expect((z.art, z.kennung, z.anlass), ('steuernachzahlung', kennung, '2027-05-05'));
+        expect(z.erledigtAm, bezahlt);
+        expect((z.bezeichnung, z.bereich, z.notiz),
+            ('Steuernachzahlung 2026 – Petra', 'Steuer', ''));
+        expect((await erklaerungen()).single.abrechnungId, isNull);
+        expect(await alle(), isEmpty);
+      });
+    }
+
+    test('der Haken lässt sich wie jeder andere finden und zurücknehmen', () async {
+      final id = await steuerposten(bezahltAm: bezahlt);
+      await erklaerung(id);
+      await repo.loeschen(id);
+
+      final termine = ErledigteTermineRepository(db);
+      const schluessel =
+          (art: Terminart.steuernachzahlung, kennung: '2026', anlass: '2027-05-05');
+      expect(await termine.finde(schluessel), isNotNull);
+      expect(await termine.zuruecknehmenSchluessel(schluessel), isNotNull);
+      expect(await haken(), isEmpty);
+    });
+
+    // Bezahlt zählt der Betrag, nicht der Tag: Auch eine späte Zahlung deckt.
+    for (final (name, betrag, ist, faellig, gedeckt) in [
+      ('mehr gezahlt', -450.0, -460.0, null, true),
+      ('ein Cent zu wenig gezahlt', -450.0, -449.99, null, false),
+      ('genug gezahlt bei kleinerem Plan', -300.0, -450.0, null, true),
+      ('zu kleiner Posten wie geplant gezahlt', -300.0, null, null, false),
+      ('erst nach dem Zahltag fällig', -450.0, null, DateTime.utc(2027, 6, 30), true),
+      ('eine Gutschrift', 450.0, null, null, false),
+    ]) {
+      test('$name: ${gedeckt ? 'Haken' : 'kein Haken'}', () async {
+        final id = await steuerposten(
+            betrag: betrag, bezahltAm: bezahlt, istBetrag: ist, faelligAm: faellig);
+        await erklaerung(id);
+
+        await repo.loeschen(id);
+
+        expect(await haken(), hasLength(gedeckt ? 1 : 0));
+        expect((await erklaerungen()).single.abrechnungId, isNull);
+        expect(await alle(), isEmpty);
+      });
+    }
+
+    for (final (name, jahr, person, ergebnis, ohneBescheid) in [
+      ('ein Jahr ohne Steuertermine', 2025, 'Gemeinsam', -450.0, false),
+      ('eine Erstattung', 2026, 'Gemeinsam', 450.0, false),
+      ('ein Ergebnis von 0', 2026, 'Gemeinsam', 0.0, false),
+      ('kein Ergebnis', 2026, 'Gemeinsam', null, false),
+      ('kein Bescheid', 2026, 'Gemeinsam', -450.0, true),
+      ('eine unbekannte Person', 2026, 'Person 3', -450.0, false),
+      ('ein unendliches Ergebnis', 2026, 'Gemeinsam', double.negativeInfinity, false),
+    ]) {
+      test('$name: kein Haken, der Posten ist trotzdem weg', () async {
+        final id = await steuerposten(bezahltAm: bezahlt);
+        await erklaerung(id,
+            jahr: jahr, person: person, ergebnis: ergebnis, ohneBescheid: ohneBescheid);
+
+        await repo.loeschen(id);
+
+        expect(await haken(), isEmpty);
+        expect((await erklaerungen()).single.abrechnungId, isNull);
+        expect(await alle(), isEmpty);
+      });
+    }
+
+    test('bezahlt zählt auch ein Posten, der im Plan nicht berücksichtigt ist', () async {
+      final id = await steuerposten(bezahltAm: bezahlt, beruecksichtigen: false);
+      await erklaerung(id);
+      await repo.loeschen(id);
+      expect([for (final z in await haken()) (z.kennung, z.erledigtAm)], [('2026', bezahlt)]);
+    });
+
+    test('verweisen zwei Erklärungen auf den Posten, bekommt jede ihren Haken', () async {
+      final id = await steuerposten(bezahltAm: bezahlt);
+      await erklaerung(id, person: 'Person 1');
+      await erklaerung(id, person: 'Person 2');
+      await repo.loeschen(id);
+      expect([for (final z in await haken()) z.kennung], unorderedEquals(['2026/1', '2026/2']));
+      expect([for (final e in await erklaerungen()) e.abrechnungId], [null, null]);
+    });
+
+    test('unbezahlt entsteht kein Haken, auch wenn der Posten die Nachzahlung deckte', () async {
+      final id = await steuerposten();
+      await erklaerung(id);
+      await repo.loeschen(id);
+      expect(await haken(), isEmpty);
+    });
+
+    test('ein bezahlter Posten ohne Erklärung hinterlässt keinen Haken', () async {
+      final id = await steuerposten(bezahltAm: bezahlt);
+      await erklaerung(null);
+      await repo.loeschen(id);
+      expect(await haken(), isEmpty);
+    });
+
+    test('ein vorhandener Haken bleibt unverändert, einer zum früheren Bescheid steht daneben',
+        () async {
+      final termine = ErledigteTermineRepository(db);
+      Future<void> hake(String anlass) => termine.abhaken(
+            schluessel: (art: Terminart.steuernachzahlung, kennung: '2026', anlass: anlass),
+            erledigtAm: DateTime.utc(2027, 6, 1),
+            notiz: 'überwiesen',
+            bezeichnung: 'Steuernachzahlung 2026 (450,00 €)',
+            bereich: 'Steuer',
+          );
+      final id = await steuerposten(bezahltAm: bezahlt);
+      await erklaerung(id);
+      await hake('2027-05-05');
+      final vorher = await haken();
+
+      await repo.loeschen(id);
+      expect(await haken(), vorher);
+
+      // Ein geänderter Bescheid ist ein neuer Anlass.
+      final neu = await steuerposten(bezahltAm: bezahlt);
+      await erklaerung(neu, jahr: 2027, vom: DateTime.utc(2028, 5, 5));
+      await termine.abhaken(
+        schluessel: (art: Terminart.steuernachzahlung, kennung: '2027', anlass: '2028-03-01'),
+        erledigtAm: DateTime.utc(2028, 3, 20),
+        bezeichnung: 'Steuernachzahlung 2027 (300,00 €)',
+        bereich: 'Steuer',
+      );
+      await repo.loeschen(neu);
+      expect(
+        [for (final z in await haken()) if (z.kennung == '2027') z.anlass],
+        ['2028-03-01', '2028-05-05'],
+      );
+    });
+
+    for (final (name, wann, tabelle) in [
+      ('das Leeren des Verweises', 'UPDATE', 'steuererklaerungen'),
+      ('der Haken', 'INSERT', 'erledigte_termine'),
+      ('das Löschen des Postens', 'DELETE', 'abrechnungen'),
+    ]) {
+      test('scheitert $name, bleibt alles wie vorher', () async {
+        final id = await steuerposten(bezahltAm: bezahlt);
+        await erklaerung(id);
+        final vorher = (await alle(), await erklaerungen());
+        await db.customStatement('CREATE TRIGGER stoerung BEFORE $wann ON $tabelle '
+            "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+        await expectLater(
+          repo.loeschen(id),
+          throwsA(predicate((e) => '$e'.contains('gestört'))),
+        );
+
+        expect(await alle(), vorher.$1);
+        expect(await erklaerungen(), vorher.$2);
+        expect(await haken(), isEmpty);
+      });
+    }
+
+    test('einen Posten, den es nicht gibt, zu löschen leert nur den Verweis auf ihn', () async {
+      final id = await steuerposten(bezahltAm: bezahlt);
+      await erklaerung(id + 1);
+      final vorher = await alle();
+      await repo.loeschen(id + 1);
+      expect(await alle(), vorher);
+      expect((await erklaerungen()).single.abrechnungId, isNull);
+      expect(await haken(), isEmpty);
     });
   });
 

@@ -3,15 +3,19 @@ import 'dart:async';
 import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/jahresabschluss/abrechnungen_uebernehmen_dialog.dart';
 import 'package:finanzplanung/ui/jahresplan/jahresplan_anbieter.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
+import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bescheid_daten.dart';
 import 'test_app.dart';
 
 const _titel = 'Einmalige Posten ins Jahr 2027 übernehmen';
@@ -34,6 +38,9 @@ AbrechnungenCompanion _abrechnung(
       bezahltAm: Value(bezahltAm),
       istBetrag: Value(istBetrag),
     );
+
+/// Für Dialoge ohne Datenbank: Kein Posten gehört zu einem Steuerbescheid.
+final _ohneSteuerposten = steuerpostenProvider.overrideWithValue(const AsyncData({}));
 
 /// Die Lage aus dem Figma-Entwurf: eine „Strom“ steht schon für 2027 im Plan.
 Future<void> _vorschlaege(AppDatenbank db) async {
@@ -190,6 +197,57 @@ void main() {
     await beendeApp(tester);
   });
 
+  /// Verknüpft „Einkommensteuer 2025“ mit einem Steuerbescheid.
+  Future<void> steuerpostenVerknuepfen(AppDatenbank db) async {
+    final posten = await (db.select(db.abrechnungen)
+          ..where((a) => a.name.equals('Einkommensteuer 2025')))
+        .getSingle();
+    await bescheid(db, Belegperson.gemeinsam, 1045.3, jahr: 2025, postenId: posten.id);
+  }
+
+  testWidgets('ein Posten zu einem Steuerbescheid fehlt, auch beim nächsten Öffnen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _vorschlaege);
+    // Ohne Verknüpfung ist es ein Posten wie jeder andere.
+    await _oeffnen(tester);
+    expect(find.text(_steuerZeile), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() => steuerpostenVerknuepfen(db));
+    await tester.pumpAndSettle();
+    await _oeffnen(tester);
+    expect(find.text(_steuerZeile), findsNothing);
+    expect(find.text(_stromZeile), findsOneWidget);
+    expect(find.text('2 von 4 ausgewählt'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Steuerposten laden noch oder sind nicht lesbar: Kreis und Fehler',
+      (tester) async {
+    for (final (stand, kreis, fehler) in [
+      (const AsyncLoading<Set<int>>(), findsOneWidget, findsNothing),
+      (AsyncError<Set<int>>('kaputt', StackTrace.empty), findsNothing, findsOneWidget),
+    ]) {
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          abrechnungenProvider.overrideWith((ref) => Stream.value(const [])),
+          steuerpostenProvider.overrideWithValue(stand),
+        ],
+        child: const MaterialApp(home: AbrechnungenUebernehmenDialog(jahr: 2026)),
+      ));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), kreis);
+      expect(
+        find.text('Die einmaligen Posten konnten nicht gelesen werden: kaputt'),
+        fehler,
+      );
+      expect(_uebernehmen(tester).onPressed, isNull);
+    }
+  });
+
   testWidgets('Ankreuzen zählt mit; ohne Auswahl ist „Übernehmen“ gesperrt', (tester) async {
     await starteApp(tester, vorbereiten: _vorschlaege);
     await _oeffnen(tester);
@@ -232,6 +290,54 @@ void main() {
     await tester.tap(_kaestchen(_stromZeile));
     await tester.pump();
     expect(find.text('Betrag angeben, z. B. 180,00'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein zu großer Betrag meldet seine Zeile und wird nicht eingetragen',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _vorschlaege);
+    await _oeffnen(tester);
+    final vorher = await _alle(tester, db);
+    for (final zahl in ['1${'0' * 15}', '9' * 307, '9' * 320]) {
+      await tester.enterText(_betrag(_stromZeile), zahl);
+      await tester.tap(find.text('Übernehmen'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: _zeile(_stromZeile), matching: find.text('Die Zahl ist zu groß')),
+        findsOneWidget,
+      );
+    }
+    expect(await _alle(tester, db), vorher);
+
+    await tester.enterText(_betrag(_stromZeile), '999.999.999.999.999');
+    await tester.tap(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+    expect(find.text(_titel), findsNothing);
+    expect(
+      [for (final a in await _alle(tester, db)) a.betrag],
+      contains(-999999999999999),
+    );
+    await beendeApp(tester);
+  });
+
+  testWidgets('jede Meldung unter dem schmalen Betragsfeld ist ganz zu lesen', (tester) async {
+    await starteApp(tester, vorbereiten: _vorschlaege);
+    await _oeffnen(tester);
+    for (final (eingabe, meldung) in [
+      ('1${'0' * 15}', 'Die Zahl ist zu groß'),
+      ('', 'Betrag angeben, z. B. 180,00'),
+      ('0', 'Betrag muss größer als 0 sein'),
+    ]) {
+      await tester.enterText(_betrag(_stromZeile), eingabe);
+      await tester.tap(find.text('Übernehmen'));
+      await tester.pumpAndSettle();
+      final text = find.descendant(of: _zeile(_stromZeile), matching: find.text(meldung));
+      expect(
+        tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+        isFalse,
+        reason: meldung,
+      );
+    }
     await beendeApp(tester);
   });
 
@@ -495,7 +601,10 @@ void main() {
     final quelle = StreamController<List<AbrechnungZeile>>();
     addTearDown(quelle.close);
     await tester.pumpWidget(ProviderScope(
-      overrides: [abrechnungenProvider.overrideWith((ref) => quelle.stream)],
+      overrides: [
+        abrechnungenProvider.overrideWith((ref) => quelle.stream),
+        _ohneSteuerposten,
+      ],
       child: const MaterialApp(home: AbrechnungenUebernehmenDialog(jahr: 2026)),
     ));
     await tester.pump();
@@ -512,7 +621,10 @@ void main() {
 
   testWidgets('lassen sich die Posten nicht lesen, sagt der Dialog das', (tester) async {
     await tester.pumpWidget(ProviderScope(
-      overrides: [abrechnungenProvider.overrideWith((ref) => Stream.error('kaputt'))],
+      overrides: [
+        abrechnungenProvider.overrideWith((ref) => Stream.error('kaputt')),
+        _ohneSteuerposten,
+      ],
       child: const MaterialApp(home: AbrechnungenUebernehmenDialog(jahr: 2026)),
     ));
     await tester.pumpAndSettle();
@@ -527,6 +639,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
       overrides: [
+        _ohneSteuerposten,
         abrechnungenProvider.overrideWith((ref) => Stream.value([
               AbrechnungZeile(
                 id: 1,

@@ -187,7 +187,7 @@ String parameterZahl(double wert, Parametereinheit einheit) =>
 /// Alle Parameter nach Bezeichnung mit ihrem Stand für [jahr].
 final parameteruebersichtFuerProvider =
     Provider.family<AsyncValue<List<ParameterStand>>, int>((ref, jahr) {
-  final zeilen = ref.watch(_parameterzeilenProvider);
+  final zeilen = ref.watch(parameterzeilenProvider);
   final lieferungen = ref.watch(parameterlieferungenProvider);
   if (zeilen.hasError) return AsyncError(zeilen.error!, zeilen.stackTrace!);
   if (!zeilen.hasValue) return const AsyncLoading();
@@ -220,12 +220,18 @@ final parameteruebersichtFuerProvider =
   ]);
 });
 
-/// Alle Parameter nach Bezeichnung mit ihrem Stand für das Planjahr.
+/// Alle Parameter nach Bezeichnung mit ihrem Stand für das Planjahr. Ohne
+/// lesbares Planjahr ein Fehler – sonst lüden sie ohne Ende.
 final parameteruebersichtProvider = Provider<AsyncValue<List<ParameterStand>>>((ref) {
+  final einstellungen = ref.watch(einstellungenProvider);
   final planjahr = ref.watch(planjahrProvider);
-  return planjahr == null
-      ? const AsyncLoading()
-      : ref.watch(parameteruebersichtFuerProvider(planjahr));
+  final offen = nochNicht<List<ParameterStand>>([einstellungen]);
+  if (offen != null) return offen;
+  if (planjahr == null) {
+    final wert = einstellungen.requireValue[Einstellung.planjahr.schluessel];
+    return AsyncError(PlanjahrUnlesbar(wert), StackTrace.current);
+  }
+  return ref.watch(parameteruebersichtFuerProvider(planjahr));
 });
 
 /// Die Parameter, mit denen ein Jahr gerechnet wird.
@@ -236,6 +242,7 @@ class Parameterjahr {
     required this.anzahl,
     required this.ohneStand,
     required this.vorlaeufig,
+    this.zuletztBeschlossen = const {},
   });
 
   final Parametersatz satz;
@@ -253,13 +260,19 @@ class Parameterjahr {
 
   /// Wie viele Stände des gerechneten Jahres noch vorläufig sind.
   final int vorlaeufig;
+
+  /// Zu jedem Schlüssel, der mit einem vorläufigen Wert rechnet, der jüngste
+  /// frühere Wert, der nicht vorläufig ist; ohne einen solchen fehlt der
+  /// Schlüssel. Anders als [vorlaeufig] zählt hier auch ein vorläufiger Wert
+  /// eines früheren Jahres, der weiter gilt.
+  final Map<String, double> zuletztBeschlossen;
 }
 
 /// Die Parameter für ein beliebiges Jahr. Je Parameter gilt der jüngste
 /// Stand, der nicht nach dem Jahr liegt; gibt es noch keinen, der früheste
 /// spätere – so lässt sich auch ein Jahr vor dem ersten Stand rechnen.
 final parameterjahrProvider = Provider.family<AsyncValue<Parameterjahr>, int>((ref, jahr) {
-  final zeilen = ref.watch(_parameterzeilenProvider);
+  final zeilen = ref.watch(parameterzeilenProvider);
   final lieferungen = ref.watch(parameterlieferungenProvider);
   if (zeilen.hasError) return AsyncError(zeilen.error!, zeilen.stackTrace!);
   if (!zeilen.hasValue) return const AsyncLoading();
@@ -284,19 +297,42 @@ final parameterjahrProvider = Provider.family<AsyncValue<Parameterjahr>, int>((r
     anzahl: sachlich.length,
     ohneStand: sachlich.difference({for (final z in imJahr) z.schluessel}).length,
     vorlaeufig: _vorlaeufig(imJahr, lieferungen),
+    zuletztBeschlossen: _zuletztBeschlossen(gewaehlt.values, zeilen.requireValue, lieferungen),
   ));
 });
 
-int _vorlaeufig(List<ParameterwertZeile> zeilen, List<Parameterlieferung> lieferungen) => zeilen
-    .where((z) =>
-        herkunft(
-          schluessel: z.schluessel,
-          jahr: z.gueltigAbJahr,
-          wert: z.wert,
-          lieferungen: lieferungen,
-        ) ==
-        Parameterherkunft.vorlaeufig)
-    .length;
+bool _istVorlaeufig(ParameterwertZeile z, List<Parameterlieferung> lieferungen) =>
+    herkunft(
+      schluessel: z.schluessel,
+      jahr: z.gueltigAbJahr,
+      wert: z.wert,
+      lieferungen: lieferungen,
+    ) ==
+    Parameterherkunft.vorlaeufig;
+
+int _vorlaeufig(List<ParameterwertZeile> zeilen, List<Parameterlieferung> lieferungen) =>
+    zeilen.where((z) => _istVorlaeufig(z, lieferungen)).length;
+
+/// Je vorläufigem Stand aus [gewaehlt] der jüngste frühere aus [alle], der
+/// nicht vorläufig ist.
+Map<String, double> _zuletztBeschlossen(
+  Iterable<ParameterwertZeile> gewaehlt,
+  List<ParameterwertZeile> alle,
+  List<Parameterlieferung> lieferungen,
+) {
+  final beschlossen = <String, double>{};
+  for (final g in gewaehlt) {
+    if (!_istVorlaeufig(g, lieferungen)) continue;
+    ParameterwertZeile? juengster;
+    for (final z in alle) {
+      if (z.schluessel != g.schluessel || z.gueltigAbJahr >= g.gueltigAbJahr) continue;
+      if (juengster != null && z.gueltigAbJahr < juengster.gueltigAbJahr) continue;
+      if (!_istVorlaeufig(z, lieferungen)) juengster = z;
+    }
+    if (juengster != null) beschlossen[g.schluessel] = juengster.wert;
+  }
+  return beschlossen;
+}
 
 /// Die Zusatzzeile „Parameter Stand …“ in Steuer, Rente und Zuschüsse für
 /// das gerechnete [jahr].
@@ -312,7 +348,7 @@ String parameterZusatz(int jahr, Parameterjahr p) => switch (p) {
 /// lesen sind – für Leser außerhalb der Einstellungen „kein Befund“.
 final parameterjahresstandProvider =
     Provider.family<({int anzahl, int vorlaeufig})?, int>((ref, jahr) {
-  final zeilen = ref.watch(_parameterzeilenProvider);
+  final zeilen = ref.watch(parameterzeilenProvider);
   final lieferungen = ref.watch(parameterlieferungenProvider);
   // Ein Strom behält beim Neuladen den alten Wert – der gehörte womöglich zu
   // einer anderen Datenbank.
@@ -328,7 +364,7 @@ final parameterjahresstandProvider =
 /// die Werte neu geladen werden.
 final parameterjahresuebersichtProvider =
     Provider.family<AsyncValue<Parameterjahresuebersicht>, int>((ref, jahr) {
-  final zeilen = ref.watch(_parameterzeilenProvider);
+  final zeilen = ref.watch(parameterzeilenProvider);
   final lieferungen = ref.watch(parameterlieferungenProvider);
   if (zeilen.hasError) return AsyncError(zeilen.error!, zeilen.stackTrace!);
   if (zeilen.isLoading || !zeilen.hasValue) return const AsyncLoading();
@@ -342,6 +378,7 @@ final parameterjahresuebersichtProvider =
   ));
 });
 
-final _parameterzeilenProvider = StreamProvider<List<ParameterwertZeile>>(
+/// Alle gespeicherten Stände aller Parameter.
+final parameterzeilenProvider = StreamProvider<List<ParameterwertZeile>>(
   (ref) => ref.watch(einstellungenRepositoryProvider).beobachteParameter(),
 );

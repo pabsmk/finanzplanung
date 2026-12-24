@@ -41,7 +41,8 @@ class PostenMitStand {
 final postenRepositoryProvider =
     Provider<PostenRepository>((ref) => PostenRepository(ref.watch(datenbankProvider)));
 
-final _postenProvider = StreamProvider.family<List<Posten>, Postenart>(
+/// Die gespeicherten Einnahmen bzw. Ausgaben ohne ihren Betragsverlauf.
+final postenzeilenProvider = StreamProvider.family<List<Posten>, Postenart>(
   (ref, art) => ref.watch(postenRepositoryProvider).beobachte(art),
 );
 
@@ -54,7 +55,7 @@ final betragsstaendeProvider = StreamProvider.family<Map<int, List<Stand<double>
 /// Nur hier werden Posten zerlegt; alle anderen Leser rechnen damit.
 final postenuebersichtProvider =
     Provider.family<AsyncValue<List<PostenMitStand>>, Postenart>((ref, art) {
-  final posten = ref.watch(_postenProvider(art));
+  final posten = ref.watch(postenzeilenProvider(art));
   final staende = ref.watch(betragsstaendeProvider(art));
   final intervalle = ref.watch(intervalleProvider);
   final stichtag = ref.watch(stichtagProvider);

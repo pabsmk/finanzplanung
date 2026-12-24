@@ -9,24 +9,74 @@ import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/jahresabschluss_repository.dart';
 import 'package:finanzplanung/data/nebenkosten_repository.dart';
+import 'package:finanzplanung/data/posten_repository.dart';
+import 'package:finanzplanung/data/steuer_repository.dart';
+import 'package:finanzplanung/data/steuererklaerungen_repository.dart'
+    show SteuererklaerungenRepository;
 import 'package:finanzplanung/data/vermoegen_repository.dart';
 import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/jahresabschluss/jahresabschluss.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
+import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
+import 'package:finanzplanung/ui/posten/posten_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
 import 'package:finanzplanung/ui/versicherungen/versicherungen_anbieter.dart';
 import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
+import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable, ProviderOrFamily;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../data/steuererwartung_daten.dart';
+import 'bescheid_daten.dart';
 import 'mappe_daten.dart';
+
+/// Eine Quelle, deren Strom sich anhalten lässt: Solange sie [haengt], bringt
+/// jedes Neuladen nichts.
+class _Quelle {
+  bool haengt = false;
+
+  Stream<T> strom<T>(Stream<T> echt) => haengt ? StreamController<T>().stream : echt;
+}
+
+/// Hält einen der Ströme an, die das Modul Steuer nur für sich liest.
+class _SteuerRepository extends SteuerRepository {
+  _SteuerRepository(super.db, this.quelle, this.name);
+
+  final _Quelle quelle;
+  final String name;
+
+  Stream<T> _von<T>(String strom, Stream<T> echt) => strom == name ? quelle.strom(echt) : echt;
+
+  @override
+  Stream<List<SteuerbelegZeile>> beobachteBelege() => _von('Belege', super.beobachteBelege());
+
+  @override
+  Stream<List<SteuerangabenZeile>> beobachteAngaben() => _von('Lohn', super.beobachteAngaben());
+
+  @override
+  Stream<List<SteuerpersonZeile>> beobachteSteuerpersonen() =>
+      _von('Angaben je Person', super.beobachteSteuerpersonen());
+
+  @override
+  Stream<List<SteuerjahrZeile>> beobachteSteuerjahre() =>
+      _von('Kapitalbeträge', super.beobachteSteuerjahre());
+
+  @override
+  Stream<List<SteuerhaushaltZeile>> beobachteHaushalte() =>
+      _von('Haushalt', super.beobachteHaushalte());
+
+  @override
+  Stream<List<RentenangabenZeile>> beobachteRentenangaben() =>
+      _von('Renten', super.beobachteRentenangaben());
+}
 
 void main() {
   late AppDatenbank db;
@@ -100,6 +150,389 @@ void main() {
     ));
   }
 
+  group('Steuer', () {
+    test('ohne Bescheid: das erwartete Ergebnis, ungerundet in Zeile und Vorlage', () async {
+      await eineErklaerung(db);
+      anbieter(DateTime.utc(2027, 2, 14));
+      final v = await vorlage();
+      final uebersicht = await sobald(steueruebersichtFuerProvider(2026), (u) => u.hasValue);
+      final erstattung = uebersicht.requireValue.schaetzung.erstattung;
+      expect(v.abschluss.steuerErgebnis, erstattung);
+      expect((v.steuer.betrag, v.steuer.stand), (erstattung, Ergebnisstand.vorlaeufig));
+      expect(v.steuerErwartung.personen, [Belegperson.gemeinsam]);
+      expect(v.steuerErwartung.sicher, isTrue);
+    });
+
+    test('ein Betrag von Hand im Archiv wird im Abschluss nicht zur Schätzung', () async {
+      await eineErklaerung(db);
+      for (final (betrag, vorlaeufig) in [(500.0, null), (500.0, false), (null, false)]) {
+        await db.into(db.jahre).insertOnConflictUpdate(JahreCompanion.insert(
+              jahr: const Value(2026),
+              einnahmen: 1,
+              ausgaben: 2,
+              gesamtvermoegen: 3,
+              schulden: 4,
+              steuerErgebnis: Value(betrag),
+              steuerVorlaeufig: Value(vorlaeufig),
+            ));
+        anbieter(DateTime.utc(2027, 6, 1));
+        final v = await vorlage();
+        final uebersicht = await sobald(steueruebersichtFuerProvider(2026), (u) => u.hasValue);
+        final erstattung = uebersicht.requireValue.schaetzung.erstattung;
+        expect(erstattung, isNot(anyOf(500, 0)));
+        expect(
+          (v.steuer.betrag, v.steuer.stand, v.steuer.hilfe),
+          (
+            erstattung,
+            Ergebnisstand.vorlaeufig,
+            'Schätzung aus dem Modul Steuer · Nachzahlung mit Minus',
+          ),
+          reason: '$betrag, $vorlaeufig',
+        );
+        container!.dispose();
+      }
+      container = null;
+    });
+
+    test('neben einem Betrag von Hand zählen der Bescheid und die Schätzung der anderen', () async {
+      await zweiErklaerungen(db);
+      await bescheid(db, Belegperson.person1, 500.1);
+      anbieter(DateTime.utc(2027, 6, 1));
+      final ohneZeile = (await vorlage()).steuer.betrag;
+      container!.dispose();
+      await db.into(db.jahre).insert(JahreCompanion.insert(
+            jahr: const Value(2026),
+            einnahmen: 1,
+            ausgaben: 2,
+            gesamtvermoegen: 3,
+            schulden: 4,
+            steuerErgebnis: const Value(7000),
+            steuerVorlaeufig: const Value(false),
+          ));
+      anbieter(DateTime.utc(2027, 6, 1));
+      expect((await vorlage()).steuer.betrag, ohneZeile);
+      expect(ohneZeile, isNot(500.1));
+    });
+
+    test('Bescheide ohne Einkünfte: einer von zweien steht da, alle gelten in der Zeile',
+        () async {
+      await zweiErklaerungen(db);
+      await db.delete(db.steuerangaben).go();
+      await bescheid(db, Belegperson.person1, 380.05);
+      anbieter(DateTime.utc(2027, 6, 1));
+      var v = await vorlage();
+      expect((v.steuer.betrag, v.steuer.stand), (380.05, Ergebnisstand.vorlaeufig));
+      expect(
+        v.steuer.hilfe,
+        '1 von 2 Bescheiden eingetragen, der Rest geschätzt · Nachzahlung mit Minus',
+      );
+      container!.dispose();
+      await bescheid(db, Belegperson.person2, 20);
+      anbieter(DateTime.utc(2027, 6, 1));
+      v = await vorlage();
+      expect((v.steuer.betrag, v.steuer.gesperrt), (400.05, true));
+      expect(
+        await sobald(jahresabschlussProvider, (a) => a.value?.steuerErgebnis != null),
+        isA<AsyncData<Jahresabschluss>>()
+            .having((a) => a.value.steuerErgebnis, 'steuerErgebnis', 400.05),
+      );
+    });
+
+    group('ohne Lohn und Rente nennen Startseite, Jahreswert und Vorlage dasselbe:', () {
+      /// Der Betrag der Startseite, der laufenden Zeile und der Vorlage.
+      Future<(double?, double?, double?)> betraege() async {
+        anbieter(DateTime.utc(2027, 6, 1));
+        final v = await vorlage();
+        final start = await sobald(dashboardProvider, (d) => d.hasValue && !d.isLoading);
+        final werte =
+            (start.requireValue.steuer?.ergebnis, v.abschluss.steuerErgebnis, v.steuer.betrag);
+        container!.dispose();
+        container = null;
+        return werte;
+      }
+
+      Future<void> nurLohnersatz(Belegperson person) async {
+        await db.delete(db.steuerangaben).go();
+        await db.into(db.steuerpersonen).insert(SteuerpersonenCompanion.insert(
+              steuerjahr: 2026,
+              person: person.bezeichnung,
+              lohnersatz: const Value(9000),
+            ));
+      }
+
+      test('vor der Abgabe nichts, danach die festgehaltene Schätzung', () async {
+        await eineErklaerung(db);
+        await nurLohnersatz(Belegperson.person1);
+        expect(await betraege(), (null, null, null));
+
+        await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+              steuerjahr: 2026,
+              person: Belegperson.gemeinsam.bezeichnung,
+              abgegebenAm: Value(DateTime.utc(2027, 3, 1)),
+              schaetzungAm: Value(DateTime.utc(2027, 3, 1)),
+              schaetzungErgebnis: const Value(200),
+              schaetzungZve: const Value(0),
+              schaetzungEinkommensteuer: const Value(0),
+              schaetzungSoli: const Value(0),
+              schaetzungKirchensteuer: const Value(0),
+              schaetzungAbgeltungsteuer: const Value(500),
+              schaetzungBereitsGezahlt: const Value(0),
+              schaetzungVorlaeufig: const Value(false),
+            ));
+        expect(await betraege(), (200, 200, 200));
+      });
+
+      test('nach dem ersten von zwei Bescheiden', () async {
+        await zweiErklaerungen(db);
+        await nurLohnersatz(Belegperson.person1);
+        await db.into(db.steuerpersonen).insert(SteuerpersonenCompanion.insert(
+              steuerjahr: 2026,
+              person: Belegperson.person2.bezeichnung,
+              lohnersatz: const Value(9000),
+            ));
+        await bescheid(db, Belegperson.person1, 200);
+        expect(await betraege(), (200, 200, 200));
+      });
+    });
+
+    test('ein unendlicher Bescheid steht nirgends als Betrag', () async {
+      await eineErklaerung(db);
+      await bescheid(db, Belegperson.gemeinsam, double.infinity);
+      anbieter(DateTime.utc(2027, 6, 1));
+      final abschluss = await sobald(jahresabschlussProvider, (a) => a.hasValue && !a.isLoading);
+      await sobald(erwartetesSteuerergebnisProvider(2026), (e) => e.hasError);
+      expect(abschluss.requireValue.steuerErgebnis, isNull);
+      expect(container!.read(jahresabschlussProvider).requireValue.steuerErgebnis, isNull);
+      final v = await sobald(abschlussvorlageProvider, (v) => v.hasError || v.hasValue);
+      expect(v.error, isA<UnsupportedError>());
+    });
+
+    test('alle Bescheide: Summe, festgehaltene Schätzung und die laufende Zeile', () async {
+      await zweiErklaerungen(db);
+      await bescheid(db, Belegperson.person1, 500.1, schaetzung: 480);
+      await bescheid(db, Belegperson.person2, -120.05, schaetzung: -80);
+      anbieter(DateTime.utc(2027, 6, 1));
+      final v = await vorlage();
+      expect((v.steuer.betrag, v.steuer.schaetzung, v.steuer.gesperrt), (380.05, 400.0, true));
+      expect(v.abschluss.steuerErgebnis, closeTo(380.05, 0.001));
+
+      final z = abschlusszeile(
+        v,
+        Abschlusseingabe(
+          quelle: Archivquelle.plan,
+          einnahmen: 0,
+          ausgaben: 0,
+          steuer: v.steuer.betrag,
+          steuerStand: v.steuer.stand,
+          nebenkostenStand: Ergebnisstand.entfaellt,
+        ),
+      );
+      expect((z.steuerErgebnis.value, z.steuerSchaetzung.value, z.steuerVorlaeufig.value),
+          (380.05, 400.0, false));
+    });
+
+    group('lädt eine Quelle neu, bleibt der letzte Stand stehen:', () {
+      ProviderContainer mitQuelle(_Quelle quelle, Object ziel) {
+        final repo = PostenRepository(db);
+        return anbieter(DateTime.utc(2027, 6, 1), dazu: [
+          if (ziel is String)
+            steuerRepositoryProvider.overrideWith((ref) => _SteuerRepository(db, quelle, ziel)),
+          if (ziel == steuererklaerungenProvider)
+            steuererklaerungenProvider.overrideWith(
+              (ref) => quelle.strom(SteuererklaerungenRepository(db).beobachte()),
+            ),
+          if (ziel == einstellungenProvider)
+            einstellungenProvider.overrideWith(
+              (ref) => quelle.strom(db
+                  .select(db.einstellungen)
+                  .watch()
+                  .map((zeilen) => {for (final z in zeilen) z.schluessel: z.wert})),
+            ),
+          if (ziel == personenProvider)
+            personenProvider.overrideWith(
+              (ref) => quelle.strom((db.select(db.personen)
+                    ..orderBy([(p) => OrderingTerm(expression: p.person)]))
+                  .watch()),
+            ),
+          if (ziel == betragsstaendeProvider(Postenart.einnahme))
+            betragsstaendeProvider(Postenart.einnahme).overrideWith(
+              (ref) => quelle.strom(repo.beobachteStaende(Postenart.einnahme)),
+            ),
+          if (ziel == postenzeilenProvider(Postenart.einnahme))
+            postenzeilenProvider(Postenart.einnahme).overrideWith(
+              (ref) => quelle.strom(repo.beobachte(Postenart.einnahme)),
+            ),
+        ]);
+      }
+
+      for (final (name, ziel) in <(String, Object)>[
+        for (final strom in [
+          'Lohn', 'Belege', 'Angaben je Person', 'Kapitalbeträge', 'Haushalt', 'Renten',
+        ])
+          (strom, strom),
+        ('Erklärungen', steuererklaerungenProvider),
+        ('Einstellungen', einstellungenProvider),
+        ('Personen', personenProvider),
+        ('Beträge der Einnahmen', betragsstaendeProvider(Postenart.einnahme)),
+        ('Einnahmen', postenzeilenProvider(Postenart.einnahme)),
+      ]) {
+        test(name, () async {
+          await zweiErklaerungen(db);
+          await bescheid(db, Belegperson.person1, 500.1, schaetzung: 480);
+          final quelle = _Quelle();
+          mitQuelle(quelle, ziel);
+          container!.listen(abschlussvorlageProvider, (_, _) {});
+          Object steuer(Abschlussvorlage v) => (
+                v.steuer.betrag, v.steuer.stand, v.steuer.hilfe, v.steuer.gesperrt,
+                v.steuer.schaetzung,
+              );
+          final vorher = await vorlage();
+          expect(vorher.steuer.hilfe, startsWith('1 von 2 Bescheiden eingetragen'));
+
+          final ProviderOrFamily anbieterDerQuelle = switch (ziel) {
+            final ProviderOrFamily p => p,
+            _ => steuerRepositoryProvider,
+          };
+          quelle.haengt = true;
+          container!.invalidate(anbieterDerQuelle);
+          // Ohne Wert wäre die Vorlage hier verschwunden.
+          final neu = await sobald(abschlussvorlageProvider, (v) => v.value?.laedtNeu ?? true);
+          expect(steuer(neu.requireValue), steuer(vorher));
+          expect(neu.requireValue.steuerErwartung, same(vorher.steuerErwartung));
+
+          // Der Bescheid trifft ein, während noch geladen wird: Er zählt erst danach.
+          await bescheid(db, Belegperson.person2, -120.05, schaetzung: -80);
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          final waehrend = container!.read(abschlussvorlageProvider).requireValue;
+          expect(waehrend.laedtNeu, isTrue);
+          expect(steuer(waehrend), steuer(vorher));
+          // Wer die Steuer selbst liest, bekommt solange keinen Wert.
+          expect(container!.read(archivsteuerProvider(2026)).hasValue, isFalse);
+
+          quelle.haengt = false;
+          container!.invalidate(anbieterDerQuelle);
+          final danach = (await sobald(
+            abschlussvorlageProvider,
+            (v) => v.value?.laedtNeu == false && v.value!.steuer.gesperrt,
+          ))
+              .requireValue;
+          expect((danach.steuer.betrag, danach.steuer.schaetzung), (380.05, 400.0));
+        });
+      }
+    });
+
+    test('nach dem Abschluss nennt die Vorlage nie die Steuer des alten Jahres', () async {
+      await eineErklaerung(db);
+      await bescheid(db, Belegperson.gemeinsam, 380.05, schaetzung: 400);
+      anbieter(DateTime.utc(2027, 6, 1));
+      final gesehen = <Abschlussvorlage>[];
+      container!.listen(abschlussvorlageProvider, (_, neu) {
+        if (neu.value case final v?) gesehen.add(v);
+      });
+      expect((await vorlage()).steuer.betrag, 380.05);
+
+      await db.setzeEinstellung(Einstellung.planjahr, '2027');
+      await sobald(
+        abschlussvorlageProvider,
+        (v) => v.value?.abschluss.jahr == 2027 && !v.value!.laedtNeu,
+      );
+      expect({for (final v in gesehen) v.abschluss.jahr}, {2026, 2027});
+      for (final v in gesehen) {
+        expect(
+          (v.steuer.betrag, v.steuer.schaetzung, v.steuer.gesperrt),
+          v.abschluss.jahr == 2026 ? (380.05, 400.0, true) : (null, null, false),
+        );
+      }
+    });
+
+    test('lassen sich die Erklärungen nicht lesen, ist das ein Fehler der Vorlage', () async {
+      final erklaerungen = StreamController<List<SteuererklaerungZeile>>.broadcast();
+      addTearDown(erklaerungen.close);
+      anbieter(DateTime.utc(2027, 6, 1), dazu: [
+        steuererklaerungenProvider.overrideWith((ref) => erklaerungen.stream),
+      ]);
+      container!.listen(abschlussvorlageProvider, (_, _) {});
+      // Beim ersten Laden gibt es noch keinen Stand, der stehen bleiben könnte.
+      await sobald(archivjahreProvider, (a) => a.hasValue);
+      await sobald(steueruebersichtFuerProvider(2026), (u) => u.hasValue);
+      expect(container!.read(abschlussvorlageProvider), isA<AsyncLoading<Abschlussvorlage>>());
+
+      final fertig = vorlage();
+      erklaerungen.add(const []);
+      await fertig;
+
+      final gescheitert = sobald(abschlussvorlageProvider, (v) => v.hasError);
+      erklaerungen.addError(StateError('kaputt'));
+      final v = await gescheitert;
+      expect(v.error, isA<StateError>());
+      expect(v.hasValue, isFalse);
+    });
+
+    test('Erklärungen eines Archivjahres: wer, mit Namen nur bei zweien, und wie viele', () async {
+      Future<Archivsteuer> lies() async =>
+          (await sobald(archivsteuerProvider(2026), (a) => a.hasValue)).requireValue;
+      await zweiErklaerungen(db);
+      await bescheid(db, Belegperson.person1, 500.1, schaetzung: 480);
+      anbieter(DateTime.utc(2027, 6, 1));
+      var a = await lies();
+      expect(a.erklaerungen, [
+        (person: Belegperson.person1, name: 'Markus', hatBescheid: true),
+        (person: Belegperson.person2, name: 'Petra', hatBescheid: false),
+      ]);
+      expect((a.teilweise, a.festgehalten), ((da: 1, von: 2), 480));
+      expect(a.bescheidVom, DateTime.utc(2027, 5, 5));
+
+      // Wer nichts abzugeben und keinen Stand hat, bekommt keinen Knopf.
+      container!.dispose();
+      await (db.delete(db.steuerangaben)
+            ..where((z) => z.person.equals(Belegperson.person2.bezeichnung)))
+          .go();
+      anbieter(DateTime.utc(2027, 6, 1));
+      a = await lies();
+      expect(a.erklaerungen, [
+        (person: Belegperson.person1, name: null, hatBescheid: true),
+      ]);
+      expect((a.teilweise, a.bescheide.vollstaendig), (null, true));
+
+      // Lässt sich das Jahr nicht rechnen, kommen alle in Frage.
+      container!.dispose();
+      anbieter(DateTime.utc(2027, 6, 1), dazu: [
+        steueruebersichtFuerProvider(2026)
+            .overrideWithValue(AsyncError('kein Parameter', StackTrace.empty)),
+      ]);
+      a = await lies();
+      expect(
+        [for (final e in a.erklaerungen) e.person],
+        [Belegperson.person1, Belegperson.person2],
+      );
+      expect(a.erwartung.sicher, isFalse);
+    });
+
+    test('lassen sich die Erklärungen nicht lesen, scheitert die Vorlage', () async {
+      anbieter(DateTime.utc(2027, 2, 14), dazu: [
+        steuererklaerungenProvider.overrideWith((ref) => Stream.error('kaputt')),
+      ]);
+      final v = await sobald(abschlussvorlageProvider, (v) => v.hasError);
+      expect(v.error, 'kaputt');
+    });
+  });
+
+  test('eine Abrechnung ohne Kosten ist noch kein Ergebnis', () async {
+    await nebenkosten(von: DateTime.utc(2026), bis: DateTime.utc(2026, 12, 31));
+    await db.update(db.nebenkostenpositionen).write(
+          const NebenkostenpositionenCompanion(kostenHaus: Value(0)),
+        );
+    anbieter(DateTime.utc(2027, 2, 14));
+    final v = await vorlage();
+    expect(v.abschluss.nebenkostenErgebnis, isNull);
+    expect((v.nebenkosten.betrag, v.nebenkosten.stand), (null, Ergebnisstand.vorlaeufig));
+    expect(
+      v.nebenkosten.hilfe,
+      'Die Kosten der Abrechnung fehlen noch – das Ergebnis für 2026 trägst du später im '
+      'Jahresblatt ein.',
+    );
+  });
+
   group('Vorlage des Abschlussdialogs', () {
     test('mit geprüftem Stand zum 31.12.: seine Werte, keine Warnung', () async {
       await position(19310);
@@ -165,7 +598,7 @@ void main() {
         ausgaben: 2,
         gesamtvermoegen: 3,
         schulden: 4,
-      ));
+      ), steuerErwartung: keineErwartung);
       anbieter(DateTime.utc(2026, 12, 20));
 
       final v = await vorlage();
@@ -666,6 +1099,7 @@ void main() {
           abgeschlossenAm: Value(DateTime.utc(2027, 1, 10)),
         ),
         anfangssaldo: 2480.30,
+        steuerErwartung: keineErwartung,
       );
     }
 
@@ -695,6 +1129,26 @@ void main() {
       // Nichts festzuhalten: Es folgt kein Stand.
       expect(r.standFolgt, isFalse);
       expect(container!.read(zuruecknehmbaresJahrProvider), 2026);
+    });
+
+    test('nicht, solange offen ist, auf wen das Jahr bei der Steuer wartet', () async {
+      await abschliessen();
+      for (final (wert, da) in <(AsyncValue<Steuererwartung>, bool)>[
+        (const AsyncLoading(), false),
+        (AsyncError('kaputt', StackTrace.empty), false),
+        (const AsyncData(keineErwartung), true),
+      ]) {
+        anbieter(DateTime.utc(2027, 1, 10), dazu: [
+          steuererwartungProvider(2026).overrideWithValue(wert),
+        ]);
+        if (da) {
+          expect((await sobald(ruecknahmeProvider, (r) => r != null))!.vorher.jahr, 2026);
+        } else {
+          expect(await ruecknahme(), isNull);
+        }
+        container!.dispose();
+      }
+      container = null;
     });
 
     test('nicht mit dem Planjahr des Abschlusses und nicht ohne seine Zeile', () async {
@@ -752,7 +1206,7 @@ void main() {
         ausgaben: 2,
         gesamtvermoegen: 3,
         schulden: 4,
-      ));
+      ), steuerErwartung: keineErwartung);
       await abschliessen();
       await position(19310);
       anbieter(DateTime.utc(2027, 1, 10));

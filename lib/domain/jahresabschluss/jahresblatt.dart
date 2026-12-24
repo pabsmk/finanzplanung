@@ -30,29 +30,60 @@ Ergebnisstatus ergebnisstatus({required double? ergebnis, required bool vorlaeuf
 /// Ein Jahr der Mehrjahresübersicht mit seinen vorläufigen Ergebnissen.
 typedef VorlaeufigesJahr = ({int jahr, bool steuer, bool nebenkosten});
 
-/// Text und Status der Dashboard-Zeile; `null`, wenn nichts vorläufig ist.
-({String text, String status})? vorlaeufigHinweis(List<VorlaeufigesJahr> jahre) {
-  final offen = [
+/// Eine Zeile zu vorläufigen Ergebnissen: links der [text], rechts der [status].
+class Vorlaeufighinweis {
+  const Vorlaeufighinweis({required this.text, required this.status, this.steuerjahr});
+
+  final String text;
+  final String status;
+
+  /// Das älteste Jahr, dem ein Steuerbescheid fehlt; `null` bei der Zeile zu
+  /// den Nebenkosten.
+  final int? steuerjahr;
+}
+
+/// Die Zeilen zu vorläufigen Ergebnissen: zuerst die Steuer, dann die
+/// Nebenkosten – getrennt, weil man sie an verschiedenen Stellen einträgt.
+/// [bescheide] nennt je Steuerjahr, wie viele Bescheide da und erwartet sind;
+/// das zählt nur, wenn ein einziges Steuerjahr vorläufig ist.
+List<Vorlaeufighinweis> vorlaeufigHinweise(
+  List<VorlaeufigesJahr> jahre, {
+  Map<int, ({int da, int von})> bescheide = const {},
+}) {
+  Vorlaeufighinweis zeile(String was, List<int> jahre, String fehlt, {int? steuerjahr}) =>
+      jahre.length == 1
+          ? Vorlaeufighinweis(
+              text: 'Jahr ${jahre.single}: $was noch vorläufig',
+              status: fehlt,
+              steuerjahr: steuerjahr,
+            )
+          : Vorlaeufighinweis(
+              text: '$was noch vorläufig: ${jahre.join(', ')}',
+              status: '${jahre.length} offen',
+              steuerjahr: steuerjahr,
+            );
+
+  final steuer = [
     for (final j in jahre)
-      if (j.steuer || j.nebenkosten) j,
-  ]..sort((a, b) => a.jahr.compareTo(b.jahr));
-  if (offen.isEmpty) return null;
-  if (offen.length > 1) {
-    final anzahl = offen.fold(0, (n, j) => n + (j.steuer ? 1 : 0) + (j.nebenkosten ? 1 : 0));
-    return (
-      text: 'Vorläufige Ergebnisse: ${offen.map((j) => j.jahr).join(', ')}',
-      status: '$anzahl offen',
-    );
-  }
-  final j = offen.single;
-  return switch ((j.steuer, j.nebenkosten)) {
-    (true, true) => (
-        text: 'Jahr ${j.jahr}: Steuer und Nebenkosten noch vorläufig',
-        status: '2 offen',
+      if (j.steuer) j.jahr,
+  ]..sort();
+  final nebenkosten = [
+    for (final j in jahre)
+      if (j.nebenkosten) j.jahr,
+  ]..sort();
+  return [
+    if (steuer.isNotEmpty)
+      zeile(
+        'Steuer',
+        steuer,
+        switch (bescheide[steuer.first]) {
+          (:final da, :final von) when da > 0 && da < von => '$da von $von Bescheiden',
+          _ => 'Bescheid fehlt',
+        },
+        steuerjahr: steuer.first,
       ),
-    (true, _) => (text: 'Jahr ${j.jahr}: Steuer noch vorläufig', status: 'Bescheid fehlt'),
-    _ => (text: 'Jahr ${j.jahr}: Nebenkosten noch vorläufig', status: 'Abrechnung fehlt'),
-  };
+    if (nebenkosten.isNotEmpty) zeile('Nebenkosten', nebenkosten, 'Abrechnung fehlt'),
+  ];
 }
 
 /// Woher Gesamtvermögen, liquide Mittel und Sparziele eines Jahres stammen.
@@ -215,8 +246,10 @@ class Jahresblatt {
       ergebnisstatus(ergebnis: nebenkostenErgebnis, vorlaeufig: nebenkostenVorlaeufig);
 
   /// Ergebnis − Schätzung; nur bei einem endgültigen Ergebnis mit Schätzung.
-  double? get steuerAbweichung =>
-      _abweichungZurSchaetzung(steuerStatus, steuerErgebnis, steuerSchaetzung);
+  /// Die bei der Abgabe [festgehalteneSteuer] geht der Schätzung vom Abschluss
+  /// vor.
+  double? steuerAbweichung({double? festgehalteneSteuer}) => _abweichungZurSchaetzung(
+      steuerStatus, steuerErgebnis, festgehalteneSteuer ?? steuerSchaetzung);
 
   double? get nebenkostenAbweichung =>
       _abweichungZurSchaetzung(nebenkostenStatus, nebenkostenErgebnis, nebenkostenSchaetzung);

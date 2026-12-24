@@ -71,40 +71,69 @@ void main() {
     });
   });
 
-  group('vorlaeufigHinweis', () {
-    test('ein Jahr, nur Steuer', () {
-      expect(vorlaeufigHinweis([(jahr: 2026, steuer: true, nebenkosten: false)]),
-          (text: 'Jahr 2026: Steuer noch vorläufig', status: 'Bescheid fehlt'));
+  group('vorlaeufigHinweise', () {
+    VorlaeufigesJahr jahr(int jahr, {bool steuer = false, bool nebenkosten = false}) =>
+        (jahr: jahr, steuer: steuer, nebenkosten: nebenkosten);
+
+    List<(String, String, int?)> zeilen(
+      List<VorlaeufigesJahr> jahre, {
+      Map<int, ({int da, int von})> bescheide = const {},
+    }) =>
+        [
+          for (final h in vorlaeufigHinweise(jahre, bescheide: bescheide))
+            (h.text, h.status, h.steuerjahr),
+        ];
+
+    test('ohne vorläufiges Ergebnis gibt es keine Zeile', () {
+      expect(zeilen(const []), isEmpty);
+      expect(zeilen([jahr(2026)]), isEmpty);
     });
 
-    test('ein Jahr, nur Nebenkosten', () {
-      expect(vorlaeufigHinweis([(jahr: 2026, steuer: false, nebenkosten: true)]),
-          (text: 'Jahr 2026: Nebenkosten noch vorläufig', status: 'Abrechnung fehlt'));
+    test('Steuer und Nebenkosten stehen getrennt, die Steuer zuerst', () {
+      expect(zeilen([jahr(2026, steuer: true, nebenkosten: true)]), [
+        ('Jahr 2026: Steuer noch vorläufig', 'Bescheid fehlt', 2026),
+        ('Jahr 2026: Nebenkosten noch vorläufig', 'Abrechnung fehlt', null),
+      ]);
     });
 
-    test('ein Jahr, beides', () {
-      expect(vorlaeufigHinweis([(jahr: 2026, steuer: true, nebenkosten: true)]),
-          (text: 'Jahr 2026: Steuer und Nebenkosten noch vorläufig', status: '2 offen'));
-    });
-
-    test('mehrere Jahre aufsteigend mit der Zahl der vorläufigen Werte', () {
+    test('mehrere Jahre stehen aufsteigend, das älteste Steuerjahr führt weiter', () {
       expect(
-        vorlaeufigHinweis([
-          (jahr: 2026, steuer: true, nebenkosten: true),
-          (jahr: 2024, steuer: false, nebenkosten: false),
-          (jahr: 2025, steuer: true, nebenkosten: false),
+        zeilen([
+          jahr(2026, steuer: true, nebenkosten: true),
+          jahr(2025, steuer: true),
+          jahr(2024, nebenkosten: true),
         ]),
-        (text: 'Vorläufige Ergebnisse: 2025, 2026', status: '3 offen'),
+        [
+          ('Steuer noch vorläufig: 2025, 2026', '2 offen', 2025),
+          ('Nebenkosten noch vorläufig: 2024, 2026', '2 offen', null),
+        ],
       );
     });
 
-    test('nichts vorläufig: keine Zeile', () {
-      expect(vorlaeufigHinweis([]), isNull);
-      expect(vorlaeufigHinweis([(jahr: 2025, steuer: false, nebenkosten: false)]), isNull);
+    test('„1 von 2 Bescheiden“ nur, wenn einer da ist und einer fehlt', () {
+      final eins = [jahr(2026, steuer: true)];
+      expect(zeilen(eins, bescheide: {2026: (da: 1, von: 2)}).single.$2, '1 von 2 Bescheiden');
+      expect(zeilen(eins, bescheide: {2026: (da: 0, von: 2)}).single.$2, 'Bescheid fehlt');
+      expect(zeilen(eins, bescheide: {2026: (da: 2, von: 2)}).single.$2, 'Bescheid fehlt');
+      expect(zeilen(eins, bescheide: {2025: (da: 1, von: 2)}).single.$2, 'Bescheid fehlt');
+      expect(
+        zeilen([...eins, jahr(2025, steuer: true)], bescheide: {2025: (da: 1, von: 2)}).single.$2,
+        '2 offen',
+      );
     });
   });
 
   group('Jahresblatt', () {
+    test('die bei der Abgabe festgehaltene Schätzung geht der vom Abschluss vor', () {
+      final blatt =
+          _blatt(steuerErgebnis: 380.05, steuerSchaetzung: 820, steuerVorlaeufig: false);
+      expect(blatt.steuerAbweichung(), closeTo(-439.95, 1e-9));
+      expect(blatt.steuerAbweichung(festgehalteneSteuer: 400), closeTo(-19.95, 1e-9));
+      final vorlaeufig =
+          _blatt(steuerErgebnis: 820, steuerSchaetzung: 820, steuerVorlaeufig: true);
+      expect(vorlaeufig.steuerAbweichung(festgehalteneSteuer: 400), isNull);
+    });
+
     test('Saldo von Plan und Ist; Abweichung bei zwölf Monaten', () {
       final b = _blatt();
       expect(b.planSaldo, 11700);
@@ -167,16 +196,16 @@ void main() {
     });
 
     test('Abweichung zur Schätzung nur bei einem endgültigen Ergebnis mit Schätzung', () {
-      expect(_blatt().steuerAbweichung, isNull);
+      expect(_blatt().steuerAbweichung(), isNull);
       final bescheid = _blatt(steuerErgebnis: 1045.3, steuerVorlaeufig: false);
       expect(bescheid.steuerStatus, Ergebnisstatus.endgueltig);
-      expect(bescheid.steuerAbweichung, closeTo(225.3, 1e-9));
+      expect(bescheid.steuerAbweichung(), closeTo(225.3, 1e-9));
       expect(
         _blatt(steuerErgebnis: 1045.3, steuerVorlaeufig: false, steuerSchaetzung: null)
-            .steuerAbweichung,
+            .steuerAbweichung(),
         isNull,
       );
-      expect(_blatt(steuerErgebnis: null, steuerVorlaeufig: false).steuerAbweichung, isNull);
+      expect(_blatt(steuerErgebnis: null, steuerVorlaeufig: false).steuerAbweichung(), isNull);
 
       final nebenkosten = _blatt(
         nebenkostenErgebnis: 120.4,

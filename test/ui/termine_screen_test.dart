@@ -156,8 +156,12 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'pflichtabgabe');
     await tester.pumpAndSettle();
     expect(_zeilen, findsOneWidget);
-    expect(find.text('Steuererklärung 2026 (Pflichtabgabe)'), findsOneWidget);
-    expect(find.text('in 240 Tagen'), findsOneWidget);
+    expect(
+      find.text('Steuererklärung 2026 (Pflichtabgabe – Renten neben dem Lohn)'),
+      findsOneWidget,
+    );
+    expect(find.text('02.08.2027'), findsOneWidget);
+    expect(find.text('in 242 Tagen'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).first, 'gibt es nicht');
     await tester.pumpAndSettle();
@@ -1024,11 +1028,9 @@ void main() {
         findsOneWidget,
       );
       await _tippe(tester, find.byTooltip('Abhaken'));
-      expect(
-        _imDialog('Das Steuerjahr bleibt dabei stehen – weitergeblättert wird wie bisher '
-            'im Modul Steuer.'),
-        findsOneWidget,
-      );
+      // Abgehakt wird die Erklärung selbst, nicht der Termin.
+      expect(_imDialog('Steuererklärung 2026 abgegeben'), findsOneWidget);
+      expect(_imDialog('Termin erledigt'), findsNothing);
       await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
     });
@@ -2269,7 +2271,10 @@ void main() {
       await _oeffneTermine(tester);
 
       await _suchen(tester, 'pflichtabgabe');
-      await _tippe(tester, find.text('Steuererklärung 2026 (Pflichtabgabe)'));
+      await _tippe(
+        tester,
+        find.text('Steuererklärung 2026 (Pflichtabgabe – Renten neben dem Lohn)'),
+      );
       expect(find.text('Steuer 2026'), findsOneWidget);
 
       await _oeffneTermine(tester);

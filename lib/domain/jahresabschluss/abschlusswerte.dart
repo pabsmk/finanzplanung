@@ -7,6 +7,7 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../konten/kontensumme.dart';
 import '../konten/kontostand.dart' show centVon;
+import '../steuer/bescheidstand.dart' show Bescheidstand;
 import '../vermoegen/jahresendstand.dart';
 import 'archivquelle.dart';
 
@@ -28,10 +29,12 @@ typedef Ergebniswerte = ({double? ergebnis, double? schaetzung, bool vorlaeufig}
 
 /// Die Spalten eines Ergebnisses aus dem [stand] der Auswahl und dem Betrag
 /// [wert] des Felds. Vorläufig wird der Betrag zugleich als Schätzung
-/// festgehalten – mit ihr vergleicht das Jahresblatt später den Bescheid.
-Ergebniswerte ergebniswerte(Ergebnisstand stand, double? wert) => switch (stand) {
+/// festgehalten – mit ihr vergleicht das Jahresblatt später den Bescheid. Ist
+/// er schon endgültig, kommt die [schaetzung] zum Vergleich von außen.
+Ergebniswerte ergebniswerte(Ergebnisstand stand, double? wert, {double? schaetzung}) =>
+    switch (stand) {
       Ergebnisstand.vorlaeufig => (ergebnis: wert, schaetzung: wert, vorlaeufig: true),
-      Ergebnisstand.endgueltig => (ergebnis: wert, schaetzung: null, vorlaeufig: false),
+      Ergebnisstand.endgueltig => (ergebnis: wert, schaetzung: schaetzung, vorlaeufig: false),
       Ergebnisstand.entfaellt => (ergebnis: null, schaetzung: null, vorlaeufig: false),
     };
 
@@ -78,6 +81,82 @@ NebenkostenVorbelegung nebenkostenVorbelegung({
     stand: Ergebnisstand.endgueltig,
     hilfe: 'Abrechnung $zeitraum aus „Nebenkosten“',
   );
+}
+
+/// Hilfetext des Steuerfelds, wenn „laut Bescheid“ von Hand gewählt ist. Das
+/// trägt nichts an der Erklärung ein; dafür gibt es das Modul Steuer.
+const hilfeSteuerVonHand = 'Nachzahlung mit Minus · mit Datum und Vergleich trägst du den '
+    'Bescheid im Modul Steuer ein';
+
+/// Betrag, Auswahl und Hilfetext des Steuerfelds im Abschlussdialog.
+class Steuervorbelegung {
+  const Steuervorbelegung._({
+    required this.betrag,
+    required this.stand,
+    this.schaetzung,
+    this.gesperrt = false,
+    required this.hilfe,
+  });
+
+  /// Sind alle Bescheide da, gilt ihre Summe und lässt sich hier nicht ändern;
+  /// ebenso, wenn es keine Erklärung gibt. Sonst steht das [erwartet]e
+  /// Ergebnis vorläufig da, `null` ohne Einkünfte im Modul Steuer. Bei einem
+  /// [rechenfehler] bleibt es leer.
+  ///
+  /// [festgehalten] ist die Summe der bei der Abgabe festgehaltenen
+  /// Schätzungen, `null`, wenn einer Erklärung mit Bescheid eine fehlt.
+  /// [bescheidVom] zählt nur bei einem einzigen Bescheid.
+  factory Steuervorbelegung.aus({
+    required Bescheidstand bescheide,
+    required double? erwartet,
+    required double? festgehalten,
+    DateTime? bescheidVom,
+    bool rechenfehler = false,
+  }) {
+    if (bescheide.sicher && bescheide.alleOhneErklaerung) {
+      return const Steuervorbelegung._(
+        betrag: null,
+        stand: Ergebnisstand.entfaellt,
+        gesperrt: true,
+        hilfe: 'Im Modul Steuer als „keine Erklärung“ festgelegt',
+      );
+    }
+    if (bescheide.sicher && bescheide.vollstaendig) {
+      return Steuervorbelegung._(
+        betrag: bescheide.summe,
+        stand: Ergebnisstand.endgueltig,
+        schaetzung: festgehalten,
+        gesperrt: true,
+        hilfe: switch ((bescheide.eingetragen, bescheidVom)) {
+          (1, final vom?) =>
+            'Aus dem Bescheid vom ${datumText(vom)} – ändern kannst du ihn im Modul Steuer',
+          (1, _) => 'Laut Bescheid – ändern kannst du ihn im Modul Steuer',
+          (final n, _) => 'Aus $n Bescheiden – ändern kannst du sie im Modul Steuer',
+        },
+      );
+    }
+    final hinweis = switch (bescheide.eingetragen) {
+      _ when rechenfehler => 'Die Schätzung im Modul Steuer lässt sich gerade nicht berechnen',
+      _ when erwartet == null => 'Keine Einkünfte im Modul Steuer',
+      0 => 'Schätzung aus dem Modul Steuer',
+      final n => '$n von ${bescheide.erwartet} Bescheiden eingetragen, der Rest geschätzt',
+    };
+    return Steuervorbelegung._(
+      betrag: rechenfehler ? null : erwartet,
+      stand: Ergebnisstand.vorlaeufig,
+      hilfe: '$hinweis · Nachzahlung mit Minus',
+    );
+  }
+
+  final double? betrag;
+  final Ergebnisstand stand;
+
+  /// Womit das Jahresblatt den Bescheid vergleicht; nur bei Bescheiden.
+  final double? schaetzung;
+
+  /// Betrag und Auswahl kommen aus dem Modul Steuer und ändern sich nur dort.
+  final bool gesperrt;
+  final String hilfe;
 }
 
 /// Woher Vermögen, liquide Mittel, Sparziele und Kontostand des Abschlusses

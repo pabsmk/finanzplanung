@@ -9,6 +9,8 @@ import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'steuererwartung_daten.dart';
+
 void main() {
   late AppDatenbank db;
   late ErledigteTermineRepository repo;
@@ -71,7 +73,7 @@ void main() {
         am: DateTime.utc(2026, 3, 2));
     final b = await hake(schluessel(Terminart.eigener, kennung: '2', anlass: '2026-05-01'),
         am: DateTime.utc(2026, 11, 20));
-    final c = await hake(schluessel(Terminart.steuererklaerung, kennung: '2025'),
+    final c = await hake(schluessel(Terminart.endeZinsbindung, anlass: '2027-04-30'),
         am: DateTime.utc(2026, 7, 20));
     final d = await hake(schluessel(Terminart.eigener, kennung: '3', anlass: '2026-04-01'),
         am: DateTime.utc(2026, 7, 20));
@@ -166,6 +168,66 @@ void main() {
     expect([for (final e in await alle()) e.art], ['eigener']);
   });
 
+  test('die Steuererklärung hakt man an der Erklärung ab: Jeder Weg lehnt den früheren Haken ab, '
+      'zu lesen bleibt er', () async {
+    final alt = schluessel(Terminart.steuererklaerung, kennung: '2025');
+    // Gesetzt hat ihn eine frühere Version.
+    final id = await db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+          art: 'steuererklaerung',
+          kennung: const Value('2025'),
+          erledigtAm: DateTime.utc(2026, 7, 20),
+          notiz: const Value('per ELSTER'),
+          bezeichnung: 'Steuererklärung 2025 (Pflichtabgabe)',
+          bereich: 'Steuer',
+        ));
+    final vorher = await roh();
+
+    final abgelehnt = throwsA(isA<ArgumentError>()
+        .having((e) => e.invalidValue, 'invalidValue', 'steuererklaerung')
+        .having((e) => e.message, 'message', 'Die Steuererklärung hakt man an der Erklärung ab'));
+    await expectLater(hake(alt), abgelehnt);
+    await expectLater(
+        hake(schluessel(Terminart.steuererklaerung, kennung: '2026/1')), abgelehnt);
+    await expectLater(
+        repo.aendern(id, erledigtAm: DateTime.utc(2026, 8, 1), notiz: 'neu'), abgelehnt);
+    await expectLater(repo.zuruecknehmen(id), abgelehnt);
+    await expectLater(repo.zuruecknehmenSchluessel(alt), abgelehnt);
+
+    expect(await roh(), vorher);
+    expect((await repo.finde(alt))?.bezeichnung, 'Steuererklärung 2025 (Pflichtabgabe)');
+    // Die beiden Termine nach dem Bescheid hakt es ab wie jeden anderen.
+    for (final art in [Terminart.bescheidPruefen, Terminart.steuernachzahlung]) {
+      final s = schluessel(art, kennung: '2026/1', anlass: '2027-05-05');
+      await hake(s);
+      expect(await repo.zuruecknehmenSchluessel(s), isNotNull, reason: art.name);
+    }
+  });
+
+  test('ein früherer Haken, dessen Kennung kein Jahr nennt, gehört zu keiner Erklärung: Er lässt '
+      'sich ändern und entfernen', () async {
+    Future<int> alt(String kennung, String anlass) =>
+        db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+              art: 'steuererklaerung',
+              kennung: Value(kennung),
+              anlass: Value(anlass),
+              erledigtAm: DateTime.utc(2026, 7, 20),
+              bezeichnung: 'Steuererklärung 2025 (Pflichtabgabe)',
+              bereich: 'Steuer',
+            ));
+    for (final (kennung, anlass) in [
+      ('neu', ''),
+      ('', ''),
+      ('2025/1', ''),
+      ('2025', '2025-01-01'),
+    ]) {
+      final id = await alt(kennung, anlass);
+      await repo.aendern(id, erledigtAm: DateTime.utc(2026, 8, 1), notiz: 'Az. 1');
+      expect((await alle()).single.notiz, 'Az. 1', reason: '$kennung $anlass');
+      expect((await repo.zuruecknehmen(id))?.kennung, kennung);
+      expect(await alle(), isEmpty, reason: '$kennung $anlass');
+    }
+  });
+
   test('ein leerer Anlass und der 29. Februar eines Schaltjahrs gelten', () async {
     expect(ErledigteTermineRepository.anlassGueltig(''), isTrue);
     expect(ErledigteTermineRepository.anlassGueltig('2028-02-29'), isTrue);
@@ -178,10 +240,10 @@ void main() {
     await hake(schluessel(Terminart.eigener, kennung: '1', anlass: '2026-03-01'),
         notiz: '  geprüft  ');
     await repo.abhaken(
-      schluessel: schluessel(Terminart.steuererklaerung, kennung: '2025'),
+      schluessel: schluessel(Terminart.endeZinsbindung, anlass: '2027-04-30'),
       erledigtAm: DateTime.utc(2026, 7, 20),
-      bezeichnung: 'Steuererklärung 2025 (Pflichtabgabe)',
-      bereich: 'Steuer',
+      bezeichnung: 'Ende Zinsbindung Baufinanzierung',
+      bereich: 'Baufinanzierung',
     );
     expect([for (final z in await roh()) z['notiz']], ['geprüft', '']);
   });
@@ -274,17 +336,7 @@ void main() {
   // einer neu angelegten Quelle hängen, liegt nur daran, dass deren Tabellen
   // eine gelöschte Nummer nie wieder vergeben.
   group('ein stehen gebliebener Haken trifft nie eine neu angelegte Quelle', () {
-    test('jede Tabelle, auf deren Nummer ein Haken zeigt, vergibt Nummern nur einmal', () async {
-      const tabellen = [
-        'vertraege',
-        'kredite',
-        'abrechnungen',
-        'zaehler',
-        'sparziele',
-        'termine',
-        'einnahmen',
-        'ausgaben',
-      ];
+    Future<void> vergibtNummernNurEinmal(List<String> tabellen) async {
       final aufbau = {
         for (final z in await db
             .customSelect("SELECT name, sql FROM sqlite_master WHERE type = 'table'")
@@ -294,7 +346,29 @@ void main() {
       for (final t in tabellen) {
         expect(aufbau[t], contains('AUTOINCREMENT'), reason: t);
       }
-    });
+    }
+
+    test('jede Tabelle, auf deren Nummer ein Haken zeigt, vergibt Nummern nur einmal',
+        () => vergibtNummernNurEinmal(const [
+              'vertraege',
+              'kredite',
+              'abrechnungen',
+              'zaehler',
+              'sparziele',
+              'termine',
+              'einnahmen',
+              'ausgaben',
+              'steuervorauszahlungen',
+              'bewilligungen',
+            ]));
+
+    // Dasselbe gilt für Verweise an Steuererklärungen, Steuerbelegen,
+    // Vorauszahlungen und Bewilligungen: Bleibt einer stehen, zeigt er ins
+    // Leere und nie auf einen neuen Eintrag.
+    test('jede Tabelle, auf deren Nummer ein Verweis ohne Fremdschlüssel zeigt, vergibt Nummern '
+        'nur einmal',
+        () => vergibtNummernNurEinmal(
+            const ['abrechnungen', 'buchungen', 'zahlungen', 'einnahmen', 'ausgaben']));
 
     Future<void> pruefe({
       required Terminart art,
@@ -651,6 +725,7 @@ void main() {
           schulden: 5000,
         ),
         anfangssaldo: 0,
+        steuerErwartung: keineErwartung,
       );
     }
 

@@ -101,6 +101,7 @@ class Betragsfeld extends StatelessWidget {
     this.negativText = 'Der Wert darf nicht negativ sein',
     this.pruefen,
     this.leerPruefen,
+    this.begrenzt = false,
     this.einheit = '€',
     this.bezeichnungOben = false,
     this.hilfeZeilen,
@@ -130,6 +131,11 @@ class Betragsfeld extends StatelessWidget {
   /// muss; liefert den Fehlertext oder `null`.
   final String? Function()? leerPruefen;
 
+  /// Weist eine Zahl ab, für die [zahlZuGross] gilt. Mit einem
+  /// [BetragController] gilt das für den Betrag im Monat und im Jahr, damit ein
+  /// Wechsel der Einheit nichts daran ändert.
+  final bool begrenzt;
+
   final String einheit;
 
   /// Die Bezeichnung steht immer über dem Feld, auch wenn es leer ist. Mit
@@ -153,10 +159,20 @@ class Betragsfeld extends StatelessWidget {
       if (leer != null) return leer();
       return leerErlaubt ? null : unlesbarText;
     }
+    if (begrenzt && _zuGross(t)) return zahlZuGrossText;
     final wert = zahlAusText(t);
     if (wert == null) return unlesbarText;
     if (wert < 0 && negativText != null) return negativText;
     return pruefen?.call(wert);
+  }
+
+  bool _zuGross(String text) {
+    if (zahlZuGross(text)) return true;
+    final c = controller;
+    final wert = zahlAusText(text);
+    if (c is! BetragController || wert == null) return false;
+    // Im Jahr ist es das Zwölffache; die Eingabe im Jahr ist schon geprüft.
+    return c.eingabe == Betragseinheit.monat && zahlZuGross(zahlText(wert * 12));
   }
 
   /// Die Hilfe unter einem Feld mit Umschalter: der gespeicherte Wert, solange

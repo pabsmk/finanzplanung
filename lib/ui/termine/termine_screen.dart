@@ -8,14 +8,21 @@ import '../../app/anbieter.dart';
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../data/erledigte_termine_repository.dart';
+import '../../data/steuerarchiv.dart' show erklaerungsdatenAus;
 import '../../domain/dashboard/terminauswahl.dart' show istDringend;
+import '../../domain/steuer/erklaerung.dart';
+import '../../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../../domain/termine/termine.dart';
 import '../../domain/termine/wiederholung.dart';
 import '../design/tokens.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../jahresplan/posten_bezahlt_dialog.dart';
+import '../kredite/kredite_anbieter.dart' show personennamenProvider;
 import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
+import '../steuer/erklaerung_dialoge.dart' show abgabeZuruecknehmen, zeigeAbgabe;
+import '../steuer/erklaerungen_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import '../vertraege/vertrag_dialog.dart';
 import '../widgets/datentabelle.dart';
@@ -33,6 +40,7 @@ import 'termin_dialog.dart';
 import 'termine_anbieter.dart';
 import 'terminstatus.dart';
 import 'terminziel.dart';
+import 'titelhinweis.dart';
 
 enum _Filter {
   alle('Alle'),
@@ -61,8 +69,9 @@ enum _Filter {
 /// „Eigene Termine“.
 bool _vergangen(Termin t) => t.tage < -rueckschauTage;
 
-/// Eine Zeile des Verlaufs: ein abgehakter Termin oder ein abgehakter
-/// einmaliger Posten, dessen Haken am Posten selbst steht.
+/// Eine Zeile des Verlaufs: ein abgehakter Termin, eine abgegebene
+/// Steuererklärung oder ein abgehakter einmaliger Posten – bei den beiden
+/// letzten steht der Haken an der Erklärung und am Posten selbst.
 typedef _Verlaufszeile = ({
   DateTime erledigtAm,
   String bezeichnung,
@@ -71,8 +80,9 @@ typedef _Verlaufszeile = ({
   String notiz,
   // Text des Chips hinter einem Eintrag, dessen Quelle gelöscht ist.
   String? geloescht,
-  VoidCallback onTap,
-  VoidCallback onZuruecknehmen,
+  // `null`, solange das Steuerjahr dahinter noch lädt.
+  VoidCallback? onTap,
+  VoidCallback? onZuruecknehmen,
 });
 
 /// Die Notiz eines abgehakten Postens im Verlauf: der tatsächliche Betrag,
@@ -99,6 +109,7 @@ class TermineScreen extends ConsumerStatefulWidget {
     super.key,
     required this.onModulOeffnen,
     required this.onAusgabenOeffnen,
+    required this.onSteuerOeffnen,
   });
 
   /// Wechselt in das Modul, aus dem ein Termin stammt.
@@ -106,6 +117,9 @@ class TermineScreen extends ConsumerStatefulWidget {
 
   /// Öffnet „Einnahmen & Ausgaben“ mit dem Reiter „Ausgaben“.
   final VoidCallback onAusgabenOeffnen;
+
+  /// Öffnet das Modul „Steuer“ mit diesem Steuerjahr.
+  final ValueChanged<int> onSteuerOeffnen;
 
   @override
   ConsumerState<TermineScreen> createState() => _TermineScreenState();
@@ -172,6 +186,10 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       widget.onAusgabenOeffnen();
       return;
     }
+    if (steuerjahrVon(termin.eintrag) case final jahr?) {
+      widget.onSteuerOeffnen(jahr);
+      return;
+    }
     final modul = modulFuer(termin.eintrag.quelle);
     if (modul != null) widget.onModulOeffnen(modul);
   }
@@ -199,7 +217,7 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
   /// Hakt [termin] über den Dialog ab; mit [laeuftWeiter] als „Frist geprüft
   /// – läuft weiter“. Den Termin eines einmaligen Postens hakt der Dialog des
   /// Postens ab: Sein Haken steht am Posten, nicht unter den erledigten
-  /// Terminen.
+  /// Terminen. Ebenso trägt die Steuererklärung ihre Abgabe selbst.
   Future<void> _abhaken(Termin termin, {bool laeuftWeiter = false}) async {
     if (termin.eintrag.art == Terminart.abrechnung) {
       final posten = ref
@@ -212,6 +230,11 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
         return;
       }
       await zeigePostenBezahlt(context, ref, posten, bezeichnung: termin.eintrag.bezeichnung);
+      return;
+    }
+    if (termin.eintrag.art == Terminart.steuererklaerung) {
+      final erklaerung = erklaerungAusKennung(termin.eintrag.kennung ?? '');
+      if (erklaerung != null) await _abgabe(erklaerung);
       return;
     }
     VertragMitStand? vertrag;
@@ -306,6 +329,90 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     if (ergebnis == false) _melden(melder, '„${e.bezeichnung}“ ist wieder offen.');
   }
 
+  /// Ob sich an den Erklärungen von [jahr] noch nichts ändern lässt, weil das
+  /// Steuerjahr lädt. Lässt es sich nicht lesen, sagt das die Meldung nach dem
+  /// Klick.
+  bool _jahrLaedt(int jahr) {
+    final rahmen = ref.watch(jahresrahmenProvider(jahr));
+    return rahmen.isLoading && !rahmen.hasError;
+  }
+
+  /// Öffnet die Abgabe der [erklaerung] zum Eintragen oder Bearbeiten.
+  Future<void> _abgabe(Erklaerungsschluessel erklaerung) => zeigeAbgabe(
+        context,
+        ref,
+        steuerjahr: erklaerung.steuerjahr,
+        person: erklaerung.person,
+      );
+
+  /// Nimmt die Abgabe der [erklaerung] zurück. Mit einem Bescheid geht das
+  /// nicht; dann führt die Meldung dorthin, wo er sich entfernen lässt.
+  Future<void> _abgabeZuruecknehmen(
+    Erklaerungsschluessel erklaerung, {
+    bool hatBescheid = false,
+  }) async {
+    final (steuerjahr: jahr, :person) = erklaerung;
+    if (!hatBescheid) {
+      return abgabeZuruecknehmen(context, ref, steuerjahr: jahr, person: person);
+    }
+    // Die Meldung wirkt auch noch, wenn inzwischen ein anderes Modul offen ist.
+    final oeffnen = widget.onSteuerOeffnen;
+    final namen = ref.read(personennamenProvider);
+    final wer = switch (person) {
+      Belegperson.gemeinsam => '',
+      Belegperson.person1 => 'bei ${namen.$1} ',
+      Belegperson.person2 => 'bei ${namen.$2} ',
+    };
+    _melden(
+      ScaffoldMessenger.of(context),
+      'Für $jahr ist ${wer}schon ein Bescheid eingetragen. Entferne ihn zuerst im Modul Steuer.',
+      aktion: SnackBarAction(label: 'Öffnen', onPressed: () => oeffnen(jahr)),
+    );
+  }
+
+  /// Bearbeiten und Zurücknehmen eines Eintrags des Verlaufs. Ein früherer
+  /// Haken der Steuererklärung gehört zu ihrem Stand; bei zwei Erklärungen gilt
+  /// er für beide.
+  (VoidCallback?, VoidCallback?) _hakenwege(ErledigterTerminZeile e) =>
+      ErledigteTermineRepository.gehoertZurErklaerung(e)
+          ? _abgabewege(erklaerungAusKennung(e.kennung)!)
+          : (
+              () => _verlaufBearbeiten(e),
+              () => _einmalZuruecknehmen(() => _zuruecknehmen(e)),
+            );
+
+  /// Ob [e] im Verlauf steht. Hat eine Erklärung des Jahres einen eigenen Stand,
+  /// zählt der frühere Haken daneben nicht: Seine Zeile führte zur Abgabe der
+  /// Erklärung, und „Zurücknehmen“ nähme diese zurück statt des Hakens.
+  bool _imVerlauf(ErledigterTerminZeile e, List<ErledigterTerminZeile> erledigte) {
+    if (!ErledigteTermineRepository.gehoertZurErklaerung(e)) return true;
+    final jahr = erklaerungAusKennung(e.kennung)!.steuerjahr;
+    final zeilen = ref.watch(steuererklaerungenProvider).value ?? const <SteuererklaerungZeile>[];
+    return geltenderSteuerhaken(
+          jahr,
+          zeilenDesJahres: [
+            for (final z in zeilen)
+              if (z.steuerjahr == jahr) ?erklaerungsdatenAus(z),
+          ],
+          erledigte: erledigte,
+        ) !=
+        null;
+  }
+
+  /// Dasselbe für eine Abgabe; beides fehlt, solange ihr Steuerjahr lädt.
+  (VoidCallback?, VoidCallback?) _abgabewege(
+    Erklaerungsschluessel erklaerung, {
+    bool hatBescheid = false,
+  }) =>
+      _jahrLaedt(erklaerung.steuerjahr)
+          ? (null, null)
+          : (
+              () => _abgabe(erklaerung),
+              () => _einmalZuruecknehmen(
+                    () => _abgabeZuruecknehmen(erklaerung, hatBescheid: hatBescheid),
+                  ),
+            );
+
   /// Chip hinter einem Eintrag des Verlaufs, dessen Quelle gelöscht ist;
   /// `null`, solange eine Quelle lädt, und bei Arten ohne Prüfung.
   String? _geloescht(
@@ -328,39 +435,64 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     };
   }
 
-  /// Der Verlauf: die abgehakten Termine [erledigte] und die abgehakten
-  /// einmaligen Posten [bezahlte], der zuletzt erledigte zuerst. Am selben Tag
-  /// stehen erst die Termine in ihrer Reihenfolge, dann die Posten, der
-  /// zuletzt erfasste zuerst.
+  /// Der Verlauf: die abgehakten Termine [erledigte], die [abgaben] der
+  /// Steuererklärungen und die abgehakten einmaligen Posten [bezahlte], der
+  /// zuletzt erledigte zuerst. Am selben Tag stehen erst die Termine, dann die
+  /// Erklärungen, beide in ihrer Reihenfolge, dann die Posten, der zuletzt
+  /// erfasste zuerst.
   List<_Verlaufszeile> _verlauf(
     List<ErledigterTerminZeile> erledigte,
+    List<Abgabeeintrag> abgaben,
     List<AbrechnungZeile> bezahlte, {
     required String? Function(ErledigterTerminZeile) geloescht,
   }) {
     final zeilen = <(DateTime, int, int, _Verlaufszeile)>[
       for (final (i, e) in erledigte.indexed)
-        (
-          nurDatum(e.erledigtAm),
-          0,
-          i,
+        if (_hakenwege(e) case (final bearbeiten, final zuruecknehmen))
           (
-            erledigtAm: e.erledigtAm,
-            bezeichnung: e.bezeichnung,
-            zumTermin: switch (schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass)) {
-              final schluessel? => zumTermin(schluessel),
-              null => '–',
-            },
-            bereich: e.bereich,
-            notiz: e.notiz.trim(),
-            geloescht: geloescht(e),
-            onTap: () => _verlaufBearbeiten(e),
-            onZuruecknehmen: () => _einmalZuruecknehmen(() => _zuruecknehmen(e)),
+            nurDatum(e.erledigtAm),
+            0,
+            i,
+            (
+              erledigtAm: e.erledigtAm,
+              bezeichnung: e.bezeichnung,
+              zumTermin: switch (schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass)) {
+                final schluessel? => zumTermin(schluessel),
+                null => '–',
+              },
+              bereich: e.bereich,
+              notiz: e.notiz.trim(),
+              geloescht: geloescht(e),
+              onTap: bearbeiten,
+              onZuruecknehmen: zuruecknehmen,
+            ),
           ),
-        ),
+      for (final (i, a) in abgaben.indexed)
+        if (_abgabewege(a.schluessel, hatBescheid: a.hatBescheid)
+            case (final bearbeiten, final zuruecknehmen))
+          (
+            nurDatum(a.am),
+            1,
+            i,
+            (
+              erledigtAm: a.am,
+              bezeichnung: a.bezeichnung,
+              zumTermin: zumTermin((
+                art: Terminart.steuererklaerung,
+                kennung: erklaerungskennung(a.schluessel),
+                anlass: '',
+              )),
+              bereich: Terminquelle.steuer.bereich,
+              notiz: a.notiz.trim(),
+              geloescht: null,
+              onTap: bearbeiten,
+              onZuruecknehmen: zuruecknehmen,
+            ),
+          ),
       for (final (i, a) in ([...bezahlte]..sort((a, b) => b.id.compareTo(a.id))).indexed)
         (
           nurDatum(a.bezahltAm!),
-          1,
+          2,
           i,
           (
             erledigtAm: a.bezahltAm!,
@@ -447,8 +579,14 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       for (final a in ref.watch(abrechnungenProvider).value ?? const <AbrechnungZeile>[])
         if (a.bezahltAm != null) a,
     ];
-    final leer =
-        liste.termine.isEmpty && eigene.isEmpty && erledigte.isEmpty && bezahlte.isEmpty;
+    // Ebenso die Abgaben der Steuererklärungen.
+    final abgaben =
+        ref.watch(abgegebeneErklaerungenProvider).value ?? const <Abgabeeintrag>[];
+    final leer = liste.termine.isEmpty &&
+        eigene.isEmpty &&
+        erledigte.isEmpty &&
+        abgaben.isEmpty &&
+        bezahlte.isEmpty;
     final eigeneJeId = {for (final t in eigene) t.id: t};
     // Beträge stehen mit geschütztem Leerzeichen vor „€“; getippt wird ein
     // normales, und beide sollen sich finden.
@@ -461,7 +599,8 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       final zaehler = ref.watch(zaehleruebersichtProvider);
       final eigeneQuelle = ref.watch(eigeneTermineProvider);
       final zeilen = _verlauf(
-        erledigte,
+        [for (final e in erledigte) if (_imVerlauf(e, erledigte)) e],
+        abgaben,
         bezahlte,
         geloescht: (e) => _geloescht(
           e,
@@ -499,6 +638,11 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
         erledigt: erledigt,
         zeileVon: zeileVon,
         vertragVon: (t) => _vertragZu(t, vertraege.value),
+        gesperrt: {
+          for (final t in sichtbar)
+            if (t.eintrag.art == Terminart.steuererklaerung)
+              if (steuerjahrVon(t.eintrag) case final jahr? when _jahrLaedt(jahr)) t,
+        },
         leerText: _filter == _Filter.eigene && eigene.isEmpty
             ? 'Noch keine eigenen Termine.'
             : 'Keine Termine für diese Auswahl.',
@@ -595,7 +739,15 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
                   ),
                 ].indexed) ...[
                   if (i > 0) const SizedBox(width: Mass.abstand16),
-                  Expanded(child: KpiKarte(bezeichnung: bezeichnung, wert: wert, zusatz: zusatz)),
+                  Expanded(
+                    // Der Name des nächsten Termins ist oft länger als die Karte.
+                    child: Titelhinweis(
+                      titel: zusatz,
+                      stil: Theme.of(context).textTheme.bodySmall,
+                      platz: (breite) => breite - 2 * Mass.abstand20,
+                      child: KpiKarte(bezeichnung: bezeichnung, wert: wert, zusatz: zusatz),
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -727,6 +879,7 @@ class _Termintabelle extends StatelessWidget {
     required this.erledigt,
     required this.zeileVon,
     required this.vertragVon,
+    required this.gesperrt,
     required this.leerText,
     required this.onTap,
     required this.onAbhaken,
@@ -745,6 +898,10 @@ class _Termintabelle extends StatelessWidget {
 
   /// Der Vertrag hinter einer Kündigungsfrist; `null`, wenn es ihn nicht gibt.
   final VertragMitStand? Function(Termin) vertragVon;
+
+  /// Die Steuererklärungen, die sich noch nicht abhaken lassen, weil ihr
+  /// Steuerjahr lädt.
+  final Set<Termin> gesperrt;
   final String leerText;
   final ValueChanged<Termin> onTap;
   final void Function(Termin termin, {bool laeuftWeiter}) onAbhaken;
@@ -763,15 +920,14 @@ class _Termintabelle extends StatelessWidget {
             wiederholenBis: zeile.wiederholenBis,
             notiz: zeile.notiz,
           );
-    if (zusatz == null) {
-      return Text(t.eintrag.bezeichnung,
-          maxLines: 1, overflow: TextOverflow.ellipsis, style: betont);
-    }
-    final zelle = Zweizeilig(t.eintrag.bezeichnung, zusatz);
-    final notiz = zeile!.notiz?.trim() ?? '';
+    final titel = t.eintrag.bezeichnung;
+    final zelle = zusatz == null
+        ? Text(titel, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont)
+        : Zweizeilig(titel, zusatz);
+    final notiz = zeile?.notiz?.trim() ?? '';
     // Die Zeile zeigt nur den Anfang der Notiz; ganz steht sie beim Zeigen.
     return notiz.isEmpty
-        ? zelle
+        ? Titelhinweis(titel: titel, stil: betont, child: zelle)
         : Tooltip(message: notiz, constraints: const BoxConstraints(maxWidth: 420), child: zelle);
   }
 
@@ -800,7 +956,7 @@ class _Termintabelle extends StatelessWidget {
           iconSize: 20,
           color: AppFarben.textSekundaer,
           icon: const Icon(Icons.check_circle_outline),
-          onPressed: () => onAbhaken(t),
+          onPressed: gesperrt.contains(t) ? null : () => onAbhaken(t),
         ),
       );
     }
@@ -885,9 +1041,9 @@ class _Termintabelle extends StatelessWidget {
   }
 }
 
-/// Verlauf der erledigten Termine und der abgehakten einmaligen Posten
-/// (Figma: „Termine & Fristen · Erledigt – Verlauf“), der zuletzt erledigte
-/// zuerst.
+/// Verlauf der erledigten Termine, der abgegebenen Steuererklärungen und der
+/// abgehakten einmaligen Posten (Figma: „Termine & Fristen · Erledigt –
+/// Verlauf“), der zuletzt erledigte zuerst.
 class _Verlaufstabelle extends StatelessWidget {
   const _Verlaufstabelle({required this.eintraege, required this.leerText});
 
@@ -918,7 +1074,7 @@ class _Verlaufstabelle extends StatelessWidget {
           const Tabellenspalte('', breite: 40),
         ],
         zeilen: eintraege.length,
-        onTap: (i) => eintraege[i].onTap(),
+        onTap: (i) => eintraege[i].onTap?.call(),
         zellen: (context, i) {
           final e = eintraege[i];
           final chip = e.geloescht;
@@ -927,7 +1083,13 @@ class _Verlaufstabelle extends StatelessWidget {
             Text(datumText(e.erledigtAm), style: primaer),
             Row(
               children: [
-                Flexible(child: einzeilig(e.bezeichnung, betont)),
+                Flexible(
+                  child: Titelhinweis(
+                    titel: e.bezeichnung,
+                    stil: betont,
+                    child: einzeilig(e.bezeichnung, betont),
+                  ),
+                ),
                 if (chip != null) ...[
                   const SizedBox(width: Mass.abstand8),
                   StatusChip(typ: StatusTyp.neutral, text: chip),

@@ -41,7 +41,8 @@ enum Steuerbereich {
 }
 
 /// Wem ein Beleg gehört (tblPersonSteuer). Gemeinsame Belege zählen bei
-/// beiden Personen je zur Hälfte.
+/// beiden Personen je zur Hälfte; gibt nur eine Person im Haushalt eine
+/// Erklärung ab, zählen sie bei ihr ganz.
 enum Belegperson {
   person1('Person 1'),
   person2('Person 2'),
@@ -91,6 +92,8 @@ class Steuerbeleg {
     this.notiz = '',
     this.id,
     this.automatisch = false,
+    this.gewaehltesSteuerjahr,
+    this.herkunft,
   });
 
   final DateTime datum;
@@ -113,6 +116,13 @@ class Steuerbeleg {
   /// ändern.
   final bool automatisch;
 
+  /// Für dieses Steuerjahr festgelegt; `null` heißt: das Jahr des Datums.
+  final int? gewaehltesSteuerjahr;
+
+  /// Woher ein gespeicherter Beleg stammt, z. B. „nebenkosten“; `null` bei
+  /// einem von Hand erfassten.
+  final String? herkunft;
+
   /// Betrag abzüglich Erstattung, nie negativ (Spalte „Absetzbar“).
   double get absetzbar => math.max(0, betrag - erstattung);
 
@@ -121,8 +131,8 @@ class Steuerbeleg {
 
   String get anlage => steuerkategorie(kategorie)?.anlage ?? '';
 
-  /// Das Jahr des Belegdatums.
-  int get steuerjahr => datum.year;
+  /// Das festgelegte Steuerjahr, sonst das Jahr des Belegdatums.
+  int get steuerjahr => gewaehltesSteuerjahr ?? datum.year;
 }
 
 /// Summe eines Bereichs im Steuerjahr (Steuerbelege!O5:Q17).
@@ -149,6 +159,24 @@ class Belegauswertung {
 
   /// Absetzbarer Betrag eines Bereichs über alle Personen.
   double summe(Steuerbereich bereich) => _absetzbar(_von(bereich));
+
+  /// Absetzbarer Betrag der Belege, die genau dieser Person zugeordnet sind –
+  /// bei [Belegperson.gemeinsam] nur die gemeinsamen.
+  double summeVon(Steuerbereich bereich, Belegperson person) => _absetzbar(_von(bereich, person));
+
+  /// Ob es im Steuerjahr irgendeinen Beleg dieser Person gibt – auch einen,
+  /// der nicht in die Schätzung eingeht.
+  bool hatBeleg(Belegperson person) => belege.any((b) => b.person == person);
+
+  /// Ob ein Beleg dieser Person die Schätzung beeinflussen kann: Er gehört zu
+  /// einem wirksamen Bereich, und von seinem Betrag bleibt etwas absetzbar.
+  bool hatWirksamenBeleg(Belegperson person) => belege.any(
+        (b) =>
+            b.person == person &&
+            b.bereich != null &&
+            b.bereich != Steuerbereich.info &&
+            b.absetzbar != 0,
+      );
 
   /// Was einer Person aus einem Bereich zusteht: ihre eigenen Belege und die
   /// Hälfte der gemeinsamen.

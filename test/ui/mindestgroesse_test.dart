@@ -3,18 +3,30 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/domain/steuer/abgabe.dart' show Pflichtgrund;
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/jahresabschluss/abrechnungen_uebernehmen_dialog.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/erklaerung_dialoge.dart';
+import 'package:finanzplanung/ui/steuer/steuer_screen.dart';
+import 'package:finanzplanung/ui/widgets/datentabelle.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
+import 'package:finanzplanung/ui/widgets/personentabelle.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_bereich.dart';
+import 'package:finanzplanung/ui/zuschuesse/zuschuesse_screen.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bescheid_daten.dart';
 import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
@@ -131,7 +143,7 @@ void main() {
   });
 
   testWidgets('Termine, Verlauf und ihre Dialoge passen in 1100 × 700', (tester) async {
-    await starteApp(tester, vorbereiten: ladeMappe);
+    final db = await starteApp(tester, vorbereiten: ladeMappe);
     tester.view.physicalSize = const Size(1100, 700);
     await tester.pumpAndSettle();
     Future<void> tippe(Finder ziel) async {
@@ -173,12 +185,29 @@ void main() {
     ohneUeberlauf('Frist geprüft – läuft weiter');
     await tippe(find.text('Abbrechen'));
 
-    // Zwei Hinweise übereinander.
     await suchen('pflichtabgabe');
     await tippe(find.byTooltip('Abhaken'));
-    expect(imDialog('Termin erledigt'), findsOneWidget);
-    ohneUeberlauf('Termin erledigt mit Hinweis zur Steuer');
+    expect(imDialog('Steuererklärung 2026 abgegeben'), findsOneWidget);
+    ohneUeberlauf('Steuererklärung abgegeben');
     await tippe(find.text('Abbrechen'));
+
+    // Zwei Hinweise übereinander.
+    await tester.runAsync(
+      () => db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+            steuerjahr: 2026,
+            person: 'Gemeinsam',
+            bescheidVom: Value(DateTime.utc(2026, 12, 1)),
+            bescheidErgebnis: const Value(-450),
+          )),
+    );
+    await tester.pumpAndSettle();
+    for (final suche in ['Steuerbescheid', 'Steuernachzahlung']) {
+      await suchen(suche);
+      await tippe(find.byTooltip('Abhaken'));
+      expect(imDialog('Termin erledigt'), findsOneWidget);
+      ohneUeberlauf('Termin erledigt mit Hinweis: $suche');
+      await tippe(find.text('Abbrechen'));
+    }
 
     await suchen('');
     await tippe(find.widgetWithText(AuswahlChip, 'Eigene Termine'));
@@ -501,5 +530,509 @@ void main() {
     ohneUeberlauf('Toleranz Zahlungen, Dialog');
     await tippe(imDialog(find.text('Abbrechen')));
     await beendeApp(tester);
+  });
+
+  group('Steuerjahr und Zuschüsse in 1100 × 700:', () {
+    const lang = ('Markus mit einem sehr langen Anzeigenamen', 'Petra mit einem noch längeren '
+        'Anzeigenamen');
+
+    /// Die Beispieldaten am 20.05.2027 mit zwei Erklärungen für 2026. Petra bekommt
+    /// neben dem Lohn eine Rente – der Pflichtgrund mit dem längsten Text am Termin.
+    Future<AppDatenbank> starte(
+      WidgetTester tester, {
+      (String, String) namen = const ('Markus', 'Petra'),
+      DateTime? am,
+      Future<void> Function(AppDatenbank db)? dazu,
+    }) async {
+      final db = await starteApp(
+        tester,
+        uhr: () => am ?? DateTime(2027, 5, 20, 9),
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+          await db.setzeEinstellung(Einstellung.haushaltsform, 'unverheiratet');
+          await db.setzeEinstellung(Einstellung.steuerjahr, '2026');
+          for (final (rolle, name) in [('Person 1', namen.$1), ('Person 2', namen.$2)]) {
+            await (db.update(db.personen)..where((p) => p.person.equals(rolle)))
+                .write(PersonenCompanion(name: Value(name)));
+            await db.into(db.steuerangaben).insertOnConflictUpdate(SteuerangabenCompanion.insert(
+                  steuerjahr: 2026,
+                  person: rolle,
+                  bruttolohn: const Value(38000),
+                  lohnsteuer: const Value(4200),
+                ));
+            await db.into(db.rentenangaben).insertOnConflictUpdate(RentenangabenCompanion.insert(
+                  person: rolle,
+                  rentenbeginn: Value(DateTime.utc(2025, 1, 1)),
+                  betriebsrente: const Value(400),
+                ));
+          }
+          await dazu?.call(db);
+        },
+      );
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      return db;
+    }
+
+    Future<void> tippe(WidgetTester tester, Finder ziel) async {
+      await tester.ensureVisible(ziel);
+      await tester.pumpAndSettle();
+      await tester.tap(ziel);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> modul(WidgetTester tester, String titel) async {
+      // Bei 700 Höhe rollt die Seitenleiste; was weit weg ist, entsteht erst dabei.
+      final leiste = find.byType(Seitenleiste);
+      final liste = find.descendant(of: leiste, matching: find.byType(Scrollable)).first;
+      tester.state<ScrollableState>(liste).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      final eintrag = find.descendant(of: leiste, matching: find.text(titel));
+      await tester.scrollUntilVisible(eintrag, 100, scrollable: liste);
+      await tippe(tester, eintrag);
+    }
+
+    Future<void> bereich(WidgetTester tester, String name) =>
+        tippe(tester, find.widgetWithText(AuswahlChip, name));
+
+    /// Tippt im Modul Steuer auf [ziel], auch wenn es erst beim Rollen entsteht.
+    Future<void> tippeImModul(WidgetTester tester, Finder ziel, {double schritt = 200}) async {
+      await tester.scrollUntilVisible(
+        ziel,
+        schritt,
+        scrollable: find
+            .descendant(of: find.byType(SteuerScreen), matching: find.byType(Scrollable))
+            .first,
+      );
+      await tippe(tester, ziel);
+    }
+
+    Finder feld(String bezeichnung) => find.widgetWithText(TextFormField, bezeichnung);
+    Finder imDialog(Finder f) => find.descendant(of: find.byType(Dialog), matching: f);
+    Finder inTabelle(Finder f) => find.descendant(of: find.byType(Datentabelle), matching: f);
+
+    /// Kein Text unter [wo] ist gekürzt – auch keiner, der gerade weggerollt ist.
+    /// Ohne [tabellen] zählen die Zellen einer [Datentabelle] nicht mit: Dort endet
+    /// ein langer Name mit „…“.
+    void nichtsGekuerzt(Finder wo, String was, {bool tabellen = true}) {
+      final texte = find.descendant(of: wo, matching: find.byType(RichText), skipOffstage: false);
+      expect(texte, findsWidgets, reason: was);
+      for (final e in texte.evaluate()) {
+        final absatz = e.renderObject! as RenderParagraph;
+        final text = absatz.text.toPlainText();
+        if (!tabellen && e.findAncestorWidgetOfExactType<Datentabelle>() != null) continue;
+        expect(absatz.didExceedMaxLines, isFalse, reason: '$was: $text');
+        expect(absatz.size.width, lessThanOrEqualTo(1100), reason: '$was: $text');
+      }
+    }
+
+    /// Der offene Dialog läuft nicht über, kürzt nichts, und jeder der [knoepfe]
+    /// lässt sich ins Bild rollen.
+    Future<void> pruefeDialog(WidgetTester tester, String was, List<String> knoepfe) async {
+      expect(tester.takeException(), isNull, reason: was);
+      nichtsGekuerzt(find.byType(Dialog).last, was);
+      for (final text in knoepfe) {
+        final knopf = find
+            .descendant(
+              of: find.byType(Dialog).last,
+              matching: find.text(text, skipOffstage: false),
+            )
+            .last;
+        await tester.ensureVisible(knopf);
+        await tester.pumpAndSettle();
+        expect(knopf.hitTestable(), findsOneWidget, reason: '$was: $text');
+        final rahmen = tester.getRect(knopf);
+        expect(rahmen.top >= 0 && rahmen.bottom <= 700, isTrue, reason: '$was: $text');
+      }
+      expect(tester.takeException(), isNull, reason: was);
+    }
+
+    /// Öffnet einen Dialog zur Erklärung von Petra so, wie es ein Knopf der App tut.
+    Future<void> oeffne(
+      WidgetTester tester,
+      Future<void> Function(
+        BuildContext context,
+        WidgetRef ref, {
+        required int steuerjahr,
+        required Belegperson person,
+      }) dialog,
+    ) async {
+      final app = tester.element(find.byType(AppShell));
+      unawaited(dialog(app, app as WidgetRef, steuerjahr: 2026, person: Belegperson.person2));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsWidgets);
+    }
+
+    testWidgets('Bescheid mit Nachzahlung und Posten, Frist und Abgabepflicht', (tester) async {
+      await starte(tester);
+      await oeffne(tester, zeigeBescheid);
+      await pruefeDialog(tester, 'Bescheid, leer', ['Abbrechen', 'Bescheid eintragen']);
+      await tester.enterText(feld('Bescheid vom'), '05.05.2027');
+      await tester.pumpAndSettle();
+      await tippe(tester, find.widgetWithText(DropdownButtonFormField<bool>, 'Ergebnis'));
+      await tippe(tester, find.text('Nachzahlung').last);
+      await tester.enterText(feld('Betrag'), '1.450,30');
+      await tester.pumpAndSettle();
+      final uebernehmen = find.byKey(const ValueKey('Posten übernehmen'));
+      await tippe(tester, uebernehmen);
+      expect(find.textContaining('„Steuernachzahlung 2026 – Petra“, fällig am'), findsOneWidget);
+      await pruefeDialog(
+        tester,
+        'Bescheid mit Nachzahlung und Posten',
+        ['Abbrechen', 'Bescheid eintragen'],
+      );
+      await tippe(tester, find.widgetWithText(FilledButton, 'Bescheid eintragen'));
+      expect(find.byType(Dialog), findsNothing);
+      // Danach mit dem Posten, den die App angelegt hat, und dem Knopf zum Entfernen.
+      await oeffne(tester, zeigeBescheid);
+      await pruefeDialog(tester, 'Bescheid bearbeiten', ['Entfernen', 'Abbrechen', 'Speichern']);
+      await tippe(tester, imDialog(find.text('Abbrechen')));
+
+      await oeffne(tester, zeigeFristUndPflicht);
+      expect(find.text('Frist und Abgabepflicht 2026 – Petra'), findsOneWidget);
+      await tester.enterText(feld('Abweichende Frist'), '01.10.2027');
+      await tester.pumpAndSettle();
+      await pruefeDialog(tester, 'Frist und Abgabepflicht', ['Abbrechen', 'Speichern']);
+      await tippe(tester, imDialog(find.text('Abbrechen')));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Arbeitslohn und Haushalt', (tester) async {
+      await starte(tester);
+      await modul(tester, 'Steuer');
+      await tippeImModul(tester, find.widgetWithText(AuswahlChip, 'Arbeitslohn'));
+      await tippeImModul(tester, find.text('Petra ändern'));
+      await pruefeDialog(tester, 'Arbeitslohn', ['Abbrechen', 'Speichern']);
+      await tippe(tester, imDialog(find.text('Abbrechen')));
+
+      await tippeImModul(tester, find.widgetWithText(AuswahlChip, 'Übersicht'), schritt: -200);
+      await tippeImModul(tester, find.text('Haushalt ändern'));
+      await pruefeDialog(tester, 'Haushalt', ['Abbrechen', 'Speichern']);
+      await tippe(tester, imDialog(find.text('Abbrechen')));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Arbeitslohn und Renten: der Kopf passt auch mit langen Namen und vorläufigem '
+        'Lohn', (tester) async {
+      await starte(
+        tester,
+        namen: lang,
+        dazu: (db) => db
+            .update(db.steuerangaben)
+            .write(const SteuerangabenCompanion(vorlaeufig: Value(true))),
+      );
+      await modul(tester, 'Steuer');
+      await tippeImModul(tester, find.widgetWithText(AuswahlChip, 'Arbeitslohn'));
+      expect(tester.takeException(), isNull);
+      _ganzImFenster(
+        tester,
+        inTabelle(find.text('vorläufig: ${lang.$1} und ${lang.$2}')),
+        'Zusammenfassung',
+      );
+      for (final (chip, dialog) in [
+        ('Arbeitslohn', 'Arbeitslohn'),
+        ('Renten & Kapital', 'Renten'),
+      ]) {
+        await tippeImModul(tester, find.widgetWithText(AuswahlChip, chip), schritt: -200);
+        for (final name in [lang.$1, lang.$2]) {
+          final knopf = find
+              .descendant(
+                of: find.byType(Personentabelle).first,
+                matching: find.text('$name ändern'),
+              )
+              .first;
+          await tester.ensureVisible(knopf);
+          await tester.pumpAndSettle();
+          _ganzImFenster(tester, knopf, '$chip: $name');
+          expect(knopf.hitTestable(), findsOneWidget, reason: '$chip: $name');
+          await tester.tap(knopf);
+          await tester.pumpAndSettle();
+          expect(
+            imDialog(find.textContaining('$dialog $name')),
+            findsOneWidget,
+            reason: '$chip: $name',
+          );
+          await tippe(tester, imDialog(find.text('Abbrechen')));
+        }
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('Arbeitslohn mit den Werten des Vorjahres und ein festgehaltener Haushalt',
+        (tester) async {
+      await starte(tester, dazu: (db) async {
+        // Petras Lohn steht nur im Jahr davor.
+        await (db.update(db.steuerangaben)..where((a) => a.person.equals('Person 2')))
+            .write(const SteuerangabenCompanion(steuerjahr: Value(2025)));
+        await db.into(db.steuerhaushalte).insert(SteuerhaushalteCompanion.insert(
+              steuerjahr: const Value(2026),
+              form: 'unverheiratet',
+              kinder: 0,
+              status1: 'Arbeitnehmer',
+              status2: 'Arbeitnehmer',
+              kirchensteuer1: false,
+              kirchensteuer2: false,
+              herkunft: 'bewusst',
+              festgehaltenAm: DateTime.utc(2027, 3, 1),
+            ));
+      });
+      await modul(tester, 'Steuer');
+      await tippeImModul(tester, find.widgetWithText(AuswahlChip, 'Arbeitslohn'));
+      await tippeImModul(tester, find.text('Petra ändern'));
+      const uebernehmen = 'Werte aus 2025 übernehmen';
+      expect(imDialog(find.text(uebernehmen)), findsOneWidget);
+      await pruefeDialog(
+        tester,
+        'Arbeitslohn, noch leer',
+        [uebernehmen, 'Abbrechen', 'Speichern'],
+      );
+      await tippe(tester, imDialog(find.text(uebernehmen)));
+      expect(imDialog(find.textContaining('Werte aus 2025 übernommen.')), findsOneWidget);
+      await pruefeDialog(tester, 'Arbeitslohn, übernommen', ['Abbrechen', 'Speichern']);
+      await tippe(tester, imDialog(find.text('Abbrechen')));
+
+      await tippeImModul(tester, find.widgetWithText(AuswahlChip, 'Übersicht'), schritt: -200);
+      // Der Hinweis in den Zeilen darunter heißt ebenso.
+      await tippeImModul(tester, find.widgetWithText(TextButton, 'Haushalt ändern'));
+      await pruefeDialog(
+        tester,
+        'Haushalt, festgehalten',
+        ['Wieder wie in den Einstellungen', 'Abbrechen', 'Speichern'],
+      );
+      await tippe(tester, imDialog(find.text('Abbrechen')));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Terminliste mit zwei Erklärungen und langen Namen', (tester) async {
+      final db = await starte(tester, namen: lang);
+      await modul(tester, 'Termine & Fristen');
+      await tester.enterText(find.byType(TextField).first, 'steuer');
+      await tester.pumpAndSettle();
+      for (final name in [lang.$1, lang.$2]) {
+        final titel =
+            'Steuererklärung 2026 – $name (Pflichtabgabe – ${Pflichtgrund.nebeneinkuenfte.kurz})';
+        final termin = find.text(titel);
+        await tester.ensureVisible(termin);
+        await tester.pumpAndSettle();
+        // Die Zeile hat nur Platz für den Anfang; ganz steht der Titel beim Zeigen.
+        _einzeilig(tester, termin, titel);
+        expect(inTabelle(find.byTooltip(titel)), findsOneWidget);
+        final zeile = find.ancestor(of: termin, matching: find.byType(InkWell)).first;
+        _ganzImFenster(
+          tester,
+          find.descendant(
+            of: find.descendant(of: zeile, matching: find.byType(StatusChip)),
+            matching: find.byType(Text),
+          ),
+          'Status: $name',
+        );
+        final haken = find.descendant(of: zeile, matching: find.byTooltip('Abhaken'));
+        expect(tester.getRect(haken).right, lessThanOrEqualTo(1100), reason: name);
+        await tippe(tester, haken);
+        await pruefeDialog(tester, 'Abgabe von $name', ['Abbrechen', 'Abgabe eintragen']);
+        await tippe(tester, imDialog(find.text('Abbrechen')));
+      }
+
+      // Die beiden Termine nach dem Bescheid.
+      await tester.runAsync(() => bescheid(db, Belegperson.person2, -1450.3));
+      await tester.pumpAndSettle();
+      for (final (suche, titel) in [
+        ('steuerbescheid', 'Steuerbescheid 2026 prüfen – ${lang.$2}'),
+        ('steuernachzahlung', 'Steuernachzahlung 2026 – ${lang.$2} (${euro(1450.3)})'),
+      ]) {
+        await tester.enterText(find.byType(TextField).first, suche);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(titel));
+        await tester.pumpAndSettle();
+        _einzeilig(tester, find.text(titel), titel);
+        expect(inTabelle(find.byTooltip(titel)), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Jahresblatt und Startseite mit zwei Erklärungen', (tester) async {
+      final db = await starte(
+        tester,
+        namen: lang,
+        am: DateTime(2027, 9, 1, 9),
+        dazu: (db) async {
+          await db.into(db.jahre).insert(JahreCompanion.insert(
+                jahr: const Value(2026),
+                einnahmen: 61200,
+                ausgaben: 49500,
+                gesamtvermoegen: 84500,
+                schulden: 11320.15,
+                planEinnahmen: const Value(60000),
+                planAusgaben: const Value(48000),
+                abgeschlossenAm: Value(DateTime.utc(2027, 2, 14)),
+                steuerErgebnis: const Value(-1234.56),
+                steuerSchaetzung: const Value(-1234.56),
+                steuerVorlaeufig: const Value(true),
+              ));
+        },
+      );
+
+      Future<void> startseite(List<String> zeilen) async {
+        await modul(tester, 'Dashboard');
+        await klappeHinweiseAuf(tester);
+        final hinweise = dashboardKarte('Hinweise');
+        for (final text in zeilen) {
+          final zeile = find.descendant(of: hinweise, matching: find.text(text));
+          await tester.ensureVisible(zeile);
+          await tester.pumpAndSettle();
+          // Mit einem langen Namen endet die Zeile mit „…“ und steht beim Zeigen ganz da.
+          if (find.byTooltip(text).evaluate().isEmpty) {
+            _ganzImFenster(tester, zeile, text);
+          } else {
+            expect(text, startsWith('Steuererklärung 2026 von '));
+            _einzeilig(tester, zeile, text);
+          }
+        }
+        _ganzImFenster(
+          tester,
+          find.descendant(
+            of: find.descendant(of: hinweise, matching: find.byType(StatusChip)),
+            matching: find.byType(Text),
+          ),
+          'Chips der Hinweise',
+        );
+        expect(tester.takeException(), isNull, reason: 'Startseite');
+      }
+
+      await startseite([
+        'Steuererklärung 2026 von ${lang.$1}: Frist abgelaufen',
+        'Steuererklärung 2026 von ${lang.$2}: Frist abgelaufen',
+        'Steuer 2026: Ergebnis der Schätzung',
+        'Jahr 2026: Steuer noch vorläufig',
+      ]);
+      await tester.runAsync(() => bescheid(db, Belegperson.person2, -1450.3, schaetzung: -1200));
+      await tester.pumpAndSettle();
+      await startseite([
+        'Steuererklärung 2026 von ${lang.$1}: Frist abgelaufen',
+        'Steuer 2026: Ergebnis mit 1 von 2 Bescheiden',
+        'Jahr 2026: Steuer noch vorläufig',
+      ]);
+
+      await modul(tester, 'Jahresabschluss');
+      await bereich(tester, 'Mehrjahresübersicht');
+      await tippe(
+        tester,
+        find.descendant(of: find.byType(Datentabelle).first, matching: find.text('2026')),
+      );
+      expect(imDialog(find.text('1 von 2 Bescheiden eingetragen')), findsOneWidget);
+      _ganz(tester, find.text('Steuer: Erstattung (+) / Nachzahlung (–)'), 'Steuerzeile');
+      _ganz(tester, find.text('1 von 2 Bescheiden eingetragen'), 'Zahl der Bescheide');
+      await pruefeDialog(
+        tester,
+        'Jahresblatt',
+        [
+          'Steuer: Bescheid von ${lang.$1} eintragen …',
+          'Steuer: Bescheid von ${lang.$2} ansehen …',
+          'Nebenkosten: Ergebnis laut Abrechnung eintragen …',
+          'Schließen',
+        ],
+      );
+      await tippe(tester, imDialog(find.text('Schließen')));
+      await beendeApp(tester);
+    });
+
+    // In der Schrift der App ist er auch im breiten Fenster länger als eine Zeile.
+    testWidgets('im Jahresblatt ist der Erklärtext zu „Aus dem Ist neu berechnen“ ganz zu lesen',
+        (tester) async {
+      await starte(
+        tester,
+        dazu: (db) => db.into(db.jahre).insert(JahreCompanion.insert(
+              jahr: const Value(2026),
+              einnahmen: 61200,
+              ausgaben: 49500,
+              gesamtvermoegen: 84500,
+              schulden: 11320.15,
+              abgeschlossenAm: Value(DateTime.utc(2027, 2, 14)),
+            )),
+      );
+      await modul(tester, 'Jahresabschluss');
+      await bereich(tester, 'Mehrjahresübersicht');
+      await tippe(
+        tester,
+        find.descendant(of: find.byType(Datentabelle).first, matching: find.text('2026')),
+      );
+      final titel = find.text('Aus dem Ist neu berechnen');
+      await tester.ensureVisible(titel);
+      await tester.pumpAndSettle();
+      nichtsGekuerzt(
+        find.ancestor(of: titel, matching: find.byType(Column)).first,
+        'Aus dem Ist neu berechnen',
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('Nebenkosten mit festgehaltenen Beträgen und Zuschüsse', (tester) async {
+      final db = await starte(tester, am: DateTime(2026, 12, 3, 8));
+      await modul(tester, 'Zähler & Nebenkosten');
+      await bereich(tester, 'Nebenkosten');
+      await tippe(tester, find.text('§ 35a für 2026 festhalten'));
+      await pruefeDialog(tester, '§ 35a festhalten', ['Abbrechen', 'Festhalten']);
+      await tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
+      // Die Belege weichen danach von der Abrechnung ab, und ihre Kosten fehlen.
+      await tester.runAsync(
+        () => (db.update(db.steuerbelege)..where((b) => b.herkunft.equals('nebenkosten')))
+            .write(const SteuerbelegeCompanion(betrag: Value(1234.56))),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => db
+            .update(db.nebenkostenpositionen)
+            .write(const NebenkostenpositionenCompanion(kostenHaus: Value(0))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Hinweisband), findsNWidgets(2));
+      nichtsGekuerzt(find.byType(Hinweisband), 'Bänder der Nebenkosten');
+      nichtsGekuerzt(find.byType(NebenkostenKennzahlen), 'Kennzahlen');
+      nichtsGekuerzt(find.byType(NebenkostenBereich), 'Nebenkosten', tabellen: false);
+      expect(find.text('§ 35a festgehalten'), findsOneWidget);
+      final loesen = find.text('Festhalten lösen');
+      await tester.ensureVisible(loesen);
+      await tester.pumpAndSettle();
+      _ganzImFenster(tester, loesen, 'Festhalten lösen');
+      expect(tester.takeException(), isNull, reason: 'Nebenkosten');
+
+      await modul(tester, 'Zuschüsse');
+      final bereiche = [
+        for (final c in tester.widgetList<AuswahlChip>(find.byType(AuswahlChip))) c.text,
+      ];
+      expect(bereiche, isNotEmpty);
+      for (final name in bereiche) {
+        await bereich(tester, name);
+        expect(tester.takeException(), isNull, reason: 'Zuschüsse, $name');
+        nichtsGekuerzt(find.byType(ZuschuesseScreen), 'Zuschüsse, $name');
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Kennzahlen der Nebenkosten sind ganz zu lesen und gleich hoch',
+        (tester) async {
+      await starte(tester, am: DateTime(2026, 12, 3, 8));
+      await modul(tester, 'Zähler & Nebenkosten');
+      await bereich(tester, 'Nebenkosten');
+      nichtsGekuerzt(find.byType(NebenkostenKennzahlen), 'Kennzahlen der Nebenkosten');
+      final karten =
+          find.descendant(of: find.byType(NebenkostenKennzahlen), matching: find.byType(KpiKarte));
+      expect(karten, findsNWidgets(4));
+      final hoehen = {for (var i = 0; i < 4; i++) tester.getSize(karten.at(i)).height};
+      expect(hoehen, hasLength(1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('beim Wohngeld ist „Monatliches Gesamteinkommen (Y)“ ganz zu lesen',
+        (tester) async {
+      await starte(tester, am: DateTime(2026, 12, 3, 8));
+      await modul(tester, 'Zuschüsse');
+      await bereich(tester, 'Wohngeld');
+      expect(find.text('Monatliches Gesamteinkommen (Y)'), findsOneWidget);
+      nichtsGekuerzt(find.byType(ZuschuesseScreen), 'Wohngeld');
+      await beendeApp(tester);
+    });
   });
 }

@@ -12,12 +12,22 @@ import 'package:finanzplanung/ui/shell/modul.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
+
+const _erklaerungenFehlen = 'Eingetragene Abgaben, Fristen und Bescheide deiner '
+    'Steuererklärungen, die je Steuerjahr festgehaltenen Angaben zu Haushalt und Personen und '
+    'das Festhalten der § 35a-Beträge sind nicht mehr da. Prüfe danach im Modul Steuer, ob die '
+    'Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
+
+const _vorErklaerungen = 'Die Sicherung stammt aus einer Version vor 1.9.0. Nach dem '
+    'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_erklaerungenFehlen Ein '
+    'Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als abgegeben.';
 
 /// Hier liegt die Datenbank für den Sicherungsdienst der Tests.
 const _datei = '$testDatenordner\\finanzplanung.sqlite';
@@ -470,8 +480,9 @@ void main() {
       await beendeApp(tester);
     });
 
-    test('das Info-Band nennt bei Sicherungen ohne Konten das Konto aus der Umstellung und bei '
-        'Sicherungen vor den erledigten Terminen die Termine', () {
+    test('das Info-Band nennt bei Sicherungen ohne Konten das Konto aus der Umstellung, bei '
+        'Sicherungen vor den erledigten Terminen die Termine und bei Sicherungen vor den '
+        'Steuererklärungen Abgaben und Bescheide', () {
       const ohneKonten = 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine '
           'Konten. Nach dem Wiederherstellen stellt die App sie auf den heutigen Stand um: '
           'Alle Buchungen und Zahlungen stehen dann bei einem einzigen Konto „Girokonto“. '
@@ -487,16 +498,18 @@ void main() {
           'Wiederherstellen stellt die App sie auf den heutigen Stand um. $termineFehlen';
       expect(umstellungsband(0), isNull);
       expect(umstellungsband(-1), isNull);
-      expect(umstellungsband(1), '$ohneKonten $termineFehlen');
-      expect(umstellungsband(14), '$ohneKonten $termineFehlen');
-      expect(umstellungsband(19), '$ohneKonten $termineFehlen');
-      expect(umstellungsband(20), vorTerminen);
-      expect(umstellungsband(21), isNull);
+      expect(umstellungsband(1), '$ohneKonten $termineFehlen $_erklaerungenFehlen');
+      expect(umstellungsband(14), '$ohneKonten $termineFehlen $_erklaerungenFehlen');
+      expect(umstellungsband(19), '$ohneKonten $termineFehlen $_erklaerungenFehlen');
+      expect(umstellungsband(20), '$vorTerminen $_erklaerungenFehlen');
+      expect(umstellungsband(21), _vorErklaerungen);
+      expect(umstellungsband(22), isNull);
       expect(umstellungsband(20, schema: 21), vorTerminen);
       expect(umstellungsband(21, schema: 21), isNull);
       expect(umstellungsband(19, schema: 21), '$ohneKonten $termineFehlen');
-      expect(umstellungsband(21, schema: 22), allgemein);
-      expect(umstellungsband(20, schema: 22), vorTerminen);
+      expect(umstellungsband(21, schema: 22), _vorErklaerungen);
+      expect(umstellungsband(20, schema: 22), '$vorTerminen $_erklaerungenFehlen');
+      expect(umstellungsband(22, schema: 23), allgemein);
       expect(umstellungsband(19, schema: 20), ohneKonten);
       expect(umstellungsband(19, schema: 19), isNull);
     });
@@ -546,7 +559,58 @@ void main() {
       expect(_baender(tester).last.text, umstellungsband(20));
       expect(find.textContaining('kennt keine Konten'), findsNothing);
       expect(find.textContaining('Haken an Terminen'), findsOneWidget);
+      expect(find.textContaining('gemeinsamer oder eigener Erklärung'), findsOneWidget);
       await _tippe(tester, find.text('Abbrechen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('das Band nennt bei einer Sicherung aus 1.8.x Abgaben, Bescheide und den Haken '
+        'an der Steuererklärung', (tester) async {
+      await starteApp(
+        tester,
+        sicherung: TestSicherung(vorhanden: [
+          _drei()[0],
+          _drei()[1],
+          _sicherung(
+            'finanzplanung-vor-update-schema21-2026-12-01.sqlite',
+            Dateiart.vorUpdate,
+            DateTime(2026, 12, 1),
+            groesse: 245760,
+            stand: 21,
+          ),
+        ]),
+      );
+      await _oeffneUeberEinstellungen(tester);
+
+      await _tippe(tester, _wiederherstellen().at(2));
+      expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung, StatusTyp.info]);
+      expect(find.text(_vorErklaerungen), findsOneWidget);
+      expect(find.textContaining('Haken an Terminen'), findsNothing);
+      await _tippe(tester, find.text('Abbrechen'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei 1100 × 700 passt auch das längste Band in den Dialog', (tester) async {
+      await starteApp(tester, sicherung: TestSicherung(vorhanden: _drei()));
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneUeberEinstellungen(tester);
+
+      await _tippe(tester, _wiederherstellen().at(2));
+      final band = find.text(umstellungsband(14)!);
+      expect(band, findsOneWidget);
+      // Nichts ist abgeschnitten: Der Text bricht um, und der Dialog rollt bis
+      // zu den Knöpfen.
+      final absatz = tester.renderObject<RenderParagraph>(
+          find.descendant(of: band, matching: find.byType(RichText)));
+      expect(absatz.didExceedMaxLines, isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Wiederherstellen'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, 'Wiederherstellen').hitTestable(), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(find.text('Sicherung wiederherstellen?'), findsNothing);
+      expect(tester.takeException(), isNull);
       await beendeApp(tester);
     });
 

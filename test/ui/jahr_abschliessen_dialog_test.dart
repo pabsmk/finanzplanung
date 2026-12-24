@@ -12,21 +12,28 @@ import 'package:finanzplanung/data/vermoegen_repository.dart';
 import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
+import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_dialoge.dart';
 import 'package:finanzplanung/ui/jahresplan/abrechnung_dialog.dart';
+import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bescheid_daten.dart';
 import 'stand_daten.dart';
 import 'test_app.dart';
 
@@ -155,7 +162,8 @@ class _ScheiterndesRepository extends JahresabschlussRepository {
       Future.error(Exception('Datei gesperrt'));
 
   @override
-  Future<Abschlussvorher> abschlussZuruecknehmen() => Future.error(Exception('Datei gesperrt'));
+  Future<Abschlussvorher> abschlussZuruecknehmen({required Steuererwartung steuerErwartung}) =>
+      Future.error(Exception('Datei gesperrt'));
 }
 
 final _scheitert = jahresabschlussRepositoryProvider
@@ -405,6 +413,90 @@ void main() {
       expect(_text(tester, 'Monatsende'), '31.12.2026');
       await _tippe(tester, find.text('Abbrechen').last);
       expect(find.byType(JahrAbschliessenDialog), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine zu große Zahl meldet ihr Feld; Saldo, Abweichung und Anfangssaldo zählen '
+        'sie nicht', (tester) async {
+      final db = await starteApp(tester, uhr: _uhr14022027, vorbereiten: _nurPlanjahr);
+      await _oeffneAbschluss(tester);
+      const saldo = 'Anfangssaldo Girokonto 2027';
+      for (final zahl in ['1${'0' * 15}', '-1${'0' * 15}', '9' * 307, '9' * 320]) {
+        await _eintragen(tester, 'Laut Auszug', zahl);
+        expect(tester.takeException(), isNull);
+        expect(_abweichung(tester), '–');
+        expect(_text(tester, saldo), '0,00');
+        expect(_abschliessen, findsOneWidget);
+      }
+      // Jedes Feld für sich: Dieselbe Zahl in beiden höbe sich auf.
+      for (final feld in ['Einnahmen', 'Ausgaben']) {
+        for (final zahl in ['1${'0' * 15}', '9' * 307, '9' * 320]) {
+          await _eintragen(tester, feld, zahl);
+          expect(tester.takeException(), isNull);
+          expect(find.textContaining('Saldo: ${euro(0)}'), findsOneWidget, reason: feld);
+        }
+        await _eintragen(tester, feld, '0');
+      }
+      const felder = ['Einnahmen', 'Ausgaben', 'Laut Auszug', 'Steuer: Erstattung (+)', saldo];
+      for (final feld in felder) {
+        await _eintragen(tester, feld, '9' * 307);
+      }
+      expect(find.textContaining('Saldo: ${euro(0)}'), findsOneWidget);
+      await _tippe(tester, _abschliessen);
+      for (final feld in felder) {
+        expect(
+          find.descendant(of: _feld(feld).first, matching: find.text('Die Zahl ist zu groß')),
+          findsOneWidget,
+          reason: feld,
+        );
+      }
+      expect(await _zeile(tester, db, 2026), isNull);
+
+      await _eintragen(tester, 'Laut Auszug', '-999.999.999.999.999');
+      expect(_abweichung(tester), euro(-999999999999999));
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('der Saldo zählt Einnahmen und Ausgaben mit Minus nicht', (tester) async {
+      final db = await starteApp(tester, uhr: _uhr14022027, vorbereiten: _nurPlanjahr);
+      await _oeffneAbschluss(tester);
+      await _eintragen(tester, 'Einnahmen', '20');
+      await _eintragen(tester, 'Ausgaben', '-5');
+      expect(find.textContaining('Saldo: ${euro(20)}'), findsOneWidget);
+      await _eintragen(tester, 'Ausgaben', '5');
+      expect(find.textContaining('Saldo: ${euro(15)}'), findsOneWidget);
+      await _eintragen(tester, 'Einnahmen', '-20');
+      expect(find.textContaining('Saldo: ${euro(-5)}'), findsOneWidget);
+      // Ein überzogenes Konto ist erlaubt und zählt.
+      await _eintragen(tester, 'Laut Auszug', '-20');
+      expect(_abweichung(tester), euro(-20));
+      await _tippe(tester, _abschliessen);
+      expect(find.text('Der Wert darf nicht negativ sein'), findsOneWidget);
+      expect(await _zeile(tester, db, 2026), isNull);
+      await beendeApp(tester);
+    });
+
+    // Über die Eingabe entsteht so ein Betrag nicht mehr; in älteren Daten kann er stehen.
+    testWidgets('ein unendlicher einmaliger Posten im Plan: Die Abweichung ist „–“, der Dialog '
+        'zeichnet weiter', (tester) async {
+      await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: (db) async {
+          await _nurPlanjahr(db);
+          await db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+                name: 'Strom',
+                faelligAm: Value(DateTime.utc(2026, 9, 15)),
+                betrag: double.infinity,
+              ));
+        },
+      );
+      await _oeffneAbschluss(tester);
+      await _eintragen(tester, 'Laut Auszug', '100');
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorWidget), findsNothing);
+      expect(_abweichung(tester), '–');
       await beendeApp(tester);
     });
 
@@ -692,6 +784,433 @@ void main() {
       // Ein Überlauf ließe den Test scheitern – auch ganz unten im Dialog.
       await tester.ensureVisible(find.text('Neues Jahr 2027'));
       await tester.pumpAndSettle();
+      await beendeApp(tester);
+    });
+  });
+
+  group('Steuer beim Abschluss', () {
+    const feld = 'Steuer: Erstattung (+)';
+    const schaetzung = 'Schätzung aus dem Modul Steuer · Nachzahlung mit Minus';
+
+    Finder auswahl() => find
+        .descendant(
+          of: find.byType(JahrAbschliessenDialog),
+          matching: find.byType(DropdownButtonFormField<Ergebnisstand>),
+        )
+        .first;
+
+    bool auswahlFrei(WidgetTester tester) => tester
+        .widget<DropdownButton<Ergebnisstand>>(find.descendant(
+          of: auswahl(),
+          matching: find.byType(DropdownButton<Ergebnisstand>),
+        ))
+        .onChanged !=
+        null;
+
+    /// Betrag, Auswahl und Hilfe; gesperrt sind Feld und Auswahl nur zusammen.
+    void erwarte(
+      WidgetTester tester, {
+      required String betrag,
+      required String stand,
+      required String hilfe,
+      required bool gesperrt,
+    }) {
+      expect(_text(tester, feld), betrag);
+      expect(find.descendant(of: auswahl(), matching: find.text(stand)), findsOneWidget);
+      expect(find.text(hilfe), findsOneWidget);
+      expect(
+        (_gesperrt(tester, feld), auswahlFrei(tester)),
+        (gesperrt, !gesperrt),
+      );
+    }
+
+    Future<AppDatenbank> oeffne(
+      WidgetTester tester, {
+      required Future<void> Function(AppDatenbank db) daten,
+      bool rechenfehler = false,
+      Size fenster = const Size(1440, 900),
+      List<Override> ueberschreiben = const [],
+    }) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: (db) async {
+          await _nurPlanjahr(db);
+          await daten(db);
+        },
+        ueberschreiben: [
+          if (rechenfehler)
+            steueruebersichtFuerProvider(2026)
+                .overrideWithValue(AsyncError('kein Parameter', StackTrace.empty)),
+          ...ueberschreiben,
+        ],
+      );
+      tester.view.physicalSize = fenster;
+      await tester.pumpAndSettle();
+      await _oeffneAbschluss(tester);
+      return db;
+    }
+
+    testWidgets('kein Bescheid: die Schätzung vorläufig; Umschalten leert und belegt wieder',
+        (tester) async {
+      await oeffne(tester, daten: eineErklaerung, fenster: const Size(1100, 700));
+      final vorbelegt = _text(tester, feld);
+      expect(zahlAusText(vorbelegt), isNotNull);
+      erwarte(tester, betrag: vorbelegt, stand: 'vorläufig', hilfe: schaetzung, gesperrt: false);
+
+      await _waehle(tester, 'vorläufig', 'laut Bescheid');
+      erwarte(
+        tester,
+        betrag: '',
+        stand: 'laut Bescheid',
+        hilfe: hilfeSteuerVonHand,
+        gesperrt: false,
+      );
+      await _tippe(tester, _abschliessen);
+      expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
+      await _waehle(tester, 'laut Bescheid', 'vorläufig');
+      erwarte(tester, betrag: vorbelegt, stand: 'vorläufig', hilfe: schaetzung, gesperrt: false);
+
+      // Ein getippter Betrag übersteht den Wechsel in beide Richtungen.
+      await _eintragen(tester, feld, '900');
+      await _waehle(tester, 'vorläufig', 'laut Bescheid');
+      expect(_text(tester, feld), '900');
+      await _waehle(tester, 'laut Bescheid', 'vorläufig');
+      expect(_text(tester, feld), '900');
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('„vorläufig“ noch einmal gewählt lässt die Schätzung stehen', (tester) async {
+      final db = await oeffne(tester, daten: eineErklaerung);
+      final vorbelegt = _text(tester, feld);
+      expect(zahlAusText(vorbelegt), isNotNull);
+      await _waehle(tester, 'vorläufig', 'vorläufig');
+      erwarte(tester, betrag: vorbelegt, stand: 'vorläufig', hilfe: schaetzung, gesperrt: false);
+      await _tippe(tester, _abschliessen);
+      final z = (await _zeile(tester, db, 2026))!;
+      expect(z.steuerErgebnis, closeTo(zahlAusText(vorbelegt)!, 0.005));
+      expect((z.steuerSchaetzung, z.steuerVorlaeufig), (z.steuerErgebnis, true));
+      await beendeApp(tester);
+    });
+
+    testWidgets('„keine Erklärung“ von Hand: der Hilfetext spricht nicht mehr von der Schätzung',
+        (tester) async {
+      final db = await oeffne(tester, daten: eineErklaerung, fenster: const Size(1100, 700));
+      await _waehle(tester, 'vorläufig', 'keine Erklärung');
+      expect((_text(tester, feld), _gesperrt(tester, feld)), ('', true));
+      expect(auswahlFrei(tester), isTrue);
+      expect(find.text(schaetzung), findsNothing);
+      expect(
+        find.text('Gilt nur für den Jahresabschluss – im Modul Steuer bleibt die Erklärung '
+            'unverändert'),
+        findsOneWidget,
+      );
+      await _tippe(tester, _abschliessen);
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.steuerErgebnis, z.steuerSchaetzung, z.steuerVorlaeufig), (null, null, false));
+      expect(await tester.runAsync(() => db.select(db.steuererklaerungen).get()), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('nach der Wahl mit der Tastatur behält die Auswahl den Fokus', (tester) async {
+      await oeffne(tester, daten: eineErklaerung);
+      await tester.ensureVisible(auswahl());
+      await tester.tap(_feld(feld));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: auswahl(), matching: find.text('laut Bescheid')), findsOneWidget);
+
+      final fokus = FocusManager.instance.primaryFocus!.context!;
+      expect(
+        find.ancestor(of: find.byWidget(fokus.widget), matching: auswahl()),
+        findsOneWidget,
+      );
+      // Ein Schritt zurück führt zum Betrag, den der Stand jetzt verlangt.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      final betrag = tester.widget<EditableText>(find.descendant(
+        of: _feld(feld),
+        matching: find.byType(EditableText),
+      ));
+      expect(betrag.focusNode.hasFocus, isTrue);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Hilfe eines gesperrten Felds bleibt lesbar', (tester) async {
+      await oeffne(tester, daten: (db) async {
+        await eineErklaerung(db);
+        await bescheid(db, Belegperson.gemeinsam, 380.05);
+      });
+      final hilfe = tester.renderObject<RenderParagraph>(
+        find.textContaining('Aus dem Bescheid vom 05.05.2027'),
+      );
+      expect(hilfe.text.style?.color, AppFarben.textSekundaer);
+      await beendeApp(tester);
+    });
+
+    testWidgets('„laut Bescheid“ von Hand schreibt nichts an die Erklärung', (tester) async {
+      final db = await oeffne(tester, daten: eineErklaerung);
+      await _waehle(tester, 'vorläufig', 'laut Bescheid');
+      await _eintragen(tester, feld, '640,5');
+      await _tippe(tester, _abschliessen);
+      expect(find.byType(JahrAbschliessenDialog), findsNothing);
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.steuerErgebnis, z.steuerSchaetzung, z.steuerVorlaeufig), (640.5, null, false));
+      expect(await tester.runAsync(() => db.select(db.steuererklaerungen).get()), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('1 von 2 Bescheiden: der Rest ist geschätzt und bleibt änderbar', (tester) async {
+      await oeffne(tester, daten: (db) async {
+        await zweiErklaerungen(db);
+        await bescheid(db, Belegperson.person1, 500.1);
+      });
+      final betrag = _text(tester, feld);
+      expect(zahlAusText(betrag), isNotNull);
+      expect(betrag, isNot('500,10'));
+      erwarte(
+        tester,
+        betrag: betrag,
+        stand: 'vorläufig',
+        hilfe: '1 von 2 Bescheiden eingetragen, der Rest geschätzt · Nachzahlung mit Minus',
+        gesperrt: false,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Bescheid: Betrag, Stand und festgehaltene Schätzung gehen ins Archiv',
+        (tester) async {
+      final db = await oeffne(tester, daten: (db) async {
+        await eineErklaerung(db);
+        await bescheid(
+          db,
+          Belegperson.gemeinsam,
+          380.05,
+          vom: DateTime.utc(2027, 2, 5),
+          schaetzung: 400,
+        );
+      });
+      erwarte(
+        tester,
+        betrag: '380,05',
+        stand: 'laut Bescheid',
+        hilfe: 'Aus dem Bescheid vom 05.02.2027 – ändern kannst du ihn im Modul Steuer',
+        gesperrt: true,
+      );
+      await _tippe(tester, _abschliessen);
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.steuerErgebnis, z.steuerSchaetzung, z.steuerVorlaeufig), (380.05, 400.0, false));
+      await beendeApp(tester);
+    });
+
+    testWidgets('zwei Bescheide: ihre Summe; fehlt eine Schätzung, bleibt die Spalte leer',
+        (tester) async {
+      final db = await oeffne(tester, fenster: const Size(1100, 700), daten: (db) async {
+        await zweiErklaerungen(db);
+        await bescheid(db, Belegperson.person1, 500.1, schaetzung: 480);
+        await bescheid(db, Belegperson.person2, -120.05);
+      });
+      erwarte(
+        tester,
+        betrag: '380,05',
+        stand: 'laut Bescheid',
+        hilfe: 'Aus 2 Bescheiden – ändern kannst du sie im Modul Steuer',
+        gesperrt: true,
+      );
+      await _tippe(tester, _abschliessen);
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.steuerErgebnis, z.steuerSchaetzung, z.steuerVorlaeufig), (380.05, null, false));
+      await beendeApp(tester);
+    });
+
+    testWidgets('„keine Erklärung“ im Modul Steuer: leer und gesperrt', (tester) async {
+      final db = await oeffne(tester, daten: (db) async {
+        await eineErklaerung(db);
+        await keineErklaerung(db, Belegperson.gemeinsam);
+      });
+      erwarte(
+        tester,
+        betrag: '',
+        stand: 'keine Erklärung',
+        hilfe: 'Im Modul Steuer als „keine Erklärung“ festgelegt',
+        gesperrt: true,
+      );
+      await _tippe(tester, _abschliessen);
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.steuerErgebnis, z.steuerSchaetzung, z.steuerVorlaeufig), (null, null, false));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Einkünfte bleibt das Feld leer und änderbar', (tester) async {
+      await oeffne(tester, daten: (_) async {});
+      erwarte(
+        tester,
+        betrag: '',
+        stand: 'vorläufig',
+        hilfe: 'Keine Einkünfte im Modul Steuer · Nachzahlung mit Minus',
+        gesperrt: false,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('Rechenfehler ohne Bescheid: leer, änderbar, und der Abschluss geht',
+        (tester) async {
+      final db = await oeffne(tester, rechenfehler: true, daten: eineErklaerung);
+      erwarte(
+        tester,
+        betrag: '',
+        stand: 'vorläufig',
+        hilfe: 'Die Schätzung im Modul Steuer lässt sich gerade nicht berechnen · '
+            'Nachzahlung mit Minus',
+        gesperrt: false,
+      );
+      await _eintragen(tester, feld, '55');
+      await _tippe(tester, _abschliessen);
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.steuerErgebnis, z.steuerSchaetzung, z.steuerVorlaeufig), (55.0, 55.0, true));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Rechenfehler mit Bescheid: der Bescheid gilt', (tester) async {
+      await oeffne(tester, rechenfehler: true, daten: (db) async {
+        await eineErklaerung(db);
+        await bescheid(db, Belegperson.gemeinsam, 380.05);
+      });
+      erwarte(
+        tester,
+        betrag: '380,05',
+        stand: 'laut Bescheid',
+        hilfe: 'Aus dem Bescheid vom 05.05.2027 – ändern kannst du ihn im Modul Steuer',
+        gesperrt: true,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('kommt ein Bescheid dazu, gilt er auch nach dem Tippen; danach wieder die '
+        'Schätzung', (tester) async {
+      final db = await oeffne(tester, daten: eineErklaerung);
+      final vorbelegt = _text(tester, feld);
+      await _eintragen(tester, feld, '900');
+
+      await tester.runAsync(() => bescheid(db, Belegperson.gemeinsam, 380.05));
+      await tester.pumpAndSettle();
+      erwarte(
+        tester,
+        betrag: '380,05',
+        stand: 'laut Bescheid',
+        hilfe: 'Aus dem Bescheid vom 05.05.2027 – ändern kannst du ihn im Modul Steuer',
+        gesperrt: true,
+      );
+
+      // Schließen, den Bescheid entfernen und neu öffnen zeigt den neuen Stand.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => db.delete(db.steuererklaerungen).go());
+      await tester.pumpAndSettle();
+      await _oeffneAbschluss(tester);
+      erwarte(tester, betrag: vorbelegt, stand: 'vorläufig', hilfe: schaetzung, gesperrt: false);
+      await beendeApp(tester);
+    });
+
+    testWidgets('solange die Steuer neu lädt, ist „Jahr abschließen“ gesperrt', (tester) async {
+      await oeffne(tester, daten: eineErklaerung);
+      expect(tester.widget<FilledButton>(_abschliessen).onPressed, isNotNull);
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(JahrAbschliessenDialog)));
+      container.invalidate(steuererklaerungenProvider);
+      await tester.pump();
+      expect(tester.widget<FilledButton>(_abschliessen).onPressed, isNull);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(_abschliessen).onPressed, isNotNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('solange die Steuer neu lädt, behalten die Felder ihre Eingaben', (tester) async {
+      Stream<List<SteuererklaerungZeile>>? haengt;
+      final db = await oeffne(
+        tester,
+        daten: eineErklaerung,
+        ueberschreiben: [
+          steuererklaerungenProvider.overrideWith(
+            (ref) => haengt ?? ref.watch(steuererklaerungenRepositoryProvider).beobachte(),
+          ),
+        ],
+      );
+      await _waehle(tester, 'vorläufig', 'laut Bescheid');
+      await _eintragen(tester, feld, '900');
+      await _eintragen(tester, 'Notiz', 'Bescheid kam per Post');
+      void erwarteEingaben() {
+        expect(_imDialog(find.byType(CircularProgressIndicator)), findsNothing);
+        expect((_text(tester, feld), _text(tester, 'Notiz')), ('900', 'Bescheid kam per Post'));
+        expect(
+          find.descendant(of: auswahl(), matching: find.text('laut Bescheid')),
+          findsOneWidget,
+        );
+      }
+
+      final container =
+          ProviderScope.containerOf(tester.element(find.byType(JahrAbschliessenDialog)));
+      haengt = StreamController<List<SteuererklaerungZeile>>().stream;
+      container.invalidate(steuererklaerungenProvider);
+      // Hinter dem Dialog dreht sich dann ein Ladekreis; er kommt nie zur Ruhe.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      erwarteEingaben();
+      expect(tester.widget<FilledButton>(_abschliessen).onPressed, isNull);
+      await tester.tap(_abschliessen);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(await _zeile(tester, db, 2026), isNull);
+
+      haengt = null;
+      container.invalidate(steuererklaerungenProvider);
+      await tester.pumpAndSettle();
+      erwarteEingaben();
+      expect(tester.widget<FilledButton>(_abschliessen).onPressed, isNotNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Rücknahme nimmt nur den Abschluss zurück, der Bescheid bleibt',
+        (tester) async {
+      final db = await oeffne(tester, daten: (db) async {
+        await eineErklaerung(db);
+        await bescheid(db, Belegperson.gemeinsam, 380.05);
+        await db.into(db.jahre).insert(JahreCompanion.insert(
+              jahr: const Value(2026),
+              einnahmen: 1,
+              ausgaben: 2,
+              gesamtvermoegen: 3,
+              schulden: 4,
+              steuerErgebnis: const Value(820),
+              steuerVorlaeufig: const Value(true),
+            ));
+      });
+      await _tippe(tester, _abschliessen);
+      expect((await _zeile(tester, db, 2026))!.steuerErgebnis, 380.05);
+      await _testseite(tester, (context, ref) {
+        ref.watch(zuruecknehmbaresJahrProvider);
+        return TextButton(
+          onPressed: () => abschlussZuruecknehmen(context, ref),
+          child: const Text('Zurücknehmen testen'),
+        );
+      });
+      await _tippe(tester, find.text('Zurücknehmen testen'));
+      await _tippe(tester, find.text('Zurücknehmen'));
+      final z = (await _zeile(tester, db, 2026))!;
+      expect((z.einnahmen, z.abgeschlossenAm), (1.0, null));
+      // Die vorläufigen 820 der früheren Zeile weichen dem Bescheid.
+      expect((z.steuerErgebnis, z.steuerVorlaeufig), (380.05, false));
+      expect(await tester.runAsync(() => db.select(db.steuererklaerungen).get()), hasLength(1));
+      expect(await _einstellung(tester, db, Einstellung.planjahr), '2026');
       await beendeApp(tester);
     });
   });

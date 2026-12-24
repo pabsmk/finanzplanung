@@ -7,6 +7,7 @@ import '../../data/buchungen_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/jahresabschluss_repository.dart';
 import '../../data/posten_repository.dart';
+import '../../data/steuerarchiv.dart';
 import '../../domain/haushaltsbuch/datenjahre.dart';
 import '../../domain/jahresabschluss/abschlusswerte.dart';
 import '../../domain/jahresabschluss/archivquelle.dart';
@@ -14,6 +15,9 @@ import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/jahresabschluss/kategorienjahre.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/konten/kontensumme.dart';
+import '../../domain/steuer/erklaerung.dart'
+    show Standquelle, jahresergebnis, personAusText, summeAufCent;
+import '../../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../../domain/versicherungen/versicherungscheck.dart';
 import '../budget/budget_anbieter.dart';
@@ -23,7 +27,7 @@ import '../jahresplan/jahresplan_anbieter.dart';
 import '../jahresplan/prognose_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
-import '../steuer/steuer_anbieter.dart';
+import '../steuer/erklaerungen_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import '../zaehler/nebenkosten_anbieter.dart';
@@ -64,10 +68,8 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
 
   final v = vermoegen.requireValue;
   final nk = nebenkosten.requireValue;
-  // Die Steuerschätzung des Planjahres – ohne Lohn und Renten sagt sie nichts aus.
   final planjahr = ref.watch(planjahrProvider);
-  final steuer =
-      planjahr == null ? null : ref.watch(steueruebersichtFuerProvider(planjahr)).value;
+  final steuer = planjahr == null ? null : _steuerergebnis(ref, planjahr);
   return AsyncData(berechneJahresabschluss(
     plan: plan.requireValue,
     gesamtvermoegen: v.gesamt,
@@ -81,12 +83,35 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
       for (final v in vertraege.requireValue)
         (kategorie: v.vertrag.kategorie, imJahr: v.lauf.sollImPlanjahr),
     ]),
-    steuerErgebnis: steuer != null && steuer.hatEinkuenfte ? steuer.schaetzung.erstattung : null,
-    nebenkostenErgebnis: nk.positionen.isEmpty ? null : nk.ergebnis.ergebnis,
+    steuerErgebnis: steuer,
+    // Fehlen die Kosten der Abrechnung noch, sagt ihr Ergebnis nichts aus.
+    nebenkostenErgebnis:
+        nk.positionen.isEmpty || nk.ergebnis.kostenFehlen ? null : nk.ergebnis.ergebnis,
     sparzieleAngespart:
         sparziele.requireValue.ziele.fold(0, (summe, z) => summe + z.ziel.bereitsGespart),
   ));
 });
+
+/// Das erwartete Ergebnis von [jahr]. Im Jahr, das sich nicht rechnen lässt, gibt
+/// es keines – außer, alle Bescheide sind da.
+double? _steuerergebnis(Ref ref, int jahr) {
+  final erwartet = ref.watch(erwartetesSteuerergebnisProvider(jahr)).value;
+  if (erwartet != null) return erwartet;
+  final bescheide = ref.watch(archivsteuerProvider(jahr)).value?.bescheide;
+  return bescheide != null && bescheide.vollstaendig ? bescheide.summe : null;
+}
+
+/// Ob für ein Jahr feststeht, dass es keine Steuererklärung gibt; dann fehlt sein
+/// Steuerergebnis nicht. Auch in einem Jahr, das sich nicht rechnen lässt.
+final ohneSteuererklaerungProvider = Provider.family<bool, int>(
+  (ref, jahr) =>
+      ref.watch(erklaerungsjahrProvider(jahr)).value?.ohneErklaerung ??
+      ref.watch(archivsteuerProvider(jahr)).value?.bescheide.alleOhneErklaerung ??
+      false,
+);
+
+/// Steht im Jahresabschluss dort, wo ein beschädigter Betrag stünde.
+const betragNichtLesbar = 'nicht lesbar';
 
 Jahreswerte jahreswerteAus(JahrZeile z) => Jahreswerte(
       jahr: z.jahr,
@@ -102,6 +127,181 @@ Jahreswerte jahreswerteAus(JahrZeile z) => Jahreswerte(
       nebenkostenVorlaeufig: z.nebenkostenVorlaeufig ?? false,
     );
 
+/// Eine Steuererklärung eines Archivjahres; [name] nur, wenn es zwei gibt.
+typedef Archiverklaerung = ({Belegperson person, String? name, bool hatBescheid});
+
+/// Was die gespeicherten Steuererklärungen für ein Archivjahr ergeben.
+class Archivsteuer {
+  const Archivsteuer({
+    required this.erwartung,
+    required this.bescheide,
+    required this.festgehalten,
+    required this.bescheidVom,
+    required this.erklaerungen,
+  });
+
+  /// Auf wen das Jahr wartet; jedes Schreiben des Archivjahres nennt sie.
+  final Steuererwartung erwartung;
+  final Bescheidstand bescheide;
+
+  /// Summe der bei der Abgabe festgehaltenen Schätzungen aller Erklärungen mit
+  /// Bescheid; `null`, wenn einer eine fehlt oder es keinen Bescheid gibt.
+  final double? festgehalten;
+
+  /// Das Datum des Bescheids, wenn es genau einen gibt.
+  final DateTime? bescheidVom;
+
+  /// Zu wem sich ein Bescheid eintragen oder ansehen lässt, Person 1 vor
+  /// Person 2. Wer nichts abzugeben und keinen Stand hat, fehlt – außer, es
+  /// träfe auf alle zu.
+  final List<Archiverklaerung> erklaerungen;
+
+  /// Wie viele Bescheide da sind und auf wie viele das Jahr wartet; `null` ohne
+  /// Bescheid und sobald keiner mehr fehlt.
+  ({int da, int von})? get teilweise {
+    final von = bescheide.erwartet - bescheide.ohneErklaerung;
+    final da = bescheide.eingetragen;
+    return da > 0 && da < von ? (da: da, von: von) : null;
+  }
+}
+
+/// Die [Archivsteuer] eines Jahres. Ein Jahr, das sich nicht rechnen lässt, ist
+/// kein Fehler: Seine Bescheide gelten trotzdem. Ein Fehler heißt „nicht
+/// lesbar“ oder ein beschädigter Betrag; beim Neuladen gibt es keinen alten
+/// Wert, denn danach wird geschrieben.
+final archivsteuerProvider = Provider.family<AsyncValue<Archivsteuer>, int>((ref, jahr) {
+  final alle = ref.watch(steuererklaerungenProvider);
+  final gelesen = ref.watch(steuererwartungProvider(jahr));
+  final offen = nochNichtFrisch<Archivsteuer>([
+    alle,
+    gelesen,
+    // Ohne sie hießen die Personen vorübergehend „Person 1“ und „Person 2“.
+    ref.watch(personenProvider),
+  ]);
+  if (offen != null) return offen;
+
+  final erwartung = gelesen.requireValue;
+  final zeilen = {
+    for (final z in alle.requireValue)
+      if (z.steuerjahr == jahr) ?personAusText(z.person): z,
+  };
+  try {
+    // Ein unendlicher Betrag stünde sonst als Summe der Bescheide da.
+    pruefeBetraege(zeilen.values.expand(betraegeVon));
+  } on UnsupportedError catch (fehler, spur) {
+    return AsyncError(fehler, spur);
+  }
+  final bescheide = bescheidstand(zeilen.values, erwartung: erwartung);
+  final mitStand = {
+    for (final MapEntry(key: person, value: z) in zeilen.entries)
+      if (erklaerungsdatenAus(z)?.eigenerStand != null) person,
+  };
+  final form = erwartung.personenDerForm;
+  final gemeint = [
+    for (final person in form)
+      if (!erwartung.sicher || erwartung.personen.contains(person) || mitStand.contains(person))
+        person,
+  ];
+  final personen = gemeint.isEmpty ? form : gemeint;
+  bool hatBescheid(Belegperson person) =>
+      zeilen[person]?.bescheidVom != null && zeilen[person]?.bescheidErgebnis != null;
+  final mitBescheid = [
+    if (bescheide.eingetragen > 0)
+      for (final person in personen)
+        if (hatBescheid(person)) zeilen[person]!,
+  ];
+  final schaetzungen = [for (final z in mitBescheid) ?z.schaetzungErgebnis];
+  final namen = ref.watch(personennamenProvider);
+  return AsyncData(Archivsteuer(
+    erwartung: erwartung,
+    bescheide: bescheide,
+    festgehalten: schaetzungen.isEmpty || schaetzungen.length < mitBescheid.length
+        ? null
+        : summeAufCent(schaetzungen),
+    bescheidVom: mitBescheid.length == 1 ? mitBescheid.single.bescheidVom : null,
+    erklaerungen: [
+      for (final person in personen)
+        (
+          person: person,
+          name: personen.length < 2
+              ? null
+              : person == Belegperson.person1
+                  ? namen.$1
+                  : namen.$2,
+          hatBescheid: hatBescheid(person),
+        ),
+    ],
+  ));
+});
+
+/// Was der Abschluss für die Steuer vorschlägt: Bescheide und Schätzungen, ohne
+/// den Betrag, der im Jahresabschluss schon von Hand steht. Der Abschluss
+/// ersetzt diese Zeile, und ihr Betrag ist keine Schätzung. `null`, wenn es ohne
+/// ihn nichts zu erwarten gibt.
+double? _steuerschaetzung(Erklaerungsjahr jahr) {
+  if (!jahr.hatErgebnisOhneArchiv) return null;
+  return jahresergebnis([
+    for (final l in jahr.lagen)
+      l.standquelle != Standquelle.archiv
+          ? l.erwartetesErgebnis
+          : l.zaehlt
+              ? l.schaetzung.erstattung
+              : 0,
+  ]);
+}
+
+/// Was die Vorlage des Abschlusses von der Steuer weiß; [laedtNeu] heißt, dass
+/// eine Quelle neu lädt und dies der letzte Stand davor ist.
+typedef _Abschlusssteuer = ({
+  Archivsteuer erklaerungen,
+
+  /// Der Vorschlag aus [_steuerschaetzung], mit [rechenfehler] immer leer.
+  double? erwartet,
+  bool rechenfehler,
+  bool laedtNeu,
+});
+
+/// Die Steuer eines Jahres für die Vorlage des Abschlusses. [archivsteuerProvider]
+/// und [erklaerungsjahrProvider] haben beim Neuladen keinen Wert, weil nach ihnen
+/// geschrieben wird; hier bleibt so lange der letzte Stand stehen. Je Jahr
+/// gibt es einen eigenen – der eines anderen steht hier nie.
+class _AbschlusssteuerStand extends Notifier<AsyncValue<_Abschlusssteuer>> {
+  _AbschlusssteuerStand(this.jahr);
+
+  final int jahr;
+
+  @override
+  AsyncValue<_Abschlusssteuer> build() {
+    final erklaerungen = ref.watch(archivsteuerProvider(jahr));
+    final erwartet = ref.watch(erklaerungsjahrProvider(jahr)).whenData(_steuerschaetzung);
+    if (erklaerungen.hasError) {
+      return AsyncError(erklaerungen.error!, erklaerungen.stackTrace!);
+    }
+    if (erklaerungen.isLoading || erwartet.isLoading) {
+      final letzter = stateOrNull?.value;
+      return letzter == null
+          ? const AsyncLoading()
+          : AsyncData((
+              erklaerungen: letzter.erklaerungen,
+              erwartet: letzter.erwartet,
+              rechenfehler: letzter.rechenfehler,
+              laedtNeu: true,
+            ));
+    }
+    return AsyncData((
+      erklaerungen: erklaerungen.requireValue,
+      erwartet: erwartet.value,
+      rechenfehler: erwartet.hasError,
+      laedtNeu: false,
+    ));
+  }
+}
+
+final _abschlusssteuerProvider =
+    NotifierProvider.family<_AbschlusssteuerStand, AsyncValue<_Abschlusssteuer>, int>(
+  _AbschlusssteuerStand.new,
+);
+
 /// Alles, was der Dialog „Jahr abschließen“ zeigt und festhält.
 class Abschlussvorlage {
   const Abschlussvorlage({
@@ -112,6 +312,8 @@ class Abschlussvorlage {
     required this.jahresende,
     required this.dezemberstand,
     required this.vorhandeneZeile,
+    required this.steuer,
+    required this.steuerErwartung,
     required this.nebenkosten,
     required this.warnungen,
     required this.stichtag,
@@ -136,6 +338,13 @@ class Abschlussvorlage {
 
   /// Die Zeile des Planjahrs in der Mehrjahresübersicht, falls es sie schon gibt.
   final JahrZeile? vorhandeneZeile;
+
+  /// Betrag und Auswahl der Steuer: aus den Bescheiden, sonst die Schätzung –
+  /// auch dann, wenn die [vorhandeneZeile] einen anderen Betrag hat.
+  final Steuervorbelegung steuer;
+
+  /// Auf wen das Jahr wartet; der Abschluss gibt sie unverändert weiter.
+  final Steuererwartung steuerErwartung;
   final NebenkostenVorbelegung nebenkosten;
   final List<Abschlusswarnung> warnungen;
   final DateTime stichtag;
@@ -186,10 +395,10 @@ class Abschlusseingabe {
 /// Die Vorlage des Abschlussdialogs für das Planjahr. Sie wartet, bis jede
 /// Quelle einen Wert hat – auch die Steuer, die der Jahresabschluss sonst ohne
 /// sie rechnet: Öffnet der Dialog vorher, fehlte sonst still ein Wert.
-/// Scheitert die Steuer, bleibt ihr Wert leer; scheitert eine andere Quelle,
-/// die ganze Vorlage. Das gilt auch für Konten, Abgleiche, Buchungen und
-/// Zahlungen, aus denen die Summe der Konten kommt: Ein Fehler darin ist nie
-/// „keine Konten“.
+/// Lässt sich die Steuer nicht rechnen, bleibt nur ihr Wert leer, und Bescheide
+/// gelten weiter; scheitert eine andere Quelle, die ganze Vorlage. Das gilt
+/// auch für Konten, Abgleiche, Buchungen und Zahlungen, aus denen die Summe der
+/// Konten kommt: Ein Fehler darin ist nie „keine Konten“.
 final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final stichtag = ref.watch(stichtagProvider);
   final planjahr = ref.watch(planjahrProvider);
@@ -205,7 +414,7 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final positionen = ref.watch(vermoegenspositionenProvider);
   final sparziele = ref.watch(sparzieluebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
-  final steuer = ref.watch(steueruebersichtFuerProvider(planjahr));
+  final steuer = ref.watch(_abschlusssteuerProvider(planjahr));
   final konten = ref.watch(kontenProvider);
   final abgleiche = ref.watch(kontoabgleicheProvider);
   final buchungen = ref.watch(buchungenProvider);
@@ -216,12 +425,12 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final pflicht = <AsyncValue<Object?>>[
     abschluss, plan, staende, heute, schulden, nebenkosten, archiv, positionen, sparziele,
     kredite, konten, abgleiche, buchungen, zahlungen, vorbelegung, vorjahresende,
+    steuer,
   ];
   for (final quelle in pflicht) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
-  if (!steuer.hasValue && !steuer.hasError) return const AsyncLoading();
 
   final a = abschluss.requireValue;
   final p = plan.requireValue;
@@ -245,6 +454,8 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   );
   final zeile = archiv.requireValue.where((z) => z.jahr == planjahr).firstOrNull;
   final nk = nebenkosten.requireValue;
+  final (:erklaerungen, :erwartet, :rechenfehler, laedtNeu: steuerLaedtNeu) =
+      steuer.requireValue;
   final monate = monatsdatenAus(p);
   final etwasFestzuhalten = positionen.requireValue.isNotEmpty ||
       sparziele.requireValue.ziele.isNotEmpty ||
@@ -260,7 +471,6 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     buchungen,
     zahlungen,
     ref.watch(abrechnungenProvider),
-    steuer,
     ref.watch(betragsstaendeProvider(Postenart.einnahme)),
     ref.watch(betragsstaendeProvider(Postenart.ausgabe)),
     ref.watch(beitragsaenderungenProvider),
@@ -283,13 +493,15 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     jahresende: jahresendwerteJetzt,
     dezemberstand: dezember,
     vorhandeneZeile: zeile,
-    nebenkosten: nebenkostenVorbelegung(
-      jahr: planjahr,
-      von: nk.eckdaten?.von,
-      bis: nk.eckdaten?.bis,
-      hatPositionen: nk.positionen.isNotEmpty,
-      ergebnis: nk.positionen.isEmpty ? null : nk.ergebnis.ergebnis,
+    steuer: Steuervorbelegung.aus(
+      bescheide: erklaerungen.bescheide,
+      erwartet: erwartet,
+      festgehalten: erklaerungen.festgehalten,
+      bescheidVom: erklaerungen.bescheidVom,
+      rechenfehler: rechenfehler,
     ),
+    steuerErwartung: erklaerungen.erwartung,
+    nebenkosten: _nebenkostenVorbelegung(planjahr, nk),
     warnungen: abschlusswarnungen(
       jahr: planjahr,
       stichtag: stichtag,
@@ -299,11 +511,34 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
       monate: monate,
     ),
     stichtag: stichtag,
-    laedtNeu: ref.watch(kreditdatenLadenProvider) || neuLaden.any((q) => q.isLoading),
+    laedtNeu: steuerLaedtNeu ||
+        ref.watch(kreditdatenLadenProvider) ||
+        neuLaden.any((q) => q.isLoading),
     kontostandVorbelegung: vorbelegung.requireValue,
     anfangssaldoAbweichung: vergleich is AnfangssaldoWeichtAb ? vergleich : null,
   ));
 });
+
+/// Die Vorbelegung der Nebenkosten für den Abschluss von [jahr]. Eine Abrechnung
+/// des Jahres ohne Kosten ist noch kein Ergebnis.
+NebenkostenVorbelegung _nebenkostenVorbelegung(int jahr, Nebenkostenuebersicht nk) {
+  final fehlen = nk.ergebnis.kostenFehlen;
+  final vorbelegung = nebenkostenVorbelegung(
+    jahr: jahr,
+    von: nk.eckdaten?.von,
+    bis: nk.eckdaten?.bis,
+    hatPositionen: nk.positionen.isNotEmpty,
+    ergebnis: nk.positionen.isEmpty || fehlen ? null : nk.ergebnis.ergebnis,
+  );
+  return fehlen && vorbelegung.stand == Ergebnisstand.endgueltig
+      ? (
+          betrag: null,
+          stand: Ergebnisstand.vorlaeufig,
+          hilfe: 'Die Kosten der Abrechnung fehlen noch – das Ergebnis für $jahr trägst du '
+              'später im Jahresblatt ein.',
+        )
+      : vorbelegung;
+}
 
 /// Die Vorbelegung des Kontostands laut Auszug zum 31.12. von [jahr]
 /// (`kontostandVorbelegung`): aus der Summe der Konten an diesem Tag und dem
@@ -345,7 +580,7 @@ final kontostandVorbelegungFuerProvider =
 JahreCompanion abschlusszeile(Abschlussvorlage v, Abschlusseingabe e) {
   final a = v.abschluss;
   final quelle = werteNachQuelle(e.quelle, v.plan);
-  final steuer = ergebniswerte(e.steuerStand, e.steuer);
+  final steuer = ergebniswerte(e.steuerStand, e.steuer, schaetzung: v.steuer.schaetzung);
   final nebenkosten = ergebniswerte(e.nebenkostenStand, e.nebenkosten);
   bool weicht(double feld, double wert) => (feld - wert).abs() >= 0.005;
   final summeDerKonten =
@@ -417,8 +652,9 @@ typedef Ruecknahme = ({
 
 /// Der letzte Abschluss, wenn er sich zurücknehmen lässt; `null`, wenn nicht
 /// – und solange eine Quelle lädt, neu lädt oder nicht zu lesen ist: Nach dem
-/// Neuöffnen der Datenbank trügen die Ströme sonst noch die alten Werte. Ob die
-/// Rücknahme wirklich geht, prüft das Repository erst beim Schreiben.
+/// Neuöffnen der Datenbank trügen die Ströme sonst noch die alten Werte. Dazu
+/// gehört, auf wen das Jahr bei der Steuer wartet; die Rücknahme schreibt damit.
+/// Ob die Rücknahme wirklich geht, prüft das Repository erst beim Schreiben.
 final ruecknahmeProvider = Provider<Ruecknahme?>((ref) {
   final einstellungen = ref.watch(einstellungenProvider);
   final archiv = ref.watch(archivjahreProvider);
@@ -439,6 +675,8 @@ final ruecknahmeProvider = Provider<Ruecknahme?>((ref) {
   final vorher = Abschlussvorher.ausJson(werte[Einstellung.abschlussVorher.schluessel] ?? '');
   if (vorher == null) return null;
   final jahr = vorher.jahr;
+  final erwartung = ref.watch(steuererwartungProvider(jahr));
+  if (erwartung.isLoading || erwartung.hasError) return null;
   final moeglich = ruecknehmbar(
     jahr: jahr,
     abgeschlossenAm: vorher.abgeschlossenAm,

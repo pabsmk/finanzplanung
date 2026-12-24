@@ -252,7 +252,10 @@ Zuschusspruefung zuschusspruefungAus(Finanzmappe mappe) {
     grundlagen: Zuschussgrundlagen.aus(
       steuer: steuerschaetzungAus(mappe),
       rente: rentenplanungAus(mappe),
-      personenstatus: [for (final p in mappe.zeilen('tblPersonen')) p['Status'] as String],
+      personenstatus: switch (mappe.zeilen('tblPersonen')) {
+        [final p1, final p2] => (p1['Status'] as String, p2['Status'] as String),
+        final zeilen => throw StateError('Zwei Personen erwartet, nicht ${zeilen.length}'),
+      },
       einnahmen: [
         for (final z in mappe.zeilen('tblEinnahmen'))
           (kategorie: z['Kategorie'] as String, monatlich: monatlichAus(z)),

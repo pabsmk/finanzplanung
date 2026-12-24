@@ -20,6 +20,9 @@ import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/jahresplan/prognose_anbieter.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/steuer_screen.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/termine/terminstatus.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
@@ -107,6 +110,48 @@ bool _fokusIn(WidgetTester tester, String text) {
   });
   return drin;
 }
+
+/// [d] mit einer anderen Steuerzeile und anderen abgelaufenen Fristen.
+DashboardDaten _mitSteuer(
+  DashboardDaten d,
+  Steuerzeile? steuer, {
+  List<AbgelaufeneFrist> fristen = const [],
+}) =>
+    DashboardDaten(
+      plan: d.plan,
+      kennzahlen: d.kennzahlen,
+      ausgaben: d.ausgaben,
+      hinweise: d.hinweise,
+      warnfristTage: d.warnfristTage,
+      kreditAusgleich: d.kreditAusgleich,
+      einnahmenAbweichend: d.einnahmenAbweichend,
+      ausgabenAbweichend: d.ausgabenAbweichend,
+      budgetUeber: d.budgetUeber,
+      vermoegen: d.vermoegen,
+      sparzieleRateZuNiedrig: d.sparzieleRateZuNiedrig,
+      zaehlerNachzahlung: d.zaehlerNachzahlung,
+      nebenkosten: d.nebenkosten,
+      baufinanzierung: d.baufinanzierung,
+      steuer: steuer,
+      rente: d.rente,
+      zuschuesse: d.zuschuesse,
+      szenario: d.szenario,
+      versicherungenFehlend: d.versicherungenFehlend,
+      importOhneKategorie: d.importOhneKategorie,
+      postenUeberfaellig: d.postenUeberfaellig,
+      checkliste: d.checkliste,
+      mehrjahre: d.mehrjahre,
+      vorlaeufig: d.vorlaeufig,
+      leer: d.leer,
+      abgelaufeneFristen: fristen,
+    );
+
+/// Der Chip in der Hinweiszeile [text].
+StatusChip _hinweischip(WidgetTester tester, String text) =>
+    tester.widget<StatusChip>(find.descendant(
+      of: find.ancestor(of: find.text(text), matching: find.byType(InkWell)).first,
+      matching: find.byType(StatusChip),
+    ));
 
 /// Ein Sicherungslauf, dessen letzte Prüfung Schäden an der Datenbank fand.
 class _Beschaedigt extends Sicherungslauf {
@@ -264,7 +309,11 @@ Future<void> _karteAllein(WidgetTester tester, {required double breite, double s
             alignment: Alignment.topLeft,
             child: SizedBox(
               width: breite,
-              child: Terminkarte(onModulOeffnen: (_) {}, onAusgabenOeffnen: () {}),
+              child: Terminkarte(
+                onModulOeffnen: (_) {},
+                onAusgabenOeffnen: () {},
+                onSteuerOeffnen: (_) {},
+              ),
             ),
           ),
         ),
@@ -303,8 +352,9 @@ void main() {
     'Nachzahlung ${euro(242.25)}',
     // Rentenlücke des Haushalts aus dem Blatt Rente (Dashboard!G80): 533,97 €.
     euro((mappe.bereich('rente')['zeilen']['luecke']['haushalt'] as num).toDouble()),
-    // Zusätzlich mögliche Zuschüsse aus dem Blatt Zuschüsse (Dashboard!G81): 62,61 €.
-    euro((mappe.bereich('zuschuesse')['dashboard'] as num).toDouble()),
+    // Zusätzlich mögliche Zuschüsse. Das Blatt Zuschüsse nennt 62,61 € (Dashboard!G81), weil es
+    // die Arbeitnehmersparzulage je Monat mitzählt; sie ist aber keine laufende Einnahme.
+    euro(51.25),
     'Markus +${euro(zahl('kreditAusgleich'))}',
   ];
 
@@ -533,7 +583,7 @@ void main() {
         .requireValue;
     await beendeApp(tester);
     final steuerjahr = echt.steuer!.steuerjahr;
-    expect(echt.steuer!.erstattung, lessThan(0));
+    expect(echt.steuer!.ergebnis, lessThan(0));
     expect(echt.baufinanzierung, isNotNull);
 
     // Was sich über die Daten nur mühsam herstellen ließe, bekommt hier einen
@@ -1404,26 +1454,42 @@ void main() {
           nebenkostenVorlaeufig: Value(nebenkosten),
         );
 
-    for (final (jahre, text, status) in [
-      ([jahr(2026, steuer: true)], 'Jahr 2026: Steuer noch vorläufig', 'Bescheid fehlt'),
+    // Je Zeile Text, Chip und – bei der Steuer – das Jahr, das sie einstellt.
+    for (final (fall, jahre, zeilen) in [
       (
+        'Steuer',
+        [jahr(2026, steuer: true)],
+        [('Jahr 2026: Steuer noch vorläufig', 'Bescheid fehlt', 2026)],
+      ),
+      (
+        'Nebenkosten',
         [jahr(2026, nebenkosten: true)],
-        'Jahr 2026: Nebenkosten noch vorläufig',
-        'Abrechnung fehlt',
+        [('Jahr 2026: Nebenkosten noch vorläufig', 'Abrechnung fehlt', null)],
       ),
       (
+        'beides',
         [jahr(2026, steuer: true, nebenkosten: true)],
-        'Jahr 2026: Steuer und Nebenkosten noch vorläufig',
-        '2 offen',
+        [
+          ('Jahr 2026: Steuer noch vorläufig', 'Bescheid fehlt', 2026),
+          ('Jahr 2026: Nebenkosten noch vorläufig', 'Abrechnung fehlt', null),
+        ],
       ),
       (
+        'verschiedene Jahre',
         [jahr(2024, nebenkosten: true), jahr(2025), jahr(2026, steuer: true, nebenkosten: false)],
-        'Vorläufige Ergebnisse: 2024, 2026',
-        '2 offen',
+        [
+          ('Jahr 2026: Steuer noch vorläufig', 'Bescheid fehlt', 2026),
+          ('Jahr 2024: Nebenkosten noch vorläufig', 'Abrechnung fehlt', null),
+        ],
+      ),
+      (
+        'mehrere Steuerjahre führen ins älteste',
+        [jahr(2025, steuer: true), jahr(2026, steuer: true)],
+        [('Steuer noch vorläufig: 2025, 2026', '2 offen', 2025)],
       ),
     ]) {
-      testWidgets('„$text“ führt in den Jahresabschluss', (tester) async {
-        await starteApp(
+      testWidgets('vorläufig: $fall', (tester) async {
+        final db = await starteApp(
           tester,
           vorbereiten: (db) async {
             await legeStandDatenAn(db, planjahr: 2027);
@@ -1431,22 +1497,51 @@ void main() {
               await db.into(db.jahre).insert(j);
             }
           },
+          uhr: () => DateTime(2027, 2, 1, 8),
         );
-
-        final zeile = find.text(text);
-        expect(zeile, findsOneWidget);
-        expect(
-          find.descendant(
-            of: find.ancestor(of: zeile, matching: find.byType(InkWell)).first,
-            matching: find.widgetWithText(StatusChip, status),
-          ),
-          findsOneWidget,
-        );
-        await _tippe(tester, zeile);
-        expect(find.text('Jahresabschluss 2027'), findsOneWidget);
+        expect(find.textContaining('noch vorläufig'), findsNWidgets(zeilen.length));
+        for (final (text, status, steuerjahr) in zeilen) {
+          final chip = _hinweischip(tester, text);
+          expect((chip.text, chip.typ), (status, StatusTyp.warnung), reason: text);
+          expect(_gruppe(tester, text), 'Zu erledigen', reason: text);
+          await _tippe(tester, find.text(text));
+          if (steuerjahr == null) {
+            expect(find.text('Jahresabschluss 2027'), findsOneWidget);
+          } else {
+            expect(find.byType(SteuerScreen), findsOneWidget);
+            final gewaehlt = await tester.runAsync(() => db.einstellung(Einstellung.steuerjahr));
+            expect(gewaehlt, '$steuerjahr');
+          }
+          await _tippe(tester, find.text('Dashboard'));
+        }
         await beendeApp(tester);
       });
     }
+
+    testWidgets('einer von zwei Bescheiden ist da', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+          await db.setzeEinstellung(Einstellung.haushaltsform, 'unverheiratet');
+          for (final person in ['Person 1', 'Person 2']) {
+            await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+                  steuerjahr: 2026,
+                  person: person,
+                  abgabepflicht: const Value('pflicht'),
+                  bescheidVom: Value(person == 'Person 1' ? DateTime.utc(2027, 5, 5) : null),
+                  bescheidErgebnis: Value(person == 'Person 1' ? 412 : null),
+                ));
+          }
+          await db.into(db.jahre).insertOnConflictUpdate(jahr(2026, steuer: true));
+        },
+        uhr: () => DateTime(2027, 6, 1, 8),
+      );
+      final chip = _hinweischip(tester, 'Jahr 2026: Steuer noch vorläufig');
+      expect((chip.text, chip.typ), ('1 von 2 Bescheiden', StatusTyp.warnung));
+      await beendeApp(tester);
+    });
 
     testWidgets('ohne vorläufiges Ergebnis keine Zeile', (tester) async {
       await starteApp(
@@ -1458,6 +1553,288 @@ void main() {
       );
       expect(find.textContaining('vorläufig'), findsNothing);
       expect(find.textContaining('Vorläufige'), findsNothing);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Steuer', () {
+    /// Zwei Erklärungen für 2026 mit Pflicht zur Abgabe.
+    Future<void> zuZweit(AppDatenbank db) async {
+      await ladeMappe(db);
+      await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+      await db.setzeEinstellung(Einstellung.haushaltsform, 'unverheiratet');
+      for (final person in ['Person 1', 'Person 2']) {
+        await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+              steuerjahr: 2026,
+              person: person,
+              abgabepflicht: const Value('pflicht'),
+            ));
+      }
+    }
+
+    testWidgets('Quelle, Betrag und Farbe der Ergebniszeile', (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      final echt = ProviderScope.containerOf(tester.element(find.byType(DashboardScreen)))
+          .read(dashboardProvider)
+          .requireValue;
+      await beendeApp(tester);
+
+      for (final (quelle, ergebnis, text, chip, typ) in [
+        (
+          Steuerquelle.schaetzung,
+          412.0,
+          'Steuer 2026: Ergebnis der Schätzung',
+          'Erstattung ${euro(412)}',
+          StatusTyp.positiv,
+        ),
+        (
+          Steuerquelle.schaetzung,
+          -118.37,
+          'Steuer 2026: Ergebnis der Schätzung',
+          'Nachzahlung ${euro(118.37)}',
+          StatusTyp.warnung,
+        ),
+        (
+          Steuerquelle.schaetzung,
+          0.0,
+          'Steuer 2026: Ergebnis der Schätzung',
+          'Erstattung ${euro(0)}',
+          StatusTyp.positiv,
+        ),
+        (
+          Steuerquelle.vorlaeufigerLohn,
+          -118.37,
+          'Steuer 2026: Schätzung mit vorläufigem Lohn',
+          'Nachzahlung ${euro(118.37)}',
+          StatusTyp.neutral,
+        ),
+        (
+          Steuerquelle.abgabe,
+          412.0,
+          'Steuer 2026: Schätzung vom Tag der Abgabe',
+          'Erstattung ${euro(412)}',
+          StatusTyp.positiv,
+        ),
+        (
+          Steuerquelle.abgabe,
+          -118.37,
+          'Steuer 2026: Schätzung vom Tag der Abgabe',
+          'Nachzahlung ${euro(118.37)}',
+          StatusTyp.warnung,
+        ),
+        (
+          Steuerquelle.teilweiseBescheid,
+          -118.37,
+          'Steuer 2026: Ergebnis mit 1 von 2 Bescheiden',
+          'Nachzahlung ${euro(118.37)}',
+          StatusTyp.warnung,
+        ),
+        (
+          Steuerquelle.teilweiseBescheid,
+          293.63,
+          'Steuer 2026: Ergebnis mit 1 von 2 Bescheiden',
+          'Erstattung ${euro(293.63)}',
+          StatusTyp.positiv,
+        ),
+        (
+          Steuerquelle.bescheid,
+          -118.37,
+          'Steuer 2026: Ergebnis laut Bescheid',
+          'Nachzahlung ${euro(118.37)}',
+          StatusTyp.neutral,
+        ),
+        (
+          Steuerquelle.keineErklaerung,
+          0.0,
+          'Steuer 2026',
+          'keine Erklärung',
+          StatusTyp.neutral,
+        ),
+      ]) {
+        final daten = _mitSteuer(echt, (
+          steuerjahr: 2026,
+          ergebnis: ergebnis,
+          quelle: quelle,
+          bescheide: 1,
+          erklaerungen: 2,
+        ));
+        await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+          dashboardProvider.overrideWithValue(AsyncData(daten)),
+        ]);
+        await klappeHinweiseAuf(tester);
+        final gezeigt = _hinweischip(tester, text);
+        expect((gezeigt.text, gezeigt.typ), (chip, typ), reason: '$quelle');
+        // Ohne Handlungsbedarf steht die Zeile unter „… in Ordnung“.
+        expect(_gruppe(tester, text), typ == StatusTyp.warnung ? 'Lage' : null, reason: '$quelle');
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('die Ergebniszeile öffnet nur das Modul', (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      await klappeHinweiseAuf(tester);
+      await _tippe(tester, find.text('Steuer 2026: Ergebnis der Schätzung'));
+      expect(find.byType(SteuerScreen), findsOneWidget);
+      expect(await tester.runAsync(() => db.einstellung(Einstellung.steuerjahr)), '');
+      await beendeApp(tester);
+    });
+
+    testWidgets('abgelaufene Fristen: zwei Zeilen mit Namen, das Jahr nur bei Abweichung',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: zuZweit,
+        uhr: () => DateTime(2027, 8, 3, 8),
+      );
+      const markus = 'Steuererklärung 2026 von Markus: Frist abgelaufen';
+      const petra = 'Steuererklärung 2026 von Petra: Frist abgelaufen';
+      for (final text in [markus, petra]) {
+        final chip = _hinweischip(tester, text);
+        expect((chip.text, chip.typ), ('Frist war 02.08.2027', StatusTyp.kritisch));
+        expect(_gruppe(tester, text), 'Zu erledigen');
+      }
+      expect(_oben(tester, find.text(markus)), lessThan(_oben(tester, find.text(petra))));
+
+      Future<String> gewaehlt() async =>
+          (await tester.runAsync(() => db.einstellung(Einstellung.steuerjahr)))!;
+      int? gilt() =>
+          ProviderScope.containerOf(tester.element(find.byType(Seitenleiste)))
+              .read(steuerjahrProvider);
+      expect(gilt(), 2027);
+      await _tippe(tester, find.text(petra));
+      expect(find.byType(SteuerScreen), findsOneWidget);
+      expect((await gewaehlt(), gilt()), ('2026', 2026));
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Zeile unter „Hinweise“ und die Karte „Nächste Termine“ nennen denselben Tag',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+                steuerjahr: 2026,
+                person: 'Gemeinsam',
+                abgabepflicht: const Value('pflicht'),
+              ));
+        },
+        uhr: () => DateTime(2027, 8, 3, 8),
+      );
+      final chip = _hinweischip(tester, 'Steuererklärung 2026: Frist abgelaufen');
+      expect(chip.text, 'Frist war 02.08.2027');
+
+      final zeile = find.ancestor(
+        of: find.descendant(
+          of: find.byType(Terminkarte),
+          matching: find.text('Steuererklärung 2026 (Pflichtabgabe – von dir festgelegt)'),
+        ),
+        matching: find.byType(InkWell),
+      );
+      expect(
+        find.descendant(of: zeile, matching: find.text('02.08.2027 · Steuer')),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: zeile, matching: find.text('Überfällig')), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Klick auf einen Steuertermin der Karte stellt erst sein Steuerjahr ein',
+        (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+                steuerjahr: 2026,
+                person: 'Gemeinsam',
+                bescheidVom: Value(DateTime.utc(2027, 5, 5)),
+                bescheidErgebnis: const Value(-450),
+              ));
+          await db.setzeEinstellung(Einstellung.steuerjahr, '2027');
+        },
+        uhr: () => DateTime(2027, 5, 10, 8),
+      );
+      int? gilt() =>
+          ProviderScope.containerOf(tester.element(find.byType(Seitenleiste)))
+              .read(steuerjahrProvider);
+      expect(gilt(), 2027);
+      await _tippe(
+        tester,
+        find.descendant(
+          of: find.byType(Terminkarte),
+          matching: find.text('Steuerbescheid 2026 prüfen'),
+        ),
+      );
+      expect(find.byType(SteuerScreen), findsOneWidget);
+      expect(gilt(), 2026);
+      expect(await tester.runAsync(() => db.einstellung(Einstellung.steuerjahr)), '2026');
+      await beendeApp(tester);
+    });
+
+    testWidgets('gilt das Steuerjahr schon, wird es nicht gespeichert', (tester) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await zuZweit(db);
+          await db.setzeEinstellung(Einstellung.planjahr, '2026');
+        },
+        uhr: () => DateTime(2027, 8, 3, 8),
+      );
+      await _tippe(tester, find.text('Steuererklärung 2026 von Markus: Frist abgelaufen'));
+      expect(find.byType(SteuerScreen), findsOneWidget);
+      expect(await tester.runAsync(() => db.einstellung(Einstellung.steuerjahr)), '');
+      await beendeApp(tester);
+    });
+
+    testWidgets('mögliche Pflicht als Warnung; ein langer Name passt auch schmal',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      final echt = ProviderScope.containerOf(tester.element(find.byType(DashboardScreen)))
+          .read(dashboardProvider)
+          .requireValue;
+      await beendeApp(tester);
+      const lang = 'Petra Alexandra Maximiliane von und zu Musterhausen-Beispielstadt';
+      final frist = DateTime.utc(2027, 8, 2);
+      await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+        dashboardProvider.overrideWithValue(AsyncData(_mitSteuer(echt, null, fristen: [
+          (steuerjahr: 2026, name: null, frist: frist, moeglich: false),
+          (steuerjahr: 2026, name: lang, frist: frist, moeglich: true),
+        ]))),
+      ]);
+      expect(find.textContaining('Steuer 2026'), findsNothing);
+      expect(
+        _hinweischip(tester, 'Steuererklärung 2026: Frist abgelaufen').typ,
+        StatusTyp.kritisch,
+      );
+      final chip = _hinweischip(tester, 'Steuererklärung 2026 von $lang: Abgabepflicht prüfen');
+      expect((chip.text, chip.typ), ('Frist war 02.08.2027', StatusTyp.warnung));
+      for (final breite in [1424.0, 1200.0, 1100.0, 1000.0]) {
+        tester.view.physicalSize = Size(breite, 700);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '$breite');
+        // Der gekürzte Text steht ganz im Tooltip, der andere braucht keinen.
+        expect(
+          find.byTooltip('Steuererklärung 2026 von $lang: Abgabepflicht prüfen'),
+          findsOneWidget,
+          reason: '$breite',
+        );
+      }
+      expect(find.byTooltip('Steuererklärung 2026: Frist abgelaufen'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('lädt die Liste der offenen Erklärungen noch, steht die Startseite da',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: zuZweit,
+        uhr: () => DateTime(2027, 8, 3, 8),
+        ueberschreiben: [
+          offeneErklaerungenProvider.overrideWithValue(const AsyncLoading()),
+        ],
+      );
+      expect(find.text('Hinweise'), findsOneWidget);
+      expect(find.textContaining('Frist abgelaufen'), findsNothing);
       await beendeApp(tester);
     });
   });

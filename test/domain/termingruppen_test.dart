@@ -16,7 +16,7 @@ void main() {
           ('preise', 'Preise', 'Preisgarantie, Preiswechsel'),
           ('ablesungen', 'Ablesungen und Vorräte', 'Zählerstände, Nachbestellen'),
           ('kredite', 'Kredite und Baufinanzierung', 'Letzte Rate, Zinsbindung'),
-          ('steuer', 'Steuer und Nebenkosten', 'Steuererklärung, Einwendungsfrist'),
+          ('steuer', 'Steuer und Nebenkosten', 'Erklärung, Bescheid, Einwendungen'),
           (
             'einnahmen_ausgaben',
             'Einnahmen und Ausgaben',
@@ -69,6 +69,8 @@ void main() {
       Terminart.ausgabeFaellig: Termingruppe.einnahmenAusgaben,
       Terminart.einnahmeEndet: Termingruppe.einnahmenAusgaben,
       Terminart.ausgabeEndet: Termingruppe.einnahmenAusgaben,
+      Terminart.bescheidPruefen: Termingruppe.steuer,
+      Terminart.steuernachzahlung: Termingruppe.steuer,
     };
 
     test('jede Terminart gehört zu genau der erwarteten Gruppe', () {
@@ -89,7 +91,7 @@ void main() {
         Termingruppe.preise: 2,
         Termingruppe.ablesungen: 4,
         Termingruppe.kredite: 3,
-        Termingruppe.steuer: 2,
+        Termingruppe.steuer: 4,
         Termingruppe.einnahmenAusgaben: 6,
         Termingruppe.eigene: 1,
       });

@@ -47,11 +47,13 @@ String istHilfe({required bool guthaben}) => guthaben
     ? 'Leer: wie geplant. Musstest du zahlen: mit Minus'
     : 'Leer: wie geplant. Kam Geld zurück: mit Minus';
 
-/// Prüfung des Felds „Tatsächlicher Betrag“: leer ist erlaubt, jeder Betrag,
-/// den [istAusFeld] daraus macht, auch – 0 und negative eingeschlossen.
+/// Prüfung des Felds „Tatsächlicher Betrag“: leer ist erlaubt, ebenso jeder
+/// Betrag, den [istAusFeld] daraus macht – 0 und negative eingeschlossen –, wenn
+/// er nicht zu groß ist.
 String? istPruefen(String? text) {
   final t = (text ?? '').trim();
   if (t.isEmpty) return null;
+  if (zahlZuGross(t)) return zahlZuGrossText;
   // Die Richtung der Art ändert nichts daran, ob ein Betrag entsteht.
   return istAusFeld(t, guthaben: false) == null ? 'Betrag angeben, z. B. 180,00' : null;
 }

@@ -42,14 +42,22 @@ class Abrechnungsvorschlag {
 /// Rand und ohne Groß- und Kleinschreibung dem neuen Namen gleicht. Gibt es n
 /// Vorlagen und m solche Abrechnungen eines Namens, gelten die ersten
 /// min(n, m) Vorlagen als schon eingetragen.
-List<Abrechnungsvorschlag> abrechnungsvorschlaege(Iterable<AbrechnungVorlage> alle, int jahr) {
+///
+/// Die Nummern in [ohne] dienen nicht als Vorlage – etwa Posten zu einem
+/// Steuerbescheid, die sich nicht jährlich wiederholen. Im Folgejahr zählen sie
+/// trotzdem als schon eingetragen.
+List<Abrechnungsvorschlag> abrechnungsvorschlaege(
+  Iterable<AbrechnungVorlage> alle,
+  int jahr, {
+  Set<int> ohne = const {},
+}) {
   String schluessel(String name) => name.trim().toLowerCase();
 
   // Ohne Fälligkeit zählt eine Abrechnung nie im Plan und hat keinen Tag, der
   // sich verschieben ließe.
   final vorlagen = [
     for (final a in alle)
-      if (a.faelligAm case final faellig? when faellig.year == jahr)
+      if (a.faelligAm case final faellig? when faellig.year == jahr && !ohne.contains(a.id))
         (vorlage: a, neuesDatum: edate(faellig, 12), neuerName: nameFuersFolgejahr(a.name, jahr)),
   ]..sort((a, b) {
       final nachDatum = a.neuesDatum.compareTo(b.neuesDatum);

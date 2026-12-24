@@ -10,6 +10,7 @@ import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/domain/jahresabschluss/checklistenpruefung.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_screen.dart';
@@ -28,6 +29,7 @@ import 'package:flutter_riverpod/misc.dart' show Override, ProviderBase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bescheid_daten.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
 
@@ -472,6 +474,59 @@ void main() {
     expect(find.text('1 einmaliger Posten für 2027 eingetragen.'), findsOneWidget);
     expect(find.text('Alle 2 einmaligen Posten aus 2026 für 2027 eingetragen'), findsOneWidget);
     expect(_erkannt(_abrechnungen), isTrue);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ein Posten zum Steuerbescheid zählt nicht; der Text der Zeile steht ganz im Tooltip',
+      (tester) async {
+    late int posten;
+    final db = await _starte(
+      tester,
+      uhr: () => _neujahr,
+      parameter: null,
+      vorbereiten: (db) async {
+        await _nachDemAbschluss(db);
+        await db.delete(db.abrechnungen).go();
+        await _abrechnung(db, 'Einkommensteuer 2025', DateTime.utc(2026, 6, 30), 1045.3);
+        posten = (await db.select(db.abrechnungen).getSingle()).id;
+      },
+    );
+    tester.view.physicalSize = const Size(1100, 700);
+    await _oeffneCheckliste(tester);
+    // Ohne Verknüpfung ist es ein Posten wie jeder andere.
+    expect(_inZeile(_abrechnungen, find.text('Übernehmen …')), findsOneWidget);
+    const befund = '1 aus 2026 noch nicht für 2027 eingetragen';
+    expect(find.text(befund), findsOneWidget);
+    String tooltip(String text) => tester
+        .widget<Tooltip>(find.ancestor(
+          of: _inZeile(_abrechnungen, find.text(text)),
+          matching: find.byType(Tooltip),
+        ))
+        .message!;
+    expect(tooltip(befund), befund);
+
+    await tester.runAsync(
+      () => bescheid(db, Belegperson.gemeinsam, 1045.3, jahr: 2025, postenId: posten),
+    );
+    await tester.pumpAndSettle();
+    expect(_inZeile(_abrechnungen, find.text('Übernehmen …')), findsNothing);
+    expect(_inZeile(_abrechnungen, find.text('Jahresplan')), findsOneWidget);
+
+    const hinweis = 'z. B. Nebenkosten oder Strom. Eine Steuererstattung oder -nachzahlung legst '
+        'du mit dem Bescheid im Modul Steuer an. Die alten Posten stehen lassen, sie gehören '
+        'zum alten Jahr.';
+    final text = _inZeile(_abrechnungen, find.text(hinweis));
+    expect(tester.widget<Text>(text).maxLines, 1);
+    expect(tooltip(hinweis), hinweis);
+    expect(
+      tester
+          .widget<Tooltip>(find.ancestor(of: text, matching: find.byType(Tooltip)))
+          .constraints
+          ?.maxWidth,
+      420,
+    );
+    expect(tester.getSize(_zeile(_abrechnungen)).height, 56);
+    expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });
 

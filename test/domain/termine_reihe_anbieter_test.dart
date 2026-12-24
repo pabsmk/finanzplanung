@@ -10,6 +10,7 @@ import 'package:finanzplanung/domain/dashboard/terminauswahl.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:finanzplanung/domain/vertraege/vertragsfristen.dart';
 import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,6 +58,16 @@ void main() {
       if (neu.hasValue && !fertig.isCompleted) fertig.complete(neu.requireValue);
     }, fireImmediately: true);
     return fertig.future.timeout(const Duration(seconds: 10)).whenComplete(abo.close);
+  }
+
+  /// Wie [wert], aber erst, wenn auch alle Steuerjahre gerechnet sind. Auf sie
+  /// wartet die Liste nicht; ihr erster Wert kann deshalb ohne sie dastehen.
+  Future<Terminliste> gerechnet(ProviderListenable<AsyncValue<Terminliste>> anbieter) async {
+    final abo = container!.listen(anbieter, (_, _) {});
+    await wert(vormerktermineProvider);
+    final liste = abo.read().requireValue;
+    abo.close();
+    return liste;
   }
 
   /// Die Tage der Termine von [anbieter], die zum eigenen Termin [id] gehören.
@@ -217,8 +228,14 @@ void main() {
       addTearDown(() => unawaited(verlauf.close()));
       anbieter(zusaetzlich: [erledigteTermineProvider.overrideWith((ref) => verlauf.stream)]);
 
-      // Die Rohliste ist da, die Schichten darüber warten.
-      await wert(rohtermineProvider);
+      // Auch die Rohliste wartet: Ob eine Steuererklärung offen ist, hängt von
+      // den früheren Haken ab.
+      final abo = container!.listen(terminlisteProvider, (_, _) {});
+      addTearDown(abo.close);
+      await wert(steuererklaerungenProvider);
+      await wert(eigeneTermineProvider);
+      await pumpEventQueue();
+      expect(container!.read(rohtermineProvider).hasValue, isFalse);
       expect(container!.read(erinnerungstermineProvider).isLoading, isTrue);
       expect(container!.read(erinnerungstermineProvider).hasValue, isFalse);
       expect(container!.read(terminlisteProvider).hasValue, isFalse);
@@ -270,9 +287,12 @@ void main() {
       anbieter(zusaetzlich: [
         erledigteTermineProvider.overrideWith((ref) => Stream.error(StateError('kaputt'))),
       ]);
-      await wert(rohtermineProvider);
-      final abo = container!.listen(terminlisteProvider, (_, _) {});
-      await pumpEventQueue();
+      // Der Fehler zählt, sobald die Quellen vor ihm gelesen sind.
+      final fertig = Completer<void>();
+      final abo = container!.listen(terminlisteProvider, (_, neu) {
+        if (neu.hasError && !fertig.isCompleted) fertig.complete();
+      }, fireImmediately: true);
+      await fertig.future.timeout(const Duration(seconds: 10));
 
       expect(container!.read(erinnerungstermineProvider).hasError, isTrue);
       expect(container!.read(erinnerungstermineProvider).hasValue, isFalse);
@@ -363,7 +383,7 @@ void main() {
       anbieter();
       const name = 'Einwendungsfrist Nebenkostenabrechnung';
       List<String> namen(Terminliste l) => [for (final t in l.termine) t.eintrag.bezeichnung];
-      final vorher = await wert(terminlisteProvider);
+      final vorher = await gerechnet(terminlisteProvider);
       final frist = vorher.termine.singleWhere((t) => t.eintrag.bezeichnung == name);
       expect(frist.eintrag.schluessel,
           (art: Terminart.einwendungsfrist, kennung: '', anlass: anlassText(frist.datum)));
@@ -376,9 +396,9 @@ void main() {
       );
       anbieter();
 
-      expect(namen(await wert(rohtermineProvider)), contains(name));
-      expect(namen(await wert(erinnerungstermineProvider)), isNot(contains(name)));
-      final nachher = await wert(terminlisteProvider);
+      expect(namen(await gerechnet(rohtermineProvider)), contains(name));
+      expect(namen(await gerechnet(erinnerungstermineProvider)), isNot(contains(name)));
+      final nachher = await gerechnet(terminlisteProvider);
       expect(namen(nachher), isNot(contains(name)));
       expect(nachher.termine, hasLength(vorher.termine.length - 1));
       // Die Frist liegt in fernerer Zukunft und war nicht dringend.
@@ -390,7 +410,7 @@ void main() {
       await ladeMappe(db);
       anbieter();
       const name = 'Kündigungsfrist: Streaming-Abo';
-      final vorher = await wert(terminlisteProvider);
+      final vorher = await gerechnet(terminlisteProvider);
       final frist = vorher.termine.singleWhere((t) => t.eintrag.bezeichnung == name);
       expect(frist.dringlichkeit, Dringlichkeit.dringend);
 
@@ -402,7 +422,7 @@ void main() {
       );
       anbieter();
 
-      final nachher = await wert(terminlisteProvider);
+      final nachher = await gerechnet(terminlisteProvider);
       expect([for (final t in nachher.termine) t.eintrag.bezeichnung], isNot(contains(name)));
       expect(nachher.termine, hasLength(vorher.termine.length - 1));
       expect((vorher.dringend, nachher.dringend), (6, 5));
@@ -437,8 +457,9 @@ void main() {
           ));
       anbieter();
 
+      final roh = await gerechnet(rohtermineProvider);
       final schluessel = {
-        for (final t in (await wert(rohtermineProvider)).termine)
+        for (final t in roh.termine)
           t.eintrag.bezeichnung: t.eintrag.schluessel,
       };
       Terminschluessel s(Terminart art, String kennung, [String anlass = '']) =>
@@ -464,21 +485,30 @@ void main() {
       expect(schluessel, containsPair('Abrechnung: Jahresabrechnung Kaltwasser',
           s(Terminart.abrechnung, await nr('abrechnungen', 'Jahresabrechnung Kaltwasser'),
               '2027-02-15')));
-      expect(schluessel, containsPair('Steuererklärung 2026 (Pflichtabgabe)',
-          s(Terminart.steuererklaerung, '2026')));
+      const steuer = 'Steuererklärung 2026 (Pflichtabgabe – Renten neben dem Lohn)';
+      expect(schluessel, containsPair(steuer, s(Terminart.steuererklaerung, '2026')));
+      expect(
+        [for (final t in roh.termine) if (t.eintrag.bezeichnung == steuer) t.datum],
+        [tag(2027, 8, 2)],
+      );
       expect(schluessel, containsPair('Ende Zinsbindung Baufinanzierung',
           s(Terminart.endeZinsbindung, '', '2027-04-30')));
 
       // Der Vergleich der Forward-Darlehen nennt als Anlass das Ende der
       // Zinsbindung, nicht seinen eigenen Tag.
       anbieter(am: tag(2024, 5, 15));
-      final frueh = await wert(rohtermineProvider);
+      final frueh = await gerechnet(rohtermineProvider);
       expect(
         [
           for (final t in frueh.termine)
             if (t.eintrag.art == Terminart.forwardDarlehen) t.eintrag.schluessel,
         ],
         [s(Terminart.forwardDarlehen, '', '2027-04-30')],
+      );
+      // Vor dem ersten Steuerjahr mit Terminen steht keiner der Steuer da.
+      expect(
+        [for (final t in frueh.termine) t.eintrag.quelle],
+        isNot(contains(Terminquelle.steuer)),
       );
     });
   });

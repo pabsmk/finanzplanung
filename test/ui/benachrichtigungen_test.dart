@@ -4,6 +4,7 @@ import 'package:finanzplanung/app/benachrichtigungsdienst.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/einstellungen_repository.dart';
 import 'package:finanzplanung/data/termine_repository.dart';
+import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/termine/erinnerungen.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:finanzplanung/domain/termine/termingruppen.dart';
@@ -18,6 +19,7 @@ import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -72,12 +74,13 @@ void main() {
     _Protokoll dienst, {
     Future<void> Function(AppDatenbank db)? vorbereiten,
     DateTime Function()? uhr,
+    List<Override> dazu = const [],
   }) =>
       starteApp(
         tester,
         vorbereiten: vorbereiten,
         uhr: uhr,
-        ueberschreiben: [benachrichtigungsdienstProvider.overrideWithValue(dienst)],
+        ueberschreiben: [benachrichtigungsdienstProvider.overrideWithValue(dienst), ...dazu],
       );
 
   /// Lässt die Wartezeit des Abgleichs verstreichen.
@@ -475,6 +478,140 @@ void main() {
     expect(find.text('7 Tage vorher · 09:00 Uhr'), findsNothing);
 
     await beendeApp(tester);
+  });
+
+  group('Steuererklärungen', () {
+    /// Die Erinnerungen von [plan] am [tag], als Titel und Text.
+    List<(String, String)> amTag(List<Erinnerung> plan, DateTime tag) => [
+          for (final e in plan)
+            if (e.zeitpunkt == DateTime(tag.year, tag.month, tag.day, 9)) (e.titel, e.text),
+        ];
+
+    /// Zwei eigene Erklärungen für 2026, beide mit Abgabepflicht.
+    Future<void> zuZweit(AppDatenbank db) async {
+      await ladeMappe(db);
+      await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+      await db.setzeEinstellung(Einstellung.haushaltsform, 'unverheiratet');
+      for (final person in ['Person 1', 'Person 2']) {
+        await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+              steuerjahr: 2026,
+              person: person,
+              abgabepflicht: const Value('pflicht'),
+            ));
+      }
+    }
+
+    final frist = DateTime.utc(2027, 8, 2);
+
+    testWidgets('zwei Erklärungen mit derselben Frist ergeben eine Erinnerung mit beiden',
+        (tester) async {
+      final dienst = _Protokoll();
+      await starte(tester, dienst, vorbereiten: zuZweit);
+      await abgleichen(tester);
+
+      final plan = dienst.plaene.single;
+      final [am, vorher] = [
+        for (final tag in [frist, frist.subtract(const Duration(days: 7))])
+          plan.singleWhere((e) => e.zeitpunkt == DateTime(tag.year, tag.month, tag.day, 9)),
+      ];
+      for (final e in [am, vorher]) {
+        expect([
+          for (final p in e.posten)
+            if (p.termin.datum == frist) p.termin.eintrag.kennung,
+        ], ['2026/1', '2026/2']);
+      }
+      expect(am.titel, '2 Termine heute fällig');
+      expect(am.text, contains('Steuererklärung 2026 – Markus'));
+      expect(am.text, contains('Steuererklärung 2026 – Petra'));
+      // Windows erkennt eine Erinnerung an ihrer Nummer; keine kommt zweimal vor.
+      expect({for (final e in plan) e.id}, hasLength(plan.length));
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Erinnerung für den 31.07.2027 weicht beim ersten Abgleich der für den '
+        '02.08.2027', (tester) async {
+      final dienst = _Protokoll();
+      // Was eine frühere Version vorgemerkt hat; ein Abgleich ersetzt alles.
+      final alt = Termineintrag.steuererklaerung(
+        steuerjahr: 2026,
+        kennung: '2026',
+        frist: DateTime.utc(2027, 7, 31),
+        zusatz: 'Pflichtabgabe',
+      );
+      await dienst.vormerken(erinnerungsplanFuer(
+        termine: berechneTermine(
+          stichtag: testStichtag,
+          horizontMonate: 24,
+          eintraege: [alt],
+        ).termine,
+        einstellungen: const Erinnerungseinstellungen(aktiv: true, vorlaufTage: 7, stunde: 9),
+        jetzt: testUhrzeit,
+      ));
+      expect(amTag(dienst.plaene.last, DateTime.utc(2027, 7, 31)), hasLength(1));
+
+      await starte(tester, dienst, vorbereiten: ladeMappe);
+      await abgleichen(tester);
+      expect(dienst.plaene, hasLength(2));
+      final neu = dienst.plaene.last;
+      expect(amTag(neu, DateTime.utc(2027, 7, 31)), isEmpty);
+      expect(
+        amTag(neu, frist).single.$1,
+        'Steuererklärung 2026 (Pflichtabgabe – Renten neben dem Lohn)',
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('lädt ein Steuerjahr noch, steht die Liste da, und vorgemerkt wird nichts – '
+        'auch nicht aus dem Dialog', (tester) async {
+      final dienst = _Protokoll();
+      final db = await starte(
+        tester,
+        dienst,
+        vorbereiten: ladeMappe,
+        dazu: [parameterjahrProvider(2026).overrideWithValue(const AsyncLoading())],
+      );
+      await abgleichen(tester);
+      expect(dienst.plaene, isEmpty);
+
+      await zuTermine(tester);
+      expect(find.text('Kündigungsfrist: Internet & Festnetz'), findsWidgets);
+      await tester.tap(find.byTooltip('Benachrichtigungen'));
+      await tester.pumpAndSettle();
+      await waehle<int>(tester, 'Vorab erinnern', '14 Tage vorher');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      await abgleichen(tester);
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungVorlaufTage), '14');
+      expect(dienst.plaene, isEmpty);
+
+      // Ausschalten geht sofort: Dafür braucht es keine Termine.
+      await tester.tap(find.byTooltip('Benachrichtigungen'));
+      await tester.pumpAndSettle();
+      await waehle<bool>(tester, 'Benachrichtigungen', 'Aus');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(dienst.plaene.single, isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Steuerjahr, das sich nicht rechnen lässt, hält das Vormerken nicht auf',
+        (tester) async {
+      final dienst = _Protokoll();
+      await starte(tester, dienst, vorbereiten: ladeMappe, dazu: [
+        parameterjahrProvider(2026).overrideWithValue(AsyncData(Parameterjahr(
+          satz: Parametersatz(2026, const {}),
+          stand: 2026,
+          anzahl: 0,
+          ohneStand: 0,
+          vorlaeufig: 0,
+        ))),
+      ]);
+      await abgleichen(tester);
+      final plan = dienst.plaene.single;
+      expect(plan, isNotEmpty);
+      expect(amTag(plan, frist), isEmpty);
+      await beendeApp(tester);
+    });
   });
 
   group('Erinnerungen je Gruppe', () {

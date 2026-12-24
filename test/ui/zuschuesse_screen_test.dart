@@ -20,6 +20,7 @@ import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
 import 'package:finanzplanung/ui/zuschuesse/zuschuesse_screen.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/seed/wohngeldtabellen.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -129,7 +130,10 @@ void main() {
   final wohngeld = soll['wohngeld'] as Map<String, dynamic>;
   final hilfsrechnung = soll['hilfsrechnung'] as Map<String, dynamic>;
   final check = (soll['check'] as List).cast<Map<String, dynamic>>();
-  final zusaetzlich = (soll['zusaetzlichMoeglich'] as num).toDouble();
+  // Gewollt anders als die Mappe: Die Arbeitnehmersparzulage – dort 136,30 € im Jahr – ist keine
+  // laufende Einnahme und fehlt in der Monatssumme.
+  const sparzulageDerMappe = 136.30;
+  final zusaetzlich = (soll['zusaetzlichMoeglich'] as num).toDouble() - sparzulageDerMappe / 12;
   final parameter = Parametersatz.ausSeed(2026, steuerparameter2026);
 
   double zahl(Object? wert) => (wert as num).toDouble();
@@ -158,7 +162,7 @@ void main() {
       (
         'Zusätzlich möglich im Monat',
         euro(zusaetzlich),
-        '${euro(zusaetzlich * 12)} im Jahr · 3 Leistungen',
+        '${euro(zusaetzlich * 12)} im Jahr · 2 Leistungen',
       ),
       ('Wohngeld im Monat', euro(0), 'Einkommen zu hoch'),
       (
@@ -172,20 +176,19 @@ void main() {
         'Einkommen zu hoch',
       ),
     ]);
-    // Testfall 10 der Spezifikation: rund 63 € im Monat.
-    expect(zusaetzlich.round(), 63);
-    expect(_kennzahlen(tester)[0].$2, euro(62.61));
+    expect(_kennzahlen(tester)[0].$2, euro(51.25));
 
     final hinweis = _hinweis(tester);
     expect(hinweis.typ, StatusTyp.info);
     expect(
       hinweis.text,
-      'Zusätzlich möglich: Riester-Zulagen, Arbeitnehmersparzulage (VL) und Wohnungsbauprämie '
-      '– zusammen ${euro(zusaetzlich)} im Monat.',
+      'Zusätzlich möglich: Riester-Zulagen und Wohnungsbauprämie '
+      '– zusammen ${euro(zusaetzlich)} im Monat. Dazu Arbeitnehmersparzulage (VL): höchstens '
+      '${euro(123)} im Jahr, meist erst nach der Sperrfrist ausgezahlt.',
     );
     expect(hinweis.zusatz, 'Parameter Stand 2026 · Wohngeld 2025/2026');
 
-    expect(_zusammenfassung(tester, _checkTitel), '14 Leistungen · 3 zusätzlich möglich');
+    expect(_zusammenfassung(tester, _checkTitel), '14 Leistungen · 2 zusätzlich möglich');
     final liste = _check(tester);
     expect(liste, hasLength(check.length + 1));
     for (final (i, zeile) in check.indexed) {
@@ -211,11 +214,13 @@ void main() {
       String betrag(Object? wert) => wert == null || entfaellt ? '–' : euro(zahl(wert));
       expect(
         (ist.monat, ist.jahr, ist.zusaetzlich),
-        (
-          betrag(zeile['monat']),
-          betrag(zeile['jahr']),
-          zahl(zeile['zusaetzlich']) > 0 ? euro(zahl(zeile['zusaetzlich'])) : '–',
-        ),
+        leistung == Leistung.sparzulage
+            ? ('–', euro(123), '–')
+            : (
+                betrag(zeile['monat']),
+                betrag(zeile['jahr']),
+                zahl(zeile['zusaetzlich']) > 0 ? euro(zahl(zeile['zusaetzlich'])) : '–',
+              ),
         reason: leistung.bezeichnung,
       );
       expect(ist.voraussetzung, isNotEmpty, reason: leistung.bezeichnung);
@@ -230,12 +235,12 @@ void main() {
     );
     expect(
       liste['Arbeitnehmersparzulage (VL)']!.voraussetzung,
-      'vermögenswirksame Leistungen über den Arbeitgeber; '
-      'Fonds ${prozent(0.2)}, Bausparen ${prozent(0.09)}',
+      'VL über den Arbeitgeber: Fonds ${prozent(0.2)} von ${euroGanz(400)}, '
+      'Bausparen ${prozent(0.09)} von ${euroGanz(470)}; Antrag beim Finanzamt',
     );
     expect(
       liste['Wohnungsbauprämie']!.voraussetzung,
-      '${prozent(0.1)} auf bis zu ${euroGanz(700)} Bauspareinzahlung je Person; '
+      '${prozent(0.1)} auf bis zu ${euroGanz(700)} eigene Bauspareinzahlung je Person; '
       'Antrag über die Bausparkasse',
     );
     expect(
@@ -244,6 +249,319 @@ void main() {
     );
     expect(find.textContaining('verbindlich entscheidet die zuständige Stelle'), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  group('Sparzulage und Wohnungsbauprämie', () {
+    /// Arbeitslöhne 2026 mit Miete, ohne Kinder. Ein Riester-Beleg sorgt dafür,
+    /// dass die Zulage dazu schon genutzt ist.
+    Future<void> Function(AppDatenbank) haushalt(
+      String form,
+      Map<String, double> lohn, {
+      bool riester = false,
+      String? status2,
+    }) =>
+        (db) async {
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+          await db.setzeEinstellung(Einstellung.haushaltsform, form);
+          if (status2 != null) {
+            await (db.update(db.personen)..where((p) => p.person.equals('Person 2')))
+                .write(PersonenCompanion(status: Value(status2)));
+          }
+          await db
+              .into(db.zuschussangaben)
+              .insert(const ZuschussangabenCompanion(id: Value(1), bruttokaltmiete: Value(500)));
+          for (final MapEntry(key: person, value: brutto) in lohn.entries) {
+            await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                  steuerjahr: 2026,
+                  person: person,
+                  bruttolohn: Value(brutto),
+                ));
+          }
+          if (riester) {
+            await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+                  datum: DateTime.utc(2025, 3, 1),
+                  beschreibung: 'Vertrag',
+                  steuerkategorie: kategorieRiester,
+                  betrag: 60,
+                ));
+          }
+        };
+
+    for (final (fall, brutto, text, zusatz) in [
+      (
+        'nur die Sparzulage ist möglich',
+        38500.0,
+        'Zusätzlich möglich: Arbeitnehmersparzulage (VL), höchstens ${euro(123)} im Jahr, '
+            'meist erst nach der Sperrfrist ausgezahlt.',
+        'Sparzulage nur als Jahresbetrag',
+      ),
+      (
+        'gar nichts ist möglich',
+        45000.0,
+        'Derzeit ist keine weitere Leistung möglich.',
+        'derzeit keine weitere Leistung',
+      ),
+    ]) {
+      testWidgets('Hinweis: $fall', (tester) async {
+        await starteApp(
+          tester,
+          vorbereiten: haushalt('allein', {'Person 1': brutto}, riester: true),
+        );
+        await _oeffne(tester);
+        expect((_hinweis(tester).typ, _hinweis(tester).text), (StatusTyp.info, text));
+        expect(_kennzahlen(tester)[0], ('Zusätzlich möglich im Monat', euro(0), zusatz));
+        final zeile = _check(tester)['Arbeitnehmersparzulage (VL)']!;
+        expect((zeile.monat, zeile.zusaetzlich), ('–', '–'));
+        expect(_zusammenfassung(tester, _checkTitel), '14 Leistungen · 0 zusätzlich möglich');
+        await beendeApp(tester);
+      });
+    }
+
+    for (final (fall, lohn1, lohn2, status2, sparzulage, praemie) in [
+      (
+        'beide unter der Grenze',
+        20000.0,
+        20000.0,
+        null,
+        (StatusTyp.info, 'möglich', 246.0),
+        ('möglich', 140.0),
+      ),
+      (
+        'nur eine unter der Grenze',
+        90000.0,
+        20000.0,
+        null,
+        (StatusTyp.info, 'möglich für eine Person', 123.0),
+        ('möglich für eine Person', 70.0),
+      ),
+      (
+        'der einzige Arbeitnehmer darüber',
+        90000.0,
+        20000.0,
+        'Rentner',
+        (StatusTyp.neutral, 'Einkommen zu hoch', 123.0),
+        ('möglich für eine Person', 70.0),
+      ),
+      (
+        'beide über der Grenze',
+        90000.0,
+        90000.0,
+        null,
+        (StatusTyp.neutral, 'Einkommen zu hoch', 246.0),
+        ('Einkommen zu hoch', 140.0),
+      ),
+    ]) {
+      testWidgets('zwei Erklärungen, $fall', (tester) async {
+        await starteApp(
+          tester,
+          vorbereiten: haushalt(
+            'unverheiratet',
+            {'Person 1': lohn1, 'Person 2': lohn2},
+            status2: status2,
+          ),
+        );
+        await _oeffne(tester);
+        final liste = _check(tester);
+        final vl = liste['Arbeitnehmersparzulage (VL)']!;
+        expect((vl.typ, vl.status), (sparzulage.$1, sparzulage.$2));
+        expect((vl.monat, vl.jahr, vl.zusaetzlich), ('–', euro(sparzulage.$3), '–'));
+        final wop = liste['Wohnungsbauprämie']!;
+        final zuHoch = praemie.$1 == 'Einkommen zu hoch';
+        expect(
+          (wop.typ, wop.status),
+          (zuHoch ? StatusTyp.neutral : StatusTyp.info, praemie.$1),
+        );
+        expect((wop.monat, wop.jahr, wop.zusaetzlich),
+            (euro(praemie.$2 / 12), euro(praemie.$2), zuHoch ? '–' : euro(praemie.$2 / 12)));
+        expect(
+          _hinweis(tester).text.contains('Dazu Arbeitnehmersparzulage (VL)'),
+          sparzulage.$1 == StatusTyp.info,
+        );
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('1100 × 700: Kein Voraussetzungstext ist gekürzt', (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffne(tester);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      for (final MapEntry(key: name, value: zeile) in _check(tester).entries) {
+        if (zeile.voraussetzung.isEmpty) continue;
+        final absatz = tester.renderObject<RenderParagraph>(find.text(zeile.voraussetzung));
+        expect(absatz.didExceedMaxLines, isFalse, reason: name);
+      }
+      await beendeApp(tester);
+    });
+  });
+
+  group('Angaben der zweiten Person bei nur einer Erklärung', () {
+    const hinweis = 'Für Petra sind Lohn oder Renten erfasst. Wohngeld und Kinderzuschlag rechnen '
+        'sie mit, weil dort der Haushalt zählt. Riester, Sparzulage und Wohnungsbauprämie '
+        'rechnen nur mit Markus.';
+
+    Future<void> Function(AppDatenbank) haushalt(
+      String form, {
+      double lohn2 = 0,
+      double rente2 = 0,
+      int jahr2 = 2026,
+    }) =>
+        (db) async {
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+          await db.setzeEinstellung(Einstellung.haushaltsform, form);
+          for (final (person, name) in [('Person 1', 'Markus'), ('Person 2', 'Petra')]) {
+            await (db.update(db.personen)..where((p) => p.person.equals(person)))
+                .write(PersonenCompanion(name: Value(name)));
+          }
+          Future<void> lohn(int jahr, String person, double brutto) =>
+              db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                    steuerjahr: jahr,
+                    person: person,
+                    bruttolohn: Value(brutto),
+                  ));
+          await lohn(2026, 'Person 1', 50000);
+          // Auch eine Zeile ohne Lohn: Sie allein ist noch keine Angabe.
+          await lohn(jahr2, 'Person 2', lohn2);
+          if (rente2 > 0) {
+            await db.into(db.rentenangaben).insertOnConflictUpdate(RentenangabenCompanion.insert(
+                  person: 'Person 2',
+                  gesetzlicheRente: Value(rente2),
+                  rentenbeginn: Value(DateTime.utc(2025, 1, 1)),
+                ));
+          }
+        };
+
+    for (final (was, daten, spalte2) in [
+      ('Lohn', haushalt('allein', lohn2: 20000), 'Bruttoarbeitslohn'),
+      ('Renten', haushalt('allein', rente2: 900), 'Renten brutto'),
+    ]) {
+      testWidgets('$was: Über der Einkommenstabelle steht, wer wo zählt', (tester) async {
+        await starteApp(tester, vorbereiten: daten);
+        await _oeffne(tester);
+        // Wohngeld und Check nennen ihre Einkünfte nicht je Person.
+        expect(find.text(hinweis), findsNothing);
+        await _tippe(tester, _chip('Wohngeld'));
+        expect(find.text(hinweis), findsNothing);
+        await _tippe(tester, _chip('Einkommen'));
+
+        expect(_einkommen(tester)[spalte2]!.$2, isNot(euro(0)));
+        final band = find.widgetWithText(Hinweisband, hinweis);
+        final wert = tester.widget<Hinweisband>(band);
+        expect((wert.typ, wert.zusatz, wert.aktion), (StatusTyp.info, null, null));
+        expect(
+          tester.getBottomLeft(band).dy,
+          lessThan(tester.getTopLeft(find.byType(Personentabelle)).dy),
+        );
+
+        tester.view.physicalSize = const Size(1100, 700);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final absatz = tester.renderObject<RenderParagraph>(find.text(hinweis));
+        expect(absatz.didExceedMaxLines, isFalse);
+        expect(absatz.size.width, lessThanOrEqualTo(absatz.constraints.maxWidth));
+        await beendeApp(tester);
+      });
+    }
+
+    for (final (fall, daten) in [
+      ('ohne Lohn und Renten der zweiten Person', haushalt('allein')),
+      ('mit ihrem Lohn nur in einem anderen Jahr', haushalt('allein', lohn2: 20000, jahr2: 2025)),
+      ('bei zwei Erklärungen', haushalt('unverheiratet', lohn2: 20000)),
+      ('bei Verheirateten mit je einer Erklärung', haushalt('einzeln', lohn2: 20000)),
+      (
+        'bei gemeinsamer Erklärung',
+        (AppDatenbank db) async {
+          await haushalt('', lohn2: 20000)(db);
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'ja');
+        },
+      ),
+    ]) {
+      testWidgets('kein Hinweis $fall', (tester) async {
+        await starteApp(tester, vorbereiten: daten);
+        await _oeffne(tester, 'Einkommen');
+        expect(find.byType(Personentabelle), findsOneWidget);
+        expect(find.textContaining('sind Lohn oder Renten erfasst'), findsNothing);
+        expect(find.byType(Hinweisband), findsOneWidget);
+        await beendeApp(tester);
+      });
+    }
+  });
+
+  group('Kennzahlkarten', () {
+    /// Kein Text der Karten vom Typ [karte] ist gekürzt.
+    void nichtGekuerzt(WidgetTester tester, Type karte) {
+      final karten = find.byType(karte);
+      expect(karten, findsWidgets);
+      for (final absatz in tester.renderObjectList<RenderParagraph>(
+        find.descendant(of: karten, matching: find.byType(RichText)),
+      )) {
+        final text = absatz.text.toPlainText();
+        expect(absatz.didExceedMaxLines, isFalse, reason: text);
+        // Auch ohne „…“ darf nichts über den Rand laufen.
+        expect(absatz.size.width, lessThanOrEqualTo(absatz.constraints.maxWidth), reason: text);
+      }
+    }
+
+    void pruefeReihe(WidgetTester tester) {
+      nichtGekuerzt(tester, KpiKarte);
+      expect(
+        {for (final k in find.byType(KpiKarte).evaluate()) k.size!.height},
+        hasLength(1),
+        reason: 'gleich hoch',
+      );
+    }
+
+    for (final fenster in const [Size(1100, 700), Size(1440, 900)]) {
+      final groesse = '${fenster.width.round()} × ${fenster.height.round()}';
+
+      Future<void> zeige(
+        WidgetTester tester,
+        Future<void> Function(AppDatenbank db) daten,
+      ) async {
+        await starteApp(tester, uhr: () => testUhrzeit, vorbereiten: daten);
+        await _oeffne(tester);
+        tester.view.physicalSize = fenster;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      testWidgets('$groesse: mit den Beispieldaten ist nichts gekürzt', (tester) async {
+        await zeige(tester, ladeMappe);
+        expect(_kennzahlen(tester).first.$3, endsWith('im Jahr · 2 Leistungen'));
+        pruefeReihe(tester);
+        await _tippe(tester, _chip('Wohngeld'));
+        nichtGekuerzt(tester, Kennzahlkarte);
+        await beendeApp(tester);
+      });
+
+      testWidgets('$groesse: im Eigenheim mit „Sparzulage nur als Jahresbetrag“', (tester) async {
+        await zeige(tester, (db) async {
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+          await db.setzeEinstellung(Einstellung.haushaltsform, 'allein');
+          await db.into(db.zuschussangaben).insert(const ZuschussangabenCompanion(
+                id: Value(1),
+                wohnform: Value('Eigenheim'),
+              ));
+          await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                steuerjahr: 2026,
+                person: 'Person 1',
+                bruttolohn: const Value(38500),
+              ));
+          await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+                datum: DateTime.utc(2025, 3, 1),
+                beschreibung: 'Vertrag',
+                steuerkategorie: kategorieRiester,
+                betrag: 60,
+              ));
+        });
+        final karten = _kennzahlen(tester);
+        expect(karten[0].$3, 'Sparzulage nur als Jahresbetrag');
+        expect(karten[1].$1, 'Lastenzuschuss im Monat');
+        pruefeReihe(tester);
+        await beendeApp(tester);
+      });
+    }
   });
 
   testWidgets('Wohngeld, Einkommen und Hilfsrechnung stimmen mit dem Blatt Zuschüsse überein',

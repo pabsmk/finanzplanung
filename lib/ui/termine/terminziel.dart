@@ -1,3 +1,4 @@
+import '../../domain/steuer/erklaerung.dart' show erklaerungAusKennung;
 import '../../domain/termine/termine.dart';
 import '../shell/modul.dart';
 
@@ -21,3 +22,14 @@ Modul? modulFuer(Terminquelle quelle) => switch (quelle) {
 /// „Einnahmen & Ausgaben“ im Reiter „Ausgaben“.
 bool oeffnetAusgaben(Termineintrag e) =>
     e.art == Terminart.ausgabeFaellig || e.art == Terminart.ausgabeEndet;
+
+/// Das Steuerjahr eines Termins der Steuer aus seiner Kennung; `null` bei
+/// anderen Terminen und wenn die Kennung nicht zu lesen ist. Solche Termine
+/// öffnen das Modul „Steuer“ mit diesem Jahr.
+int? steuerjahrVon(Termineintrag eintrag) => switch (eintrag.art) {
+      Terminart.steuererklaerung ||
+      Terminart.bescheidPruefen ||
+      Terminart.steuernachzahlung =>
+        erklaerungAusKennung(eintrag.kennung ?? '')?.steuerjahr,
+      _ => null,
+    };
