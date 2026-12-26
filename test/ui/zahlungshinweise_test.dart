@@ -118,6 +118,32 @@ void main() {
       expect(importAnders(alt, _vertragszahlung(DateTime(2026, 3, 15, 23, 59), 105)), isFalse);
     });
 
+    test('halbe Cent: was das Feld beim Öffnen zeigt, gilt als unverändert', () {
+      final tag = DateTime.utc(2026, 3, 15);
+      for (final betrag in [1.045, 250.755, 12.345, 2.675]) {
+        final gezeigt = zahlAusText(zahlText(betrag))!;
+        bool anders(double neu) =>
+            importAnders(_vertragszahlung(tag, betrag), _vertragszahlung(tag, neu));
+        expect(anders(gezeigt), isFalse, reason: '$betrag');
+        expect(anders(betrag), isFalse, reason: '$betrag');
+        expect(anders(gezeigt - 0.02), isTrue, reason: '$betrag');
+        expect(anders(gezeigt + 0.02), isTrue, reason: '$betrag');
+      }
+    });
+
+    test('ein beschädigter Betrag gilt als anderer und bricht nicht ab', () {
+      for (final kaputt in [
+        double.infinity,
+        double.negativeInfinity,
+        double.nan,
+        double.maxFinite,
+      ]) {
+        expect(betragAnders(kaputt, 85), isTrue, reason: '$kaputt');
+        expect(betragAnders(85, kaputt), isTrue, reason: '$kaputt');
+        expect(betragAnders(kaputt, kaputt), isTrue, reason: '$kaputt');
+      }
+    });
+
     test('steht die Zahlung im Importverlauf, entfällt der Hinweis zum Kontoimport', () {
       final alt = _vertragszahlung(DateTime.utc(2025, 3, 15), 105);
       final neu = _vertragszahlung(DateTime.utc(2025, 3, 16), 105);

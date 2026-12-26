@@ -257,6 +257,25 @@ List<Override> _stoerung({
           )),
     ];
 
+/// Hält Abhaken und Zurücknehmen an, bis [frei] fertig ist.
+class _LangsameHaken extends AbrechnungenRepository {
+  _LangsameHaken(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> alsBezahltAbhaken(int id, {required DateTime bezahltAm, double? istBetrag}) async {
+    await frei.future;
+    await super.alsBezahltAbhaken(id, bezahltAm: bezahltAm, istBetrag: istBetrag);
+  }
+
+  @override
+  Future<AbrechnungZeile?> bezahltZuruecknehmen(int id) async {
+    await frei.future;
+    return super.bezahltZuruecknehmen(id);
+  }
+}
+
 const _gesperrt = 'Die Datenbank ist gesperrt.';
 
 void main() {
@@ -1154,6 +1173,48 @@ void main() {
     });
   });
 
+  for (final (knopf, name, danach) in [
+    ('Abhaken', 'Jahresabrechnung Kaltwasser', ('03.03.2027', null)),
+    ('Speichern', 'Rundfunkbeitrag Nachzahlung', ('20.01.2027', -60.0)),
+    ('Zurücknehmen', 'Rundfunkbeitrag Nachzahlung', (null, null)),
+  ]) {
+    testWidgets('ein nach „$knopf“ geöffneter Kalender hält den Dialog des Postens nicht offen',
+        (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(
+        tester,
+        uhr: _maerz,
+        vorbereiten: _alleZustaende,
+        ueberschreiben: [
+          abrechnungenRepositoryProvider
+              .overrideWith((ref) => _LangsameHaken(ref.watch(datenbankProvider), frei)),
+        ],
+      );
+      await _oeffneJahresplan(tester);
+      await _zeigeAusTerminliste(tester, db, name);
+      if (knopf == 'Speichern') await tester.enterText(_feld('Tatsächlicher Betrag'), '60');
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(PostenBezahltDialog), matching: find.text(knopf)),
+      );
+      await _tippe(tester, find.byTooltip('Kalender öffnen').first);
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+
+      frei.complete();
+      await tester.pumpAndSettle();
+      // Offen setzte „Speichern“ den eben zurückgenommenen Haken wieder.
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('ließ sich nicht'), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(await _haken(tester, db, name), danach);
+      expect(
+        find.text('„Abrechnung: $name“ ist nicht mehr abgehakt.'),
+        knopf == 'Zurücknehmen' ? findsOneWidget : findsNothing,
+      );
+      await beendeApp(tester);
+    });
+  }
+
   testWidgets('stehen Plan und Ist gleich da, fragt keiner der beiden Dialoge vor dem Zurücknehmen',
       (tester) async {
     final db = await starteApp(tester, uhr: _maerz, vorbereiten: (db) async {
@@ -1416,6 +1477,52 @@ void main() {
     await _tippe(tester, find.text('Speichern'));
     expect(find.byType(Dialog), findsNothing);
     expect((await _lies(tester, db, name)).betrag, -140);
+    await beendeApp(tester);
+  });
+
+  testWidgets('scheitert das Löschen, sagt es der große Dialog, und der zweite Versuch gelingt',
+      (tester) async {
+    final db = await starteApp(tester, uhr: _maerz, vorbereiten: _alleZustaende);
+    await _oeffneJahresplan(tester);
+    const name = 'Jahresabrechnung Kaltwasser';
+    final vorher = await _lies(tester, db, name);
+    await _tippe(tester, find.text(name));
+    await tester.enterText(_feld('Geplanter Betrag'), '140,00');
+    await tester.runAsync(() => db.customStatement('CREATE TRIGGER sperre BEFORE DELETE ON '
+        "abrechnungen BEGIN SELECT RAISE(ABORT, 'gesperrt'); END"));
+    await _tippe(tester, find.text('Löschen'));
+    await _tippe(tester, find.text('Löschen').last);
+
+    expect(tester.takeException(), isNull);
+    final meldung = find.textContaining('Der einmalige Posten ließ sich nicht löschen. (');
+    expect(meldung, findsOneWidget);
+    expect(
+      tester.widget<Text>(meldung).data,
+      allOf(startsWith('Der einmalige'), contains('gesperrt'), endsWith(')')),
+    );
+    expect(_farbe(tester, meldung), AppFarben.statusKritisch);
+    expect(find.text('Einmaligen Posten bearbeiten'), findsOneWidget);
+    expect(_inhalt(tester, 'Geplanter Betrag'), '140,00');
+    for (final knopf in [
+      find.widgetWithText(FilledButton, 'Speichern'),
+      find.widgetWithText(TextButton, 'Abbrechen'),
+      find.widgetWithText(TextButton, 'Löschen'),
+    ]) {
+      expect(tester.widget<ButtonStyleButton>(knopf).onPressed, isNotNull);
+    }
+    expect(await _lies(tester, db, name), vorher);
+
+    // Schon ein Versuch, der an der Prüfung hängen bleibt, nimmt die Meldung weg.
+    await tester.enterText(_feld('Bezeichnung'), '');
+    await _tippe(tester, find.text('Speichern'));
+    expect(find.text('Pflichtfeld'), findsOneWidget);
+    expect(meldung, findsNothing);
+
+    await tester.runAsync(() => db.customStatement('DROP TRIGGER sperre'));
+    await _tippe(tester, find.text('Löschen'));
+    await _tippe(tester, find.text('Löschen').last);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text(name), findsNothing);
     await beendeApp(tester);
   });
 
@@ -1948,6 +2055,53 @@ void main() {
       await tester.pumpAndSettle();
 
       insBildGerollt(tester, 'Den einmaligen Posten gibt es nicht mehr.');
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei Textgröße 1,5 rollt der große Dialog nach gescheitertem Löschen zur '
+        'Fehlerzeile', (tester) async {
+      _schrift(tester, 1.5);
+      final db = await starteApp(tester, uhr: _maerz, vorbereiten: _alleZustaende);
+      await klein(tester);
+      await _oeffneJahresplan(tester);
+      await _tippe(tester, find.text('Jahresabrechnung Kaltwasser'));
+      await tester.runAsync(() => db.customStatement('CREATE TRIGGER sperre BEFORE DELETE ON '
+          "abrechnungen BEGIN SELECT RAISE(ABORT, 'gesperrt'); END"));
+      await _tippe(tester, find.text('Löschen'));
+      await _tippe(tester, find.text('Löschen').last);
+
+      final zeile = find.textContaining('Der einmalige Posten ließ sich nicht löschen. (');
+      insBildGerollt(tester, tester.widget<Text>(zeile).data!);
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei Textgröße 1,5 rollt der große Dialog im niedrigen Fenster zur leeren '
+        'Bezeichnung',
+        (tester) async {
+      _schrift(tester, 1.5);
+      await starteApp(tester, uhr: _maerz, vorbereiten: _alleZustaende);
+      await klein(tester);
+      await _oeffneJahresplan(tester);
+      await _tippe(tester, find.text('Jahresabrechnung Kaltwasser'));
+      await tester.enterText(_feld('Bezeichnung'), '');
+      tester.view.physicalSize = const Size(1100, 460);
+      await tester.pumpAndSettle();
+      final inhalt = find
+          .descendant(of: find.byType(Dialog), matching: find.byType(SingleChildScrollView))
+          .first;
+      await tester.ensureVisible(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(_feld('Bezeichnung')).top,
+        lessThan(tester.getRect(inhalt).top),
+      );
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      final sichtbar = tester.getRect(inhalt);
+      expect(tester.getRect(_feld('Bezeichnung')).top, greaterThanOrEqualTo(sichtbar.top));
+      expect(tester.getRect(find.text('Pflichtfeld')).bottom,
+          lessThanOrEqualTo(sichtbar.bottom));
       await beendeApp(tester);
     });
 

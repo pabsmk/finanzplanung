@@ -111,6 +111,18 @@ class _Lage {
         )));
   }
 
+  /// Ein Steuerbeleg zu der Buchung oder Zahlung mit dieser Nummer.
+  void steuerbeleg({int? buchung, int? zahlung}) {
+    _schritte.add((db) => db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+          datum: _tag(2026, 6, 1),
+          beschreibung: 'Rechnung',
+          steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+          betrag: 100,
+          buchungId: Value(buchung),
+          zahlungId: Value(zahlung),
+        )));
+  }
+
   Future<void> anlegen(AppDatenbank db) async {
     await db.delete(db.stichworte).go();
     for (final s in _schritte) {
@@ -1328,5 +1340,71 @@ void main() {
     expect(_gewaehlterWeg(tester), Gegenbuchungsweg.anlegen);
     expect(_imDialog(find.byType(RadioGroup<int>)), findsNothing);
     await beendeApp(tester);
+  });
+
+  group('Steuerbeleg', () {
+    const zurBuchung = 'Der Steuerbeleg zu dieser Buchung bleibt und zählt weiter, ist aber '
+        'nicht mehr mit ihr verbunden.';
+    const zurZahlung = 'Der Steuerbeleg zu dieser Zahlung bleibt und zählt weiter, ist aber '
+        'nicht mehr mit ihr verbunden.';
+
+    _Lage malerarbeiten() => _Lage()
+      ..konto('Giro', kontoartGirokonto, 3000, _tag(2026, 1, 1))
+      ..konto('Tagesgeld', kontoartTagesgeld, 5000, _tag(2026, 1, 1))
+      ..buchung('Giro', _tag(2026, 6, 12), 'Malerarbeiten Flur', buchungstypAusgabe, 'Wohnen',
+          480)
+      ..zugang('Tagesgeld', _tag(2026, 6, 20), 'Gutschrift Sparen', 480, 'Giro');
+
+    testWidgets('der Satz steht 4 unter der Wirkung, nur beim Umschichten', (tester) async {
+      final db = await _start(tester, malerarbeiten()..steuerbeleg(buchung: 1));
+      await _oeffne(tester, 'Gutschrift Sparen');
+      await _waehle(tester, 'Die Abbuchung steht schon auf „Giro“');
+      expect(_text(zurBuchung), findsNothing);
+      await _waehle(tester, 'Sparrate – bleibt Ausgabe');
+      expect(_text(zurBuchung), findsNothing);
+      await _waehle(tester, 'Umschichten – zählt nicht als Ausgabe');
+      expect(_text(zurBuchung), findsOneWidget);
+      final wirkung = _text('Danach zählt „Malerarbeiten Flur“ vom 12.06. nicht mehr als Ausgabe '
+          '(Wohnen im Juni 2026 −480,00 €). Kontostände bleiben.');
+      expect(tester.getTopLeft(_text(zurBuchung)).dy - tester.getBottomLeft(wirkung).dy, 4);
+      expect(tester.widget<Text>(_text(zurBuchung)).style, tester.widget<Text>(wirkung).style);
+
+      await _tippe(tester, _imDialog(find.widgetWithText(FilledButton, 'Übernehmen')));
+      expect(find.byType(GegenbuchungFehltDialog), findsNothing);
+      final beleg = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!.single;
+      expect((beleg.betrag, beleg.buchungId), (100.0, null));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Beleg steht der Satz nie da', (tester) async {
+      await _start(tester, malerarbeiten());
+      await _oeffne(tester, 'Gutschrift Sparen');
+      await _waehle(tester, 'Die Abbuchung steht schon auf „Giro“');
+      await _waehle(tester, 'Umschichten – zählt nicht als Ausgabe');
+      expect(find.textContaining('Steuerbeleg'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Zahlung, die zur Umbuchung wird', (tester) async {
+      final lage = _Lage()
+        ..konto('Giro', kontoartGirokonto, 3000, _tag(2026, 1, 1))
+        ..konto('Tagesgeld', kontoartTagesgeld, 5000, _tag(2026, 1, 1))
+        ..vertrag('Hausreinigung', 'Wohnen', 85)
+        ..zahlung('Giro', _tag(2026, 6, 12), 'Hausreinigung', 85, 'Reinigung Juni')
+        ..zugang('Tagesgeld', _tag(2026, 6, 20), 'Gutschrift Sparen', 85, 'Giro')
+        ..steuerbeleg(zahlung: 1);
+      final db = await _start(tester, lage);
+      await _oeffne(tester, 'Gutschrift Sparen');
+      await _waehle(tester, 'Die Abbuchung steht schon auf „Giro“');
+      expect(_text('Was war es?'), findsOneWidget);
+      expect(_text(zurZahlung), findsNothing);
+      await _waehle(tester, 'Umschichten – zählt nicht als Ausgabe');
+      expect(_text(zurZahlung), findsOneWidget);
+      await _tippe(tester, _imDialog(find.widgetWithText(FilledButton, 'Übernehmen')));
+      expect(find.byType(GegenbuchungFehltDialog), findsNothing);
+      final beleg = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!.single;
+      expect((beleg.betrag, beleg.zahlungId), (100.0, null));
+      await beendeApp(tester);
+    });
   });
 }

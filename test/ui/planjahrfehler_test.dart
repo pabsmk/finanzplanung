@@ -3,9 +3,11 @@
 // das Dashboard nennt denselben Satz in seinem Fehlerzustand.
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/domain/zuschuesse/bewilligung.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_screen.dart';
 import 'package:finanzplanung/ui/kredite/kredite_anbieter.dart';
@@ -13,6 +15,8 @@ import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/planjahrfehler.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zuschuesse/bewilligung_dialog.dart';
+import 'package:finanzplanung/ui/zuschuesse/bewilligungskarte.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
@@ -126,6 +130,73 @@ void main() {
       expect(tester.takeException(), isNull);
       await beendeApp(tester);
     }
+  });
+
+  testWidgets('Zuschüsse: Die bewilligten Leistungen stehen unter dem Satz und lassen sich '
+      'ändern, löschen und eintragen', (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await db.setzeEinstellung(Einstellung.planjahr, '20x6');
+      await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+            art: 'wohngeld',
+            von: Value(DateTime.utc(2026, 12, 1)),
+            bis: Value(DateTime.utc(2027, 11, 30)),
+            betragMonat: const Value(180),
+          ));
+    });
+    await _modul(tester, 'Zuschüsse');
+
+    final karte = find.byType(Bewilligungskarte);
+    expect(
+      find.descendant(of: karte, matching: find.text('Wohngeld / Lastenzuschuss')),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: karte, matching: find.text('Läuft bis 30.11.2027')), findsOneWidget);
+    expect(
+      tester.getTopLeft(karte).dy,
+      greaterThan(tester.getBottomLeft(find.byType(Planjahrfehler)).dy),
+    );
+
+    // Ist das Fenster niedrig, rollt die Seite.
+    tester.view.physicalSize = const Size(1100, 300);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await _tippe(tester, find.text('Bewilligung eintragen …'));
+    final dialog = find.byType(BewilligungDialog);
+    expect(dialog, findsOneWidget);
+    await _tippe(tester, find.text('Abbrechen'));
+
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+    Future<List<(String, double?)>> gespeichert() async => [
+          for (final z in (await tester.runAsync(() => db.select(db.bewilligungen).get()))!)
+            (z.art, z.betragMonat),
+        ];
+    Finder feld(String text) => find.widgetWithText(TextFormField, text);
+
+    await _tippe(tester, find.text('Bearbeiten …'));
+    await tester.enterText(feld('Betrag im Monat'), '190');
+    await _tippe(tester, find.text('Speichern'));
+    expect(dialog, findsNothing);
+    expect(await gespeichert(), [('wohngeld', 190.0)]);
+
+    await _tippe(tester, find.byTooltip('Weitere Aktionen'));
+    await _tippe(tester, find.text('Löschen …'));
+    await _tippe(tester, find.text('Löschen'));
+    expect(await gespeichert(), isEmpty);
+
+    await _tippe(tester, find.text('Bewilligung eintragen …'));
+    await _tippe(tester, find.descendant(
+      of: dialog,
+      matching: find.byType(DropdownButtonFormField<Bewilligungsart>),
+    ));
+    await _tippe(tester, find.text('Kinderzuschlag').last);
+    await tester.enterText(feld('Beantragt am'), '05.11.2026');
+    await _tippe(tester, find.text('Speichern'));
+    expect(dialog, findsNothing);
+    expect(await gespeichert(), [('kinderzuschlag', null)]);
+    expect(find.byType(Planjahrfehler), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
   });
 
   testWidgets('die Steuerparameter in den Einstellungen nennen den Satz statt eines Ladekreises',

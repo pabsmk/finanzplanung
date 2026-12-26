@@ -10,6 +10,7 @@ import 'einkommensteuer.dart';
 import 'erklaerung.dart';
 import 'erklaerungsschaetzung.dart';
 import 'steuerbelege.dart';
+import 'vorauszahlungen.dart';
 
 /// Was eine Person für das Steuerjahr angibt: Werte der
 /// Lohnsteuerbescheinigung, Wege zur Arbeit, ihre Renten und eigene
@@ -18,6 +19,8 @@ class Personenangaben {
   const Personenangaben({
     this.status = 'Arbeitnehmer',
     this.kirchenmitglied = false,
+    this.elterneigenschaft,
+    this.geburtsdatum,
     this.regelaltersrenteAb,
     this.rentenbeginn,
     this.bruttolohn = 0,
@@ -50,6 +53,14 @@ class Personenangaben {
   /// Personenstatus aus den Einstellungen, z. B. „Rentner mit Job“.
   final String status;
   final bool kirchenmitglied;
+
+  /// Ob die Person Kinder hat oder hatte, für den Pflegebeitrag auf die
+  /// gesetzliche Rente; `null` heißt: nicht angegeben.
+  final bool? elterneigenschaft;
+
+  /// Ebenfalls für den Pflegebeitrag. Beginn und Grenze der Rente stehen eigens
+  /// in [rentenbeginn] und [regelaltersrenteAb].
+  final DateTime? geburtsdatum;
 
   /// Beginn der Regelaltersrente; `null` ohne Geburtsdatum.
   final DateTime? regelaltersrenteAb;
@@ -150,7 +161,8 @@ class Personenangaben {
       bruttolohn > 0 || rentenImJahr(steuerjahr) > 0 || (lohnersatz ?? 0) > 0;
 
   /// Ob es für das Jahr überhaupt etwas zu dieser Person gibt – auch einen
-  /// eigenen Kapitalbetrag von 0 € oder einen Beleg ohne Wirkung.
+  /// eigenen Kapitalbetrag von 0 € oder einen Beleg ohne Wirkung. Die Angabe zu
+  /// Kindern und das Geburtsdatum gehören zu keinem Jahr und zählen hier nicht.
   bool hatIrgendeineAngabe(int steuerjahr, {required bool hatBeleg}) =>
       _hatEinkuenfte(steuerjahr) ||
       kapitalertraege != null ||
@@ -158,12 +170,18 @@ class Personenangaben {
       hatBeleg;
 
   /// Ob die Person mit eigenen Angaben eine Erklärung trägt. Hälften
-  /// gemeinsamer Beträge reichen dafür nicht.
-  bool traegtErklaerung(int steuerjahr, {required bool hatWirksamenBeleg}) =>
+  /// gemeinsamer Beträge reichen dafür nicht, gemeinsame Vorauszahlungen auch
+  /// nicht: [hatAngerechneteRate] meint nur eigene.
+  bool traegtErklaerung(
+    int steuerjahr, {
+    required bool hatWirksamenBeleg,
+    bool hatAngerechneteRate = false,
+  }) =>
       _hatEinkuenfte(steuerjahr) ||
       (kapitalertraege ?? 0) > 0 ||
       (kapitalertragsteuer ?? 0) > 0 ||
-      hatWirksamenBeleg;
+      hatWirksamenBeleg ||
+      hatAngerechneteRate;
 }
 
 /// Die Rentenmonate eines Steuerjahres und ihre Abschnitte gleicher
@@ -234,10 +252,12 @@ class Personenergebnis {
     required this.werbungskostenRente,
     required this.altersvorsorge,
     required this.altersvorsorgeAbziehbar,
+    required this.pflegebeitragsgrund,
     required this.basisKvPv,
     required this.sonstigeVorsorge,
     required this.vorsorgeAbziehbar,
     required this.kirchensteuerGezahlt,
+    required this.kirchensteuerAusRaten,
     required this.spenden,
     required this.kinderbetreuung,
     required this.schulgeld,
@@ -248,7 +268,8 @@ class Personenergebnis {
   /// Rechnet die Spalte einer Person; [belege] liefert ihren Anteil an den
   /// Belegen eines Bereichs. [anteilKinderhoechstbetrag] ist ihr Teil der
   /// Höchstbeträge für Kinderbetreuung und Schulgeld; die Hälfte bei zwei
-  /// Erklärungen ist eine Annahme der App.
+  /// Erklärungen ist eine Annahme der App. [kirchensteuerAusRaten] ist, was von
+  /// den Vorauszahlungen in diesem Jahr als Sonderausgabe zählt.
   factory Personenergebnis.berechne({
     required Personenangaben angaben,
     required double Function(Steuerbereich bereich) belege,
@@ -256,6 +277,7 @@ class Personenergebnis {
     required int steuerjahr,
     required int kinder,
     double anteilKinderhoechstbetrag = 0.5,
+    Kirchensteueranteil kirchensteuerAusRaten = keinKirchensteueranteil,
   }) {
     final a = angaben;
     final p = parameter;
@@ -302,11 +324,16 @@ class Personenergebnis {
     // 6. Vorsorgeaufwand.
     final altersvorsorge =
         a.rvArbeitnehmer + a.rvArbeitgeber + belege(Steuerbereich.altersvorsorge);
+    final grund = rente.pflegebeitragsgrund(
+      elterneigenschaft: a.elterneigenschaft,
+      kinder: kinder,
+      geburtsdatum: a.geburtsdatum,
+    );
     final beitraegeRente = jahressumme(
       abschnitte,
       (b) =>
           rente.krankenversicherungRentner(b.gesetzlich, p) +
-          rente.pflegeversicherungRentner(b.gesetzlich, p, kinder: kinder),
+          rente.pflegebeitragRentner(b.gesetzlich, p, grund),
     );
     // Vom Krankenkassenbeitrag aus Lohn zählen 96 % – ohne den Anteil für das Krankengeld.
     final basis = round(a.krankenversicherung * 0.96, 0) +
@@ -316,7 +343,12 @@ class Personenergebnis {
     final sonstige = a.arbeitslosenversicherung + belege(Steuerbereich.sonstigeVorsorge);
 
     // 7. Weitere Sonderausgaben.
-    final kirchensteuer = a.kirchensteuer + belege(Steuerbereich.kirchensteuer);
+    final ausRaten = kirchensteuerAusRaten;
+    var kirchensteuer = a.kirchensteuer + belege(Steuerbereich.kirchensteuer);
+    // Ohne Raten bleibt der Betrag auf das Bit derselbe.
+    if (ausRaten.gezahlt != 0 || ausRaten.geplant != 0) {
+      kirchensteuer += ausRaten.gezahlt + ausRaten.geplant;
+    }
     final spenden = belege(Steuerbereich.spenden);
     final kinderbetreuung = math.min(
       belege(Steuerbereich.kinderbetreuung) * p.wert('P_KBQuote'),
@@ -350,10 +382,12 @@ class Personenergebnis {
         0,
         math.min(altersvorsorge, p.wert('P_AVHoechst')) - a.rvArbeitgeber,
       ),
+      pflegebeitragsgrund: grund,
       basisKvPv: basis,
       sonstigeVorsorge: sonstige,
       vorsorgeAbziehbar: math.max(basis, math.min(p.wert('P_SonstVors'), basis + sonstige)),
       kirchensteuerGezahlt: kirchensteuer,
+      kirchensteuerAusRaten: ausRaten,
       spenden: spenden,
       kinderbetreuung: kinderbetreuung,
       schulgeld: schulgeld,
@@ -413,10 +447,19 @@ class Personenergebnis {
   /// Beiträge zur Altersvorsorge: Arbeitnehmer- und Arbeitgeberanteil, Rürup.
   final double altersvorsorge;
   final double altersvorsorgeAbziehbar;
+
+  /// Warum der Pflegebeitrag auf die gesetzliche Rente mit oder ohne Zuschlag
+  /// für Kinderlose rechnet.
+  final rente.Pflegebeitragsgrund pflegebeitragsgrund;
   final double basisKvPv;
   final double sonstigeVorsorge;
   final double vorsorgeAbziehbar;
+
+  /// Vom Lohn, aus Belegen und aus Vorauszahlungen, auch noch geplanten.
   final double kirchensteuerGezahlt;
+
+  /// Der Teil von [kirchensteuerGezahlt] aus Vorauszahlungen.
+  final Kirchensteueranteil kirchensteuerAusRaten;
   final double spenden;
   final double kinderbetreuung;
   final double schulgeld;
@@ -447,7 +490,8 @@ class Personenergebnis {
   double get sonderausgaben =>
       altersvorsorgeAbziehbar + vorsorgeAbziehbar + uebrigeSonderausgaben;
 
-  /// Lohnsteuer, Solidaritätszuschlag und Kirchensteuer vom Lohn.
+  /// Nur der Abzug vom Lohn: Lohnsteuer, Solidaritätszuschlag und Kirchensteuer.
+  /// Vorauszahlungen gehören zur Erklärung und stehen dort.
   double get bereitsGezahlt =>
       angaben.lohnsteuer + angaben.solidaritaetszuschlag + angaben.kirchensteuer;
 }
@@ -466,28 +510,39 @@ class Steuerschaetzung {
     required this.person2,
     required this.belege,
     required this.erklaerungen,
+    required this.raten,
   });
 
+  /// Rechnet das Jahr. [raten] sind seine Vorauszahlungen, siehe [ratenlage];
+  /// eine gemeinsame Rate deckt bei zwei Erklärungen zuerst, was jede Person
+  /// noch schuldet.
   factory Steuerschaetzung.berechne({
     required Haushaltsangaben haushalt,
     required Personenangaben person1,
     required Personenangaben person2,
     required Iterable<Steuerbeleg> belege,
     required Parametersatz parameter,
+    Ratenlage raten = Ratenlage.keine,
   }) {
     final jahr = haushalt.steuerjahr;
     final form = haushalt.form;
     final auswertung = Belegauswertung(belege, jahr);
-    Personenergebnis rechne(Personenangaben angaben, Belegperson wer) => Personenergebnis.berechne(
+    Personenergebnis rechne(
+      Personenangaben angaben,
+      Belegperson wer,
+      Kirchensteueranteil kirchensteuerAusRaten,
+    ) =>
+        Personenergebnis.berechne(
           angaben: angaben,
           belege: belegeFuer(auswertung, wer, form),
           parameter: parameter,
           steuerjahr: jahr,
           kinder: haushalt.kinder,
           anteilKinderhoechstbetrag: form == Steuerform.allein ? 1 : 0.5,
+          kirchensteuerAusRaten: kirchensteuerAusRaten,
         );
-    final ergebnis1 = rechne(person1, Belegperson.person1);
-    final ergebnis2 = rechne(person2, Belegperson.person2);
+    final ergebnis1 = rechne(person1, Belegperson.person1, raten.sonderausgabe1);
+    final ergebnis2 = rechne(person2, Belegperson.person2, raten.sonderausgabe2);
 
     Erklaerungsschaetzung erklaerung(
       Belegperson wem, {
@@ -527,26 +582,38 @@ class Steuerschaetzung {
       bool traegt(Personenangaben angaben, Belegperson wer) => angaben.traegtErklaerung(
             jahr,
             hatWirksamenBeleg: auswertung.hatWirksamenBeleg(wer),
+            hatAngerechneteRate: raten.traegt(wer),
           );
       final traegt1 = traegt(person1, Belegperson.person1);
       final traegt2 = traegt(person2, Belegperson.person2);
       // Hat keine Person eigene Angaben, zählen beide.
       final keine = !traegt1 && !traegt2;
+      final erklaerung1 = erklaerung(
+        Belegperson.person1,
+        kapitalertraege: ertraege1,
+        kapitalertragsteuer: steuer1,
+        kosten: belegeFuer(auswertung, Belegperson.person1, form),
+        zaehlt: traegt1 || keine,
+      );
+      final erklaerung2 = erklaerung(
+        Belegperson.person2,
+        kapitalertraege: ertraege2,
+        kapitalertragsteuer: steuer2,
+        kosten: belegeFuer(auswertung, Belegperson.person2, form),
+        zaehlt: traegt2 || keine,
+      );
+      // Was jede Person noch schuldet, steht erst fest, wenn beide Erklärungen
+      // gerechnet sind. Die Anrechnung selbst ändert ihre Steuer nicht mehr.
+      final (anteil1, anteil2) = raten.gemeinsam.leer
+          ? (const Ratenanteil(), const Ratenanteil())
+          : teileGemeinsameRaten(
+              raten.gemeinsam,
+              restschuld1: erklaerung1.restschuld(_jeSteuerart(raten.person1)),
+              restschuld2: erklaerung2.restschuld(_jeSteuerart(raten.person2)),
+            );
       erklaerungen = [
-        erklaerung(
-          Belegperson.person1,
-          kapitalertraege: ertraege1,
-          kapitalertragsteuer: steuer1,
-          kosten: belegeFuer(auswertung, Belegperson.person1, form),
-          zaehlt: traegt1 || keine,
-        ),
-        erklaerung(
-          Belegperson.person2,
-          kapitalertraege: ertraege2,
-          kapitalertragsteuer: steuer2,
-          kosten: belegeFuer(auswertung, Belegperson.person2, form),
-          zaehlt: traegt2 || keine,
-        ),
+        erklaerung1.mitRaten(raten.person1 + anteil1),
+        erklaerung2.mitRaten(raten.person2 + anteil2),
       ];
     } else {
       erklaerungen = [
@@ -560,6 +627,10 @@ class Steuerschaetzung {
               ? auswertung.summe
               : belegeFuer(auswertung, Belegperson.person1, form),
           zaehlt: true,
+        ).mitRaten(
+          form == Steuerform.zusammen
+              ? raten.gemeinsam + raten.person1 + raten.person2
+              : raten.gemeinsam + raten.person1,
         ),
       ];
     }
@@ -570,8 +641,15 @@ class Steuerschaetzung {
       person2: ergebnis2,
       belege: auswertung,
       erklaerungen: List.unmodifiable(erklaerungen),
+      raten: raten,
     );
   }
+
+  static Steuerbetraege _jeSteuerart(Ratenanteil a) => (
+        einkommensteuer: a.gezahlt.einkommensteuer + a.geplant.einkommensteuer,
+        soli: a.gezahlt.soli + a.geplant.soli,
+        kirchensteuer: a.gezahlt.kirchensteuer + a.geplant.kirchensteuer,
+      );
 
   final Haushaltsangaben haushalt;
   final Parametersatz parameter;
@@ -583,6 +661,9 @@ class Steuerschaetzung {
 
   /// Die Erklärungen des Jahres: eine, oder je eine für Person 1 und Person 2.
   final List<Erklaerungsschaetzung> erklaerungen;
+
+  /// Die Vorauszahlungen, mit denen das Jahr gerechnet ist.
+  final Ratenlage raten;
 
   /// Die Erklärungen, aus denen die Werte des Jahres bestehen.
   List<Erklaerungsschaetzung> get zaehlende => [
@@ -629,7 +710,10 @@ class Steuerschaetzung {
       // Eigene wirksame Belege hat sie nicht, sonst würde ihre Erklärung zählen.
       final anteilBelege =
           summeAufCent(Steuerbereich.wirksame.map(belegeFuer(belege, person, form)));
-      if (anteilBelege == 0 && e.kapitalertraege == 0 && e.einbehalteneKapitalertragsteuer == 0) {
+      if (anteilBelege == 0 &&
+          e.kapitalertraege == 0 &&
+          e.einbehalteneKapitalertragsteuer == 0 &&
+          e.vorauszahlungen.leer) {
         return null;
       }
       return (
@@ -637,6 +721,7 @@ class Steuerschaetzung {
         belege: anteilBelege,
         kapitalertraege: e.kapitalertraege,
         kapitalertragsteuer: e.einbehalteneKapitalertragsteuer,
+        vorauszahlungen: e.vorauszahlungen.summe,
       );
     }
     return null;
@@ -733,6 +818,15 @@ class Steuerschaetzung {
   double get steuerGesamt => _jahreswert((e) => e.steuerGesamt);
 
   /// Lohnsteuer, Solidaritätszuschlag und Kirchensteuer vom Lohn.
+  double get lohnabzug => _jahreswert((e) => e.lohnabzug);
+
+  /// Die angerechneten Vorauszahlungen, bezahlte und geplante.
+  double get vorauszahlungen => _jahreswert((e) => e.vorauszahlungen.summe);
+
+  /// Der Teil von [vorauszahlungen], der noch nicht als bezahlt eingetragen ist.
+  double get vorauszahlungenGeplant => _jahreswert((e) => e.vorauszahlungen.davonGeplant);
+
+  /// [lohnabzug] und [vorauszahlungen], also auch noch geplante Raten.
   double get bereitsGezahlt => _jahreswert((e) => e.bereitsGezahlt);
 
   double get ergebnisEinkommensteuer => _jahreswert((e) => e.ergebnisEinkommensteuer);

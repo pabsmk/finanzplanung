@@ -290,32 +290,35 @@ class _PostenBezahltDialogState extends ConsumerState<PostenBezahltDialog> {
       await ref
           .read(abrechnungenRepositoryProvider)
           .alsBezahltAbhaken(_posten.id, bezahltAm: bezahltAm, istBetrag: ist);
-      if (mounted) Navigator.of(context).pop(true);
     } on StateError {
       // So meldet das Repository einen Posten, der inzwischen gelöscht ist.
       if (mounted) _fehlerZeigen(postenGibtEsNicht);
+      return;
     } catch (fehler) {
       if (!mounted) return;
       _fehlerZeigen('Der Haken ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+      return;
     }
+    if (mounted) schliesseDialog(context, true);
   }
 
   Future<void> _zuruecknehmen() async {
     if (!await postenHakenZuruecknehmenBestaetigt(context, _posten) || !mounted) return;
     setState(() => _fehler = null);
+    final AbrechnungZeile? vorher;
     try {
-      final vorher =
-          await ref.read(abrechnungenRepositoryProvider).bezahltZuruecknehmen(_posten.id);
-      if (!mounted) return;
-      if (vorher == null) {
-        _fehlerZeigen(postenGibtEsNicht);
-        return;
-      }
-      Navigator.of(context).pop(false);
+      vorher = await ref.read(abrechnungenRepositoryProvider).bezahltZuruecknehmen(_posten.id);
     } catch (fehler) {
       if (!mounted) return;
       _fehlerZeigen('Der Haken ließ sich nicht zurücknehmen. (${fehlerKurz(fehler)})');
+      return;
     }
+    if (!mounted) return;
+    if (vorher == null) {
+      _fehlerZeigen(postenGibtEsNicht);
+      return;
+    }
+    schliesseDialog(context, false);
   }
 
   @override

@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'belegverweise.dart';
 import 'db/datenbank.dart';
 import 'konten_repository.dart' show bestandskontoIdLesen;
 import 'zahlungsziel.dart';
@@ -68,9 +69,18 @@ class KrediteRepository {
   /// Löscht den Kredit samt seinen erfassten Zahlungen. Offene Importzeilen,
   /// die ihm von Hand zugeordnet waren, stehen danach wieder auf „nach
   /// Vorschlag“; Stichwörter, die sich ihn gemerkt haben, verlieren ihre
-  /// Zuordnung.
+  /// Zuordnung. Steuerbelege zu den Zahlungen bleiben und zählen weiter, nur
+  /// ihre Verbindung löst sich.
   Future<void> loeschen(KreditZeile kredit) {
     return _db.transaction(() async {
+      // Nur die Nummern: Auch eine Zahlung mit unlesbarem Datum lässt sich löschen.
+      final nummer = _db.zahlungen.id;
+      final nummern = await (_db.selectOnly(_db.zahlungen)
+            ..addColumns([nummer])
+            ..where(_zahlungVon(_db.zahlungen, kredit.name)))
+          .map((z) => z.read(nummer)!)
+          .get();
+      await loeseBelegeIn(_db, zahlungen: nummern);
       await (_db.delete(_db.zahlungen)..where((z) => _zahlungVon(z, kredit.name))).go();
       await (_db.update(_db.importzeilen)..where((i) => _handwahlAuf(i, kredit.name)))
           .write(const ImportzeilenCompanion(zahlungsart: Value(''), zuordnung: Value('')));

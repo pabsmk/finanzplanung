@@ -6,6 +6,7 @@ import '../domain/kontoimport/kontoimport.dart';
 import '../domain/kontoimport/stichwortkaestchen.dart';
 import '../domain/kontoimport/uebertragswahl.dart';
 import '../domain/kontoimport/zuordnung_konten.dart' show Knotenart;
+import 'belegverweise.dart';
 import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
 import 'konten_repository.dart' show bestandskontoIdLesen;
@@ -74,6 +75,9 @@ class UebertraegeRepository {
   /// Eine Änderung an einer Buchung, die es nicht mehr gibt, ändert nichts;
   /// fehlt eine Zahlung, die zur Umbuchung werden soll, wirft das
   /// [ZahlungFehlt].
+  ///
+  /// Ein Steuerbeleg zu einer Bewegung, die zur Umbuchung wird, bleibt und
+  /// zählt weiter; nur seine Verbindung löst sich.
   Future<void> aenderungenSchreiben(List<Bewegungsaenderung> aenderungen) async {
     for (final a in aenderungen) {
       if (_zeilenarten.contains(a.art)) {
@@ -117,6 +121,9 @@ class UebertraegeRepository {
     final alt = await (_db.select(_db.buchungen)..where((b) => b.id.equals(a.seite.id)))
         .getSingleOrNull();
     if (alt == null) return;
+    if (buchungswirkung(a.typ ?? alt.typ) == Buchungswirkung.neutral) {
+      await loeseBelegeIn(_db, buchungen: [alt.id]);
+    }
     // Der Typ vor dem ersten Umstellen bleibt; ein zweites Umstellen
     // überschreibt ihn nicht.
     final vorher = a.vorherSchreiben && (alt.vorherTyp ?? '').isEmpty;
@@ -130,7 +137,8 @@ class UebertraegeRepository {
   }
 
   /// Die Zahlung wird eine „Umbuchung (Abgang)“ auf ihrem Konto; ihr Verlauf
-  /// hängt danach an der neuen Buchung. Der Vertrag bleibt.
+  /// hängt danach an der neuen Buchung, ihr Steuerbeleg nicht. Der Vertrag
+  /// bleibt.
   Future<void> _zahlungZuUmbuchung(Bewegungsaenderung a) async {
     final z = await (_db.select(_db.zahlungen)..where((z) => z.id.equals(a.seite.id)))
         .getSingleOrNull();
@@ -147,6 +155,7 @@ class UebertraegeRepository {
         ));
     await (_db.update(_db.importverlauf)..where((v) => v.zahlungId.equals(z.id)))
         .write(ImportverlaufCompanion(buchungId: Value(neu), zahlungId: const Value(null)));
+    await loeseBelegeIn(_db, zahlungen: [z.id]);
     await (_db.delete(_db.zahlungen)..where((t) => t.id.equals(z.id))).go();
   }
 

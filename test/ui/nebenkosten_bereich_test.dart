@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider, stichtagProvider;
 import 'package:finanzplanung/app/app.dart';
@@ -12,8 +14,10 @@ import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,9 +65,11 @@ Future<AppDatenbank> _starte(
   Set<int> abgegeben = const {},
   Size? fenster,
   DateTime Function()? uhr,
+  List<Override> ueberschreiben = const [],
 }) async {
   final db = await starteApp(
     tester,
+    ueberschreiben: ueberschreiben,
     uhr: uhr ?? () => DateTime(2026, 12, 3, 8),
     vorbereiten: (db) async {
       await ladeMappe(db);
@@ -197,6 +203,19 @@ void _erwarteSchreibfehler(WidgetTester tester) {
   expect(text, _nichtGespeichert);
 }
 
+/// Prüft, dass [ziel] ganz im sichtbaren Teil des Dialogs steht.
+void _erwarteImBild(WidgetTester tester, Finder ziel) {
+  final sichtbar = _sichtbar(tester);
+  final stelle = tester.getRect(ziel);
+  expect(stelle.top, greaterThanOrEqualTo(sichtbar.top));
+  expect(stelle.bottom, lessThanOrEqualTo(sichtbar.bottom));
+}
+
+/// Der Ausschnitt, in dem der Inhalt des Dialogs rollt.
+Rect _sichtbar(WidgetTester tester) => tester.getRect(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(SingleChildScrollView)).first,
+    );
+
 const _kaestchen = 'Die Kosten der neuen Abrechnung stehen schon da';
 
 const _frage = 'Ist das eine neue Abrechnung?';
@@ -213,6 +232,35 @@ class _KaputteBelege extends NebenkostenRepository {
   @override
   Stream<List<SteuerbelegZeile>> beobachteFestgehaltene35a() =>
       kaputt() ? Stream.error(StateError('kaputt')) : super.beobachteFestgehaltene35a();
+}
+
+/// Hält das Schreiben der Eckdaten an, bis [frei] fertig ist.
+class _LangsameEckdaten extends NebenkostenRepository {
+  _LangsameEckdaten(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> speichereEckdaten(NebenkosteneckdatenCompanion daten) async {
+    await frei.future;
+    await super.speichereEckdaten(daten);
+  }
+
+  @override
+  Future<int> beginneAbrechnung(
+    NebenkosteneckdatenCompanion eckdaten, {
+    ({int steuerjahr, List<Paragraf35aBetrag> betraege})? vorherFesthalten,
+    Map<int, double>? anteileAlsVorjahr,
+    required DateTime am,
+  }) async {
+    await frei.future;
+    return super.beginneAbrechnung(
+      eckdaten,
+      vorherFesthalten: vorherFesthalten,
+      anteileAlsVorjahr: anteileAlsVorjahr,
+      am: am,
+    );
+  }
 }
 
 void main() {
@@ -309,6 +357,181 @@ void main() {
     expect(find.text('Kostenposition löschen?'), findsOneWidget);
     await _tippe(tester, find.text('Löschen').last);
     expect(find.text('Aufzug'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  group('Kostenposition: scheitert das Schreiben', () {
+    Future<void> sperre(WidgetTester tester, AppDatenbank db, String vorgang) => _schreibe(
+          tester,
+          () => db.customStatement('CREATE TRIGGER stoerung BEFORE $vorgang ON '
+              "nebenkostenpositionen BEGIN SELECT RAISE(ABORT, 'gestört'); END"),
+        );
+
+    void erwarteFrei(WidgetTester tester) {
+      for (final knopf in [
+        find.widgetWithText(FilledButton, 'Speichern'),
+        find.widgetWithText(TextButton, 'Abbrechen'),
+        find.widgetWithText(TextButton, 'Löschen'),
+      ]) {
+        expect(tester.widget<ButtonStyleButton>(knopf).onPressed, isNotNull);
+      }
+    }
+
+    Finder band() =>
+        find.descendant(of: find.byType(Dialog), matching: find.byType(Hinweisband));
+
+    testWidgets('beim Speichern bleiben Dialog und Eingaben, der zweite Versuch gelingt',
+        (tester) async {
+      final db = await _starte(tester);
+      final vorher = await _positionen(tester, db);
+      await _tippe(tester, find.text('Schornsteinfeger'));
+      const eingaben = {
+        'Kostenart': 'Kaminkehrer',
+        'BetrKV': '§ 2 Nr. 12',
+        'Kosten Haus': '512,50',
+        'Mein Anteil im Vorjahr': '61,20',
+        '§ 35a-Anteil': '80',
+      };
+      for (final MapEntry(key: feld, value: text) in eingaben.entries) {
+        await tester.enterText(_feld(feld), text);
+      }
+      await sperre(tester, db, 'UPDATE');
+      // Im niedrigen Fenster läge das Band sonst unter dem Rand.
+      tester.view.physicalSize = const Size(1100, 460);
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(_feld('Kostenart'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
+      final gezeigt = tester.widget<Hinweisband>(band());
+      expect(gezeigt.typ, StatusTyp.kritisch);
+      expect(gezeigt.text, _nichtGespeichert);
+      _erwarteImBild(tester, band());
+      expect(
+        {
+          for (final feld in eingaben.keys)
+            feld: tester.widget<TextFormField>(_feld(feld)).controller!.text,
+        },
+        eingaben,
+      );
+      erwarteFrei(tester);
+      expect(await _positionen(tester, db), vorher);
+
+      // Schon ein Versuch, der an der Prüfung hängen bleibt, nimmt die Meldung weg.
+      await tester.enterText(_feld('Kostenart'), '');
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Speichern'));
+      expect(band(), findsNothing);
+      await tester.enterText(_feld('Kostenart'), 'Kaminkehrer');
+      await tester.pumpAndSettle();
+
+      await _heile(tester, db);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      final danach = await _positionen(tester, db);
+      expect(danach, hasLength(vorher.length));
+      final neu = danach.singleWhere((p) => p.kostenart == 'Kaminkehrer');
+      expect(
+        (neu.betrkv, neu.kostenHaus, neu.vorjahrAnteil, neu.anteil35a),
+        ('§ 2 Nr. 12', 512.5, 61.2, 0.8),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('beim Anlegen bleibt der Dialog offen und nichts entsteht', (tester) async {
+      final db = await _starte(tester);
+      final vorher = await _positionen(tester, db);
+      await sperre(tester, db, 'INSERT');
+      await _tippe(tester, find.text('Neue Kostenart'));
+      await tester.enterText(_feld('Kostenart'), 'Aufzug');
+      await tester.enterText(_feld('Kosten Haus'), '800');
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text('Neue Kostenposition'), findsOneWidget);
+      expect(tester.widget<Hinweisband>(band()).text, _nichtGespeichert);
+      expect(await _positionen(tester, db), vorher);
+
+      await _heile(tester, db);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(await _positionen(tester, db), hasLength(vorher.length + 1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('beim Löschen bleiben Dialog und Position, der zweite Versuch gelingt',
+        (tester) async {
+      final db = await _starte(tester);
+      final vorher = await _positionen(tester, db);
+      await _tippe(tester, find.text('Schornsteinfeger'));
+      await tester.enterText(_feld('BetrKV'), 'geändert');
+      await sperre(tester, db, 'DELETE');
+      await _tippe(tester, find.text('Löschen'));
+      await _tippe(tester, find.text('Löschen').last);
+
+      expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
+      final gezeigt = tester.widget<Hinweisband>(band());
+      expect(gezeigt.typ, StatusTyp.kritisch);
+      expect(
+        gezeigt.text,
+        allOf(startsWith('Das ließ sich nicht löschen. ('), contains('gestört'), endsWith(')')),
+      );
+      _erwarteImBild(tester, band());
+      expect(tester.widget<TextFormField>(_feld('BetrKV')).controller!.text, 'geändert');
+      erwarteFrei(tester);
+      expect(await _positionen(tester, db), vorher);
+
+      await _heile(tester, db);
+      await _tippe(tester, find.text('Löschen'));
+      await _tippe(tester, find.text('Löschen').last);
+      expect(find.byType(Dialog), findsNothing);
+      expect(
+        await _positionen(tester, db),
+        [for (final p in vorher) if (p.kostenart != 'Schornsteinfeger') p],
+      );
+      await beendeApp(tester);
+    });
+  });
+
+  testWidgets('negative Zahlen der Kostenposition nennen ihren Fehler ungekürzt', (tester) async {
+    final db = await _starte(tester);
+    final vorher = await _positionen(tester, db);
+    await _tippe(tester, find.text('Schornsteinfeger'));
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+    const felder = ['Kosten Haus', 'Mein Anteil im Vorjahr', '§ 35a-Anteil'];
+    for (final feld in felder) {
+      await tester.enterText(_feld(feld), '-5');
+    }
+    await _tippe(tester, find.text('Speichern'));
+    for (final feld in felder) {
+      final fehler = find.descendant(
+        of: _feld(feld),
+        matching: find.text('Der Wert darf nicht negativ sein'),
+      );
+      expect(tester.renderObject<RenderParagraph>(fehler).didExceedMaxLines, isFalse);
+    }
+    expect(await _positionen(tester, db), vorher);
+    await beendeApp(tester);
+  });
+
+  testWidgets('ohne Kostenart rollt der Dialog zum Feld und speichert nichts', (tester) async {
+    final db = await _starte(tester);
+    final vorher = await _positionen(tester, db);
+    await _tippe(tester, find.text('Schornsteinfeger'));
+    await tester.enterText(_feld('Kostenart'), ' ');
+    await tester.enterText(_feld('Kosten Haus'), '');
+    tester.view.physicalSize = const Size(1100, 460);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(_feld('Kostenart')).top, lessThan(_sichtbar(tester).top));
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
+    _erwarteImBild(tester, _feld('Kostenart'));
+    _erwarteImBild(tester, find.text('Pflichtfeld'));
+    expect(await _positionen(tester, db), vorher);
     await beendeApp(tester);
   });
 
@@ -1127,6 +1350,72 @@ void main() {
       expect((await _eckdaten(tester, db)).abrechnungNr, alteNr + 1);
       await beendeApp(tester);
     });
+
+    for (final neu in [true, false]) {
+      testWidgets(
+          'ein beim Speichern geöffneter Kalender hält „Eckdaten ändern“ nicht offen: '
+          '${neu ? 'neue Abrechnung' : 'gleicher Zeitraum'}', (tester) async {
+        final frei = Completer<void>();
+        final db = await _starte(tester, ueberschreiben: [
+          nebenkostenRepositoryProvider
+              .overrideWith((ref) => _LangsameEckdaten(ref.watch(datenbankProvider), frei)),
+        ]);
+        final vorher = await _positionen(tester, db);
+        final alteNr = (await _eckdaten(tester, db)).abrechnungNr ?? 1;
+        if (neu) {
+          await _aendereZeitraum(tester);
+          await _tippe(tester, find.text(_kaestchen));
+          await _tippe(tester, _ja);
+        } else {
+          await _tippe(tester, find.text('Eckdaten ändern'));
+          await _tippe(tester, find.text('Speichern'));
+        }
+        await _tippe(tester, find.byTooltip('Kalender öffnen').first);
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+
+        frei.complete();
+        await tester.pumpAndSettle();
+        // Offen fragte „Speichern“ noch einmal und leerte die neuen Kosten.
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Dialog), findsNothing);
+        expect(
+          find.text('Neue Abrechnung begonnen.'),
+          neu ? findsOneWidget : findsNothing,
+        );
+        expect((await _eckdaten(tester, db)).abrechnungNr ?? 1, neu ? alteNr + 1 : alteNr);
+        expect(await _positionen(tester, db), vorher);
+        await beendeApp(tester);
+      });
+    }
+
+    for (final neu in [true, false]) {
+      testWidgets(
+          'scheitert erst das Schließen, meldet „Eckdaten ändern“ kein gescheitertes Speichern: '
+          '${neu ? 'neue Abrechnung' : 'gleicher Zeitraum'}', (tester) async {
+        final frei = Completer<void>();
+        final db = await _starte(tester, ueberschreiben: [
+          nebenkostenRepositoryProvider
+              .overrideWith((ref) => _LangsameEckdaten(ref.watch(datenbankProvider), frei)),
+        ]);
+        final alteNr = (await _eckdaten(tester, db)).abrechnungNr ?? 1;
+        await _tippe(tester, find.text('Eckdaten ändern'));
+        if (neu) await tester.enterText(_feld('Zeitraum bis'), '30.12.2025');
+        final fehler = druecke(tester, 'Speichern');
+        await tester.pumpAndSettle();
+        if (neu) {
+          await _tippe(tester, find.text(_kaestchen));
+          await _tippe(tester, _ja);
+        }
+        await legeStoerendeSeiteDarueber(tester);
+        frei.complete();
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Das ließ sich nicht speichern.'), findsNothing);
+        expect(fehler, hasLength(1));
+        expect((await _eckdaten(tester, db)).abrechnungNr ?? 1, neu ? alteNr + 1 : alteNr);
+        await beendeApp(tester);
+      });
+    }
 
     testWidgets('bei „Nein, nur berichtigt“ bleibt das Kästchen ohne Folge', (tester) async {
       final db = await _starte(tester);

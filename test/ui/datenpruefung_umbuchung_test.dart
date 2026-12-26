@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
@@ -252,6 +253,68 @@ void main() {
     final band = tester.widget<Hinweisband>(_imDialog(find.byType(Hinweisband)));
     expect(band.typ, StatusTyp.warnung);
     expect(band.text, contains('2026'));
+    await _tippe(tester, _imDialog(_knopf('Abbrechen')));
+    await _schliessen(tester);
+    await beendeApp(tester);
+  });
+
+  testWidgets('hat die Buchung einen Steuerbeleg, sagt ein Band, dass er bleibt', (tester) async {
+    const band = 'Der Steuerbeleg zu dieser Buchung bleibt und zählt weiter, ist aber nicht mehr '
+        'mit ihr verbunden.';
+    Future<void> daten(AppDatenbank db) async {
+      await _dreiBuchungen(db);
+      final blumen = await (db.select(db.buchungen)
+            ..where((b) => b.beschreibung.equals('Blumen Wochenmarkt')))
+          .getSingle();
+      await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+            datum: DateTime.utc(2026, 9, 22),
+            beschreibung: 'Blumen',
+            steuerkategorie: 'Haushaltsnahe Dienstleistungen',
+            betrag: 27.5,
+            herkunft: const Value(belegherkunftBuchung),
+            buchungId: Value(blumen.id),
+          ));
+    }
+
+    List<(StatusTyp, String)> baender() => [
+          for (final b in tester.widgetList<Hinweisband>(_imDialog(find.byType(Hinweisband))))
+            (b.typ, b.text),
+        ];
+
+    final db = await _starte(tester,
+        vorbereiten: daten,
+        sicherung: TestSicherung(datei: '$testDatenordner\\finanzplanung.sqlite'));
+    await _oeffne(tester);
+    // Die Einnahme hat keinen Beleg.
+    await _tippe(tester, _knopfAuf(_einnahmeTitel, _knopftext));
+    expect(baender(), isEmpty);
+    await _tippe(tester, _imDialog(_knopf('Abbrechen')));
+
+    await _tippe(tester, _knopfAuf(_ausgabenTitel, _knopftext));
+    expect(baender(), [(StatusTyp.info, band)]);
+    await _tippe(tester, _imDialog(_knopf('Umstellen')));
+    expect(find.text('„Blumen Wochenmarkt“ ist jetzt eine Umbuchung.'), findsOneWidget);
+    final beleg = (await tester.runAsync(() => db.select(db.steuerbelege).getSingle()))!;
+    expect((beleg.buchungId, beleg.herkunft, beleg.betrag), (null, null, 27.5));
+    // Die nächste Buchung der Karte hat keinen.
+    await _tippe(
+      tester,
+      _knopfAuf('1 Ausgabe mit dem Gegenkonto „Giro Alltag“', _knopftext),
+    );
+    expect(baender(), isEmpty);
+    await _tippe(tester, _imDialog(_knopf('Abbrechen')));
+    await _schliessen(tester);
+    await beendeApp(tester);
+
+    // In einem archivierten Jahr steht das Band unter der Warnung.
+    await _starte(tester, vorbereiten: daten, ueberschreiben: [
+      festgehaltenProvider.overrideWithValue((jahre: const [2026], staende: const [])),
+    ]);
+    await _oeffne(tester);
+    await _tippe(tester, _knopfAuf(_ausgabenTitel, _knopftext));
+    expect([for (final (typ, _) in baender()) typ], [StatusTyp.warnung, StatusTyp.info]);
+    expect(baender().last.$2, band);
+    expect(tester.takeException(), isNull);
     await _tippe(tester, _imDialog(_knopf('Abbrechen')));
     await _schliessen(tester);
     await beendeApp(tester);

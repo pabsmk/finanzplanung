@@ -88,6 +88,18 @@ void main() {
       expect(_bearbeitet(datum: DateTime.utc(2025, 3, 14), betrag: 86.404), isNull);
     });
 
+    test('halbe Cent: was das Feld beim Öffnen zeigt, zählt als unverändert', () {
+      final halb = _gespeichert.copyWith(betrag: 1.045);
+      expect(_bearbeitet(bisher: halb, betrag: 1.04), isNull);
+      expect(_bearbeitet(bisher: halb, betrag: 1.03), _satz2025);
+    });
+
+    test('ein beschädigter Betrag zählt als geändert und bricht nicht ab', () {
+      final kaputt = _gespeichert.copyWith(betrag: double.infinity);
+      expect(_bearbeitet(bisher: kaputt), _satz2025);
+      expect(_bearbeitet(bisher: kaputt, betrag: 86.40), _satz2025);
+    });
+
     test('ein anderer Typ nennt das Jahr', () {
       expect(
         _bearbeitet(
@@ -285,6 +297,17 @@ void main() {
         abgleichtext(vorher: const [], nachher: [seite(1, tag(2, 20), -30)], staende: staende),
         giroSatz,
       );
+    });
+
+    test('mit einem beschädigten Betrag gibt es keinen Satz und keinen Abbruch', () {
+      final kaputt = (kontoId: 1, datum: tag(2, 10), betrag: double.negativeInfinity);
+      final heil = (kontoId: 1, datum: tag(2, 10), betrag: -50.0);
+      for (final (vorher, nachher) in [(kaputt, heil), (heil, kaputt)]) {
+        expect(
+          abgleichtext(vorher: [vorher], nachher: [nachher], staende: {1: giro}),
+          isNull,
+        );
+      }
     });
 
     test('kein Satz ohne stimmenden Abgleich, nach dem abgestimmten Tag und ohne Änderung', () {

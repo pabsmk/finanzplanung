@@ -84,6 +84,54 @@ void main() {
     expect(await db.select(db.zuschussangaben).get(), hasLength(1));
   });
 
+  group('Mietenstufe und Freibetrag bestätigen', () {
+    Future<String> geprueftAb() => db.einstellung(Einstellung.wohngeldGeprueftAb);
+    Future<double?> miete() async => (await repo.beobachteAngaben().first)?.bruttokaltmiete;
+    const angaben = ZuschussangabenCompanion(bruttokaltmiete: Value(550));
+
+    test('beim Speichern nur, wenn das Jahr genannt ist', () async {
+      await repo.speichereAngaben(angaben);
+      expect((await miete(), await geprueftAb()), (550, ''));
+      await repo.speichereAngaben(
+        const ZuschussangabenCompanion(bruttokaltmiete: Value(600)),
+        geprueftAb: 2027,
+      );
+      expect((await miete(), await geprueftAb()), (600, '2027'));
+      await repo.speichereAngaben(angaben);
+      expect(await geprueftAb(), '2027');
+    });
+
+    test('ohne die Angaben zu ändern', () async {
+      await repo.bestaetigeWohngeldangaben(2027);
+      expect((await miete(), await geprueftAb()), (null, '2027'));
+      await repo.bestaetigeWohngeldangaben(2028);
+      expect(await geprueftAb(), '2028');
+    });
+
+    test('vor 2027 wirft beides und schreibt nichts', () async {
+      await expectLater(
+        repo.speichereAngaben(angaben, geprueftAb: 2026),
+        throwsArgumentError,
+      );
+      await expectLater(repo.bestaetigeWohngeldangaben(2026), throwsArgumentError);
+      expect((await miete(), await geprueftAb()), (null, ''));
+    });
+
+    test('scheitert die Bestätigung, bleiben auch die Angaben beim Alten', () async {
+      await repo.speichereAngaben(angaben);
+      await db.customStatement('CREATE TRIGGER sperre BEFORE UPDATE ON einstellungen '
+          "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END");
+      await expectLater(
+        repo.speichereAngaben(
+          const ZuschussangabenCompanion(bruttokaltmiete: Value(600)),
+          geprueftAb: 2027,
+        ),
+        throwsA(isA<Object>()),
+      );
+      expect((await miete(), await geprueftAb()), (550, ''));
+    });
+  });
+
   test('eine Datenbank der Version 9 bekommt die Tabelle und behält ihre Daten', () async {
     final ordner = Directory.systemTemp.createTempSync('finanzplanung_test');
     addTearDown(() => ordner.deleteSync(recursive: true));

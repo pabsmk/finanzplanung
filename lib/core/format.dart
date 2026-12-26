@@ -5,6 +5,7 @@ import 'excel/runden.dart';
 final _datum = DateFormat('dd.MM.yyyy');
 final _euro = NumberFormat.currency(locale: 'de_DE', symbol: '€');
 final _euroGanz = NumberFormat.currency(locale: 'de_DE', symbol: '€', decimalDigits: 0);
+final _ohneTausender = NumberFormat('0.00', 'de_DE');
 final _monat = DateFormat('MM/yyyy');
 final _zahl = NumberFormat('#,##0.00', 'de_DE');
 final _zahlKurz = NumberFormat('#,##0.##', 'de_DE');
@@ -54,6 +55,10 @@ String euro(double betrag) => _ohneMinusVorNull(_euro, betrag);
 
 /// Betrag ohne Cent für Achsen und Hinweise, z. B. `18.000 €`.
 String euroGanz(double betrag) => _ohneMinusVorNull(_euroGanz, betrag);
+
+/// Betrag ohne Tausenderpunkt und ohne Währung, z. B. `1234,50`: So bleibt er
+/// in einer Datei oder in der Zwischenablage für ein Tabellenprogramm eine Zahl.
+String betragOhneTausender(double betrag) => _ohneMinusVorNull(_ohneTausender, betrag);
 
 /// Ein negativer Betrag, der gerundet null ergibt, erscheint ohne Minus: Summen
 /// mit Erstattungen hinterlassen als Gleitkommazahl oft einen winzigen Rest unter

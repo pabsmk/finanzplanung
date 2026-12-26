@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../app/anbieter.dart';
+import '../../data/belegverweise.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/posten_repository.dart';
 import '../../data/steuer_repository.dart';
+import '../../data/vorauszahlungen_repository.dart';
 import '../../domain/nebenkosten/nebenkosten.dart';
 import '../../domain/posten/monatswert.dart';
 import '../../domain/rente/rente.dart';
@@ -17,8 +19,10 @@ import '../../domain/steuer/erklaerungsschaetzung.dart';
 import '../../domain/steuer/jahresangaben.dart';
 import '../../domain/steuer/steuerbelege.dart';
 import '../../domain/steuer/steuerschaetzung.dart';
-import '../../domain/zuschuesse/zuschuesse.dart' show statusArbeitnehmer;
+import '../../domain/steuer/vorauszahlungen.dart';
+import '../../domain/zuschuesse/zuschuesse.dart' show kategorieRiester, statusArbeitnehmer;
 import '../einstellungen/einstellungen_anbieter.dart';
+import '../haushaltsbuch/haushaltsbuch_anbieter.dart' show buchungenProvider;
 import '../jahresabschluss/jahresabschluss_anbieter.dart' show archivjahreProvider;
 import '../jahresplan/jahresplan_anbieter.dart' show abrechnungenProvider, postenzustaendeProvider;
 import '../kredite/kredite_anbieter.dart';
@@ -26,6 +30,7 @@ import '../posten/posten_anbieter.dart';
 import '../termine/termine_anbieter.dart' show erledigteTermineProvider;
 import '../zaehler/nebenkosten_anbieter.dart';
 import 'erklaerungen_anbieter.dart';
+import 'vorauszahlungen_anbieter.dart';
 
 /// Kategorie der Einnahmen, aus der die Kapitalerträge des Jahres stammen.
 const kategorieKapitalertraege = 'Kapitalerträge';
@@ -69,11 +74,14 @@ final _belegeProvider = StreamProvider<List<SteuerbelegZeile>>(
   (ref) => ref.watch(steuerRepositoryProvider).beobachteBelege(),
 );
 
-/// Steuerkategorien aller gespeicherten Belege, über alle Jahre – daran
+/// Die Steuerjahre aller gespeicherten Belege über Riester-Beiträge – daran
 /// erkennt das Modul Zuschüsse einen Riester-Vertrag.
-final belegkategorienProvider = Provider<AsyncValue<Set<String>>>(
+final riesterbelegjahreProvider = Provider<AsyncValue<Set<int>>>(
   (ref) => ref.watch(_belegeProvider).whenData(
-        (belege) => {for (final b in belege) b.steuerkategorie},
+        (belege) => {
+          for (final b in belege)
+            if (b.steuerkategorie == kategorieRiester) steuerjahrVon(b),
+        },
       ),
 );
 
@@ -153,6 +161,8 @@ Steuerbeleg _belegAus(SteuerbelegZeile b) => Steuerbeleg(
   notiz: b.notiz,
   gewaehltesSteuerjahr: b.steuerjahr,
   herkunft: b.herkunft,
+  buchungId: b.buchungId,
+  zahlungId: b.zahlungId,
 );
 
 /// Alles, woraus sich die Angaben eines Jahres ergeben: die festgehaltenen
@@ -168,7 +178,9 @@ class _Angabenquellen {
     required Iterable<SteuerbelegZeile> belege,
     required this.renten,
     required this.anpassungen,
-  }) : belege = [for (final b in belege) _belegAus(b)];
+    required Iterable<SteuervorauszahlungZeile> raten,
+  }) : belege = [for (final b in belege) _belegAus(b)],
+       raten = [for (final z in raten) ?vorauszahlungAus(z)];
 
   final List<PersonZeile> personen;
   final Map<String, String> einstellungen;
@@ -180,6 +192,9 @@ class _Angabenquellen {
   final List<Steuerbeleg> belege;
   final List<RentenangabenZeile> renten;
   final List<RentenanpassungZeile> anpassungen;
+
+  /// Die Vorauszahlungen aller Jahre, ohne solche mit unbekannter Person.
+  final List<Vorauszahlung> raten;
 
   String _einstellung(Einstellung e) => einstellungen[e.schluessel] ?? e.vorgabe!;
 
@@ -223,6 +238,8 @@ class _Angabenquellen {
     return Personenangaben(
       status: status,
       kirchenmitglied: kirchenmitglied,
+      elterneigenschaft: person?.elterneigenschaft,
+      geburtsdatum: person?.geburtsdatum,
       regelaltersrenteAb: regelaltersrente,
       rentenbeginn: rente?.rentenbeginn ?? regelaltersrente,
       bruttolohn: l?.bruttolohn ?? 0,
@@ -270,7 +287,9 @@ class _Angabenquellen {
     ).hatIrgendeineAngabe(
       jahr,
       hatBeleg: Belegauswertung(belege, jahr).hatBeleg(Belegperson.person2),
-    ),
+    ) ||
+        // Auch eine Rate, die nicht angerechnet wird: Es gibt die Person.
+        raten.any((r) => r.steuerjahr == jahr && r.person == Belegperson.person2),
   );
 
   /// Was ohne festgehaltene Zeile für das Jahr gilt. Mit [form], [kinder] und
@@ -347,6 +366,7 @@ List<AsyncValue<Object?>> _angabenstroeme(Ref ref) => [
   ref.watch(_belegeProvider),
   ref.watch(rentenangabenProvider),
   ref.watch(rentenanpassungenProvider),
+  ref.watch(vorauszahlungenProvider),
 ];
 
 /// Behält beim Neuladen den alten Wert, damit die Schätzung stehen bleibt.
@@ -363,6 +383,7 @@ final _angabenquellenProvider = Provider<AsyncValue<_Angabenquellen>>(
           belege: ref.watch(_belegeProvider).requireValue,
           renten: ref.watch(rentenangabenProvider).requireValue,
           anpassungen: ref.watch(rentenanpassungenProvider).requireValue,
+          raten: ref.watch(vorauszahlungenProvider).requireValue,
         ),
       ),
 );
@@ -380,6 +401,16 @@ final _frischeAngabenquellenProvider = Provider<AsyncValue<_Angabenquellen>>(
 /// wissen will, was in einem Jahr gilt, liest nur hier.
 final jahresangabenProvider = Provider.family<AsyncValue<Jahresstand>, int>(
   (ref, jahr) => ref.watch(_frischeAngabenquellenProvider).whenData((q) => q.stand(jahr)),
+);
+
+/// Die Form eines Steuerjahres und ob sie nur angenommen ist, für Karten und
+/// Termine. Behält beim Neuladen den alten Wert; was danach Angaben schreibt,
+/// liest [jahresangabenProvider].
+final jahresformProvider = Provider.family<AsyncValue<Formergebnis>, int>(
+  (ref, jahr) => ref.watch(_angabenquellenProvider).whenData((q) {
+    final stand = q.stand(jahr);
+    return (form: stand.angaben.form, angenommen: stand.formAngenommen);
+  }),
 );
 
 /// Was für ein Steuerjahr ohne festgehaltene Zeile gälte.
@@ -401,9 +432,10 @@ class Jahresangabenquellen {
   final _Angabenquellen _quellen;
 
   /// Jahre mit Arbeitslohn, Lohnersatz, einem Beleg – auch einem automatischen –
-  /// oder einem eingetragenen Kapitalbetrag, dazu die Jahre mit einer offenen
-  /// Erklärung. Ein Jahr, das sich nicht rechnen lässt, zählt vorsichtig mit:
-  /// Ob dort etwas offen ist, steht nicht fest.
+  /// oder einem eingetragenen Kapitalbetrag, die Jahre einer Vorauszahlung und
+  /// die, in denen ihre Kirchensteuer als Sonderausgabe zählt, dazu die Jahre
+  /// mit einer offenen Erklärung. Ein Jahr, das sich nicht rechnen lässt, zählt
+  /// vorsichtig mit: Ob dort etwas offen ist, steht nicht fest.
   final Set<int> jahreMitDaten;
 
   /// Jahre, in denen eine Erklärung einen eigenen Stand hat oder das frühere
@@ -500,6 +532,10 @@ final jahresangabenquellenProvider = Provider<AsyncValue<Jahresangabenquellen>>(
           festgehaltenAm: abrechnung.festgehaltenAm,
         ))
           b.steuerjahr,
+        for (final r in q.raten) ...[
+          r.steuerjahr,
+          if (r.betraege.kirchensteuer > 0) (r.bezahltAm ?? r.zahltag).year,
+        ],
         for (final e in offene.requireValue.offen) e.schluessel.steuerjahr,
         ...offene.requireValue.fehler.keys,
       },
@@ -518,6 +554,7 @@ List<StreamProvider<Object?>> _quellstroeme() => [
   _belegeProvider,
   rentenangabenProvider,
   rentenanpassungenProvider,
+  vorauszahlungenProvider,
   _steuerjahreProvider,
   steuererklaerungenProvider,
   erledigteTermineProvider,
@@ -596,6 +633,7 @@ class Steueruebersicht {
     required this.namen,
     required this.lohn,
     required this.lohnVorjahr,
+    required this.steuerklassenVorjahr,
     required this.steuerpersonen,
     required this.renten,
     required this.rentenanpassungen,
@@ -625,6 +663,11 @@ class Steueruebersicht {
 
   /// Dasselbe für das Jahr davor.
   final (SteuerangabenZeile?, SteuerangabenZeile?) lohnVorjahr;
+
+  /// Die Steuerklasse des Vorjahres für den Vorschlag im Dialog „Arbeitslohn“ –
+  /// aus der gespeicherten Zeile, also auch dann, wenn sich das Vorjahr nicht
+  /// rechnen lässt.
+  final (String?, String?) steuerklassenVorjahr;
 
   /// Steuerklasse, Lohnersatz, eigene Kapitalbeträge und was sonst je Person
   /// zum Steuerjahr gehört; `null`, solange für sie nichts erfasst ist.
@@ -716,6 +759,16 @@ class Steueruebersicht {
     );
   }
 
+  /// Ob bei einer gezeigten Person mit gesetzlicher Rente im Steuerjahr der
+  /// höhere Pflegebeitrag für Kinderlose nur angenommen ist.
+  bool get pflegebeitragAngenommen => [
+    schaetzung.person1,
+    if (!ohnePerson2) schaetzung.person2,
+  ].any(
+    (p) =>
+        p.gesetzlicheRente > 0 && p.pflegebeitragsgrund == Pflegebeitragsgrund.kinderlosAngenommen,
+  );
+
   /// Der zuletzt beschlossene Grundfreibetrag; `null`, wenn die Schätzung schon
   /// mit einem beschlossenen rechnet.
   double? get grundfreibetragBeschlossen => parameter.zuletztBeschlossen['P_GFB'];
@@ -785,6 +838,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
   final intervalle = ref.watch(intervalleProvider);
   final nebenkosten = ref.watch(nebenkostenProvider);
   final parameter = ref.watch(parameterjahrProvider(jahr));
+  final stichtag = ref.watch(stichtagProvider);
   final offen = nochNicht<Steueruebersicht>([
     angaben,
     steuerjahre,
@@ -877,7 +931,20 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
       ),
       belege: [for (final (_, b) in alle) b],
       parameter: satz,
+      // Ein beschädigter Betrag scheitert hier und damit nur in diesem Jahr.
+      raten: ratenlage(
+        q.raten,
+        jahr: jahr,
+        formVon: (j) => q.stand(j).angaben.form,
+        stichtag: stichtag,
+      ),
     );
+    // Ein leerer Text ist keine Steuerklasse und kein Vorschlag.
+    String? klasseVorjahr(String rolle) {
+      final klasse = q.steuerpersonVon(jahr - 1, rolle)?.steuerklasse;
+      return klasse == null || klasse.isEmpty ? null : klasse;
+    }
+
     final uebersicht = Steueruebersicht(
       schaetzung: schaetzung,
       jahresstand: stand,
@@ -885,6 +952,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
       namen: ref.watch(personennamenProvider),
       lohn: (q.lohnVon(jahr, steuerPerson1), q.lohnVon(jahr, steuerPerson2)),
       lohnVorjahr: (q.lohnVon(jahr - 1, steuerPerson1), q.lohnVon(jahr - 1, steuerPerson2)),
+      steuerklassenVorjahr: (klasseVorjahr(steuerPerson1), klasseVorjahr(steuerPerson2)),
       steuerpersonen: (
         q.steuerpersonVon(jahr, steuerPerson1),
         q.steuerpersonVon(jahr, steuerPerson2),
@@ -935,3 +1003,139 @@ final steueruebersichtProvider = Provider<AsyncValue<Steueruebersicht>>((ref) {
   }
   return ref.watch(steueruebersichtFuerProvider(jahr));
 });
+
+/// Woraus ein Steuerbeleg entstanden ist: eine Buchung des Haushaltsbuchs oder
+/// eine Vertragszahlung, wie sie heute gespeichert ist.
+sealed class Belegquelle {
+  const Belegquelle();
+
+  int get id;
+  DateTime get datum;
+  double get betrag;
+}
+
+class Buchungsquelle extends Belegquelle {
+  const Buchungsquelle(this.buchung);
+
+  final BuchungZeile buchung;
+
+  @override
+  int get id => buchung.id;
+
+  @override
+  DateTime get datum => buchung.datum;
+
+  @override
+  double get betrag => buchung.betrag;
+}
+
+/// Der Name des Vertrags steht als Zuordnung an der [zahlung].
+class Zahlungsquelle extends Belegquelle {
+  const Zahlungsquelle(this.zahlung);
+
+  final ZahlungZeile zahlung;
+
+  @override
+  int get id => zahlung.id;
+
+  @override
+  DateTime get datum => zahlung.datum;
+
+  @override
+  double get betrag => zahlung.betrag;
+}
+
+/// Welcher gespeicherte Steuerbeleg zu welcher Buchung oder Zahlung gehört. Ein
+/// Verweis ins Leere kommt nicht vor: Der Beleg steht dann nur in [alle].
+class Belegquellen {
+  const Belegquellen({
+    required this.quelleZuBeleg,
+    required this.belegZuBuchung,
+    required this.belegZuZahlung,
+    required this.alle,
+  });
+
+  /// Die Quelle je Nummer eines Belegs; Belege ohne Quelle fehlen.
+  final Map<int, Belegquelle> quelleZuBeleg;
+
+  /// Der Beleg je Nummer einer Buchung und je Nummer einer Zahlung – bei
+  /// mehreren der mit der kleinsten Nummer.
+  final Map<int, Steuerbeleg> belegZuBuchung;
+  final Map<int, Steuerbeleg> belegZuZahlung;
+
+  /// Alle gespeicherten Belege über alle Jahre, neueste zuerst.
+  final List<Steuerbeleg> alle;
+
+  /// Wie viele Belege zu den Zahlungen mit den Nummern [ids] gehören – auch
+  /// mehrere zur selben Zahlung zählen einzeln.
+  int zahlZuZahlungen(Iterable<int> ids) {
+    final nummern = ids.toSet();
+    return quelleZuBeleg.values
+        .where((q) => q is Zahlungsquelle && nummern.contains(q.id))
+        .length;
+  }
+}
+
+/// Die Verbindung der gespeicherten Belege zu Buchungen und Zahlungen. Lädt
+/// auch, solange eine Quelle neu lädt: Nach diesen Nummern wird geschrieben.
+/// Hat eine Weile niemand zugehört, kommt trotzdem zuerst der alte Stand und
+/// gleich danach der neue – wer nur einmal liest, verwirft vorher die Ströme.
+///
+/// Die Schätzung hängt nicht daran: Sind die Buchungen oder Zahlungen nicht
+/// lesbar, bleibt sie stehen. Ebenso fehlen hier die Belege aus der laufenden
+/// Nebenkostenabrechnung ([automatischeBelegeProvider]) – ein Fehler dort soll
+/// Haushaltsbuch und Verträge nicht berühren.
+final belegquellenProvider = Provider<AsyncValue<Belegquellen>>((ref) {
+  final belege = ref.watch(_belegeProvider);
+  final buchungen = ref.watch(buchungenProvider);
+  final zahlungen = ref.watch(alleZahlungenProvider);
+  final offen = nochNichtFrisch<Belegquellen>([belege, buchungen, zahlungen]);
+  if (offen != null) return offen;
+
+  final buchungZuNummer = {for (final b in buchungen.requireValue) b.id: b};
+  final zahlungZuNummer = {for (final z in zahlungen.requireValue) z.id: z};
+  final quelleZuBeleg = <int, Belegquelle>{};
+  final belegZuBuchung = <int, Steuerbeleg>{};
+  final belegZuZahlung = <int, Steuerbeleg>{};
+  final alle = <Steuerbeleg>[];
+  void merke(Map<int, Steuerbeleg> ziel, int nummer, Steuerbeleg beleg) => ziel.update(
+    nummer,
+    (bisher) => beleg.id! < bisher.id! ? beleg : bisher,
+    ifAbsent: () => beleg,
+  );
+
+  for (final zeile in belege.requireValue) {
+    final beleg = _belegAus(zeile);
+    alle.add(beleg);
+    final buchung = buchungZuNummer[zeile.buchungId];
+    final zahlung = zahlungZuNummer[zeile.zahlungId];
+    switch (lebendeBelegherkunft(zeile, buchung: buchung, zahlung: zahlung)) {
+      case belegherkunftBuchung:
+        quelleZuBeleg[zeile.id] = Buchungsquelle(buchung!);
+        merke(belegZuBuchung, buchung.id, beleg);
+      case belegherkunftZahlung:
+        quelleZuBeleg[zeile.id] = Zahlungsquelle(zahlung!);
+        merke(belegZuZahlung, zahlung.id, beleg);
+    }
+  }
+  return AsyncData(
+    Belegquellen(
+      quelleZuBeleg: quelleZuBeleg,
+      belegZuBuchung: belegZuBuchung,
+      belegZuZahlung: belegZuZahlung,
+      alle: alle,
+    ),
+  );
+});
+
+/// Die Belege, die sich aus der laufenden Nebenkostenabrechnung ergeben,
+/// unabhängig vom Steuerjahr. Lädt auch, solange die Abrechnung neu lädt.
+final automatischeBelegeProvider = Provider<AsyncValue<List<Steuerbeleg>>>(
+  (ref) => ref.watch(paragraf35aStandProvider).whenData(
+        (stand) => _belegeAusNebenkosten(
+          betraege: stand.betraege,
+          zugang: stand.zugang,
+          festgehaltenAm: stand.festgehaltenAm,
+        ),
+      ),
+);

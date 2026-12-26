@@ -25,6 +25,8 @@ import '../haushaltsbuch/konten_anbieter.dart'
     show kontenRepositoryProvider, kontostaendeLadenProvider, kontostaendeProvider;
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
+import '../steuer/beleg_aus_zahlung.dart' show belegBleibtText, belegGeloestText;
+import '../steuer/steuer_anbieter.dart' show Belegquellen, belegquellenProvider;
 import '../vertraege/vertraege_anbieter.dart';
 import '../widgets/aufzaehlung.dart';
 import '../widgets/dialograhmen.dart';
@@ -815,8 +817,17 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     });
   }
 
+  /// Die Steuerbelege zu Buchungen und Zahlungen für eine Rückfrage; `null`,
+  /// solange sie laden oder wenn sie nicht lesbar sind. Dann fragt sie wie ohne
+  /// Belege – die Verbindung löst sich trotzdem.
+  Belegquellen? _belegquellen() => switch (ref.read(belegquellenProvider)) {
+        AsyncData(:final value) => value,
+        _ => null,
+      };
+
   Future<void> _zahlungenLoeschen(Befund b) async {
     final n = b.zeilen.length;
+    final belegsatz = belegBleibtText(_belegquellen()?.zahlZuZahlungen(_ids(b)) ?? 0);
     final worauf = b.art == Befundart.zahlungsartUnbekannt
         ? 'mit der Zahlungsart „${b.bezug}“'
         : 'auf „${b.bezug}“';
@@ -826,7 +837,8 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     final bestaetigt = await loeschenBestaetigen(
       context,
       n == 1 ? 'Zahlung löschen?' : 'Zahlungen löschen?',
-      '$was gelöscht. Das lässt sich nicht rückgängig machen.',
+      '$was gelöscht. ${belegsatz.isEmpty ? '' : '$belegsatz '}'
+          'Das lässt sich nicht rückgängig machen.',
     );
     if (!bestaetigt || !mounted) return;
     await _abhelfen(() async {
@@ -971,6 +983,7 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
         ],
       );
     }
+    final mitBeleg = _belegquellen()?.belegZuBuchung.containsKey(id) ?? false;
     final eigenes = verweis.eigenesKonto;
     final bestaetigt = await rueckfrage(
       context,
@@ -998,6 +1011,9 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
         festgehalten: ref.read(festgehaltenProvider),
       ),
       hinweisTyp: StatusTyp.warnung,
+      hinweise: [
+        if (mitBeleg) Rueckfragehinweis(StatusTyp.info, belegGeloestText(1, zahlung: false)),
+      ],
     );
     if (!bestaetigt || !mounted) return;
     await _abhelfen(() async {
@@ -1295,6 +1311,9 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     // Die Rückfrage „Als Erstattung führen?“ liest die archivierten Jahre; so
     // stehen sie bereit, wenn der Nutzer den Knopf drückt.
     ref.watch(festgehaltenProvider);
+    // Ebenso die Steuerbelege, die beim Löschen von Zahlungen und beim Umstellen
+    // einer Buchung bleiben.
+    ref.watch(belegquellenProvider);
     // Buchungen mit eigenem Konto als Gegenkonto, Einnahmen unter
     // Ausgaben-Kategorien und früher geteilte Einträge sind keine
     // Auffälligkeit, nur ein Hinweis oder Angebot: Sie stehen in eigenen

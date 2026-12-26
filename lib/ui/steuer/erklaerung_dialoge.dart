@@ -24,6 +24,7 @@ import '../../domain/steuer/erklaerung.dart';
 import '../../domain/steuer/jahresangaben.dart';
 import '../../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../../domain/steuer/steuerposten.dart';
+import '../../domain/steuer/vorauszahlungen.dart' show Vorauszahlung, gueltigeBetraege;
 import '../design/tokens.dart';
 import '../jahresabschluss/jahresabschluss_anbieter.dart' show archivjahreProvider;
 import '../jahresplan/jahresplan_anbieter.dart' show abrechnungenProvider, postenzustaendeProvider;
@@ -42,6 +43,8 @@ import '../widgets/status_chip.dart';
 import '../zaehler/nebenkosten_anbieter.dart';
 import 'erklaerungen_anbieter.dart';
 import 'steuer_anbieter.dart';
+import 'vorauszahlung_dialoge.dart';
+import 'vorauszahlungen_anbieter.dart' show vorauszahlungenProvider;
 
 // ---- Reine Helfer ----
 
@@ -332,6 +335,33 @@ final _grundlageProvider =
   ));
 });
 
+// ---- Vorauszahlungen ----
+
+/// „ (275,00 €)“ für die Summe der [raten]; leer, wenn ein Betrag beschädigt ist:
+/// Er lässt sich nicht summieren.
+String _summenklammer(List<Vorauszahlung> raten) =>
+    raten.every((r) => gueltigeBetraege(r.betraege))
+        ? ' (${euro(summeAufCent([for (final r in raten) r.summe]))})'
+        : '';
+
+/// Dass die bei der Abgabe festgehaltene Schätzung eine andere gezahlte Steuer
+/// enthält als die von heute. `null` ohne Raten zu dieser Erklärung, ohne
+/// festgehaltene Schätzung zum Vergleichen oder wenn beides auf den Cent gleich
+/// ist.
+String? ratenabweichung(Erklaerungslage l) {
+  final festgehalten = l.festgehalten?.bereitsGezahlt;
+  if (l.raten.isEmpty ||
+      festgehalten == null ||
+      l.vergleich?.herkunft != Vergleichsherkunft.abgabe) {
+    return null;
+  }
+  final heute = l.schaetzung.bereitsGezahlt;
+  return unterschiedAufCent(heute, festgehalten) == 0
+      ? null
+      : 'Die festgehaltene Schätzung enthält ${euro(festgehalten)} bereits gezahlte Steuer, '
+          'nach heutigem Stand sind es ${euro(heute)}.';
+}
+
 // ---- Laden, melden, nachfragen ----
 
 /// Ob die Anbieter zeigen, was gerade in der Datenbank steht. Was sich nicht lesen
@@ -352,7 +382,8 @@ Future<bool> _wieDatenbank(ProviderContainer container) async {
     return await gleich(steuererklaerungenProvider, db.select(db.steuererklaerungen).get) &&
         await gleich(erledigteTermineProvider, db.select(db.erledigteTermine).get) &&
         await gleich(abrechnungenProvider, db.select(db.abrechnungen).get) &&
-        await gleich(archivjahreProvider, db.select(db.jahre).get);
+        await gleich(archivjahreProvider, db.select(db.jahre).get) &&
+        await gleich(vorauszahlungenProvider, db.select(db.steuervorauszahlungen).get);
   } catch (_) {
     return true;
   }
@@ -370,13 +401,14 @@ Future<AsyncValue<T>> _geladen<T>(
   final abo = container.listen<AsyncValue<T>>(anbieter, (_, neu) {
     if (abgeglichen && !fertig.isCompleted && !neu.isLoading) fertig.complete(neu);
   });
-  // Wer nicht beobachtet wird, holt nichts nach; der Abgleich braucht alle vier.
+  // Wer nicht beobachtet wird, holt nichts nach; der Abgleich braucht alle fünf.
   final quellen = [
     for (final quelle in [
       steuererklaerungenProvider,
       erledigteTermineProvider,
       abrechnungenProvider,
       archivjahreProvider,
+      vorauszahlungenProvider,
     ])
       container.listen<Object?>(quelle, (_, _) {}),
   ];
@@ -440,6 +472,7 @@ void _melden(ScaffoldMessengerState melder, String text, {SnackBarAction? aktion
 
 const _belegeBleiben = 'Festgehaltene Beträge aus der Nebenkostenabrechnung bleiben.';
 const _laedtNoch = 'Die Daten werden noch geladen.';
+const _ratenEintragen = 'Vorauszahlungen eintragen …';
 const _zuerstBescheid = 'Zum Zurücknehmen entfernst du zuerst den Bescheid.';
 
 String _nichtGespeichert(Object fehler) => fehler is _NichtLesbar
@@ -1422,11 +1455,16 @@ abstract class _Erklaerungszustand<W extends ConsumerStatefulWidget> extends Con
     setState(() => _fehler = null);
     try {
       final antwort = await vorgang();
+      if (antwort == null || !mounted) return;
       // Escape kann den Dialog inzwischen geschlossen haben. Während er ausblendet,
       // ist er noch da, und pop träfe die Seite darunter.
-      if (antwort != null && mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
-        Navigator.of(context).pop(antwort);
-      }
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isActive) return;
+      // Eine Auswahl oder ein Kalender, während des Schreibens geöffnet, liegt
+      // noch darüber.
+      Navigator.of(context)
+        ..popUntil((r) => identical(r, route))
+        ..pop(antwort);
     } catch (fehler) {
       if (!mounted) return;
       setState(() => _fehler = _fehlertext(fehler, anfang));
@@ -1640,7 +1678,7 @@ class _AbgabeDialogState extends _Erklaerungszustand<AbgabeDialog> {
       );
 
   /// Die Sätze, was mit dem Speichern festgehalten wird oder schon ist.
-  List<String> _saetze(Erklaerungsgrundlage g) {
+  List<String> _saetze(Erklaerungsgrundlage g, DateTime stichtag) {
     final zeile = g.zeile;
     if (_bearbeiten) {
       return [
@@ -1676,8 +1714,20 @@ class _AbgabeDialogState extends _Erklaerungszustand<AbgabeDialog> {
             'bleiben dann als Belege für $jahr stehen.'
       else
         satz,
+      // Bis zum Jahresende zählen offene Raten als geplant mit; erst danach fehlen
+      // sie.
+      if (lage.zaehlt && stichtag.year > jahr) ?_ratensatz(lage.offeneRaten),
     ];
   }
+
+  /// Was der festgehaltenen Schätzung ohne die offenen Raten fehlt.
+  String? _ratensatz(List<Vorauszahlung> offen) => switch (offen.length) {
+        0 => null,
+        1 => '1 Rate für $jahr${_summenklammer(offen)} ist nicht als bezahlt eingetragen und '
+            'fehlt in der festgehaltenen Schätzung.',
+        final n => '$n Raten für $jahr${_summenklammer(offen)} sind nicht als bezahlt '
+            'eingetragen und fehlen in der festgehaltenen Schätzung.',
+      };
 
   double _summe35a(Erklaerungsgrundlage g) =>
       g.nebenkosten.betraege.fold(0, (summe, b) => summe + b.betrag);
@@ -1765,7 +1815,7 @@ class _AbgabeDialogState extends _Erklaerungszustand<AbgabeDialog> {
             ),
           ),
         ]),
-        for (final satz in _saetze(g)) _Absatz(satz, abstand: Mass.abstand20),
+        for (final satz in _saetze(g, stichtag)) _Absatz(satz, abstand: Mass.abstand20),
         ..._baender(g),
         ...fehlerzeile(),
       ],
@@ -2089,13 +2139,19 @@ class _BescheidDialogState extends _Erklaerungszustand<BescheidDialog> {
   Future<void> _speichern() async {
     if (!formularGueltig(formular)) return;
     final melder = ScaffoldMessenger.of(context);
+    // Der Knopf der Meldung wirkt, wenn dieser Dialog längst zu ist.
+    final navigator = Navigator.of(context, rootNavigator: true);
     await ausfuehren('Der Bescheid ließ sich nicht speichern.', () async {
       var imJahresplan = '';
+      late DateTime vom;
+      late int ratenjahr;
       final ergebnis = await _mitArchivfrage(context, _Archivanlass.eintragen, (archiv) {
         final rahmen = rahmenJetzt();
         final e = _lies();
         final wunsch = _postenwunsch(g, e, rahmen.am);
         imJahresplan = _imJahresplan(g, e, wunsch);
+        vom = e.vom!;
+        ratenjahr = vorauszahlungsjahrNachBescheid(bescheidjahr: jahr, stichtag: rahmen.am);
         final bekannt = bekanntgabe(e.vom!);
         final bescheid = Bescheidangaben(
           vom: e.vom!,
@@ -2124,11 +2180,33 @@ class _BescheidDialogState extends _Erklaerungszustand<BescheidDialog> {
         _melden(
           melder,
           'Der Bescheid $jahr${ausgang.nachstrich} ist eingetragen$imJahresplan.',
+          aktion: SnackBarAction(
+            label: _ratenEintragen,
+            onPressed: () {
+              if (!navigator.mounted) return;
+              unawaited(zeigeVorauszahlungen(
+                navigator.context,
+                steuerjahr: ratenjahr,
+                nachBescheid: vom,
+              ));
+            },
+          ),
         );
       }
       return true;
     });
   }
+
+  /// Öffnet den Dialog zu den Vorauszahlungen über diesem; was hier schon
+  /// eingetippt ist, bleibt stehen.
+  Future<void> _vorauszahlungen() => zeigeVorauszahlungen(
+        context,
+        steuerjahr: vorauszahlungsjahrNachBescheid(
+          bescheidjahr: jahr,
+          stichtag: ref.read(stichtagProvider),
+        ),
+        nachBescheid: _vom.datum(ref) ?? g.zeile?.bescheidVom,
+      );
 
   Future<void> _entfernen() => ausfuehren(
         'Das ließ sich nicht speichern.',
@@ -2204,6 +2282,15 @@ class _BescheidDialogState extends _Erklaerungszustand<BescheidDialog> {
     return '$anfang · Bescheid ${euroMitVorzeichen(ergebnis)} · '
         '${abweichung == 0 ? 'keine Abweichung' : 'Abweichung ${euroMitVorzeichen(abweichung)}'}';
   }
+
+  /// Dass offene Raten des Jahres in der Nachzahlung schon stecken können.
+  String? _ratenhinweis(List<Vorauszahlung> offen) => switch (offen.length) {
+        0 => null,
+        1 => 'Für $jahr ist noch 1 Rate offen${_summenklammer(offen)}. Prüf im Bescheid, ob sie '
+            'in der Nachzahlung schon enthalten ist.',
+        final n => 'Für $jahr sind noch $n Raten offen${_summenklammer(offen)}. Prüf im Bescheid, '
+            'ob sie in der Nachzahlung schon enthalten sind.',
+      };
 
   /// Welche Angaben zum Haushalt mit dem Bescheid festgehalten werden.
   String _haushaltsband(Erklaerungsgrundlage g) {
@@ -2447,8 +2534,16 @@ class _BescheidDialogState extends _Erklaerungszustand<BescheidDialog> {
     final zuZahlen = _nachzahlung && e.ergebnis != 0;
     final posten = g.posten;
     final schaetzung = g.zeile;
-    final vergleich = _vergleichstext(g, e);
-    final stil = Theme.of(context).textTheme;
+    final lage = g.lage;
+    final ratenhinweis = zuZahlen ? _ratenhinweis(lage?.offeneRaten ?? const []) : null;
+    final vergleich = [
+      ?_vergleichstext(g, e),
+      if (lage != null) ?ratenabweichung(lage),
+    ];
+    final ruhig = Theme.of(context)
+        .textTheme
+        .bodyMedium
+        ?.copyWith(color: AppFarben.textSekundaer);
 
     return Dialograhmen(
       titel: 'Steuerbescheid $jahr ${_bearbeiten ? 'bearbeiten' : 'eintragen'}'
@@ -2461,6 +2556,8 @@ class _BescheidDialogState extends _Erklaerungszustand<BescheidDialog> {
       // Ohne Aktion verschwände der Knopf, solange geladen wird. Das Entfernen
       // wartet selbst, bis alles gelesen ist.
       onLoeschen: _bearbeiten ? _entfernen : null,
+      nebenaktionText: _bearbeiten ? _ratenEintragen : null,
+      onNebenaktion: _vorauszahlungen,
       kinder: [
         Dialoghinweis(_dialoghinweis(g)),
         Formularzeile(felder: [
@@ -2540,8 +2637,12 @@ class _BescheidDialogState extends _Erklaerungszustand<BescheidDialog> {
               : einspruchshinweis(e.ende!, stichtag: stichtag),
         ),
         if (zuZahlen) const _Absatz(hinweisZahlungTrotzEinspruch),
-        if (vergleich != null)
-          Text(vergleich, style: stil.bodyMedium?.copyWith(color: AppFarben.textSekundaer)),
+        if (ratenhinweis != null) _Absatz(ratenhinweis),
+        for (final (i, satz) in vergleich.indexed)
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : Mass.abstand8),
+            child: Text(satz, style: ruhig),
+          ),
         const SizedBox(height: Mass.abstand20),
         const _Absatz(
           'Zahlen aus dem Bescheid (freiwillig)',
@@ -2568,6 +2669,11 @@ class _BescheidDialogState extends _Erklaerungszustand<BescheidDialog> {
               : _vorhandenerPosten(posten, e, stichtag),
         ),
         const SizedBox(height: Mass.abstand20),
+        if (!_bearbeiten)
+          const _Absatz(
+            'Setzt der Bescheid auch Vorauszahlungen fest, trägst du sie nach dem Speichern ein.',
+            abstand: Mass.abstand20,
+          ),
         if (!g.haushaltFestgehalten) _Band(StatusTyp.info, _haushaltsband(g)),
         ...fehlerzeile(),
       ],

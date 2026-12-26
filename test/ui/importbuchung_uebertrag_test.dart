@@ -25,6 +25,8 @@ import 'package:finanzplanung/ui/haushaltsbuch/uebertrag_abschnitt.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/uebertragslage_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/uebertragstexte.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart'
+    show Belegquellen, belegquellenProvider;
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
@@ -336,12 +338,14 @@ class _Zaehler extends Sicherungslauf {
 
 /// Startet die App mit [vorbereiten] und öffnet den Kontoimport; mit
 /// [eingriff] schreibt der Ersatz des Repositorys, mit [lauf] sichert der
-/// Zähler, mit [konten] liest der Ersatz die Konten.
+/// Zähler, mit [konten] liest der Ersatz die Konten, mit [belege] steht der
+/// Stand der Steuerbelege fest.
 Future<(AppDatenbank, ProviderContainer)> _start(WidgetTester tester,
     {Future<void> Function(AppDatenbank db) vorbereiten = _daten,
     _Eingriff? eingriff,
     _Zaehler? lauf,
-    _Kontenlesen Function(AppDatenbank db)? konten}) async {
+    _Kontenlesen Function(AppDatenbank db)? konten,
+    AsyncValue<Belegquellen> Function()? belege}) async {
   final db = await starteApp(tester, vorbereiten: vorbereiten, ueberschreiben: [
     if (eingriff != null)
       kontoimportRepositoryProvider
@@ -349,6 +353,7 @@ Future<(AppDatenbank, ProviderContainer)> _start(WidgetTester tester,
     if (lauf != null) sicherungslaufProvider.overrideWith(() => lauf),
     if (konten != null)
       kontenRepositoryProvider.overrideWith((ref) => konten(ref.watch(datenbankProvider))),
+    if (belege != null) belegquellenProvider.overrideWith((ref) => belege()),
   ]);
   await _tippe(
     tester,
@@ -2518,6 +2523,38 @@ void main() {
     });
   }
 
+  testWidgets('Escape gleich nach „Übernehmen“ am Paar schließt nur „Importierte Buchung“, '
+      'nicht die Seite dahinter', (tester) async {
+    final eingriff = _Eingriff()..halt = Completer<void>();
+    final (db, _) = await _start(tester, eingriff: eingriff);
+    await _oeffne(tester, 'Dauerauftrag Sparplan');
+    await _ziel(tester, Uebertragsziel.umschichten);
+    final vorher = (await _buchungen(tester, db)).length;
+    final offen = (await _offen(tester, db)).length;
+    final knopf = _imDialog(find.widgetWithText(FilledButton, 'Übernehmen'));
+    await tester.ensureVisible(knopf);
+    await tester.pumpAndSettle();
+    // Ohne ein Bild dazwischen ist der Dialog noch nicht gesperrt.
+    await tester.tap(knopf);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    // Der Dialog blendet noch aus, wenn das Schreiben endet.
+    expect(find.byType(ImportbuchungDialog), findsOneWidget);
+    expect(
+        ModalRoute.of(tester.element(find.byType(ImportbuchungDialog)))!.isActive, isFalse);
+
+    eingriff.halt!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ImportbuchungDialog), findsNothing);
+    expect(find.byType(Seitenleiste), findsOneWidget);
+    // Beide Seiten des Übertrags sind gebucht und aus der Importliste weg.
+    expect((await _buchungen(tester, db)).length, vorher + 2);
+    expect((await _offen(tester, db)).length, offen - 2);
+    await beendeApp(tester);
+  });
+
   testWidgets('Lage mit Fehler: Übernehmen gesperrt, wieder geladen frei', (tester) async {
     final eingriff = _Eingriff();
     final (_, container) = await _start(tester, eingriff: eingriff);
@@ -3617,4 +3654,74 @@ void main() {
     expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });
+
+  testWidgets('Steuerbelege zu einer Zahlung: der Satz steht nur unter „Umschichten“, bei zweien '
+      'in der Mehrzahl', (tester) async {
+    Future<void> beleg(AppDatenbank db) async {
+      final zahlung = (await db.select(db.zahlungen).getSingle()).id;
+      await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+            datum: _tag(2026, 11, 1),
+            beschreibung: 'Rechnung',
+            steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+            betrag: 100,
+            zahlungId: Value(zahlung),
+          ));
+    }
+
+    final (db, _) = await _start(tester, vorbereiten: (db) async {
+      await _datenWirkung(db);
+      await beleg(db);
+    });
+    const einer = 'Der Steuerbeleg zu dieser Zahlung bleibt und zählt weiter, ist aber nicht '
+        'mehr mit ihr verbunden.';
+    const zwei = 'Die 2 Steuerbelege dazu bleiben und zählen weiter, sind aber nicht mehr '
+        'verbunden.';
+    await _oeffne(tester, 'Eingang Bausparen');
+    await _ziel(tester, Uebertragsziel.sparrate);
+    expect(find.textContaining('Steuerbeleg'), findsNothing);
+    await _ziel(tester, Uebertragsziel.umschichten);
+    expect(_imDialog(find.text(einer)), findsOneWidget);
+    final wirkung = _imDialog(find.textContaining('wird zur Umbuchung auf „Tagesgeld“'));
+    expect(
+      tester.getTopLeft(_imDialog(find.text(einer))).dy - tester.getBottomLeft(wirkung).dy,
+      4,
+    );
+    // Kommt bei offenem Dialog einer dazu, stimmt der Satz weiter.
+    await tester.runAsync(() => beleg(db));
+    await tester.pumpAndSettle();
+    expect(_imDialog(find.text(zwei)), findsOneWidget);
+    await _uebernimm(tester);
+    expect([
+      for (final b in (await tester.runAsync(() => db.select(db.steuerbelege).get()))!)
+        b.zahlungId,
+    ], [null, null]);
+    await beendeApp(tester);
+  });
+
+  for (final (fall, wert) in [
+    ('laden', () => const AsyncLoading<Belegquellen>()),
+    ('nicht lesbar', () => AsyncError<Belegquellen>(StateError('kaputt'), StackTrace.empty)),
+  ]) {
+    testWidgets('Steuerbelege $fall: kein Satz dazu, übernehmen geht trotzdem', (tester) async {
+      final (db, _) = await _start(tester, belege: wert, vorbereiten: (db) async {
+        await _datenWirkung(db);
+        final zahlung = (await db.select(db.zahlungen).getSingle()).id;
+        await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: _tag(2026, 11, 1),
+              beschreibung: 'Rechnung',
+              steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+              betrag: 100,
+              zahlungId: Value(zahlung),
+            ));
+      });
+      await _oeffne(tester, 'Eingang Bausparen');
+      await _ziel(tester, Uebertragsziel.umschichten);
+      expect(_imDialog(find.textContaining('Steuerbeleg')), findsNothing);
+      expect(_hauptknopf(tester).onPressed, isNotNull);
+      await _uebernimm(tester);
+      final beleg = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!.single;
+      expect((beleg.betrag, beleg.zahlungId), (100.0, null));
+      await beendeApp(tester);
+    });
+  }
 }

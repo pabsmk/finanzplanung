@@ -279,6 +279,37 @@ void main() {
     await beendeApp(tester);
   });
 
+  testWidgets('beide Zahlungsdialoge öffnen sich auch mit einem beschädigten Betrag',
+      (tester) async {
+    final (db, k) = await starteBeispielhaushalt(tester);
+    final strom = await _lege(tester, db, konto: k.haushalt, datum: DateTime.utc(2026, 11, 3));
+    final rate = await _lege(
+      tester,
+      db,
+      konto: k.haushalt,
+      datum: DateTime.utc(2026, 11, 3),
+      zahlungsart: zahlungsartKreditrate,
+      zuordnung: 'Autokredit',
+    );
+    for (final (id, oeffne) in [(strom, _vertragszahlung), (rate, _kreditzahlung)]) {
+      final heil = await _zahlung(tester, db, id);
+      await oeffne(tester, bisher: heil.copyWith(betrag: double.infinity));
+      expect(tester.takeException(), isNull);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(_baender(tester), contains(importsatzAendern));
+      // Auch im abgestimmten Zeitraum des Kontos und beim Löschen bricht nichts ab.
+      await tester.enterText(_feld('Datum'), '15.09.2026');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await _tippe(tester, find.text('Löschen'));
+      expect(tester.takeException(), isNull);
+      expect(find.text('Zahlung löschen?'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen').last);
+      await _tippe(tester, find.text('Abbrechen').last);
+    }
+    await beendeApp(tester);
+  });
+
   testWidgets('Zahlung im Importverlauf: kein Band zum erneuten Einlesen', (tester) async {
     for (final imVerlauf in [false, true]) {
       final (db, k) = await starteBeispielhaushalt(tester, ueberschreiben: [

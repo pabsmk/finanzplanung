@@ -276,16 +276,34 @@ class PostenRepository {
     await standSpeichern(bisher.art, id, gueltigAb: ab, betrag: betrag);
   }
 
-  /// Löscht den Posten samt seinen Betragsänderungen – in einem Zug.
+  /// Wie viele Vorauszahlungen (Ausgabe) oder bewilligte Leistungen (Einnahme)
+  /// auf den Posten [id] verweisen.
+  Future<int> anzahlVerweise(Postenart art, int id) async {
+    final anzahl = countAll();
+    final abfrage = switch (art) {
+      Postenart.einnahme => _db.selectOnly(_db.bewilligungen)
+        ..where(_db.bewilligungen.einnahmeId.equals(id)),
+      Postenart.ausgabe => _db.selectOnly(_db.steuervorauszahlungen)
+        ..where(_db.steuervorauszahlungen.ausgabeId.equals(id)),
+    }
+      ..addColumns([anzahl]);
+    return (await abfrage.getSingle()).read(anzahl)!;
+  }
+
+  /// Löscht den Posten samt seinen Betragsänderungen – in einem Zug. Was auf
+  /// ihn verweist, bleibt und verliert nur den Verweis: Vorauszahlungen stehen
+  /// danach ohne Ausgabe da, bewilligte Leistungen ohne Einnahme.
   Future<void> loeschen(Posten p) async {
     final id = p.id;
     if (id == null) return;
     await _db.transaction(() async {
       switch (p.art) {
         case Postenart.einnahme:
+          await _einnahmeverweise(von: id, nach: null);
           await (_db.delete(_db.einnahmenstaende)..where((s) => s.einnahmeId.equals(id))).go();
           await (_db.delete(_db.einnahmen)..where((e) => e.id.equals(id))).go();
         case Postenart.ausgabe:
+          await _ausgabenverweise(von: id, nach: null);
           await (_db.delete(_db.ausgabenstaende)..where((s) => s.ausgabeId.equals(id))).go();
           await (_db.delete(_db.ausgaben)..where((a) => a.id.equals(id))).go();
       }
@@ -300,8 +318,10 @@ class PostenRepository {
   /// letzten und die Notizen aller Glieder. Jedes weitere Glied wird zu einer
   /// Betragsänderung ab seinem Beginn – auch bei gleichem Betrag, damit die
   /// Rechnung genau dieselbe bleibt –, seine eigenen Betragsänderungen hängen
-  /// am ersten. Sind die Einträge keine zusammenführbare Kette mehr, wirft es
-  /// [PostenketteGeaendert] und ändert nichts.
+  /// am ersten. Dorthin zeigen danach auch die Vorauszahlungen oder bewilligten
+  /// Leistungen, die auf ein weiteres Glied verwiesen. Sind die Einträge keine
+  /// zusammenführbare Kette mehr, wirft es [PostenketteGeaendert] und ändert
+  /// nichts.
   ///
   /// Eine Kette bilden nur Ausgaben mit demselben Zielkonto (oder alle ohne):
   /// Das Zielkonto gilt für den ganzen Verlauf, also bleibt es nach dem
@@ -345,6 +365,7 @@ class PostenRepository {
                     gueltigAb: nurDatum(g.beginn!),
                     betrag: g.betrag,
                   ));
+              await _einnahmeverweise(von: g.id!, nach: erstesId);
               geloescht +=
                   await (_db.delete(_db.einnahmen)..where((e) => e.id.equals(g.id!))).go();
             }
@@ -359,12 +380,29 @@ class PostenRepository {
                     gueltigAb: nurDatum(g.beginn!),
                     betrag: g.betrag,
                   ));
+              await _ausgabenverweise(von: g.id!, nach: erstesId);
               geloescht +=
                   await (_db.delete(_db.ausgaben)..where((a) => a.id.equals(g.id!))).go();
             }
         }
         return geloescht;
       });
+
+  // Die beiden Hilfen öffnen keinen eigenen Zug; sie laufen in dem der
+  // öffentlichen Methode, die sie ruft.
+
+  /// Setzt den Verweis aller Vorauszahlungen auf die Ausgabe [von] auf [nach].
+  Future<void> _ausgabenverweise({required int von, required int? nach}) async {
+    await (_db.update(_db.steuervorauszahlungen)..where((r) => r.ausgabeId.equals(von)))
+        .write(SteuervorauszahlungenCompanion(ausgabeId: Value(nach)));
+  }
+
+  /// Setzt den Verweis aller bewilligten Leistungen auf die Einnahme [von] auf
+  /// [nach].
+  Future<void> _einnahmeverweise({required int von, required int? nach}) async {
+    await (_db.update(_db.bewilligungen)..where((b) => b.einnahmeId.equals(von)))
+        .write(BewilligungenCompanion(einnahmeId: Value(nach)));
+  }
 
   /// Alle Posten der [art] nach id samt ihren Betragsänderungen – direkt aus
   /// den Tabellen gelesen, damit es auch in einer Transaktion den Stand darin

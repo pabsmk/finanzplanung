@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show OrderingTerm, Value;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/kontoabgleiche_repository.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/abgleich_dialog.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
@@ -62,6 +64,37 @@ Future<List<KontoabgleichZeile>> _abgleiche(
           ..where((a) => a.kontoId.equals(konto))
           ..orderBy([(a) => OrderingTerm(expression: a.datum)]))
         .get()))!;
+
+/// Hält das Speichern und Löschen an, bis [frei] fertig ist.
+class _LangsameAbgleiche extends KontoabgleicheRepository {
+  _LangsameAbgleiche(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> speichern({
+    required int kontoId,
+    required DateTime datum,
+    required double kontostand,
+    String notiz = '',
+    int? bisherId,
+  }) async {
+    await frei.future;
+    await super.speichern(
+      kontoId: kontoId,
+      datum: datum,
+      kontostand: kontostand,
+      notiz: notiz,
+      bisherId: bisherId,
+    );
+  }
+
+  @override
+  Future<void> loeschen(int id) async {
+    await frei.future;
+    await super.loeschen(id);
+  }
+}
 
 double _oben(WidgetTester tester, Finder f) => tester.getTopLeft(f).dy;
 
@@ -133,6 +166,49 @@ void main() {
     expect((await tester.runAsync(() => db.select(db.buchungen).get()))!, hasLength(buchungen));
     await beendeApp(tester);
   });
+
+  for (final loeschen in [false, true]) {
+    testWidgets(
+        'ein beim ${loeschen ? 'Löschen' : 'Speichern'} geöffneter Kalender hält '
+        '${loeschen ? '„Abgleich bearbeiten“' : '„Kontostand abgleichen“'} nicht offen',
+        (tester) async {
+      final frei = Completer<void>();
+      final (db, k) = await starteBeispielhaushalt(tester, ueberschreiben: [
+        kontoabgleicheRepositoryProvider
+            .overrideWith((ref) => _LangsameAbgleiche(ref.watch(datenbankProvider), frei)),
+      ]);
+      final konto = loeschen ? k.giro : k.visa;
+      final vorher = await _abgleiche(tester, db, konto);
+      if (loeschen) {
+        await _oeffne(tester, AbgleichDialog(kontoId: konto, bisher: vorher.first));
+        await tester.tap(find.text('Löschen'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Löschen').last);
+        await tester.pumpAndSettle();
+      } else {
+        await _oeffne(tester, AbgleichDialog(kontoId: konto));
+        await _tippe(tester, 'Datum', '31.10.2026');
+        await _tippe(tester, 'Stand laut Bank', '-297,15');
+        await _speichern(tester);
+      }
+      await tester.tap(find.byTooltip('Kalender öffnen'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+
+      frei.complete();
+      await tester.pumpAndSettle();
+      // Offen legte „Speichern“ mit einem anderen Tag einen zweiten Abgleich an.
+      expect(tester.takeException(), isNull);
+      expect(find.byType(DatePickerDialog), findsNothing);
+      expect(find.byType(AbgleichDialog), findsNothing);
+      expect(find.byType(Scaffold), findsWidgets);
+      expect(
+        [for (final a in await _abgleiche(tester, db, konto)) a.datum],
+        loeschen ? [for (final a in vorher.skip(1)) a.datum] : [DateTime.utc(2026, 10, 31)],
+      );
+      await beendeApp(tester);
+    });
+  }
 
   testWidgets('Grenzen des Datums', (tester) async {
     final (db, k) = await starteBeispielhaushalt(tester);

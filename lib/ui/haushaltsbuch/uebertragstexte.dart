@@ -12,15 +12,19 @@ import 'package:intl/intl.dart';
 import '../../core/format.dart';
 import '../../data/buchungen_repository.dart'
     show
+        Buchungswirkung,
         buchungskategorieUmbuchung,
         buchungstypErstattung,
         buchungstypUmbuchungAbgang,
-        buchungstypUmbuchungZugang;
+        buchungstypUmbuchungZugang,
+        buchungswirkung;
 import '../../data/db/datenbank.dart' show StichwortZeile;
 import '../../data/vertraege_repository.dart' show zahlungsartVertrag;
 import '../../domain/kontoimport/kontoimport.dart' show Importziel;
 import '../../domain/kontoimport/uebertragswahl.dart';
 import '../../domain/kontoimport/zuordnung_konten.dart';
+import '../steuer/beleg_aus_zahlung.dart' show belegGeloestText;
+import '../steuer/steuer_anbieter.dart' show Belegquellen, Buchungsquelle;
 
 // ---------------------------------------------------------------------------
 // Importliste
@@ -272,6 +276,33 @@ String wirkungssatz(Uebertragslage lage, Wirkungszeile w) {
 String zahlungWirdUmbuchungSatz({required String vertrag, required String konto}) =>
     'Die Zahlung an „$vertrag“ wird zur Umbuchung auf „$konto“ – sie zählt nicht mehr als '
     'Ausgabe.';
+
+/// Der Satz unter der Wirkung, wenn die [aenderungen] eine Buchung oder Zahlung
+/// zur Umbuchung machen, zu der es einen Steuerbeleg gibt: Das Schreiben löst
+/// dessen Verbindung, der Beleg selbst zählt weiter. Null ohne solchen Beleg
+/// und ohne [quellen] – solange die Belege laden oder nicht lesbar sind.
+String? belegVerbindungText(List<Bewegungsaenderung> aenderungen, Belegquellen? quellen) {
+  if (quellen == null) return null;
+  final buchungen = <int>{};
+  final zahlungen = <int>{};
+  for (final a in aenderungen) {
+    switch (a.art) {
+      case Aenderungsart.zahlungZuUmbuchung:
+        zahlungen.add(a.seite.id);
+      case Aenderungsart.umstellen when buchungswirkung(a.typ!) == Buchungswirkung.neutral:
+        buchungen.add(a.seite.id);
+      default:
+        break;
+    }
+  }
+  // Gezählt sind die Belege, nicht die Buchungen: Zu einer kann es mehrere geben.
+  final zuZahlungen = quellen.zahlZuZahlungen(zahlungen);
+  final zuBuchungen = quellen.quelleZuBeleg.values
+      .where((q) => q is Buchungsquelle && buchungen.contains(q.id))
+      .length;
+  final text = belegGeloestText(zuBuchungen + zuZahlungen, zahlung: zuZahlungen > 0);
+  return text.isEmpty ? null : text;
+}
 
 /// Die Frage im Abschnitt „Übertrag“ bei gleichem Umsatz auf einem anderen
 /// Konto.

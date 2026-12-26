@@ -2,10 +2,12 @@
 // wird vollständig für sich gerechnet, das Jahr ist ihre Summe.
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
+import 'package:finanzplanung/domain/rente/rente.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/steuer/erklaerungsschaetzung.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
 import 'package:finanzplanung/domain/steuer/steuerschaetzung.dart';
+import 'package:finanzplanung/domain/steuer/vorauszahlungen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _p1 = Belegperson.person1;
@@ -56,6 +58,7 @@ Steuerschaetzung _rechne({
   double kapitalertraege = 0,
   double kapitalertragsteuer = 0,
   List<Steuerbeleg> belege = const [],
+  Ratenlage raten = Ratenlage.keine,
 }) =>
     Steuerschaetzung.berechne(
       haushalt: Haushaltsangaben(
@@ -69,6 +72,7 @@ Steuerschaetzung _rechne({
       person2: person2,
       belege: belege,
       parameter: _parameter,
+      raten: raten,
     );
 
 /// Zu versteuerndes Einkommen, Steuer laut Tarif und Ergebnis.
@@ -222,7 +226,13 @@ void main() {
       expect(s.sparerPauschbetrag, 1000);
       expect(
         s.verfallend,
-        (person: _p2, belege: 250, kapitalertraege: 1500, kapitalertragsteuer: 250),
+        (
+          person: _p2,
+          belege: 250,
+          kapitalertraege: 1500,
+          kapitalertragsteuer: 250,
+          vorauszahlungen: 0,
+        ),
       );
       expect(_jahreswerte(mit(Steuerform.einzeln)), _jahreswerte(s));
 
@@ -455,6 +465,88 @@ void main() {
     });
   });
 
+  group('Angabe zu Kindern', () {
+    Personenangaben rentner(bool? angabe) => Personenangaben(
+          elterneigenschaft: angabe,
+          geburtsdatum: DateTime.utc(1955, 6, 17),
+          rentenbeginn: DateTime.utc(2020, 1, 1),
+          bruttolohn: 48000,
+          lohnsteuer: 5950,
+          gesetzlicheRente: 1500,
+          rentenfreibetragBescheid: 3060,
+        );
+
+    test('„Nein“ mit zwei Kindern im Haushalt ändert nur den Pflegebeitrag', () {
+      for (final form in [Steuerform.zusammen, Steuerform.einzeln, Steuerform.allein]) {
+        Steuerschaetzung mit(bool? angabe) => _rechne(
+              form: form,
+              person1: rentner(angabe),
+              person2: _lohn2,
+              kinder: 2,
+              belege: [
+                _beleg('Kinderbetreuung', 7000),
+                _beleg('Schulgeld', 20000),
+                _beleg(_krankheit, 9000),
+              ],
+            );
+        final ohne = mit(null);
+        final nein = mit(false);
+        final grund = form.text;
+        expect(ohne.person1.pflegebeitragsgrund, Pflegebeitragsgrund.kinderImHaushalt);
+        expect(nein.person1.pflegebeitragsgrund, Pflegebeitragsgrund.kinderlosAngegeben);
+
+        // Zwölfmal 63 € statt 54 €: 108 € mehr abziehbar.
+        expect((ohne.person1.basisKvPv, nein.person1.basisKvPv), (2223, 2331), reason: grund);
+        expect(nein.sonderausgaben - ohne.sonderausgaben, closeTo(108, 1e-6), reason: grund);
+        expect(
+          ohne.zuVersteuerndesEinkommen - nein.zuVersteuerndesEinkommen,
+          closeTo(108, 1e-6),
+          reason: grund,
+        );
+
+        List<num> unberuehrt(Steuerschaetzung s) => [
+              s.person1.kinderbetreuung,
+              s.person2.kinderbetreuung,
+              s.person1.schulgeld,
+              s.person2.schulgeld,
+              s.person2.basisKvPv,
+              s.summeEinkuenfte,
+              s.zumutbareBelastung,
+              s.abziehbareBelastungen,
+              s.bereitsGezahlt,
+            ];
+        expect(unberuehrt(nein), unberuehrt(ohne), reason: grund);
+        expect(nein.person1.kinderbetreuung, greaterThan(0), reason: grund);
+        expect(nein.person1.schulgeld, greaterThan(0), reason: grund);
+        expect(nein.zumutbareBelastung, greaterThan(0), reason: grund);
+        expect(nein.abziehbareBelastungen, greaterThan(0), reason: grund);
+      }
+    });
+
+    test('jede Person rechnet mit ihrem eigenen Grund', () {
+      for (final form in [Steuerform.zusammen, Steuerform.einzeln]) {
+        final s = _rechne(form: form, person1: rentner(true), person2: rentner(null));
+        expect((s.person1.basisKvPv, s.person2.basisKvPv), (2223, 2331), reason: form.text);
+        expect(
+          (s.person1.pflegebeitragsgrund, s.person2.pflegebeitragsgrund),
+          (Pflegebeitragsgrund.kinderAngegeben, Pflegebeitragsgrund.kinderlosAngenommen),
+          reason: form.text,
+        );
+      }
+    });
+
+    test('Angabe und Geburtsdatum allein sind keine Angabe zum Jahr', () {
+      for (final angabe in [true, false]) {
+        final a = Personenangaben(
+          elterneigenschaft: angabe,
+          geburtsdatum: DateTime.utc(1955, 6, 17),
+        );
+        expect(a.hatIrgendeineAngabe(2026, hatBeleg: false), isFalse);
+        expect(a.traegtErklaerung(2026, hatWirksamenBeleg: false), isFalse);
+      }
+    });
+  });
+
   group('Welche Erklärung zählt', () {
     List<bool> zaehlt({
       Personenangaben person1 = const Personenangaben(),
@@ -532,22 +624,46 @@ void main() {
           person2: _lohn2,
           belege: [_beleg(_spende, 25.01), _beleg(_krankheit, 0.01)],
         ).verfallend,
-        (person: _p1, belege: 12.52, kapitalertraege: 0, kapitalertragsteuer: 0),
+        (
+          person: _p1,
+          belege: 12.52,
+          kapitalertraege: 0,
+          kapitalertragsteuer: 0,
+          vorauszahlungen: 0,
+        ),
       );
     });
 
     test('ohne Belege verfällt allein der Anteil an Kapitalerträgen und Steuer', () {
       expect(
         _rechne(person1: _lohn1, kapitalertraege: 1000, kapitalertragsteuer: 7).verfallend,
-        (person: _p2, belege: 0, kapitalertraege: 500, kapitalertragsteuer: 3.5),
+        (
+          person: _p2,
+          belege: 0,
+          kapitalertraege: 500,
+          kapitalertragsteuer: 3.5,
+          vorauszahlungen: 0,
+        ),
       );
       expect(
         _rechne(person1: _lohn1, kapitalertraege: 1000).verfallend,
-        (person: _p2, belege: 0, kapitalertraege: 500, kapitalertragsteuer: 0),
+        (
+          person: _p2,
+          belege: 0,
+          kapitalertraege: 500,
+          kapitalertragsteuer: 0,
+          vorauszahlungen: 0,
+        ),
       );
       expect(
         _rechne(person1: _lohn1, kapitalertragsteuer: 7).verfallend,
-        (person: _p2, belege: 0, kapitalertraege: 0, kapitalertragsteuer: 3.5),
+        (
+          person: _p2,
+          belege: 0,
+          kapitalertraege: 0,
+          kapitalertragsteuer: 3.5,
+          vorauszahlungen: 0,
+        ),
       );
     });
 
@@ -560,6 +676,326 @@ void main() {
       expect(s.kapitalertraege, 2000);
       expect(s.haushalt.kapitalertraege, 1800);
       expect(s.erklaerungVon(_p2)!.kapitalertraege, 0);
+    });
+  });
+
+  group('Vorauszahlungen', () {
+    const lohn = 60000.0;
+    final steuer = _rechne(
+      form: Steuerform.allein,
+      person1: const Personenangaben(bruttolohn: lohn),
+    ).steuerGesamt;
+
+    /// Wem nach dem Lohnabzug noch [rest] an Einkommensteuer fehlt.
+    Personenangaben schuldet(double rest) =>
+        Personenangaben(bruttolohn: lohn, lohnsteuer: steuer - rest);
+
+    var nummer = 0;
+    Vorauszahlung rate(
+      double einkommensteuer, {
+      Belegperson person = _gemeinsam,
+      double soli = 0,
+      double kirche = 0,
+      int monat = 3,
+      bool bezahlt = true,
+      DateTime? bezahltAm,
+    }) =>
+        Vorauszahlung(
+          id: ++nummer,
+          steuerjahr: 2026,
+          person: person,
+          faelligAm: DateTime.utc(2026, monat, 10),
+          betraege: (einkommensteuer: einkommensteuer, soli: soli, kirchensteuer: kirche),
+          bezahltAm: bezahltAm ?? (bezahlt ? DateTime.utc(2026, monat, 9) : null),
+        );
+
+    Steuerschaetzung mit(
+      List<Vorauszahlung> raten, {
+      Steuerform form = Steuerform.einzeln,
+      Personenangaben person1 = const Personenangaben(),
+      Personenangaben person2 = const Personenangaben(),
+      DateTime? am,
+    }) =>
+        _rechne(
+          form: form,
+          person1: person1,
+          person2: person2,
+          raten: ratenlage(
+            raten,
+            jahr: 2026,
+            formVon: (_) => form,
+            stichtag: am ?? DateTime.utc(2026, 7, 1),
+          ),
+        );
+
+    List<double> angerechnet(Steuerschaetzung s) =>
+        [for (final e in s.erklaerungen) e.vorauszahlungen.summe];
+    List<double> ergebnisse(Steuerschaetzung s) =>
+        [for (final e in s.erklaerungen) e.erstattung];
+
+    test('eine Erklärung: gezahlte und geplante Raten kommen zum Lohnabzug', () {
+      final person1 = schuldet(1300);
+      final raten = [
+        for (final monat in [3, 6, 9, 12])
+          rate(275, person: _p1, monat: monat, bezahlt: monat < 9),
+      ];
+      final s = mit(raten, form: Steuerform.allein, person1: person1);
+      expect((s.vorauszahlungen, s.vorauszahlungenGeplant), (1100, 550));
+      expect(s.lohnabzug, person1.lohnsteuer);
+      expect(s.bereitsGezahlt, person1.lohnsteuer + 1100);
+      expect(s.erstattung, -200);
+      expect(s.raten.passend, raten);
+
+      // Nach dem Jahresende zählt nur noch, was bezahlt ist.
+      final danach =
+          mit(raten, form: Steuerform.allein, person1: person1, am: DateTime.utc(2027, 1, 1));
+      expect((danach.vorauszahlungen, danach.vorauszahlungenGeplant), (550, 0));
+      expect(danach.erstattung, -750);
+    });
+
+    test('welche Rate bei welcher Form wo zählt', () {
+      final raten = [rate(400), rate(300, person: _p1), rate(200, person: _p2)];
+      for (final (form, anteile) in [
+        (Steuerform.zusammen, [900.0]),
+        (Steuerform.einzeln, [500.0, 400.0]),
+        (Steuerform.unverheiratet, [300.0, 200.0]),
+        (Steuerform.allein, [700.0]),
+      ]) {
+        final s = mit(raten, form: form, person1: schuldet(0), person2: schuldet(0));
+        expect(angerechnet(s), anteile, reason: form.text);
+        expect(s.vorauszahlungen, anteile.reduce((a, b) => a + b), reason: form.text);
+      }
+    });
+
+    test('eine gemeinsame Rate deckt zuerst, was jede Person schuldet', () {
+      final reicht = mit([rate(10000)], person1: schuldet(5000), person2: schuldet(3000));
+      expect(angerechnet(reicht), [6000, 4000]);
+      expect(ergebnisse(reicht), [1000, 1000]);
+      final zuWenig = mit([rate(10000)], person1: schuldet(8000), person2: schuldet(4000));
+      expect(angerechnet(zuWenig), [6000, 4000]);
+      expect(ergebnisse(zuWenig), [-2000, 0]);
+      expect(zuWenig.erstattung, -2000);
+    });
+
+    test('eigene Raten zählen bei ihrer Person und senken deren Restschuld', () {
+      final s = mit(
+        [rate(1000, person: _p1), rate(3000)],
+        person1: schuldet(3000),
+        person2: schuldet(1000),
+      );
+      // Es fehlen 2.000 € und 1.000 €; die gemeinsame Rate deckt beides genau.
+      expect(angerechnet(s), [3000, 1000]);
+      expect(ergebnisse(s), [0, 0]);
+      final geplant = mit(
+        [rate(1000, person: _p1, monat: 9, bezahlt: false), rate(3000)],
+        person1: schuldet(3000),
+        person2: schuldet(1000),
+      );
+      expect(angerechnet(geplant), [3000, 1000]);
+      expect(geplant.erklaerungen.first.vorauszahlungen.davonGeplant, 1000);
+    });
+
+    test('Restschuld und gemeinsame Raten: jede Steuerart für sich', () {
+      // Einbehaltene Lohnsteuer und Soli ändern das Einkommen nicht, einbehaltene
+      // Kirchensteuer schon; die steht deshalb fest.
+      Personenangaben angaben(double brutto, double kirche, {double est = 0, double soli = 0}) =>
+          Personenangaben(
+            kirchenmitglied: true,
+            bruttolohn: brutto,
+            lohnsteuer: est,
+            solidaritaetszuschlag: soli,
+            kirchensteuer: kirche,
+          );
+      final [a, b] =
+          mit(const [], person1: angaben(200000, 3000), person2: angaben(120000, 1000))
+              .erklaerungen;
+      final person1 = angaben(200000, 3000,
+          est: a.festzusetzendeSteuer - 8000, soli: a.solidaritaetszuschlag - 400);
+      final person2 = angaben(120000, 1000,
+          est: b.festzusetzendeSteuer - 3000, soli: b.solidaritaetszuschlag - 100);
+      final kirche1 = summeAufCent([a.kirchensteuer, -3000]);
+      final kirche2 = summeAufCent([b.kirchensteuer, -1000]);
+      expect(kirche1, greaterThan(1000));
+      expect(kirche2, inExclusiveRange(1000, kirche1));
+
+      final [ohne1, ohne2] = mit(const [], person1: person1, person2: person2).erklaerungen;
+      expect(ohne1.restschuld(keineSteuerbetraege),
+          (einkommensteuer: 8000, soli: 400, kirchensteuer: kirche1));
+      expect(ohne2.restschuld(keineSteuerbetraege),
+          (einkommensteuer: 3000, soli: 100, kirchensteuer: kirche2));
+
+      // Bezahlt erst im Folgejahr, damit die Kirchensteuer 2026 nichts absetzt.
+      final spaeter = DateTime.utc(2027, 1, 5);
+      final s = mit(
+        [
+          rate(1000, soli: 50, kirche: 200, person: _p1, bezahltAm: spaeter),
+          rate(12000,
+              soli: 600,
+              kirche: summeAufCent([kirche1, -200, kirche2, 500]),
+              bezahltAm: spaeter),
+        ],
+        person1: person1,
+        person2: person2,
+        am: DateTime.utc(2027, 2, 1),
+      );
+      // Es fehlen noch 7.000/3.000, 350/100 und kirche1 - 200/kirche2; der
+      // Überschuss von 2.000, 150 und 500 geht je zur Hälfte an beide.
+      expect([for (final e in s.erklaerungen) e.vorauszahlungen.gezahlt], [
+        (
+          einkommensteuer: 9000.0,
+          soli: 475.0,
+          kirchensteuer: summeAufCent([kirche1, 250]),
+        ),
+        (
+          einkommensteuer: 4000.0,
+          soli: 175.0,
+          kirchensteuer: summeAufCent([kirche2, 250]),
+        ),
+      ]);
+      expect(ergebnisse(s), [closeTo(1325, 1e-6), closeTo(1325, 1e-6)]);
+    });
+
+    test('die Restschuld wird nie negativ', () {
+      final e = mit(const [], person1: schuldet(6000)).erklaerungen.first;
+      Steuerbetraege nach(double est, [double kirche = 0]) =>
+          e.restschuld((einkommensteuer: est, soli: 0, kirchensteuer: kirche));
+      expect(nach(1000), (einkommensteuer: 5000, soli: 0, kirchensteuer: 0));
+      expect(nach(1000, 300), (einkommensteuer: 5000, soli: 0, kirchensteuer: 0));
+      expect(nach(7000), keineSteuerbetraege);
+      expect(nach(0.004).einkommensteuer, 6000);
+    });
+
+    test('eine eigene Rate trägt die Erklärung, eine gemeinsame nicht', () {
+      List<bool> zaehlt(List<Vorauszahlung> raten, {DateTime? am}) => [
+            for (final e in mit(raten, person1: schuldet(0), am: am).erklaerungen) e.zaehlt,
+          ];
+      expect(zaehlt([rate(500)]), [true, false]);
+      expect(zaehlt([rate(500, person: _p2)]), [true, true]);
+      expect(zaehlt([rate(0, person: _p2)]), [true, false]);
+      final offen = [rate(500, person: _p2, monat: 12, bezahlt: false)];
+      expect(zaehlt(offen), [true, true]);
+      expect(zaehlt(offen, am: DateTime.utc(2027, 1, 1)), [true, false]);
+      // Tragen beide nichts Eigenes, zählen beide und die Rate ganz.
+      final leer = mit([rate(500)]);
+      expect([for (final e in leer.erklaerungen) e.zaehlt], [true, true]);
+      expect((leer.vorauszahlungen, leer.erstattung, leer.verfallend), (500, 500, null));
+    });
+
+    test('der Anteil einer Erklärung, die nicht zählt, verfällt', () {
+      final s = mit([rate(10000)], person1: schuldet(4000));
+      expect(angerechnet(s), [7000, 3000]);
+      expect((s.vorauszahlungen, s.erstattung), (7000, 3000));
+      expect(s.verfallend, (
+        person: _p2,
+        belege: 0,
+        kapitalertraege: 0,
+        kapitalertragsteuer: 0,
+        vorauszahlungen: 3000,
+      ));
+    });
+
+    test('unverheiratet zählt eine gemeinsame Rate nirgends', () {
+      final raten = [rate(1000)];
+      final s = mit(raten, form: Steuerform.unverheiratet, person1: schuldet(0));
+      expect((s.vorauszahlungen, s.erstattung, s.verfallend), (0, 0, null));
+      expect(s.raten.unpassend, raten);
+    });
+
+    test('eine Person: Eine Rate von Person 2 zählt nicht und gilt nicht als Angabe', () {
+      final s = mit(
+        [rate(1000, person: _p2, kirche: 90)],
+        form: Steuerform.allein,
+        person1: schuldet(0),
+      );
+      expect((s.vorauszahlungen, s.erstattung), (0, 0));
+      expect(s.person2Uebergangen, isFalse);
+      expect(s.raten.unpassend, hasLength(1));
+      expect(s.person1.kirchensteuerAusRaten, keinKirchensteueranteil);
+    });
+
+    test('ihre Kirchensteuer zählt als Sonderausgabe erst über dem Pauschbetrag', () {
+      Steuerschaetzung s(double kirche) => mit(
+            [rate(0, person: _p1, kirche: kirche)],
+            form: Steuerform.allein,
+            person1: schuldet(0),
+          );
+      final ohne = mit(const [], form: Steuerform.allein, person1: schuldet(0));
+      expect(ohne.person1.uebrigeSonderausgaben, 36);
+      final wenig = s(20);
+      expect((wenig.person1.kirchensteuerGezahlt, wenig.person1.uebrigeSonderausgaben), (20, 36));
+      expect(wenig.zuVersteuerndesEinkommen, ohne.zuVersteuerndesEinkommen);
+      final mehr = s(80);
+      expect((mehr.person1.kirchensteuerGezahlt, mehr.person1.uebrigeSonderausgaben), (80, 80));
+      expect(ohne.zuVersteuerndesEinkommen - mehr.zuVersteuerndesEinkommen, 44);
+    });
+
+    test('jede Person setzt ihre eigene Kirchensteuer aus Raten ab', () {
+      Steuerschaetzung s(Steuerform form, List<Vorauszahlung> raten) =>
+          mit(raten, form: form, person1: schuldet(0), person2: schuldet(0));
+      (double, double) gezahlt(Steuerform form, List<Vorauszahlung> raten) {
+        final e = s(form, raten);
+        return (e.person1.kirchensteuerGezahlt, e.person2.kirchensteuerGezahlt);
+      }
+
+      const einzeln = Steuerform.einzeln;
+      const zusammen = Steuerform.zusammen;
+      expect(gezahlt(einzeln, [rate(0, kirche: 900.01)]), (450.01, 450));
+      expect(gezahlt(zusammen, [rate(0, kirche: 80)]), (40, 40));
+      for (final form in [einzeln, Steuerform.unverheiratet, zusammen]) {
+        expect(gezahlt(form, [rate(0, person: _p2, kirche: 80)]), (0, 80), reason: form.text);
+      }
+
+      final beide = [rate(0, kirche: 80.01), rate(0, person: _p2, kirche: 20)];
+      expect(gezahlt(einzeln, beide), (40.01, 60));
+      final (z1, z2) = gezahlt(zusammen, beide);
+      expect([z1, z2], [closeTo(40.005, 1e-9), closeTo(60.005, 1e-9)]);
+
+      // Über dem Pauschbetrag von 36 € senkt sie das Einkommen ihrer Erklärung.
+      final [ohne1, ohne2] = s(einzeln, const []).erklaerungen;
+      final [mit1, mit2] = s(einzeln, beide).erklaerungen;
+      expect(ohne1.zuVersteuerndesEinkommen - mit1.zuVersteuerndesEinkommen, closeTo(4.01, 1e-6));
+      expect(ohne2.zuVersteuerndesEinkommen - mit2.zuVersteuerndesEinkommen, closeTo(24, 1e-6));
+    });
+
+    test('gezahlte Kirchensteuer: vom Lohn, aus bezahlten und geplanten Raten', () {
+      final raten = [
+        for (final monat in [3, 6, 9, 12])
+          rate(250, person: _p1, kirche: 20, monat: monat, bezahlt: monat < 9),
+      ];
+      Personenergebnis person(DateTime am) => mit(
+            raten,
+            form: Steuerform.allein,
+            person1: const Personenangaben(bruttolohn: lohn, kirchensteuer: 300),
+            am: am,
+          ).person1;
+      final sommer = person(DateTime.utc(2026, 7, 1));
+      expect(sommer.kirchensteuerGezahlt, 380);
+      expect(sommer.kirchensteuerAusRaten, (gezahlt: 40, geplant: 40));
+      // Der Abzug vom Lohn bleibt, wie er ist.
+      expect(sommer.bereitsGezahlt, 300);
+      final danach = person(DateTime.utc(2027, 1, 1));
+      expect(danach.kirchensteuerGezahlt, 340);
+      expect(danach.kirchensteuerAusRaten, (gezahlt: 40, geplant: 0));
+    });
+
+    test('die Anrechnung ändert weder das zu versteuernde Einkommen noch die Steuer', () {
+      for (final form in Steuerform.values) {
+        Steuerschaetzung s(List<Vorauszahlung> raten) =>
+            mit(raten, form: form, person1: _lohn1, person2: _lohn2);
+        List<Object> bild(Steuerschaetzung s) => [
+              for (final e in s.erklaerungen)
+                (e.zuVersteuerndesEinkommen, e.steuerGesamt, e.lohnabzug, e.ergebnisKapital),
+            ];
+        final ohne = s(const []);
+        final mitRaten = s([rate(800.01), rate(333.33, person: _p1), rate(70, person: _p2)]);
+        expect(bild(mitRaten), bild(ohne), reason: form.text);
+        expect(
+          mitRaten.erstattung - ohne.erstattung,
+          closeTo(mitRaten.vorauszahlungen, 1e-6),
+          reason: form.text,
+        );
+        expect(mitRaten.vorauszahlungen, greaterThan(0), reason: form.text);
+      }
     });
   });
 

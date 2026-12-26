@@ -5,10 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../domain/rente/rentenplanung.dart';
+import '../design/tokens.dart';
+import '../jahresplan/posten_bezahlt_dialog.dart' show postenfehlerInsBild;
 import '../steuer/steuer_anbieter.dart';
 import '../widgets/betragsfeld.dart';
 import '../widgets/dialograhmen.dart';
+import '../widgets/formularpruefung.dart';
 import '../widgets/formularzeile.dart';
+import '../widgets/hinweisband.dart';
+import '../widgets/status_chip.dart';
 
 /// Längste Rentendauer und höchste Rendite, die der Dialog annimmt.
 const _maxRentendauer = 60;
@@ -55,7 +60,11 @@ class _VersorgungslueckeDialogState extends ConsumerState<VersorgungslueckeDialo
   late final _angespart = _betrag(widget.eingaben.angespart);
   late final _dauer = TextEditingController(text: '${widget.eingaben.rentendauerJahre}');
   late final _rendite = TextEditingController(text: zahlKurz(widget.eingaben.rendite * 100));
+  final _fehlerstelle = GlobalKey();
   bool _speichert = false;
+
+  /// Warum der letzte Versuch zu speichern gescheitert ist.
+  String? _fehler;
 
   /// Ein Betrag als Feldinhalt; 0 bleibt leer.
   static TextEditingController _betrag(double wert) =>
@@ -70,16 +79,27 @@ class _VersorgungslueckeDialogState extends ConsumerState<VersorgungslueckeDialo
   }
 
   Future<void> _speichern() async {
-    if (!_formular.currentState!.validate()) return;
+    if (_fehler != null) setState(() => _fehler = null);
+    if (!formularGueltig(_formular)) return;
     setState(() => _speichert = true);
-    // Nur die Annahmen: Die Renten derselben Zeile bleiben, wie sie sind.
-    await ref.read(steuerRepositoryProvider).speichereRentenangaben(RentenangabenCompanion(
-          person: Value(widget.person),
-          wunscheinkommen: Value(Betragsfeld.wert(_wunsch) ?? 0),
-          rentendauerJahre: Value(int.parse(_dauer.text.trim())),
-          rendite: Value(zahlAusText(_rendite.text)! / 100),
-          angespart: Value(zahlAusText(_angespart.text) ?? 0),
-        ));
+    try {
+      // Nur die Annahmen: Die Renten derselben Zeile bleiben, wie sie sind.
+      await ref.read(steuerRepositoryProvider).speichereRentenangaben(RentenangabenCompanion(
+            person: Value(widget.person),
+            wunscheinkommen: Value(Betragsfeld.wert(_wunsch) ?? 0),
+            rentendauerJahre: Value(int.parse(_dauer.text.trim())),
+            rendite: Value(zahlAusText(_rendite.text)! / 100),
+            angespart: Value(zahlAusText(_angespart.text) ?? 0),
+          ));
+    } catch (fehler) {
+      if (!mounted) return;
+      setState(() {
+        _speichert = false;
+        _fehler = 'Das ließ sich nicht speichern. (${fehlerKurz(fehler)})';
+      });
+      postenfehlerInsBild(_fehlerstelle);
+      return;
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -146,6 +166,12 @@ class _VersorgungslueckeDialogState extends ConsumerState<VersorgungslueckeDialo
             },
           ),
         ]),
+        if (_fehler case final fehler?)
+          Padding(
+            key: _fehlerstelle,
+            padding: const EdgeInsets.only(bottom: Mass.abstand20),
+            child: Hinweisband(typ: StatusTyp.kritisch, text: fehler),
+          ),
       ],
     );
   }

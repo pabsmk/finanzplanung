@@ -23,11 +23,14 @@ import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_screen.dart';
+import 'package:finanzplanung/ui/steuer/vorauszahlungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/termine/terminstatus.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/zuschuesse/bewilligungen_anbieter.dart';
+import 'package:finanzplanung/ui/zuschuesse/zuschuesse_screen.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -135,6 +138,7 @@ DashboardDaten _mitSteuer(
       steuer: steuer,
       rente: d.rente,
       zuschuesse: d.zuschuesse,
+      zuschuesseNurJahr: d.zuschuesseNurJahr,
       szenario: d.szenario,
       versicherungenFehlend: d.versicherungenFehlend,
       importOhneKategorie: d.importOhneKategorie,
@@ -928,6 +932,79 @@ void main() {
       await beendeApp(tester);
     });
 
+    group('Vorauszahlung und Weiterantrag', () {
+      Future<void> daten(AppDatenbank db) async {
+        await _gehaltUndMiete(db);
+        await db.setzeEinstellung(Einstellung.steuerjahr, '2026');
+        await db.into(db.steuervorauszahlungen).insert(SteuervorauszahlungenCompanion.insert(
+              steuerjahr: 2027,
+              person: 'Gemeinsam',
+              faelligAm: DateTime.utc(2027, 3, 10),
+              einkommensteuer: const Value(275),
+            ));
+        await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+              art: 'wohngeld',
+              von: Value(DateTime.utc(2027, 1, 1)),
+              bis: Value(DateTime.utc(2027, 6, 30)),
+            ));
+      }
+
+      final rate = 'Steuervorauszahlung 2027 (${euro(275)})';
+      const antrag = 'Weiterantrag Wohngeld – bewilligt bis 30.06.2027';
+      DateTime uhr() => DateTime(2027, 3, 15, 8);
+      final aufDerKarte = find.byType(Terminkarte);
+      Finder zeile(String text) => find.descendant(of: aufDerKarte, matching: find.text(text));
+
+      testWidgets('beide stehen auf der Karte und führen in ihr Modul', (tester) async {
+        final db = await starteApp(tester, uhr: uhr, vorbereiten: daten);
+        expect(_terminzeilen(tester), [
+          (rate, 'Überfällig', StatusTyp.kritisch, 'vor 5 Tagen'),
+          (antrag, 'in 47 Tagen', StatusTyp.info, 'Bald'),
+        ]);
+
+        await _tippe(tester, zeile(rate));
+        expect(find.byType(SteuerScreen), findsOneWidget);
+        expect(await tester.runAsync(() => db.einstellung(Einstellung.steuerjahr)), '2027');
+
+        await _tippe(tester, find.text('Dashboard'));
+        await _tippe(tester, zeile(antrag));
+        expect(find.byType(ZuschuesseScreen), findsOneWidget);
+        await beendeApp(tester);
+      });
+
+      testWidgets('eine überfällige Rate bringt keine Zeile unter „Hinweise“', (tester) async {
+        List<String> hinweise() => [
+              for (final t in tester.widgetList<Text>(
+                find.descendant(of: dashboardKarte('Hinweise'), matching: find.byType(Text)),
+              ))
+                t.data!,
+            ];
+        final db = await starteApp(tester, uhr: uhr, vorbereiten: daten);
+        await klappeHinweiseAuf(tester);
+        expect(zeile(rate), findsOneWidget);
+        final mit = hinweise();
+        expect(mit.where((t) => t.contains('orauszahlung')), isEmpty);
+
+        await tester.runAsync(() => db.delete(db.steuervorauszahlungen).go());
+        await tester.pumpAndSettle();
+        expect(zeile(rate), findsNothing);
+        expect(hinweise(), mit);
+        await beendeApp(tester);
+      });
+
+      testWidgets('lassen sich die Raten nicht lesen, fehlen nur sie, ohne Band', (tester) async {
+        await starteApp(tester, uhr: uhr, vorbereiten: daten, ueberschreiben: [
+          vorauszahlungenProvider.overrideWith((ref) => Stream.error(StateError('gesperrt'))),
+        ]);
+        expect(find.byType(KpiKarte), findsNWidgets(4));
+        expect(dashboardKarte('Hinweise'), findsOneWidget);
+        expect(zeile(rate), findsNothing);
+        expect(zeile(antrag), findsOneWidget);
+        expect(find.textContaining('ließen sich nicht lesen'), findsNothing);
+        await beendeApp(tester);
+      });
+    });
+
     testWidgets('mit der Tastatur: Tab bis „Alle Termine“, Eingabe öffnet die Terminliste',
         (tester) async {
       await starteApp(tester, vorbereiten: ladeMappe);
@@ -1007,8 +1084,10 @@ void main() {
       final text = tester.widget<Text>(find.text(lang.trim()));
       expect(text.maxLines, 1);
       expect(text.overflow, TextOverflow.ellipsis);
-      expect(find.byTooltip(lang.trim()), findsOneWidget);
-      expect(find.byTooltip('TÜV'), findsNothing);
+      expect(tooltipMit(lang.trim()), findsOneWidget);
+      expect(tooltipMit('TÜV'), findsNothing);
+      // Vorgelesen wird sie schon ganz, nicht noch einmal als Tooltip.
+      expect(vorgeleseneTooltips(tester), isNot(contains(contains(lang.trim()))));
       await beendeApp(tester);
     });
 
@@ -1169,6 +1248,88 @@ void main() {
     expect(find.text('Wohnen'), findsOneWidget);
     expect(find.text(prozent(1)), findsOneWidget);
     await beendeApp(tester);
+  });
+
+  group('Hinweis „Zuschüsse: zusätzlich möglich pro Monat“', () {
+    const zeile = 'Zuschüsse: zusätzlich möglich pro Monat';
+
+    /// Eine Person ohne Miete und Kinder; mit einem Beleg ist die Riester-Zulage
+    /// schon genutzt.
+    Future<void> Function(AppDatenbank) haushalt(double lohn, {bool riester = true}) =>
+        (db) async {
+          await _gehaltUndMiete(db);
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+          await db.setzeEinstellung(Einstellung.haushaltsform, 'allein');
+          if (lohn > 0) {
+            await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                  steuerjahr: 2026,
+                  person: 'Person 1',
+                  bruttolohn: Value(lohn),
+                ));
+          }
+          if (riester) {
+            await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+                  datum: DateTime.utc(2025, 3, 1),
+                  beschreibung: 'Vertrag',
+                  steuerkategorie: 'Riester-Beiträge',
+                  betrag: 60,
+                ));
+          }
+        };
+
+    for (final (fall, vorbereiten, typ, text) in [
+      ('ein Betrag im Monat', haushalt(45000, riester: false), StatusTyp.info, euro(175 / 12)),
+      ('nur ein Betrag im Jahr', haushalt(38500), StatusTyp.info, 'nur als Jahresbetrag'),
+      ('nichts', haushalt(45000), StatusTyp.neutral, 'nichts'),
+    ]) {
+      testWidgets(fall, (tester) async {
+        await starteApp(tester, vorbereiten: vorbereiten);
+        await klappeHinweiseAuf(tester);
+        final chip = _hinweischip(tester, zeile);
+        expect((chip.typ, chip.text), (typ, text));
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ohne Einkommen keine Zeile', (tester) async {
+      await starteApp(tester, vorbereiten: haushalt(0));
+      await klappeHinweiseAuf(tester);
+      expect(find.text(zeile), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('lassen sich die Bewilligungen nicht lesen, fehlt nur diese Zeile',
+        (tester) async {
+      await starteApp(tester, vorbereiten: haushalt(38500), ueberschreiben: [
+        bewilligungenProvider.overrideWith((ref) => Stream.error(StateError('gesperrt'))),
+      ]);
+      await klappeHinweiseAuf(tester);
+      expect(find.text(zeile), findsNothing);
+      expect(find.text('Szenarien: Saldo pro Monat im schwächsten Fall'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('was bewilligt ist, zählt nicht mehr', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await haushalt(18000)(db);
+        await db.into(db.zuschussangaben).insert(const ZuschussangabenCompanion(
+              id: Value(1),
+              mietenstufe: Value('IV'),
+              erwachsene: Value(1),
+              bruttokaltmiete: Value(550),
+            ));
+        await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+              art: 'wohngeld',
+              von: Value(DateTime.utc(2026, 1, 1)),
+              bis: Value(DateTime.utc(2026, 12, 31)),
+              betragMonat: const Value(180),
+            ));
+      });
+      await klappeHinweiseAuf(tester);
+      // Es bleibt die Wohnungsbauprämie.
+      expect(_hinweischip(tester, zeile).text, euro(70 / 12));
+      await beendeApp(tester);
+    });
   });
 
   group('Fassungen der Karte „Hinweise“', () {
@@ -1814,12 +1975,13 @@ void main() {
         expect(tester.takeException(), isNull, reason: '$breite');
         // Der gekürzte Text steht ganz im Tooltip, der andere braucht keinen.
         expect(
-          find.byTooltip('Steuererklärung 2026 von $lang: Abgabepflicht prüfen'),
+          tooltipMit('Steuererklärung 2026 von $lang: Abgabepflicht prüfen'),
           findsOneWidget,
           reason: '$breite',
         );
+        expect(vorgeleseneTooltips(tester), isNot(contains(contains(lang))), reason: '$breite');
       }
-      expect(find.byTooltip('Steuererklärung 2026: Frist abgelaufen'), findsNothing);
+      expect(tooltipMit('Steuererklärung 2026: Frist abgelaufen'), findsNothing);
       await beendeApp(tester);
     });
 

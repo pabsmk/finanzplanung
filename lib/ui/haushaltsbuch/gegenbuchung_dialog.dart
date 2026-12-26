@@ -20,6 +20,7 @@ import '../../domain/kontoimport/stichwortkaestchen.dart';
 import '../../domain/kontoimport/uebertragswahl.dart';
 import '../../domain/kontoimport/zuordnung_konten.dart';
 import '../design/tokens.dart';
+import '../steuer/steuer_anbieter.dart' show Belegquellen, belegquellenProvider;
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/hinweisband.dart';
@@ -33,7 +34,7 @@ import 'kaestchentexte.dart';
 import 'konten_anbieter.dart';
 import 'kontoimport_anbieter.dart';
 import 'uebertrag_abschnitt.dart' show Kaestchenzeile;
-import 'uebertragstexte.dart' show kategorieWaehlenText;
+import 'uebertragstexte.dart' show belegVerbindungText, kategorieWaehlenText;
 
 /// Einzug eines Satzes, der bündig mit den Titeln der Wege stehen soll:
 /// Optionsfeld (40) und sein Abstand (16).
@@ -127,6 +128,9 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
     final einordnung = ref.watch(einordnungProvider);
     final ausgaben = ref.watch(listenwerteProvider(Listen.kategorienAusgaben));
     final konten = ref.watch(kontenProvider);
+    // Nur für den Satz zu einem Steuerbeleg und deshalb nicht bei den Quellen:
+    // Laden die Belege oder sind sie nicht lesbar, geht der Dialog trotzdem.
+    final belege = ref.watch(belegquellenProvider);
     final quellen = <AsyncValue<Object?>>[quelle, einordnung, ausgaben, konten];
     for (final q in quellen) {
       if (q.hasError) {
@@ -157,6 +161,7 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
       gk: gk,
       alle: einordnung.requireValue,
       ausgaben: ausgaben.requireValue,
+      belege: belege.isLoading || belege.hasError ? null : belege.value,
       laedt: laedt,
     );
   }
@@ -198,6 +203,7 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
     required Fehlkonto gk,
     required Map<int, Zuordnung> alle,
     required List<String> ausgaben,
+    required Belegquellen? belege,
     required bool laedt,
   }) {
     final text = Theme.of(context).textTheme;
@@ -339,6 +345,7 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
     final s = fragtVerbinden && _sparrateVerbinden == true;
     final aenderungen =
         bereit ? verbindenWirkung(lage, b.id, n, sparrate: s) : const <Bewegungsaenderung>[];
+    final belegtext = belegVerbindungText(aenderungen, belege);
     Kaestchenangebot? kaestchen;
     if (bereit) {
       final ausgabe = n.art == Knotenart.buchung &&
@@ -405,7 +412,7 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
       }
       if (!mounted) return;
       final boten = ScaffoldMessenger.of(context);
-      Navigator.of(context).pop(Gegenbuchungsergebnis.uebernommen);
+      schliesseDialog(context, Gegenbuchungsergebnis.uebernommen);
       boten.showSnackBar(SnackBar(content: Text(meldung)));
     }
 
@@ -583,6 +590,10 @@ class _GegenbuchungFehltDialogState extends ConsumerState<GegenbuchungFehltDialo
             verbindenWirkungstext(lage, aenderungen, buchungId: b.id, bewegung: n, sparrate: s),
             style: klein,
           ),
+          if (belegtext != null) ...[
+            const SizedBox(height: Mass.abstand4),
+            Text(belegtext, style: klein),
+          ],
           if (kaestchen != null) ...[
             const SizedBox(height: Mass.abstand8),
             Kaestchenzeile(

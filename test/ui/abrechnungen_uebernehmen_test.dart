@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show OrderingTerm, Value;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/abrechnungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/jahresabschluss/abrechnungen_uebernehmen_dialog.dart';
@@ -95,6 +97,21 @@ Future<void> _mitIst(AppDatenbank db) async {
     ),
   ]) {
     await db.into(db.abrechnungen).insert(a);
+  }
+}
+
+/// Trägt ein wie das echte Repository und kehrt erst zurück, wenn [frei]
+/// erfüllt ist.
+class _LangsamesRepository extends AbrechnungenRepository {
+  _LangsamesRepository(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<int> uebernehmen(List<AbrechnungenCompanion> neue) async {
+    final anzahl = await super.uebernehmen(neue);
+    await frei.future;
+    return anzahl;
   }
 }
 
@@ -290,6 +307,71 @@ void main() {
     await tester.tap(_kaestchen(_stromZeile));
     await tester.pump();
     expect(find.text('Betrag angeben, z. B. 180,00'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('bei vielen Posten rollt „Übernehmen“ zum obersten Fehler, Ankreuzen rollt nicht',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: (db) async {
+      await db.delete(db.abrechnungen).go();
+      for (var i = 1; i <= 20; i++) {
+        await db.into(db.abrechnungen).insert(
+              _abrechnung('Posten $i', DateTime.utc(2026, 5, i), -10.0 * i),
+            );
+      }
+    });
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+    await _oeffnen(tester);
+    final vorher = await _alle(tester, db);
+    String zeile(int tag) {
+      final t = '$tag'.padLeft(2, '0');
+      return '$t.05.2026 → $t.05.2027 · Nachzahlung';
+    }
+
+    for (final tag in [1, 8]) {
+      await tester.ensureVisible(_kaestchen(zeile(tag)));
+      await tester.pumpAndSettle();
+      if (!tester.widget<Checkbox>(_kaestchen(zeile(tag))).value!) {
+        await tester.tap(_kaestchen(zeile(tag)));
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(_betrag(zeile(tag)), '');
+      await tester.pumpAndSettle();
+    }
+    final inhalt = find
+        .descendant(of: find.byType(Dialog), matching: find.byType(SingleChildScrollView))
+        .first;
+    final rollen = tester
+        .state<ScrollableState>(
+          find.descendant(of: inhalt, matching: find.byType(Scrollable)).first,
+        )
+        .position;
+    await tester.ensureVisible(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(_betrag(zeile(1))).bottom, lessThan(tester.getRect(inhalt).top));
+    await tester.tap(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+
+    final fehler = find.text('Betrag angeben, z. B. 180,00');
+    expect(fehler, findsNWidgets(2));
+    final sichtbar = tester.getRect(inhalt);
+    expect(tester.getRect(_betrag(zeile(1))).top, greaterThanOrEqualTo(sichtbar.top));
+    expect(tester.getRect(fehler.first).bottom, lessThanOrEqualTo(sichtbar.bottom));
+    expect(await _alle(tester, db), vorher);
+
+    // Weiter unten ab- und wieder ankreuzen: Oben fehlt noch ein Betrag, doch der Dialog bleibt
+    // stehen. Mit der Zeile davor am oberen Rand liegt das Kästchen frei.
+    await tester.ensureVisible(_kaestchen(zeile(7)));
+    await tester.pumpAndSettle();
+    final stand = rollen.pixels;
+    expect(stand, greaterThan(0));
+    for (final anzahl in [1, 2]) {
+      await tester.tap(_kaestchen(zeile(8)));
+      await tester.pumpAndSettle();
+      expect(fehler, findsNWidgets(anzahl));
+      expect(rollen.pixels, stand);
+    }
     await beendeApp(tester);
   });
 
@@ -594,6 +676,71 @@ void main() {
       findsOneWidget,
     );
     expect(await _alle(tester, db), vorher);
+    await beendeApp(tester);
+  });
+
+  testWidgets('scheitert erst das Schließen, heißt es nicht „es wurde nichts geändert“',
+      (tester) async {
+    final db = await starteApp(tester, vorbereiten: _vorschlaege);
+    await _oeffnen(tester);
+    final vorher = (await _alle(tester, db)).length;
+    await legeStoerendeSeiteDarueber(tester);
+    final fehler = druecke(tester, 'Übernehmen');
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('es wurde nichts geändert'), findsNothing);
+    expect(fehler, hasLength(1));
+    expect((await _alle(tester, db)).length, greaterThan(vorher));
+    await beendeApp(tester);
+  });
+
+  testWidgets('Escape gleich nach „Übernehmen“ schließt nur den Dialog, nicht die Seite dahinter',
+      (tester) async {
+    final frei = Completer<void>();
+    final db = await starteApp(tester, vorbereiten: _vorschlaege, ueberschreiben: [
+      abrechnungenRepositoryProvider
+          .overrideWith((ref) => _LangsamesRepository(ref.watch(datenbankProvider), frei)),
+    ]);
+    await _oeffnen(tester);
+    final vorher = (await _alle(tester, db)).length;
+    await tester.ensureVisible(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+    // Escape noch vor dem nächsten Bild: Der Dialog blendet aus, während das
+    // Schreiben endet.
+    await tester.tap(find.text('Übernehmen'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text(_titel), findsOneWidget);
+    frei.complete();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text(_titel), findsNothing);
+    expect(find.byType(AppShell), findsOneWidget);
+    expect((await _alle(tester, db)).length, greaterThan(vorher));
+    await beendeApp(tester);
+  });
+
+  testWidgets('der nächste Versuch nimmt die alte Meldung weg, auch ohne Betrag', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _vorschlaege);
+    await _oeffnen(tester);
+    await tester.runAsync(() => db.customStatement(
+          'CREATE TRIGGER sperre BEFORE INSERT ON abrechnungen '
+          "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END",
+        ));
+    await tester.tap(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+    final meldung = find.textContaining('Die einmaligen Posten konnten nicht eingetragen werden');
+    expect(meldung, findsOneWidget);
+
+    await tester.enterText(_betrag(_steuerZeile), '');
+    await tester.ensureVisible(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Übernehmen'));
+    await tester.pumpAndSettle();
+    expect(find.text('Betrag angeben, z. B. 180,00'), findsOneWidget);
+    expect(meldung, findsNothing);
     await beendeApp(tester);
   });
 

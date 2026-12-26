@@ -8,8 +8,15 @@ void main() {
     expect(wohngeldtabellenJahre, (von: 2025, bis: 2026));
     expect(wohngeldtabellenGelten(2025), isTrue);
     expect(wohngeldtabellenGelten(2026), isTrue);
-    expect(wohngeldtabellenGelten(2027), isFalse);
+    // 2027 gelten die Tabellen unverändert weiter.
+    expect(wohngeldtabellenGelten(2027), isTrue);
     expect(wohngeldtabellenGelten(2024), isFalse);
+    expect(wohngeldtabellenGelten(2028), isFalse);
+  });
+
+  test('die Oberfläche nennt den Stand mit dem letzten gültigen Jahr', () {
+    expect(wohngeldtabellenText, '2025 bis 2027');
+    expect(wohngeldtabellenText, endsWith('$wohngeldtabellenBis'));
   });
 
   test('ein Stand in beliebiger Reihenfolge und mit einem Jahr', () {

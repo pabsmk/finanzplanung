@@ -10,6 +10,7 @@ class Suchfeld extends StatelessWidget {
     required this.hinweis,
     required this.onChanged,
     this.focusNode,
+    this.breite = 320,
   });
 
   final TextEditingController controller;
@@ -20,12 +21,13 @@ class Suchfeld extends StatelessWidget {
   /// Platzhalter, der sagt, wonach gesucht wird.
   final String hinweis;
   final ValueChanged<String> onChanged;
+  final double breite;
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     return Container(
-      width: 320,
+      width: breite,
       height: 40,
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand16),
       decoration: BoxDecoration(

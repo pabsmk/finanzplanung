@@ -16,11 +16,11 @@ void main() {
           ('preise', 'Preise', 'Preisgarantie, Preiswechsel'),
           ('ablesungen', 'Ablesungen und Vorräte', 'Zählerstände, Nachbestellen'),
           ('kredite', 'Kredite und Baufinanzierung', 'Letzte Rate, Zinsbindung'),
-          ('steuer', 'Steuer und Nebenkosten', 'Erklärung, Bescheid, Einwendungen'),
+          ('steuer', 'Steuer und Nebenkosten', 'Erklärung, Vorauszahlung, Bescheid'),
           (
             'einnahmen_ausgaben',
             'Einnahmen und Ausgaben',
-            'Zahltage, Abrechnungen, Sparziele',
+            'Zahltage, Sparziele, Weiteranträge',
           ),
           ('eigene', 'Eigene Termine', 'Alles, was du selbst einträgst'),
         ],
@@ -71,6 +71,8 @@ void main() {
       Terminart.ausgabeEndet: Termingruppe.einnahmenAusgaben,
       Terminart.bescheidPruefen: Termingruppe.steuer,
       Terminart.steuernachzahlung: Termingruppe.steuer,
+      Terminart.steuervorauszahlung: Termingruppe.steuer,
+      Terminart.weiterantrag: Termingruppe.einnahmenAusgaben,
     };
 
     test('jede Terminart gehört zu genau der erwarteten Gruppe', () {
@@ -80,7 +82,7 @@ void main() {
       }
     });
 
-    test('jede Gruppe umfasst eine bis sechs Arten', () {
+    test('jede Gruppe umfasst eine bis sieben Arten', () {
       final anzahl = {
         for (final g in Termingruppe.values)
           g: Terminart.values.where((a) => gruppeVon(a) == g).length,
@@ -91,8 +93,8 @@ void main() {
         Termingruppe.preise: 2,
         Termingruppe.ablesungen: 4,
         Termingruppe.kredite: 3,
-        Termingruppe.steuer: 4,
-        Termingruppe.einnahmenAusgaben: 6,
+        Termingruppe.steuer: 5,
+        Termingruppe.einnahmenAusgaben: 7,
         Termingruppe.eigene: 1,
       });
     });

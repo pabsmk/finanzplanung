@@ -11,6 +11,7 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kontoimport_repository.dart';
 import 'package:finanzplanung/domain/kontoimport/importformat.dart';
 import 'package:finanzplanung/domain/kontoimport/kontoauszug.dart';
+import 'package:finanzplanung/domain/kontoimport/kontoimport.dart' show Umsatz;
 import 'package:finanzplanung/domain/kontoimport/wiedererkennung.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/dateiwahl.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
@@ -232,6 +233,29 @@ String _format(List<int> bytes, [Spaltenzuordnung Function(Spaltenzuordnung)? ae
   final auszug = Kontoauszug.lesen(textAusBytes(bytes));
   final z = aendern == null ? auszug.vorschlag : aendern(auszug.vorschlag);
   return Importformat.aus(z, auszug).zuJson();
+}
+
+/// Hält das Einlesen an, bis [frei] fertig ist.
+class _LangsamesEinlesen extends KontoimportRepository {
+  _LangsamesEinlesen(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<int> dateiEinlesen({
+    required int kontoId,
+    required ImportlaeufeCompanion lauf,
+    required List<Umsatz> zeilen,
+    required List<int> wiederAufgenommen,
+  }) async {
+    await frei.future;
+    return super.dateiEinlesen(
+      kontoId: kontoId,
+      lauf: lauf,
+      zeilen: zeilen,
+      wiederAufgenommen: wiederAufgenommen,
+    );
+  }
 }
 
 void main() {
@@ -980,6 +1004,35 @@ void main() {
     expect(_hinweise(tester), isNot(contains('früher')));
     expect(_imDialog(find.text('Einen früher entfernten Umsatz wieder aufnehmen')), findsNothing);
     await _tippe(tester, find.text('Abbrechen'));
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine beim Einlesen geöffnete Auswahl hält „Kontoauszug einlesen“ nicht offen',
+      (tester) async {
+    final frei = Completer<void>();
+    final (db, konten) = await _starte(tester, ueberschreiben: [
+      kontoimportRepositoryProvider
+          .overrideWith((ref) => _LangsamesEinlesen(ref.watch(datenbankProvider), frei)),
+    ]);
+    await _lies(tester, 'visa.csv', _visaOhneMinus);
+    final laeufe = (await _laeufe(tester, db)).length;
+    final zeilen = (await _importzeilen(tester, db)).length;
+    await _waehle(tester, 'Konto der Datei', 'Visa Beispielbank');
+    await _tippe(tester, find.text('7 Umsätze einlesen'));
+    await _tippe(tester, _feld('Konto der Datei'));
+    expect(ModalRoute.of(tester.element(find.byType(KontoauszugDialog)))!.isCurrent, isFalse);
+
+    frei.complete();
+    await tester.pumpAndSettle();
+    // Offen ließe sich dieselbe Datei auf ein zweites Konto einlesen.
+    expect(tester.takeException(), isNull);
+    expect(find.byType(KontoauszugDialog), findsNothing);
+    expect(find.byType(DropdownMenuItem<int>), findsNothing);
+    expect(find.text('7 Umsätze eingelesen.'), findsOneWidget);
+    final danach = await _laeufe(tester, db);
+    expect(danach, hasLength(laeufe + 1));
+    expect(danach.last.kontoId, konten.visa);
+    expect(await _importzeilen(tester, db), hasLength(zeilen + 7));
     await beendeApp(tester);
   });
 

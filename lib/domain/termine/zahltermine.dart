@@ -106,6 +106,63 @@ List<Postenzahltermin> postenZahltermine(
   return termine;
 }
 
+/// Die Zahltage einer Kette in einem Zeitraum. [glieder] sind die Indizes ihrer
+/// Glieder in Kettenreihenfolge, [tage] die Zahltage aufsteigend mit dem Glied,
+/// das dann zahlt.
+typedef Kettenzahltage = ({List<int> glieder, int abstandMonate, List<Postenzahltermin> tage});
+
+/// Je Kette aus [glieder] ([postenketten]) alle Zahltage von [von] bis [bis],
+/// beide Tage eingeschlossen – in der Reihenfolge der Ketten.
+///
+/// Rhythmus, Ende und zahlendes Glied folgen denselben Regeln wie in
+/// [postenZahltermine]; mit [von] gleich dem Stichtag ist der erste Tag jeder
+/// Kette der dort genannte. Nur ein Tag mit einem Betrag von 0 fehlt hier für
+/// sich allein, die späteren bleiben. Ketten ohne Rhythmus (monatlich,
+/// unbekanntes Intervall) oder ohne Beginn fehlen; eine Kette ohne Zahltag im
+/// Zeitraum steht mit leerer Liste darin.
+List<Kettenzahltage> zahltageJeKette(
+  List<Zahlungsposten> glieder, {
+  required DateTime von,
+  required DateTime bis,
+}) {
+  final letzter = nurDatum(bis);
+  final ergebnis = <Kettenzahltage>[];
+  for (final kette in postenketten(glieder)) {
+    final erstes = glieder[kette.first];
+    final abstand = rhythmusMonate(erstes.zahlungenProJahr);
+    final anker = erstes.beginn;
+    if (abstand == null || anker == null) continue;
+    final ende = switch (glieder[kette.last].ende) {
+      null => null,
+      final e => nurDatum(e),
+    };
+    DateTime zahltagAb(DateTime tag) =>
+        zahltagImRhythmus(anker: anker, abstandMonate: abstand, ab: tag);
+
+    final tage = <Postenzahltermin>[];
+    for (var tag = zahltagAb(von);
+        !tag.isAfter(letzter) && (ende == null || !tag.isAfter(ende));
+        tag = zahltagAb(plusTage(tag, 1))) {
+      final glied = kette.firstWhere((g) {
+        final e = glieder[g].ende;
+        return e == null || !nurDatum(e).isBefore(tag);
+      });
+      if (glieder[glied].betrag > 0.005) tage.add((glied: glied, datum: tag));
+    }
+    ergebnis.add((glieder: kette, abstandMonate: abstand, tage: tage));
+  }
+  return ergebnis;
+}
+
+/// Ein Zahltag einer Ausgabe mit dem Betrag, der dann gilt; [glied] ist der
+/// Index des zahlenden Glieds.
+typedef Ausgabenzahltag = ({DateTime tag, double betrag, int glied});
+
+/// Eine Kette von Ausgaben mit den Nummern ihrer Einträge und ihren
+/// Zahltagen. Dieselbe Ausgabe kann in mehreren Ketten stehen.
+typedef Ausgabenkette =
+    ({Set<int> ausgaben, int abstandMonate, List<Ausgabenzahltag> zahltage});
+
 /// Die Indizes der Glieder aus [glieder] mit Ende, auf die kein Glied mit
 /// gleicher Bezeichnung und gleichem Intervall am Folgetag folgt – aufsteigend.
 ///

@@ -1,7 +1,11 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/konten_repository.dart';
+import 'package:finanzplanung/data/kredite_repository.dart' show gezahltVonGemeinsam;
+import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konto_dialog.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +55,37 @@ Future<void> _waehle(WidgetTester tester, String bisher, String neu) async {
 
 CheckboxListTile _kaestchen(WidgetTester tester) =>
     tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+
+/// Hält das Anlegen eines Kontos an, bis [frei] fertig ist.
+class _LangsameKonten extends KontenRepository {
+  _LangsameKonten(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<int> anlegen({
+    required String name,
+    required String art,
+    String inhaber = gezahltVonGemeinsam,
+    double? anfangsstand,
+    DateTime? anfangsstandAm,
+    String kennung = '',
+    String notiz = '',
+    bool alsHauptkonto = false,
+  }) async {
+    await frei.future;
+    return super.anlegen(
+      name: name,
+      art: art,
+      inhaber: inhaber,
+      anfangsstand: anfangsstand,
+      anfangsstandAm: anfangsstandAm,
+      kennung: kennung,
+      notiz: notiz,
+      alsHauptkonto: alsHauptkonto,
+    );
+  }
+}
 
 void main() {
   testWidgets('Konto anlegen: Pflichtfeld, vergebener Name, Anfangsstand nur mit Datum',
@@ -105,6 +140,36 @@ void main() {
     expect(neu.position, 5);
     expect(neu.hauptkonto, isFalse);
     expect(neu.bestand, isFalse);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine beim Speichern geöffnete Auswahl hält „Konto anlegen“ nicht offen',
+      (tester) async {
+    final frei = Completer<void>();
+    final (db, _) = await starteBeispielhaushalt(tester, ueberschreiben: [
+      kontenRepositoryProvider
+          .overrideWith((ref) => _LangsameKonten(ref.watch(datenbankProvider), frei)),
+    ]);
+    Future<List<String>> namen() async => [
+          for (final k in (await tester.runAsync(() => db.select(db.konten).get()))!) k.name,
+        ];
+    final vorher = await namen();
+    await _oeffne(tester, const KontoDialog());
+    await _tippe(tester, 'Name', 'Depot neu');
+    await _speichern(tester);
+    final art = find.widgetWithText(DropdownButtonFormField<String>, 'Art');
+    await tester.ensureVisible(art);
+    await tester.tap(art);
+    await tester.pumpAndSettle();
+    expect(ModalRoute.of(tester.element(find.byType(KontoDialog)))!.isCurrent, isFalse);
+
+    frei.complete();
+    await tester.pumpAndSettle();
+    // Offen legte „Speichern“ mit einem anderen Namen ein zweites Konto an.
+    expect(tester.takeException(), isNull);
+    expect(find.byType(KontoDialog), findsNothing);
+    expect(find.byType(DropdownMenuItem<String>), findsNothing);
+    expect(await namen(), [...vorher, 'Depot neu']);
     await beendeApp(tester);
   });
 

@@ -1,6 +1,7 @@
 // Die Übersicht der Einnahmen und Ausgaben und alle, die daraus rechnen:
 // Betragsverlauf je Posten, Werte am Stichtag, Jahresplan, Budget, Steuer,
-// Einnahmencheck, Dashboard, Szenarien, Zuschüsse und Abschlussvorlage.
+// Einnahmencheck, Dashboard, Szenarien, Zuschüsse und Abschlussvorlage. Dazu die
+// Glieder der Posten und die Zahltage ihrer Ketten.
 import 'dart:async';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -13,7 +14,9 @@ import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/domain/budget/budget.dart';
 import 'package:finanzplanung/domain/jahresplan/jahresplan.dart';
 import 'package:finanzplanung/domain/posten/abbuchungscheck.dart';
+import 'package:finanzplanung/domain/posten/betragsverlauf.dart';
 import 'package:finanzplanung/domain/posten/monatswert.dart';
+import 'package:finanzplanung/domain/termine/zahltermine.dart';
 import 'package:finanzplanung/domain/verlauf/verlauf.dart';
 import 'package:finanzplanung/ui/budget/budget_anbieter.dart';
 import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
@@ -29,6 +32,42 @@ import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'mappe_daten.dart';
+
+/// Eine Ausgabe mit ihrem Betragsverlauf am 03.12.2026, ohne Datenbank.
+PostenMitStand ausgabeMitStand(
+  int? id, {
+  String bezeichnung = 'Vorauszahlung Finanzamt',
+  String intervall = 'vierteljährlich',
+  int? zahlungenProJahr = 4,
+  double betrag = 275,
+  DateTime? beginn,
+  DateTime? ende,
+  Map<DateTime, double> staende = const {},
+}) =>
+    PostenMitStand(
+      posten: Posten(
+        id: id,
+        art: Postenart.ausgabe,
+        bezeichnung: bezeichnung,
+        kategorie: 'Steuern',
+        betrag: betrag,
+        intervall: intervall,
+        beginn: beginn,
+        ende: ende,
+      ),
+      verlauf: Betragsverlauf(
+        betrag: betrag,
+        zahlungenProJahr: zahlungenProJahr,
+        beginn: beginn,
+        ende: ende,
+        staende: [
+          for (final MapEntry(key: ab, value: wert) in staende.entries)
+            Stand(gueltigAb: ab, wert: wert),
+        ],
+      ),
+      status: postenstatus(beginn: beginn, ende: ende, tag: DateTime.utc(2026, 12, 3)),
+      stichtag: DateTime.utc(2026, 12, 3),
+    );
 
 void main() {
   late AppDatenbank db;
@@ -639,5 +678,298 @@ void main() {
       expect(await abgleich(), isEmpty);
       expect(container!.read(ausgabenAbweichendProvider), isNull);
     });
+  });
+
+  group('postenglieder', () {
+    test('je Posten je Abschnitt ein Glied, in der Reihenfolge der Posten', () {
+      final finanzamt =
+          ausgabeMitStand(7, beginn: tag(2027, 2, 15), staende: {tag(2027, 7, 1): 300});
+      final miete = ausgabeMitStand(3,
+          bezeichnung: 'Miete',
+          intervall: 'monatlich',
+          zahlungenProJahr: 12,
+          betrag: 900,
+          ende: tag(2028, 1, 31));
+
+      final glieder = postenglieder([finanzamt, miete]);
+
+      expect([for (final g in glieder) g.posten.id], [7, 7, 3]);
+      expect([for (final g in glieder) g.glied], [
+        (
+          bezeichnung: 'Vorauszahlung Finanzamt',
+          intervall: 'vierteljährlich',
+          zahlungenProJahr: 4,
+          betrag: 275.0,
+          beginn: tag(2027, 2, 15),
+          ende: tag(2027, 6, 30),
+        ),
+        (
+          bezeichnung: 'Vorauszahlung Finanzamt',
+          intervall: 'vierteljährlich',
+          zahlungenProJahr: 4,
+          betrag: 300.0,
+          beginn: tag(2027, 7, 1),
+          ende: null,
+        ),
+        (
+          bezeichnung: 'Miete',
+          intervall: 'monatlich',
+          zahlungenProJahr: 12,
+          betrag: 900.0,
+          beginn: null,
+          ende: tag(2028, 1, 31),
+        ),
+      ]);
+    });
+
+    test('ein Posten ohne Nummer bleibt außen vor', () {
+      final glieder = postenglieder([ausgabeMitStand(null), ausgabeMitStand(2)]);
+      expect([for (final g in glieder) g.posten.id], [2]);
+      expect(postenglieder(const []), isEmpty);
+    });
+  });
+
+  group('ausgabenketten', () {
+    List<Ausgabenkette> ketten(List<PostenMitStand> posten, DateTime von, DateTime bis) =>
+        ausgabenketten(postenglieder(posten), von: von, bis: bis);
+
+    test('275,00 € vierteljährlich ab 15.02.2027: beide Ränder zählen mit', () {
+      final posten = [ausgabeMitStand(5, beginn: tag(2027, 2, 15))];
+      final kette = ketten(posten, tag(2027, 2, 15), tag(2028, 2, 15)).single;
+
+      expect(kette.ausgaben, {5});
+      expect(kette.abstandMonate, 3);
+      expect(kette.zahltage, [
+        (tag: tag(2027, 2, 15), betrag: 275.0, glied: 0),
+        (tag: tag(2027, 5, 15), betrag: 275.0, glied: 0),
+        (tag: tag(2027, 8, 15), betrag: 275.0, glied: 0),
+        (tag: tag(2027, 11, 15), betrag: 275.0, glied: 0),
+        (tag: tag(2028, 2, 15), betrag: 275.0, glied: 0),
+      ]);
+    });
+
+    test('je Zahltag gilt der Betrag dieses Tages, der Index meint die ganze Gliederliste', () {
+      final posten = [
+        ausgabeMitStand(1, bezeichnung: 'Ohne Beginn'),
+        ausgabeMitStand(5, beginn: tag(2027, 2, 15), staende: {tag(2027, 8, 1): 310}),
+      ];
+      final kette = ketten(posten, tag(2027, 5, 1), tag(2027, 8, 31)).single;
+
+      expect(kette.ausgaben, {5});
+      expect(kette.zahltage, [
+        (tag: tag(2027, 5, 15), betrag: 275.0, glied: 1),
+        (tag: tag(2027, 8, 15), betrag: 310.0, glied: 2),
+      ]);
+    });
+
+    test('früher geteilte Einträge sind eine Kette mit den Nummern aller Glieder', () {
+      final kette = ketten([
+        ausgabeMitStand(4, beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30)),
+        ausgabeMitStand(9, betrag: 300, beginn: tag(2027, 7, 1)),
+      ], tag(2027, 1, 1), tag(2027, 12, 31)).single;
+
+      expect(kette.ausgaben, {4, 9});
+      expect([for (final z in kette.zahltage) (z.tag, z.betrag)], [
+        (tag(2027, 2, 15), 275.0),
+        (tag(2027, 5, 15), 275.0),
+        (tag(2027, 8, 15), 300.0),
+        (tag(2027, 11, 15), 300.0),
+      ]);
+    });
+
+    test('zwei gleichnamige Ausgaben mit Änderung am 01.07.2027 stehen in je zwei Ketten', () {
+      final ergebnis = ketten([
+        for (final id in [1, 2])
+          ausgabeMitStand(id, beginn: tag(2027, 2, 15), staende: {tag(2027, 7, 1): 300}),
+      ], tag(2027, 1, 1), tag(2027, 12, 31));
+
+      expect([for (final k in ergebnis) k.ausgaben], [
+        {1},
+        {1},
+        {2},
+        {2},
+      ]);
+      expect([for (final k in ergebnis) k.zahltage], [
+        [
+          (tag: tag(2027, 2, 15), betrag: 275.0, glied: 0),
+          (tag: tag(2027, 5, 15), betrag: 275.0, glied: 0),
+        ],
+        [
+          (tag: tag(2027, 7, 1), betrag: 300.0, glied: 1),
+          (tag: tag(2027, 10, 1), betrag: 300.0, glied: 1),
+        ],
+        [
+          (tag: tag(2027, 2, 15), betrag: 275.0, glied: 2),
+          (tag: tag(2027, 5, 15), betrag: 275.0, glied: 2),
+        ],
+        [
+          (tag: tag(2027, 7, 1), betrag: 300.0, glied: 3),
+          (tag: tag(2027, 10, 1), betrag: 300.0, glied: 3),
+        ],
+      ]);
+    });
+
+    test('ohne Rhythmus oder Beginn keine Kette, mit Betrag 0 kein Zahltag', () {
+      final ergebnis = ketten([
+        ausgabeMitStand(1, intervall: 'monatlich', zahlungenProJahr: 12, beginn: tag(2027, 1, 1)),
+        ausgabeMitStand(2, intervall: 'ab und zu', zahlungenProJahr: null, beginn: tag(2027, 1, 1)),
+        ausgabeMitStand(3),
+        ausgabeMitStand(4,
+            bezeichnung: 'Pause',
+            beginn: tag(2027, 2, 15),
+            staende: {tag(2027, 5, 1): 0, tag(2027, 8, 1): 280}),
+      ], tag(2027, 1, 1), tag(2027, 8, 31));
+
+      expect(ergebnis.single.ausgaben, {4});
+      expect([for (final z in ergebnis.single.zahltage) (z.tag, z.betrag)], [
+        (tag(2027, 2, 15), 275.0),
+        (tag(2027, 8, 15), 280.0),
+      ]);
+    });
+  });
+
+  group('ausgabenkettenProvider', () {
+    final zeitraum = (von: tag(2026, 11, 1), bis: tag(2030, 3, 1));
+
+    setUp(() async {
+      await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+            bezeichnung: 'Vorauszahlung Finanzamt',
+            kategorie: 'Steuern',
+            art: 'Fix',
+            betrag: 275,
+            intervall: 'vierteljährlich',
+            beginn: Value(tag(2027, 2, 15)),
+          ));
+    });
+
+    ProviderSubscription<AsyncValue<List<Ausgabenkette>>> hoere([
+      List<Override> weitere = const [],
+    ]) =>
+        (container = ProviderContainer(
+          retry: (_, _) => null,
+          overrides: [
+            datenbankProvider.overrideWithValue(db),
+            stichtagProvider.overrideWithValue(tag(2026, 12, 3)),
+            ...weitere,
+          ],
+        ))
+            .listen(ausgabenkettenProvider(zeitraum), (_, _) {}, fireImmediately: true);
+
+    /// Wartet, bis der Stand von [abo] passt.
+    Future<void> bis(
+      ProviderSubscription<AsyncValue<List<Ausgabenkette>>> abo,
+      bool Function(AsyncValue<List<Ausgabenkette>>) passt,
+    ) async {
+      final ende = DateTime.now().add(const Duration(seconds: 10));
+      while (!passt(abo.read())) {
+        if (DateTime.now().isAfter(ende)) fail('Vergeblich gewartet: ${abo.read()}');
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    test('liefert die Ketten aus der Datenbank und folgt jeder Änderung', () async {
+      final abo = hoere();
+      expect(abo.read(), isA<AsyncLoading<List<Ausgabenkette>>>());
+      await bis(abo, (w) => w.hasValue && !w.isLoading);
+
+      final kette = abo.read().requireValue.single;
+      expect(kette.ausgaben, {1});
+      expect(kette.zahltage.first, (tag: tag(2027, 2, 15), betrag: 275.0, glied: 0));
+      expect(kette.zahltage.last, (tag: tag(2030, 2, 15), betrag: 275.0, glied: 0));
+      expect(kette.zahltage, hasLength(13));
+
+      await PostenRepository(db)
+          .standSpeichern(Postenart.ausgabe, 1, gueltigAb: tag(2028, 1, 1), betrag: 300);
+      await bis(abo, (w) => w.value?.single.zahltage.last.betrag == 300);
+      expect(abo.read().requireValue.single.zahltage[3].betrag, 275);
+      expect(abo.read().requireValue.single.zahltage[4].betrag, 300);
+    });
+
+    test('ein Fehler der Ausgaben kommt an', () async {
+      final abo = hoere([
+        postenzeilenProvider(Postenart.ausgabe)
+            .overrideWith((ref) => Stream.error(StateError('Ausgaben nicht lesbar'))),
+      ]);
+      await bis(abo, (w) => w.hasError);
+      expect(abo.read().error, isA<StateError>());
+      expect(abo.read().hasValue, isFalse);
+    });
+
+    test('solange eine Quelle keinen Wert hat, lädt er; ein späterer Fehler verdrängt den Wert',
+        () async {
+      final staende = StreamController<Map<int, List<Stand<double>>>>();
+      addTearDown(() => unawaited(staende.close()));
+      final abo = hoere([
+        betragsstaendeProvider(Postenart.ausgabe).overrideWith((ref) => staende.stream),
+      ]);
+      await container!.read(intervalleProvider.future);
+      await container!.read(postenzeilenProvider(Postenart.ausgabe).future);
+      await container!.pump();
+      expect(abo.read(), isA<AsyncLoading<List<Ausgabenkette>>>());
+
+      staende.add(const {});
+      await bis(abo, (w) => w.hasValue);
+      staende.addError(StateError('Beträge nicht lesbar'));
+      await bis(abo, (w) => w.hasError);
+      expect(abo.read().hasValue, isFalse);
+    });
+
+    /// Ersetzt eine Quelle: erst [alt], nach dem Verwerfen der Strom [spaeter],
+    /// der erst liefert, wenn der Test es sagt.
+    Future<void> laedtNeu<T>({
+      required StreamProvider<T> quelle,
+      required Stream<T> Function() alt,
+      required T neuerWert,
+      required List<double> betraege,
+    }) async {
+      final spaeter = StreamController<T>();
+      addTearDown(() => unawaited(spaeter.close()));
+      var neu = false;
+      final abo = hoere([
+        quelle.overrideWith((ref) => neu ? spaeter.stream : alt()),
+      ]);
+      await bis(abo, (w) => w.hasValue && !w.isLoading);
+      expect(abo.read().requireValue.single.zahltage, hasLength(13));
+
+      neu = true;
+      container!.invalidate(quelle);
+      await container!.pump();
+      // Die Übersicht behält ihren alten Wert, ohne dass man es ihr ansieht.
+      final uebersicht = container!.read(postenuebersichtProvider(Postenart.ausgabe));
+      expect(uebersicht.hasValue, isTrue);
+      expect(uebersicht.isLoading, isFalse);
+      expect(abo.read(), isA<AsyncLoading<List<Ausgabenkette>>>());
+      expect(abo.read().hasValue, isFalse);
+
+      spaeter.add(neuerWert);
+      await bis(abo, (w) => w.hasValue && !w.isLoading);
+      expect([
+        for (final k in abo.read().requireValue)
+          for (final z in k.zahltage) z.betrag,
+      ], betraege);
+    }
+
+    test('laden die Ausgaben neu, gilt ihr alter Wert nicht weiter', () => laedtNeu(
+          quelle: postenzeilenProvider(Postenart.ausgabe),
+          alt: () => PostenRepository(db).beobachte(Postenart.ausgabe),
+          neuerWert: const <Posten>[],
+          betraege: const [],
+        ));
+
+    test('laden die Betragsänderungen neu, gilt ihr alter Wert nicht weiter', () => laedtNeu(
+          quelle: betragsstaendeProvider(Postenart.ausgabe),
+          alt: () => PostenRepository(db).beobachteStaende(Postenart.ausgabe),
+          neuerWert: {
+            1: [Stand(gueltigAb: tag(2030, 1, 1), wert: 300.0)],
+          },
+          betraege: [for (var i = 0; i < 12; i++) 275, 300],
+        ));
+
+    test('laden die Intervalle neu, gilt ihr alter Wert nicht weiter', () => laedtNeu(
+          quelle: intervalleProvider,
+          alt: () => Stream.value(const {'vierteljährlich': 4}),
+          neuerWert: const {'vierteljährlich': 1},
+          betraege: const [275, 275, 275, 275],
+        ));
   });
 }

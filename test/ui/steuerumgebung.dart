@@ -187,6 +187,28 @@ class Steuerumgebung {
         ),
       );
 
+  /// Eine Vorauszahlung; ihr Steuerjahr ist ohne Angabe das der Fälligkeit.
+  Future<int> rate(
+    DateTime faelligAm, {
+    int? steuerjahr,
+    Belegperson wer = p1,
+    double einkommensteuer = 250,
+    double soli = 5,
+    double kirchensteuer = 20,
+    DateTime? bezahltAm,
+    int? ausgabeId,
+  }) =>
+      db.into(db.steuervorauszahlungen).insert(SteuervorauszahlungenCompanion.insert(
+            steuerjahr: steuerjahr ?? faelligAm.year,
+            person: wer.bezeichnung,
+            faelligAm: faelligAm,
+            einkommensteuer: Value(einkommensteuer),
+            soli: Value(soli),
+            kirchensteuer: Value(kirchensteuer),
+            bezahltAm: Value(bezahltAm),
+            ausgabeId: Value(ausgabeId),
+          ));
+
   Future<void> haken(int jahr, DateTime am, {String notiz = ''}) =>
       db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
             art: 'steuererklaerung',

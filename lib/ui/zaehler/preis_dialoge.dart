@@ -179,7 +179,7 @@ class _PreisstandDialogState extends ConsumerState<PreisstandDialog> {
             stand: stand,
             id: widget.bisher?.zeile.id,
           );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) schliesseDialog(context);
     } on PreisstandVorhanden {
       if (!mounted) return;
       setState(() {
@@ -200,7 +200,7 @@ class _PreisstandDialogState extends ConsumerState<PreisstandDialog> {
     );
     if (!ja) return;
     await ref.read(zaehlerRepositoryProvider).loeschePreisstand(p.zeile.id);
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   /// Was die Eingaben bedeuten – und was sich gegenüber bisher ändert.

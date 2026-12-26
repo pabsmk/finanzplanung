@@ -215,7 +215,7 @@ class _KontoDialogState extends ConsumerState<KontoDialog> {
       }
       return;
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   @override

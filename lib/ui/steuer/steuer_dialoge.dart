@@ -9,6 +9,7 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/nebenkosten_repository.dart' show belegherkunftNebenkosten;
 import '../../data/steuer_repository.dart';
+import '../../domain/konten/kontostand.dart' show centVon, istGueltigerBetrag;
 import '../../domain/rente/rentenverlauf.dart';
 import '../../domain/steuer/aufteilung.dart';
 import '../../domain/steuer/erklaerung.dart';
@@ -26,6 +27,7 @@ import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
+import 'beleg_aus_zahlung.dart';
 import 'erklaerungen_anbieter.dart';
 import 'jahresangaben_rueckfrage.dart';
 import 'steuer_anbieter.dart';
@@ -84,6 +86,9 @@ Widget _betragsfeld(
         suffixText: einheit,
         helperText: hilfe,
         helperMaxLines: 2,
+        // „Der Wert darf nicht negativ sein“ passt in ein halb so breites Feld
+        // nicht auf eine Zeile.
+        errorMaxLines: 2,
         floatingLabelBehavior: oben ? FloatingLabelBehavior.always : null,
       ),
       validator: (t) => _zahlPruefen(t, hoechstens: hoechstens),
@@ -101,9 +106,7 @@ class _Namensfeld extends StatelessWidget {
   Widget build(BuildContext context) => Titelhinweis(
         titel: bezeichnung,
         stil: Theme.of(context).textTheme.bodyLarge,
-        // Über dem Feld steht sie auf drei Viertel verkleinert, mit dem Abstand
-        // des Inhalts zu beiden Rändern.
-        platz: (breite) => (breite - 2 * 12) / 0.75,
+        platz: platzUeberDemFeld,
         child: child,
       );
 }
@@ -248,22 +251,70 @@ double _zahl(TextEditingController c) => zahlAusText(c.text) ?? 0;
 /// Der Wert auf zwei Nachkommastellen – so, wie ihn das Feld wieder anzeigt.
 double _gerundet(TextEditingController c) => round(_zahl(c), 2);
 
+/// Was zur gewählten [kategorie] eines Belegs zu beachten ist; leer, wenn es
+/// nichts zu sagen gibt. [datum] ist das im Feld – der Satz zum Jahreswechsel
+/// steht nur in den Tagen darum. [festgehalten] heißt: aus der
+/// Nebenkostenabrechnung, dann entfällt der Hinweis zu § 35a.
+List<String> belegkategorieHinweise(
+  String? kategorie,
+  DateTime? datum, {
+  required bool festgehalten,
+}) {
+  if (kategorie == _kategorieKirchensteuer) {
+    return const [
+      'Vorauszahlungen gehören in die Karte „Vorauszahlungen ans Finanzamt“. Stehen sie dort, '
+          'erfasse sie hier nicht noch einmal – sonst zählen sie doppelt.',
+    ];
+  }
+  final amJahreswechsel = datum != null &&
+      (datum.month == 12 && datum.day >= 22 || datum.month == 1 && datum.day <= 10);
+  return switch (kategorie == null ? null : steuerkategorie(kategorie)?.bereich) {
+    Steuerbereich.haushaltsnah || Steuerbereich.handwerker when !festgehalten => [
+        [
+          'Trage nur Arbeits-, Maschinen- und Fahrtkosten ein, nicht das Material. Bar bezahlte '
+              'Rechnungen zählen nicht. Hebe Rechnung und Kontoauszug auf.',
+          if (amJahreswechsel)
+            'Es zählt der Tag der Zahlung. Regelmäßige Zahlungen, die kurz vor oder nach dem '
+                'Jahreswechsel fällig und bezahlt sind, können zum anderen Jahr gehören.',
+        ].join(' '),
+      ],
+    Steuerbereich.basisKvPv => const [
+        'Steht der Beitrag schon auf der Lohnsteuerbescheinigung, erfasse ihn hier nicht noch '
+            'einmal – sonst zählt er doppelt.',
+      ],
+    _ => const [],
+  };
+}
+
+const _kategorieKirchensteuer = 'Kirchensteuer (zusätzlich gezahlt)';
+
 /// Dialog zum Erfassen und Bearbeiten eines Steuerbelegs
 /// (Figma: „Dialog · Beleg bearbeiten“). Schließt mit dem Jahr, für das der
-/// gespeicherte Beleg zählt.
+/// gespeicherte Beleg zählt – mit einer [vorlage] stattdessen mit einem
+/// [Belegergebnis].
 class BelegDialog extends ConsumerStatefulWidget {
   const BelegDialog({
     super.key,
     this.bisher,
+    this.vorlage,
+    this.quelle,
     required this.vorgabeDatum,
     required this.namen,
     this.zweiErklaerungen = false,
     this.mitPerson2 = true,
     this.laufendeAbrechnung = false,
-  });
+  }) : assert(bisher == null || vorlage == null);
 
   /// Der gespeicherte Beleg; `null` legt einen neuen an.
   final Steuerbeleg? bisher;
+
+  /// Womit ein neuer Beleg aus einer Buchung oder Zahlung vorbelegt ist; er
+  /// gehört danach zu ihr. Nur ohne [bisher].
+  final Belegvorlage? vorlage;
+
+  /// Die Buchung oder Zahlung, zu der [bisher] heute gehört; `null`, wenn es
+  /// keine gibt.
+  final Belegquelle? quelle;
 
   /// Datum, mit dem ein neuer Beleg vorbelegt ist.
   final DateTime vorgabeDatum;
@@ -291,20 +342,28 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
   final _formular = GlobalKey<FormState>();
   late final _datum = DatumController(
     art: Datumsart.vergangen,
-    text: datumText(widget.bisher?.datum ?? widget.vorgabeDatum),
+    text: datumText(widget.bisher?.datum ?? _vorlage?.datum ?? widget.vorgabeDatum),
   );
-  late final _beschreibung = TextEditingController(text: widget.bisher?.beschreibung);
-  late final _betragFeld = _betrag(widget.bisher?.betrag);
+  late final _beschreibung = TextEditingController(
+    text: widget.bisher?.beschreibung ?? _vorlage?.beschreibung,
+  );
+  late final _betragFeld = _betrag(widget.bisher?.betrag ?? _vorlage?.betrag);
   late final _erstattung = _betrag(widget.bisher?.erstattung);
   late final _notiz = TextEditingController(text: widget.bisher?.notiz);
-  late Belegperson _person = widget.bisher?.person ?? Belegperson.gemeinsam;
+  late Belegperson _person =
+      widget.bisher?.person ?? _vorlage?.person ?? Belegperson.gemeinsam;
   late String? _kategorie = widget.bisher?.kategorie;
-  late bool _belegVorhanden = widget.bisher?.belegVorhanden ?? true;
+  late bool _belegVorhanden = widget.bisher?.belegVorhanden ?? _vorlage == null;
+
+  /// Das Speichern oder Verbinden läuft. Der Knopf im Band hängt nicht an der
+  /// Sperre des Rahmens.
+  bool _schreibt = false;
 
   /// Warum der letzte Versuch gescheitert ist.
   String? _fehler;
   final _fehlerstelle = GlobalKey();
 
+  Belegvorlage? get _vorlage => widget.vorlage;
   bool get _festgehalten => widget.bisher?.herkunft == belegherkunftNebenkosten;
 
   @override
@@ -317,36 +376,92 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
 
   void _melde(String fehler) {
     if (!mounted) return;
-    setState(() => _fehler = fehler);
+    setState(() {
+      _schreibt = false;
+      _fehler = fehler;
+    });
     postenfehlerInsBild(_fehlerstelle);
   }
 
+  /// Schließt genau diesen Dialog: Ist er inzwischen zu, träfe ein zweites
+  /// Schließen den Dialog dahinter; eine offene Auswahl geht mit zu.
+  void _schliessen(Object? ergebnis) {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    Navigator.of(context)
+      ..popUntil((r) => r == route)
+      ..pop(ergebnis);
+  }
+
   Future<void> _speichern() async {
+    if (_schreibt) return;
     if (_fehler != null) setState(() => _fehler = null);
     if (!formularGueltig(_formular)) return;
     final datum = _datum.datum(ref)!;
+    final repository = ref.read(steuerRepositoryProvider);
+    final beleg = SteuerbelegeCompanion(
+      datum: Value(datum),
+      beschreibung: Value(_beschreibung.text.trim()),
+      steuerkategorie: Value(_kategorie!),
+      person: Value(_person.bezeichnung),
+      betrag: Value(_gerundet(_betragFeld)),
+      erstattung: Value(_gerundet(_erstattung)),
+      belegVorhanden: Value(_belegVorhanden),
+      notiz: Value(_notiz.text.trim()),
+    );
+    setState(() => _schreibt = true);
+    final Object ergebnis;
     try {
-      await ref.read(steuerRepositoryProvider).speichereBeleg(
-            SteuerbelegeCompanion(
-              datum: Value(datum),
-              beschreibung: Value(_beschreibung.text.trim()),
-              steuerkategorie: Value(_kategorie!),
-              person: Value(_person.bezeichnung),
-              betrag: Value(_gerundet(_betragFeld)),
-              erstattung: Value(_gerundet(_erstattung)),
-              belegVorhanden: Value(_belegVorhanden),
-              notiz: Value(_notiz.text.trim()),
-            ),
-            id: widget.bisher?.id,
-          );
-    } on BelegFehlt catch (fehler) {
-      return _melde('$fehler');
+      if (_vorlage case final vorlage?) {
+        final (:buchungId, :zahlungId) = _nummern(vorlage.quelle);
+        final id = await repository.belegAusQuelleAnlegen(
+          beleg,
+          buchungId: buchungId,
+          zahlungId: zahlungId,
+        );
+        ergebnis = (belegId: id, verbunden: false, steuerjahr: datum.year);
+      } else {
+        await repository.speichereBeleg(beleg, id: widget.bisher?.id);
+        ergebnis = widget.bisher?.gewaehltesSteuerjahr ?? datum.year;
+      }
     } catch (fehler) {
-      return _melde('Das ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+      return _melde(_schreibfehler(fehler, 'Der Beleg wurde nicht angelegt.'));
     }
-    if (!mounted) return;
-    Navigator.of(context).pop(widget.bisher?.gewaehltesSteuerjahr ?? datum.year);
+    _schliessen(ergebnis);
   }
+
+  /// Verbindet den vorhandenen [beleg] mit der Quelle der Vorlage, statt einen
+  /// neuen anzulegen. Schließt der Nutzer den Dialog währenddessen, gilt die
+  /// Verbindung trotzdem.
+  Future<void> _verbinden(Steuerbeleg beleg) async {
+    if (_schreibt) return;
+    setState(() {
+      _schreibt = true;
+      _fehler = null;
+    });
+    final (:buchungId, :zahlungId) = _nummern(_vorlage!.quelle);
+    try {
+      await ref
+          .read(steuerRepositoryProvider)
+          .belegVerbinden(beleg.id!, buchungId: buchungId, zahlungId: zahlungId);
+    } catch (fehler) {
+      return _melde(_schreibfehler(fehler, 'Der Beleg wurde nicht verbunden.'));
+    }
+    _schliessen((belegId: beleg.id!, verbunden: true, steuerjahr: beleg.steuerjahr));
+  }
+
+  static ({int? buchungId, int? zahlungId}) _nummern(Belegquelle quelle) => switch (quelle) {
+        Buchungsquelle(:final id) => (buchungId: id, zahlungId: null),
+        Zahlungsquelle(:final id) => (buchungId: null, zahlungId: id),
+      };
+
+  /// Der Text der Fehlerzeile; [folge] sagt, was deshalb nicht geschehen ist.
+  static String _schreibfehler(Object fehler, String folge) => switch (fehler) {
+        BelegquelleFehlt() || BelegquelleUngeeignet() => '$fehler $folge',
+        BelegFehlt() || BelegSchonVorhanden() || BelegAnderweitigVerbunden() => '$fehler',
+        _ => 'Das ließ sich nicht speichern. (${fehlerKurz(fehler)})',
+      };
 
   Future<void> _loeschen() async {
     if (_fehler != null) setState(() => _fehler = null);
@@ -361,6 +476,11 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
           'Der Betrag der Nebenkostenabrechnung zählt danach in keinem Steuerjahr.',
         if (_festgehalten && widget.laufendeAbrechnung)
           'Zurückholen kannst du ihn in „Zähler & Nebenkosten“ mit „Festhalten lösen“.',
+        ...switch (widget.quelle) {
+          Buchungsquelle() => const ['Die Buchung bleibt.'],
+          Zahlungsquelle() => const ['Die Zahlung bleibt.'],
+          null => const <String>[],
+        },
       ].join(' '),
       gefuellt: _festgehalten,
     );
@@ -370,7 +490,7 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
     } catch (fehler) {
       return _melde('Das ließ sich nicht löschen. (${fehlerKurz(fehler)})');
     }
-    if (mounted) Navigator.of(context).pop();
+    _schliessen(null);
   }
 
   /// „zählt für 2025“, solange das festgelegte Steuerjahr nicht das Jahr des
@@ -380,9 +500,113 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
     return jahr == null || _datum.datum(ref)?.year == jahr ? null : 'zählt für $jahr';
   }
 
+  /// Der Satz über den Feldern, woher der Beleg stammt.
+  String? get _herkunftssatz {
+    if (_festgehalten) {
+      return 'Aus der Nebenkostenabrechnung festgehalten. Was du hier änderst, ändert die '
+          'Abrechnung nicht.';
+    }
+    if (_vorlage case final vorlage?) return vorlage.quellsatz;
+    final quelle = widget.quelle;
+    if (quelle == null) return null;
+    final wann = 'vom ${datumText(quelle.datum)} über ${euro(quelle.betrag)}';
+    return switch (quelle) {
+      Buchungsquelle() =>
+        'Aus der Buchung $wann übernommen. Änderungen hier ändern die Buchung nicht.',
+      Zahlungsquelle(:final zahlung) => 'Aus der Zahlung für „${zahlung.zuordnung.trim()}“ '
+          '$wann übernommen. Änderungen hier ändern die Zahlung nicht.',
+    };
+  }
+
+  /// Der Betrag im Feld auf den Cent; `null`, wenn dort keiner steht.
+  double? get _feldbetrag {
+    if (zahlZuGross(_betragFeld.text)) return null;
+    final zahl = zahlAusText(_betragFeld.text);
+    return zahl == null || !istGueltigerBetrag(zahl) ? null : round(zahl, 2);
+  }
+
+  /// Das Band zu einem schon vorhandenen Beleg, der dieselbe Zahlung sein
+  /// könnte, oder dass sich das nicht prüfen ließ.
+  Widget? _aehnlichesBand(
+    Belegvorlage vorlage,
+    AsyncValue<Belegquellen> quellen,
+    AsyncValue<List<Steuerbeleg>> automatische,
+  ) {
+    if (quellen.hasError || automatische.hasError) {
+      return const Hinweisband(
+        typ: StatusTyp.info,
+        text: 'Ob es schon einen ähnlichen Beleg gibt, ließ sich nicht prüfen.',
+      );
+    }
+    final q = quellen.value;
+    if (q == null) return null;
+    final aehnliche = aehnlicheBelege(
+      [...q.alle, ...?automatische.value],
+      datum: vorlage.datum,
+      centbetraege: {
+        for (final betrag in [vorlage.betrag, _feldbetrag])
+          if (betrag != null) centVon(betrag),
+      },
+      hatQuelle: (b) => q.quelleZuBeleg.containsKey(b.id),
+    );
+    if (aehnliche.isEmpty) return null;
+    final beleg = aehnliche.first;
+    final ausAbrechnung = beleg.automatisch || beleg.herkunft == belegherkunftNebenkosten;
+    final weitere = aehnliche.length - 1;
+    return Hinweisband(
+      typ: StatusTyp.warnung,
+      text: [
+        if (ausAbrechnung)
+          'Aus der Nebenkostenabrechnung gibt es schon einen Beleg ${belegSatz(beleg)}. Prüfe, '
+              'ob es dieselben Kosten sind.'
+        else ...[
+          'Es gibt schon einen Beleg ${belegSatz(beleg)}: „${beleg.beschreibung}“. Prüfe, ob es '
+              'derselbe ist.',
+          ?belegjahrSatz(beleg, vorlage.datum),
+        ],
+        if (weitere == 1) 'Es gibt noch 1 ähnlichen Beleg.',
+        if (weitere > 1) 'Es gibt noch ${ganzzahlText(weitere)} ähnliche Belege.',
+      ].join(' '),
+      aktion: ausAbrechnung ? null : 'Diesen Beleg verbinden',
+      onAktion: ausAbrechnung || _schreibt ? null : () => _verbinden(beleg),
+    );
+  }
+
+  /// Alle Hinweise unter den Feldern.
+  List<Widget> _hinweise(
+    AsyncValue<Belegquellen>? quellen,
+    AsyncValue<List<Steuerbeleg>>? automatische,
+  ) {
+    final vorlage = _vorlage;
+    // Der Betrag der Quelle, nicht der vorbelegte: Der fehlt bei 0 € und weniger.
+    final gezahlt = vorlage?.quelle.betrag;
+    final betrag = gezahlt == null || !istGueltigerBetrag(gezahlt) ? null : round(gezahlt, 2);
+    final feld = _feldbetrag;
+    return [
+      for (final hinweis in belegkategorieHinweise(
+        _kategorie,
+        _datum.datum(ref),
+        festgehalten: _festgehalten,
+      ))
+        Hinweisband(typ: StatusTyp.info, text: hinweis),
+      if (vorlage != null && quellen != null && automatische != null)
+        ?_aehnlichesBand(vorlage, quellen, automatische),
+      if (betrag != null && feld != null && centVon(feld) > centVon(betrag))
+        Hinweisband(
+          typ: StatusTyp.info,
+          text: 'Der Betrag ist höher als die Zahlung (${euro(betrag)}).',
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final neu = widget.bisher == null;
+    final mitVorlage = _vorlage != null;
+    // Beobachtet und nicht einmal gelesen: Nach einer Pause kommt zuerst der
+    // alte Stand der Belege.
+    final quellen = mitVorlage ? ref.watch(belegquellenProvider) : null;
+    final automatische = mitVorlage ? ref.watch(automatischeBelegeProvider) : null;
     final kategorie = _kategorie == null ? null : steuerkategorie(_kategorie!);
     final personen = {
       Belegperson.person1: widget.namen.$1,
@@ -394,15 +618,10 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
     return Dialograhmen(
       titel: neu ? 'Beleg erfassen' : 'Beleg bearbeiten',
       formular: _formular,
-      onSpeichern: _speichern,
+      onSpeichern: _schreibt ? null : _speichern,
       onLoeschen: neu ? null : _loeschen,
       kinder: [
-        if (_festgehalten)
-          const _Satz(
-            'Aus der Nebenkostenabrechnung festgehalten. Was du hier änderst, ändert die '
-            'Abrechnung nicht.',
-            abstand: Mass.abstand20,
-          ),
+        if (_herkunftssatz case final satz?) _Satz(satz, abstand: Mass.abstand20),
         Formularzeile(felder: [
           ListenableBuilder(
             listenable: _datum,
@@ -428,7 +647,12 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
               for (final MapEntry(key: person, value: name) in personen.entries)
                 DropdownMenuItem(
                   value: person,
-                  child: Text(name, overflow: TextOverflow.ellipsis),
+                  // Das Feld ist schmal: Ein langer Name steht ganz im Tooltip.
+                  child: Tooltip(
+                    message: name,
+                    excludeFromSemantics: true,
+                    child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                 ),
             ],
             onChanged: (p) => _person = p ?? _person,
@@ -437,7 +661,7 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
         Formularzeile(felder: [
           TextFormField(
             controller: _beschreibung,
-            autofocus: neu,
+            autofocus: neu && !mitVorlage,
             decoration: const InputDecoration(labelText: 'Beschreibung'),
             validator: (t) => (t ?? '').trim().isEmpty ? 'Pflichtfeld' : null,
           ),
@@ -446,6 +670,8 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
           DropdownButtonFormField<String>(
             isExpanded: true,
             icon: _pfeil,
+            // Aus einer Vorlage fehlt nur noch die Kategorie.
+            autofocus: mitVorlage,
             initialValue: _kategorie,
             decoration: InputDecoration(
               labelText: 'Steuerkategorie',
@@ -468,7 +694,13 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
           TextFormField(
             controller: _betragFeld,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Betrag', suffixText: '€'),
+            decoration: InputDecoration(
+              labelText: 'Betrag',
+              suffixText: '€',
+              helperText: mitVorlage ? 'Zählt nur ein Teil, trag nur den Teil ein.' : null,
+              helperMaxLines: 2,
+              errorMaxLines: 2,
+            ),
             validator: (t) {
               if (zahlZuGross(t)) return zahlZuGrossText;
               final betrag = zahlAusText(t ?? '');
@@ -485,6 +717,24 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
             decoration: const InputDecoration(labelText: 'Notiz'),
           ),
         ]),
+        ListenableBuilder(
+          listenable: Listenable.merge([_datum, _betragFeld]),
+          builder: (context, _) {
+            final hinweise = _hinweise(quellen, automatische);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, hinweis) in hinweise.indexed)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: i < hinweise.length - 1 ? Mass.abstand8 : Mass.abstand20,
+                    ),
+                    child: hinweis,
+                  ),
+              ],
+            );
+          },
+        ),
         if (_fehler case final fehler?) _Fehlerzeile(fehler, key: _fehlerstelle),
       ],
     );
@@ -966,6 +1216,10 @@ class _RentenDialogState extends ConsumerState<RentenDialog> {
   );
   bool _speichert = false;
 
+  /// Warum der letzte Versuch gescheitert ist.
+  String? _fehler;
+  final _fehlerstelle = GlobalKey();
+
   @override
   void dispose() {
     for (final c in [_beginn, _gesetzlich, _betriebsrente, _privat, _freibetrag, _ertragsanteil]) {
@@ -974,20 +1228,34 @@ class _RentenDialogState extends ConsumerState<RentenDialog> {
     super.dispose();
   }
 
+  void _melde(String fehler) {
+    if (!mounted) return;
+    setState(() {
+      _speichert = false;
+      _fehler = fehler;
+    });
+    postenfehlerInsBild(_fehlerstelle);
+  }
+
   Future<void> _speichern() async {
+    if (_fehler != null) setState(() => _fehler = null);
     if (!formularGueltig(_formular)) return;
     setState(() => _speichert = true);
     final freibetrag = zahlAusText(_freibetrag.text);
-    await ref.read(steuerRepositoryProvider).speichereRentenangaben(RentenangabenCompanion(
-          person: Value(widget.person),
-          rentenbeginn: Value(datumAusFeld(ref, _beginn.text)),
-          gesetzlicheRente: Value(_zahl(_gesetzlich)),
-          betriebsrente: Value(_zahl(_betriebsrente)),
-          privateRente: Value(_zahl(_privat)),
-          // Ohne Bescheid schätzt die App den Freibetrag aus dem Besteuerungsanteil.
-          rentenfreibetrag: Value(freibetrag == null || freibetrag == 0 ? null : freibetrag),
-          ertragsanteil: Value(_zahl(_ertragsanteil) / 100),
-        ));
+    try {
+      await ref.read(steuerRepositoryProvider).speichereRentenangaben(RentenangabenCompanion(
+            person: Value(widget.person),
+            rentenbeginn: Value(datumAusFeld(ref, _beginn.text)),
+            gesetzlicheRente: Value(_zahl(_gesetzlich)),
+            betriebsrente: Value(_zahl(_betriebsrente)),
+            privateRente: Value(_zahl(_privat)),
+            // Ohne Bescheid schätzt die App den Freibetrag aus dem Besteuerungsanteil.
+            rentenfreibetrag: Value(freibetrag == null || freibetrag == 0 ? null : freibetrag),
+            ertragsanteil: Value(_zahl(_ertragsanteil) / 100),
+          ));
+    } catch (fehler) {
+      return _melde('Das ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -1044,6 +1312,7 @@ class _RentenDialogState extends ConsumerState<RentenDialog> {
             hilfe: 'z. B. 18 % bei Beginn mit 65',
           ),
         ]),
+        if (_fehler case final fehler?) _Fehlerzeile(fehler, key: _fehlerstelle),
       ],
     );
   }
@@ -1124,6 +1393,10 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
   late final _privat = _betrag(_vorbelegung.privat);
   bool _speichert = false;
 
+  /// Warum der letzte Versuch gescheitert ist.
+  String? _fehler;
+  final _fehlerstelle = GlobalKey();
+
   @override
   void dispose() {
     for (final c in [_ab, _gesetzlich, _betriebsrente, _privat]) {
@@ -1160,21 +1433,36 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
     return neu == _bisher ? 'Keine Änderung gegenüber bisher' : null;
   }
 
+  void _melde(String fehler) {
+    if (!mounted) return;
+    setState(() {
+      _speichert = false;
+      _fehler = fehler;
+    });
+    postenfehlerInsBild(_fehlerstelle);
+  }
+
   Future<void> _speichern() async {
+    if (_fehler != null) setState(() => _fehler = null);
     if (!formularGueltig(_formular)) return;
     setState(() => _speichert = true);
-    await ref.read(steuerRepositoryProvider).speichereRentenanpassung(
-          person: widget.person,
-          gueltigAb: datumAusFeld(ref, _ab.text)!,
-          gesetzlicheRente: _zahl(_gesetzlich),
-          betriebsrente: _zahl(_betriebsrente),
-          privateRente: _zahl(_privat),
-          bisherAb: widget.bisher?.gueltigAb,
-        );
+    try {
+      await ref.read(steuerRepositoryProvider).speichereRentenanpassung(
+            person: widget.person,
+            gueltigAb: datumAusFeld(ref, _ab.text)!,
+            gesetzlicheRente: _zahl(_gesetzlich),
+            betriebsrente: _zahl(_betriebsrente),
+            privateRente: _zahl(_privat),
+            bisherAb: widget.bisher?.gueltigAb,
+          );
+    } catch (fehler) {
+      return _melde('Das ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _loeschen() async {
+    if (_fehler != null) setState(() => _fehler = null);
     final bisher = widget.bisher!;
     final bestaetigt = await loeschenBestaetigen(
       context,
@@ -1182,10 +1470,15 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
       'Die Anpassung für ${widget.name} ab ${datumText(bisher.gueltigAb)} wird gelöscht. '
           'Ab diesem Monat gelten dann wieder die Beträge davor.',
     );
-    if (!bestaetigt) return;
-    await ref
-        .read(steuerRepositoryProvider)
-        .loescheRentenanpassung(widget.person, bisher.gueltigAb);
+    if (!bestaetigt || !mounted) return;
+    setState(() => _speichert = true);
+    try {
+      await ref
+          .read(steuerRepositoryProvider)
+          .loescheRentenanpassung(widget.person, bisher.gueltigAb);
+    } catch (fehler) {
+      return _melde('Das ließ sich nicht löschen. (${fehlerKurz(fehler)})');
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -1238,6 +1531,7 @@ class _RentenanpassungDialogState extends ConsumerState<RentenanpassungDialog> {
           _betragsfeld(_betriebsrente, 'Betriebsrente im Monat'),
           _betragsfeld(_privat, 'Private Rente im Monat'),
         ]),
+        if (_fehler case final fehler?) _Fehlerzeile(fehler, key: _fehlerstelle),
       ],
     );
   }
@@ -1427,18 +1721,20 @@ class _HaushaltDialogState extends ConsumerState<HaushaltDialog> {
     if (_fehler != null) setState(() => _fehler = null);
     if (!formularGueltig(_formular)) return;
     final jahr = widget.steuerjahr;
+    final ({String? meldung})? geschrieben;
     try {
-      await _pruefenUndSchreiben();
+      geschrieben = await _pruefenUndSchreiben();
     } on FormGesperrt {
-      _meldeEintrag();
+      return _meldeEintrag();
     } on JahrSchonFestgehalten {
-      _melde(
+      return _melde(
         'Für $jahr sind die Angaben inzwischen festgehalten. Gespeichert wurde nichts. Öffne den '
         'Dialog bitte noch einmal.',
       );
     } catch (fehler) {
-      _melde('Die Angaben ließen sich nicht speichern. (${fehlerKurz(fehler)})');
+      return _melde('Die Angaben ließen sich nicht speichern. (${fehlerKurz(fehler)})');
     }
+    if (geschrieben != null) _schliessen(geschrieben.meldung);
   }
 
   void _meldeEintrag() => _melde(
@@ -1461,11 +1757,13 @@ class _HaushaltDialogState extends ConsumerState<HaushaltDialog> {
     }
   }
 
-  Future<void> _pruefenUndSchreiben() async {
+  /// Schreibt die Angaben und gibt zurück, was danach zu melden ist; `null`,
+  /// wenn nichts geschrieben wurde und der Dialog offen bleibt.
+  Future<({String? meldung})?> _pruefenUndSchreiben() async {
     final jahr = widget.steuerjahr;
     final stichtag = ref.read(stichtagProvider);
     final quellen = await _frischeQuellen();
-    if (quellen == null || !mounted) return;
+    if (quellen == null || !mounted) return null;
 
     // Der Dialog zeigt den Stand vom Öffnen; geschrieben wird nach dem von jetzt.
     final gesperrt = quellen.jahreMitStand.contains(jahr);
@@ -1529,8 +1827,7 @@ class _HaushaltDialogState extends ConsumerState<HaushaltDialog> {
           am: stichtag,
         );
       }
-      if (mounted) Navigator.of(context).pop();
-      return;
+      return (meldung: null);
     }
 
     final form = angenommen || _form != _bisher.form ? _form : null;
@@ -1548,7 +1845,7 @@ class _HaushaltDialogState extends ConsumerState<HaushaltDialog> {
       namen: widget.namen,
       keineErklaerung: keineErklaerung,
     );
-    if (auftraege == null) return;
+    if (auftraege == null) return null;
     await repo.speichereHaushaltAbJetzt(
       steuerjahr: jahr,
       form: form,
@@ -1559,13 +1856,13 @@ class _HaushaltDialogState extends ConsumerState<HaushaltDialog> {
       festhalten: auftraege,
       am: stichtag,
     );
-    _schliessen(festgehaltenMeldung(auftraege, keineErklaerung: keineErklaerung));
+    return (meldung: festgehaltenMeldung(auftraege, keineErklaerung: keineErklaerung));
   }
 
   void _schliessen(String? meldung) {
     if (!mounted) return;
     final melder = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
+    schliesseDialog(context);
     if (meldung == null) return;
     melder
       ..hideCurrentSnackBar()

@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/vermoegen_repository.dart';
+import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
@@ -35,6 +40,41 @@ int _status(WidgetTester tester, String text) => tester
     .widgetList<StatusChip>(find.byType(StatusChip))
     .where((c) => c.text == text)
     .length;
+
+/// Hält Speichern und Löschen eines Stands an, bis [frei] fertig ist.
+class _LangsameStaende extends VermoegenRepository {
+  _LangsameStaende(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> speichereStand({
+    required DateTime monat,
+    required double vermoegen,
+    required double schulden,
+    double? liquide,
+    double? kontostand,
+    double? sparziele,
+    DateTime? bisherigerMonat,
+  }) async {
+    await frei.future;
+    await super.speichereStand(
+      monat: monat,
+      vermoegen: vermoegen,
+      schulden: schulden,
+      liquide: liquide,
+      kontostand: kontostand,
+      sparziele: sparziele,
+      bisherigerMonat: bisherigerMonat,
+    );
+  }
+
+  @override
+  Future<void> loescheStand(DateTime monat) async {
+    await frei.future;
+    await super.loescheStand(monat);
+  }
+}
 
 void main() {
   final mappe = Finanzmappe.laden();
@@ -157,6 +197,36 @@ void main() {
     );
     await beendeApp(tester);
   });
+
+  for (final loeschen in [true, false]) {
+    testWidgets(
+        'ein beim ${loeschen ? 'Löschen' : 'Speichern'} geöffneter Kalender hält '
+        '„Stand bearbeiten“ nicht offen', (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+        vermoegenRepositoryProvider
+            .overrideWith((ref) => _LangsameStaende(ref.watch(datenbankProvider), frei)),
+      ]);
+      await _oeffne(tester);
+      Future<int> anzahl() async =>
+          (await tester.runAsync(() => db.select(db.vermoegensstaende).get()))!.length;
+      final vorher = await anzahl();
+      await _tippe(tester, find.text('November 2026'));
+      expect(find.text('Stand bearbeiten'), findsOneWidget);
+      await _tippe(tester, find.text(loeschen ? 'Löschen' : 'Speichern'));
+      await _tippe(tester, find.byTooltip('Kalender öffnen').first);
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+
+      frei.complete();
+      await tester.pumpAndSettle();
+      // Offen legte „Speichern“ den gelöschten Stand wieder an.
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(await anzahl(), loeschen ? vorher - 1 : vorher);
+      expect(find.text('November 2026'), loeschen ? findsNothing : findsOneWidget);
+      await beendeApp(tester);
+    });
+  }
 
   testWidgets('zeigt Sparziele und Sparplan-Check der Mappe', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);

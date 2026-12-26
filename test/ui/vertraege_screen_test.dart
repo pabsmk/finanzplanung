@@ -3,16 +3,22 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/data/kontoimport_repository.dart' show KontoimportRepository;
 import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/data/zahlungen_repository.dart';
+import 'package:finanzplanung/domain/konten/konten.dart' show kontoartTagesgeld;
 import 'package:finanzplanung/domain/vertraege/vertragsfristen.dart';
 import 'package:finanzplanung/domain/vertraege/vertragslauf.dart';
 import 'package:finanzplanung/domain/vertraege/zahlungscheck.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/kontoimport_anbieter.dart'
     show kontoimportRepositoryProvider;
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart'
+    show Belegquellen, belegquellenProvider;
+import 'package:finanzplanung/ui/steuer/steuer_dialoge.dart' show BelegDialog;
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart'
     show erledigteTermineRepositoryProvider, terminlisteProvider;
 import 'package:finanzplanung/ui/vertraege/beitragsverlauf_karte.dart';
@@ -22,16 +28,19 @@ import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/vertraege/vertraege_screen.dart';
 import 'package:finanzplanung/ui/vertraege/zahlung_dialog.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
+import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
 import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
+import 'package:finanzplanung/ui/zahlungen/zahlungen_anbieter.dart';
 import 'package:finanzplanung/ui/zahlungen/zahlungshinweise.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -335,6 +344,73 @@ class _OhneZaehlung extends KontoimportRepository {
   @override
   Future<int> stichwoerterAuf({required bool kredit, required String name}) =>
       Future.error(StateError('gesperrt'));
+}
+
+/// Öffnet aus der Ansicht eines Vertrags die Rückfrage „Vertrag löschen?“.
+Future<void> _vertragLoeschenFragen(WidgetTester tester) async {
+  await _tippe(tester, find.text('Bearbeiten'));
+  await _tippe(tester, find.text('Löschen'));
+  expect(find.text('Vertrag löschen?'), findsOneWidget);
+}
+
+/// Hält das Ändern und Löschen einer Zahlung an, bis [frei] fertig ist.
+class _LangsameZahlungen extends ZahlungenRepository {
+  _LangsameZahlungen(super.db, this.frei);
+
+  final Completer<void> frei;
+  int aufrufe = 0;
+
+  @override
+  Future<void> aendern(
+    int id, {
+    required bool kredit,
+    required String zuordnung,
+    required String zahlungsart,
+    required DateTime datum,
+    required double betrag,
+    required String notiz,
+    String? gezahltVon,
+    int? kontoId,
+    bool? eingang,
+  }) {
+    aufrufe++;
+    return frei.future;
+  }
+
+  @override
+  Future<void> loeschen(int id, {required bool kredit, bool mitBeleg = false}) {
+    aufrufe++;
+    return frei.future;
+  }
+}
+
+/// Hält das Erfassen einer Zahlung an, bis [frei] fertig ist.
+class _LangsamesErfassen extends VertraegeRepository {
+  _LangsamesErfassen(super.db, this.frei);
+
+  final Completer<void> frei;
+  int aufrufe = 0;
+
+  @override
+  Future<void> zahlungErfassen({
+    required String vertrag,
+    required DateTime datum,
+    required double betrag,
+    String notiz = '',
+    int? kontoId,
+    bool eingang = false,
+  }) async {
+    aufrufe++;
+    await frei.future;
+    await super.zahlungErfassen(
+      vertrag: vertrag,
+      datum: datum,
+      betrag: betrag,
+      notiz: notiz,
+      kontoId: kontoId,
+      eingang: eingang,
+    );
+  }
 }
 
 void main() {
@@ -1018,6 +1094,32 @@ void main() {
       find.widgetWithText(OutlinedButton, 'Zahlung erfassen'),
     );
     expect(zahlungErfassen.onPressed, isNull);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine beim Speichern geöffnete Auswahl hält „Zahlung erfassen“ nicht offen',
+      (tester) async {
+    final weiter = Completer<void>();
+    late _LangsamesErfassen repository;
+    final db = await starteApp(tester, vorbereiten: _beispielvertraege, ueberschreiben: [
+      vertraegeRepositoryProvider.overrideWith(
+        (ref) => repository = _LangsamesErfassen(ref.watch(datenbankProvider), weiter),
+      ),
+    ]);
+    final vorher = (await tester.runAsync(() => db.select(db.zahlungen).get()))!.length;
+    await _oeffneVertraege(tester);
+    await _tippe(tester, find.text('Zahlung erfassen'));
+    await _tippe(tester, find.text('Speichern'));
+    await _tippe(tester, find.widgetWithText(InputDecorator, 'Vertrag'));
+    expect(ModalRoute.of(tester.element(find.byType(Dialog)))!.isCurrent, isFalse);
+
+    weiter.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(VertraegeScreen), findsOneWidget);
+    expect(repository.aufrufe, 1);
+    expect(await tester.runAsync(() => db.select(db.zahlungen).get()), hasLength(vorher + 1));
     await beendeApp(tester);
   });
 
@@ -2710,6 +2812,867 @@ void main() {
       await tester.pumpAndSettle();
       final uebrig = await tester.runAsync(() => db.select(db.beitragsaenderungen).get());
       expect(uebrig, isEmpty);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Steuerbeleg zur Zahlung', () {
+    const alsBeleg = 'Als Steuerbeleg …';
+    const oeffnen = 'Steuerbeleg öffnen';
+    const erstSpeichern =
+        'Speichere zuerst deine Änderungen und öffne die Zahlung dann noch einmal.';
+    const laedt = 'Steuerbelege werden geladen …';
+    const bleibt = 'Der Steuerbeleg bleibt und zählt weiter.';
+    final satz = 'vom 12.03.2026 über ${euro(85)}';
+
+    /// Legt den Vertrag „Hausreinigung“ mit einer Zahlung an; liefert ihre Nummer.
+    Future<int> zahlung(
+      AppDatenbank db, {
+      DateTime? datum,
+      double betrag = 85,
+      String notiz = '',
+      bool? eingang,
+      int? konto,
+    }) async {
+      final vorhanden = await (db.select(db.vertraege)
+            ..where((v) => v.name.equals('Hausreinigung')))
+          .get();
+      if (vorhanden.isEmpty) {
+        await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+              name: 'Hausreinigung',
+              kategorie: 'Wohnen',
+              betrag: 85,
+              intervall: 'monatlich',
+              beginn: Value(DateTime.utc(2025, 1, 1)),
+            ));
+      }
+      return db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+            datum: datum ?? DateTime.utc(2026, 3, 12),
+            zahlungsart: zahlungsartVertrag,
+            zuordnung: 'Hausreinigung',
+            betrag: betrag,
+            notiz: Value(notiz),
+            zufluss: Value(eingang),
+            kontoId: Value(konto),
+          ));
+    }
+
+    /// Ein Beleg über 85 €; mit [zu] gehört er zu dieser Zahlung.
+    Future<int> beleg(AppDatenbank db, {int? zu, DateTime? datum, double betrag = 85}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: datum ?? DateTime.utc(2026, 3, 12),
+              beschreibung: 'Hausreinigung',
+              steuerkategorie: 'Haushaltsnahe Dienstleistungen',
+              betrag: betrag,
+              herkunft: Value(zu == null ? null : belegherkunftZahlung),
+              zahlungId: Value(zu),
+            ));
+
+    Future<AppDatenbank> starte(
+      WidgetTester tester,
+      Future<void> Function(AppDatenbank db) daten, {
+      List<Override> ueberschreiben = const [],
+      bool klein = true,
+    }) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _beispielvertraege(db);
+          await daten(db);
+        },
+        ueberschreiben: ueberschreiben,
+      );
+      if (klein) tester.view.physicalSize = const Size(1100, 700);
+      await _oeffneVertraege(tester);
+      await tester.tap(find.text('Hausreinigung'));
+      await tester.pumpAndSettle();
+      return db;
+    }
+
+    /// Öffnet „Zahlung bearbeiten“ über die Zeile vom [tag].
+    Future<void> bearbeite(WidgetTester tester, [String tag = '12.03.2026']) async {
+      await _tippe(tester, find.text(tag));
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+    }
+
+    Finder knopf(String text) => find.widgetWithText(TextButton, text);
+
+    bool frei(WidgetTester tester, String text) =>
+        tester.widget<TextButton>(knopf(text)).onPressed != null;
+
+    List<(StatusTyp, String)> baender(WidgetTester tester) => [
+          for (final b in tester.widgetList<Hinweisband>(find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byType(Hinweisband),
+          )))
+            (b.typ, b.text),
+        ];
+
+    Future<void> schreibe(WidgetTester tester, String feld, String text) async {
+      await tester.enterText(_feld(feld), text);
+      await tester.pump();
+    }
+
+    Future<List<SteuerbelegZeile>> belege(WidgetTester tester, AppDatenbank db) async =>
+        (await tester.runAsync(() => db.select(db.steuerbelege).get()))!;
+
+    testWidgets('ohne Beleg steht der Knopf unter „Löschen“, beim Erfassen gibt es ihn nicht',
+        (tester) async {
+      await starte(tester, zahlung);
+      await bearbeite(tester);
+      expect(frei(tester, alsBeleg), isTrue);
+      expect(knopf(oeffnen), findsNothing);
+      expect(baender(tester), isEmpty);
+      expect(find.text(erstSpeichern), findsNothing);
+      expect(find.text(laedt), findsNothing);
+      expect(tester.getSize(find.byType(Form)).width, 480 - 2 * Mass.abstand24);
+
+      // „Löschen“ und der Belegknopf stehen untereinander, dieser auf einer
+      // Linie mit „Abbrechen“ und „Speichern“; nichts läuft über.
+      final loeschen = tester.getRect(knopf('Löschen'));
+      final belegknopf = tester.getRect(knopf(alsBeleg));
+      expect(belegknopf.top, greaterThanOrEqualTo(loeschen.bottom));
+      expect(belegknopf.left, loeschen.left);
+      expect(tester.getRect(knopf('Abbrechen')).bottom, closeTo(belegknopf.bottom, 0.5));
+      expect(belegknopf.right, lessThanOrEqualTo(tester.getRect(knopf('Abbrechen')).left));
+      expect(tester.takeException(), isNull);
+
+      await _tippe(tester, find.text('Abbrechen'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zahlung erfassen'));
+      expect(find.byType(Dialograhmen), findsOneWidget);
+      expect(knopf(alsBeleg), findsNothing);
+      expect(baender(tester), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('jede ungespeicherte Änderung sperrt den Knopf, bis sie zurückgenommen ist',
+        (tester) async {
+      await starte(tester, (db) => zahlung(db, notiz: 'März, zwei Termine'));
+      await bearbeite(tester);
+
+      for (final (feld, anders, gleich) in [
+        ('Notiz', 'März', ' März, zwei Termine '),
+        ('Betrag', '85,01', '85'),
+        ('Betrag', '', '85,00'),
+        ('Datum', '13.03.2026', '12.03.2026'),
+        ('Datum', 'bald', '12.03.2026'),
+      ]) {
+        await schreibe(tester, feld, anders);
+        expect(frei(tester, alsBeleg), isFalse, reason: '$feld: $anders');
+        expect(find.text(erstSpeichern), findsOneWidget, reason: '$feld: $anders');
+        await schreibe(tester, feld, gleich);
+        expect(frei(tester, alsBeleg), isTrue, reason: '$feld: $gleich');
+        expect(find.text(erstSpeichern), findsNothing, reason: '$feld: $gleich');
+      }
+
+      Future<void> vertrag(String name) async {
+        await _tippe(tester, find.byType(DropdownButtonFormField<int>));
+        await tester.tap(find.text(name).last);
+        await tester.pumpAndSettle();
+      }
+
+      await vertrag('Strom');
+      expect(frei(tester, alsBeleg), isFalse);
+      // Der Satz steht in eigener Zeile über den Knöpfen.
+      final hinweis = tester.getRect(find.text(erstSpeichern));
+      expect(tester.getRect(knopf('Löschen')).top - hinweis.bottom, closeTo(Mass.abstand8, 0.5));
+      await vertrag('Hausreinigung');
+      expect(frei(tester, alsBeleg), isTrue);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein gespeicherter Betrag mit halben Cent zählt nicht als Änderung',
+        (tester) async {
+      // Was das Feld beim Öffnen zeigt, ist unverändert, wie immer es rundet.
+      for (final (betrag, gezeigt, anders) in [
+        (12.345, '12,35', '12,34'),
+        (1.045, zahlText(1.045), '1,06'),
+      ]) {
+        await starte(tester, (db) => zahlung(db, betrag: betrag));
+        await bearbeite(tester);
+        expect(_inhalt(tester, 'Betrag'), gezeigt);
+        expect(frei(tester, alsBeleg), isTrue, reason: gezeigt);
+        await schreibe(tester, 'Betrag', anders);
+        expect(frei(tester, alsBeleg), isFalse);
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('bei halben Cent gilt auch ein geleerter Betrag nicht als neuer', (tester) async {
+      final vorhanden = (StatusTyp.info, 'Dazu gibt es einen Steuerbeleg $satz.');
+      for (final betrag in [1.045, 2.675, 12.345]) {
+        await starte(tester, (db) async => beleg(db, zu: await zahlung(db, betrag: betrag)));
+        await bearbeite(tester);
+        expect(baender(tester).last, vorhanden, reason: '$betrag');
+        await schreibe(tester, 'Betrag', '');
+        expect(baender(tester), [vorhanden], reason: '$betrag');
+        await schreibe(tester, 'Betrag', '95');
+        expect(
+          baender(tester).last,
+          (
+            StatusTyp.info,
+            'Der Steuerbeleg $satz bleibt, wie er ist – ändere ihn bei Bedarf selbst.',
+          ),
+          reason: '$betrag',
+        );
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('halbe Cent zeigen unverändert kein Band, ein Cent mehr oder weniger schon',
+        (tester) async {
+      for (final (betrag, gezeigt, anders) in [
+        (1.045, '1,04', '1,03'),
+        (250.755, '250,75', '250,74'),
+        (12.345, '12,35', '12,36'),
+      ]) {
+        await starte(tester, (db) => zahlung(db, betrag: betrag));
+        await bearbeite(tester);
+        expect(_inhalt(tester, 'Betrag'), gezeigt);
+        expect(baender(tester), isEmpty, reason: gezeigt);
+        await schreibe(tester, 'Betrag', anders);
+        expect(baender(tester), [(StatusTyp.info, importsatzAendern)], reason: anders);
+        await schreibe(tester, 'Betrag', gezeigt);
+        expect(baender(tester), isEmpty, reason: gezeigt);
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('auch mit einem beschädigten Betrag öffnet sich die Zahlung', (tester) async {
+      await starte(tester, (db) => zahlung(db, betrag: double.infinity));
+      await bearbeite(tester);
+      expect(tester.takeException(), isNull);
+      expect(baender(tester), [(StatusTyp.info, importsatzAendern)]);
+      await schreibe(tester, 'Betrag', '85');
+      expect(tester.takeException(), isNull);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein anderes Konto sperrt, das leere Konto einer alten Zahlung nicht',
+        (tester) async {
+      await starte(tester, (db) async {
+        await db.into(db.konten).insert(KontenCompanion.insert(
+              name: 'Tagesgeld',
+              art: kontoartTagesgeld,
+              position: const Value(2),
+            ));
+        await zahlung(db);
+      });
+      await bearbeite(tester);
+      expect(frei(tester, alsBeleg), isTrue);
+
+      Future<void> konto(String name) async {
+        await _tippe(tester, find.byType(DropdownButtonFormField<int>).first);
+        await tester.tap(find.textContaining(name).last);
+        await tester.pumpAndSettle();
+      }
+
+      await konto('Tagesgeld');
+      expect(frei(tester, alsBeleg), isFalse);
+      expect(find.text(erstSpeichern), findsOneWidget);
+      await konto('Girokonto');
+      expect(frei(tester, alsBeleg), isTrue);
+      await beendeApp(tester);
+    });
+
+    testWidgets('gibt es den Vertrag nicht mehr, bleibt der Knopf frei', (tester) async {
+      final db = await starte(tester, zahlung);
+      final zeile = (await tester.runAsync(() => (db.select(db.zahlungen)
+            ..where((z) => z.zuordnung.equals('Hausreinigung')))
+          .getSingle()))!;
+      final ort = tester.element(find.byType(VertraegeScreen));
+      final alle = ProviderScope.containerOf(ort).read(vertragsuebersichtProvider).requireValue;
+      final vertraege = [
+        for (final v in alle)
+          if (v.vertrag.name != 'Hausreinigung') v,
+      ];
+      unawaited(showDialog<void>(
+        context: ort,
+        builder: (_) => ZahlungDialog(vertraege: vertraege, bisher: zeile),
+      ));
+      await tester.pumpAndSettle();
+      expect(frei(tester, alsBeleg), isTrue);
+      await _tippe(tester, find.byType(DropdownButtonFormField<int>));
+      await tester.tap(find.text('Strom').last);
+      await tester.pumpAndSettle();
+      expect(frei(tester, alsBeleg), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit Beleg nennt ein Band ihn; je nach Änderung steht genau eines da',
+        (tester) async {
+      await starte(tester, (db) async {
+        // Ein Kontostand, damit es das Kästchen „Eingang aufs Konto“ gibt.
+        await db.update(db.konten).write(KontenCompanion(
+              anfangsstand: const Value(0),
+              anfangsstandAm: Value(DateTime.utc(2026, 1, 1)),
+            ));
+        await beleg(db, zu: await zahlung(db));
+      });
+      await bearbeite(tester);
+      final vorhanden = (StatusTyp.info, 'Dazu gibt es einen Steuerbeleg $satz.');
+      final unveraendert = (
+        StatusTyp.info,
+        'Der Steuerbeleg $satz bleibt, wie er ist – ändere ihn bei Bedarf selbst.',
+      );
+      final pruefen = (
+        StatusTyp.warnung,
+        'Zu dieser Zahlung gibt es einen Steuerbeleg über ${euro(85)}. Er zählt weiter. '
+            'Prüfe, ob das noch stimmt.',
+      );
+      expect(frei(tester, oeffnen), isTrue);
+      expect(knopf(alsBeleg), findsNothing);
+      expect(baender(tester), [vorhanden]);
+
+      // Datum oder Betrag geändert: das Belegband als letztes.
+      for (final (feld, anders, gleich) in [
+        ('Betrag', '95', '85'),
+        ('Datum', '11.03.2026', '12.03.2026'),
+      ]) {
+        await schreibe(tester, feld, anders);
+        expect(baender(tester), [(StatusTyp.info, importsatzAendern), unveraendert]);
+        expect(frei(tester, oeffnen), isFalse);
+        expect(find.text(erstSpeichern), findsOneWidget);
+        await schreibe(tester, feld, gleich);
+        expect(baender(tester), [vorhanden]);
+      }
+      // Eine andere Notiz sperrt nur, und ein unlesbarer Betrag ist kein neuer.
+      await schreibe(tester, 'Notiz', 'März');
+      expect(baender(tester), [vorhanden]);
+      expect(frei(tester, oeffnen), isFalse);
+      await schreibe(tester, 'Notiz', '');
+      await schreibe(tester, 'Betrag', '');
+      expect(baender(tester), [vorhanden]);
+
+      // Der Eingang geht dem geänderten Betrag vor.
+      await schreibe(tester, 'Betrag', '95');
+      await _tippe(tester, find.byType(CheckboxListTile));
+      expect(baender(tester).last, pruefen);
+      expect(baender(tester), isNot(contains(unveraendert)));
+      expect(frei(tester, oeffnen), isFalse);
+      await schreibe(tester, 'Betrag', '85');
+      expect(baender(tester).last, pruefen);
+      await _tippe(tester, find.byType(CheckboxListTile));
+      expect(baender(tester), [vorhanden]);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Eingang hat nur mit Beleg einen Knopf', (tester) async {
+      await starte(tester, (db) async {
+        await zahlung(db, eingang: true);
+        await beleg(
+          db,
+          zu: await zahlung(db, datum: DateTime.utc(2026, 4, 12), eingang: true),
+        );
+        await zahlung(db, datum: DateTime.utc(2026, 5, 12));
+        await db.update(db.konten).write(KontenCompanion(
+              anfangsstand: const Value(0),
+              anfangsstandAm: Value(DateTime.utc(2026, 1, 1)),
+            ));
+      });
+      await bearbeite(tester);
+      expect(knopf(alsBeleg), findsNothing);
+      expect(knopf(oeffnen), findsNothing);
+      expect(baender(tester), isEmpty);
+      // Gespeichert ist noch ein Eingang.
+      await _tippe(tester, find.byType(CheckboxListTile));
+      expect(knopf(alsBeleg), findsNothing);
+      expect(find.text(erstSpeichern), findsNothing);
+      await _tippe(tester, find.text('Abbrechen'));
+
+      await bearbeite(tester, '12.04.2026');
+      expect(frei(tester, oeffnen), isTrue);
+      expect(baender(tester).single.$1, StatusTyp.warnung);
+      expect(baender(tester).single.$2, startsWith('Zu dieser Zahlung gibt es einen Steuerbeleg'));
+      await _tippe(tester, find.text('Abbrechen'));
+
+      // Angehakt verschwindet der Knopf samt Fußhinweis.
+      await bearbeite(tester, '12.05.2026');
+      expect(frei(tester, alsBeleg), isTrue);
+      await _tippe(tester, find.byType(CheckboxListTile));
+      expect(knopf(alsBeleg), findsNothing);
+      expect(find.text(erstSpeichern), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('zählt der Beleg für ein anderes Jahr, nennt das Band beide Jahre',
+        (tester) async {
+      await starte(tester, (db) async {
+        await beleg(
+          db,
+          zu: await zahlung(db, datum: DateTime.utc(2026, 1, 4)),
+          datum: DateTime.utc(2025, 12, 28),
+        );
+      });
+      await bearbeite(tester, '04.01.2026');
+      expect(baender(tester), [
+        (
+          StatusTyp.info,
+          'Dazu gibt es einen Steuerbeleg vom 28.12.2025 über ${euro(85)}. Er zählt für 2025, '
+              'bezahlt hast du 2026.',
+        ),
+      ]);
+      await beendeApp(tester);
+    });
+
+    testWidgets('anlegen, öffnen, ändern und löschen: Knopf und Band folgen dem Beleg',
+        (tester) async {
+      final db = await starte(tester, zahlung, klein: false);
+      await bearbeite(tester);
+      // Ein Doppelklick öffnet nur einen Dialog.
+      await tester.tap(knopf(alsBeleg));
+      await tester.tap(knopf(alsBeleg), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(BelegDialog), findsOneWidget);
+
+      Finder imBeleg(Finder ziel) => find.descendant(of: find.byType(BelegDialog), matching: ziel);
+      await _tippe(tester, imBeleg(_auswahl('Steuerkategorie')));
+      await tester.tap(find.text('Haushaltsnahe Dienstleistungen').last);
+      await tester.pumpAndSettle();
+      await _tippe(tester, imBeleg(find.widgetWithText(FilledButton, 'Speichern')));
+
+      expect(find.byType(BelegDialog), findsNothing);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(baender(tester), [(StatusTyp.positiv, 'Steuerbeleg für 2026 angelegt.')]);
+      final z = (await tester.runAsync(() => (db.select(db.zahlungen)
+            ..where((z) => z.zuordnung.equals('Hausreinigung')))
+          .getSingle()))!;
+      expect(
+        [for (final b in await belege(tester, db)) (b.zahlungId, b.betrag, b.datum)],
+        [(z.id, 85.0, DateTime.utc(2026, 3, 12))],
+      );
+
+      // Öffnen und den Betrag ändern: Danach steht das ruhige Band mit dem
+      // neuen Betrag.
+      await _tippe(tester, knopf(oeffnen));
+      await tester.enterText(imBeleg(_feld('Betrag')), '80');
+      await _tippe(tester, imBeleg(find.widgetWithText(FilledButton, 'Speichern')));
+      expect(baender(tester), [
+        (StatusTyp.info, 'Dazu gibt es einen Steuerbeleg vom 12.03.2026 über ${euro(80)}.'),
+      ]);
+
+      await _tippe(tester, knopf(oeffnen));
+      await _tippe(tester, imBeleg(knopf('Löschen')));
+      await _tippe(tester, find.text('Löschen').last);
+      expect(await belege(tester, db), isEmpty);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(baender(tester), isEmpty);
+      expect(frei(tester, alsBeleg), isTrue);
+      await beendeApp(tester);
+    });
+
+    testWidgets('verbinden: das Band sagt es, bei einem anderen Steuerjahr als Warnung',
+        (tester) async {
+      for (final (gezahlt, belegtag, erwartet) in [
+        (
+          DateTime.utc(2026, 3, 12),
+          DateTime.utc(2026, 3, 14),
+          (StatusTyp.positiv, 'Mit dem Steuerbeleg vom 14.03.2026 über ${euro(85)} verbunden.'),
+        ),
+        (
+          DateTime.utc(2026, 1, 4),
+          DateTime.utc(2025, 12, 28),
+          (
+            StatusTyp.warnung,
+            'Verbunden. Der Steuerbeleg zählt für 2025, bezahlt hast du 2026 – ändere bei '
+                'Bedarf sein Datum.',
+          ),
+        ),
+      ]) {
+        final db = await starte(tester, (db) async {
+          await zahlung(db, datum: gezahlt);
+          await beleg(db, datum: belegtag);
+        }, klein: false);
+        await bearbeite(tester, datumText(gezahlt));
+        await _tippe(tester, knopf(alsBeleg));
+        await _tippe(tester, find.text('Diesen Beleg verbinden'));
+        expect(find.byType(BelegDialog), findsNothing);
+        expect(baender(tester), [erwartet]);
+        expect(frei(tester, oeffnen), isTrue);
+        final b = (await belege(tester, db)).single;
+        expect((b.zahlungId == null, b.datum, b.steuerjahr), (false, belegtag, null));
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('laden die Belege, ist der Knopf gesperrt; sind sie nicht lesbar, bleibt er frei',
+        (tester) async {
+      for (final (wert, knopfFrei) in <(AsyncValue<Belegquellen>, bool)>[
+        (const AsyncLoading(), false),
+        (AsyncError(StateError('kaputt'), StackTrace.empty), true),
+      ]) {
+        final db = await starte(
+          tester,
+          (db) async => beleg(db, zu: await zahlung(db)),
+          ueberschreiben: [belegquellenProvider.overrideWithValue(wert)],
+        );
+        expect(find.widgetWithText(StatusChip, 'Steuerbeleg'), findsNothing);
+        await bearbeite(tester);
+        expect(frei(tester, alsBeleg), knopfFrei);
+        expect(find.text(laedt), knopfFrei ? findsNothing : findsOneWidget);
+        expect(baender(tester), isEmpty);
+        // Der Grund, der bleibt, geht vor.
+        await schreibe(tester, 'Notiz', 'März');
+        expect(find.text(erstSpeichern), findsOneWidget);
+        expect(find.text(laedt), findsNothing);
+        await schreibe(tester, 'Notiz', '');
+
+        // Ohne lesbare Belege fragt das Löschen wie ohne Beleg.
+        await _tippe(tester, knopf('Löschen'));
+        expect(find.text('Zahlung löschen?'), findsOneWidget);
+        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.text(bleibt), findsNothing);
+        await _tippe(tester, find.text('Abbrechen').last);
+        await _tippe(tester, find.text('Abbrechen'));
+        await _vertragLoeschenFragen(tester);
+        expect(find.textContaining('Steuerbeleg'), findsNothing);
+        await _tippe(tester, find.text('Abbrechen').last);
+        await _tippe(tester, find.text('Abbrechen'));
+
+        // Das Löschen lässt den Beleg stehen und löst ihn trotzdem.
+        await bearbeite(tester);
+        await _tippe(tester, knopf('Löschen'));
+        await _tippe(tester, find.text('Löschen').last);
+        expect(find.byType(Dialog), findsNothing);
+        final b = (await belege(tester, db)).single;
+        expect((b.betrag, b.zahlungId, b.herkunft), (85.0, null, null));
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('solange gespeichert wird, ist der Knopf gesperrt', (tester) async {
+      final weiter = Completer<void>();
+      await starte(tester, zahlung, ueberschreiben: [
+        zahlungenRepositoryProvider
+            .overrideWith((ref) => _LangsameZahlungen(ref.watch(datenbankProvider), weiter)),
+      ]);
+      await bearbeite(tester);
+      await tester.tap(find.text('Speichern'));
+      await tester.pump();
+      expect(frei(tester, alsBeleg), isFalse);
+      weiter.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      await beendeApp(tester);
+    });
+
+    for (final (loeschen, fehlt) in [
+      (false, false),
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
+      testWidgets(
+          'eine beim ${loeschen ? 'Löschen' : 'Speichern'} geöffnete Auswahl hält '
+          '„Zahlung bearbeiten“ nicht offen'
+          '${fehlt ? ', auch wenn es die Zahlung nicht mehr gibt' : ''}', (tester) async {
+        final weiter = Completer<void>();
+        late _LangsameZahlungen repository;
+        await starte(tester, zahlung, ueberschreiben: [
+          zahlungenRepositoryProvider.overrideWith(
+            (ref) => repository = _LangsameZahlungen(ref.watch(datenbankProvider), weiter),
+          ),
+        ]);
+        await bearbeite(tester);
+        if (loeschen) {
+          await _tippe(tester, knopf('Löschen'));
+          await _tippe(tester, find.text('Löschen').last);
+        } else {
+          await _tippe(tester, find.text('Speichern'));
+        }
+        await _tippe(tester, find.widgetWithText(InputDecorator, 'Vertrag'));
+        expect(ModalRoute.of(tester.element(find.byType(Dialog)))!.isCurrent, isFalse);
+
+        fehlt ? weiter.completeError(const ZahlungFehlt(1)) : weiter.complete();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Dialog), findsNothing);
+        // Die Vertragsansicht dahinter steht noch da.
+        expect(find.text('12.03.2026'), findsOneWidget);
+        expect(
+          find.text('Die Zahlung gibt es nicht mehr.'),
+          fehlt ? findsOneWidget : findsNothing,
+        );
+        expect(repository.aufrufe, 1);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('Löschen lässt den Beleg stehen oder nimmt ihn mit dem Haken mit',
+        (tester) async {
+      for (final mit in [false, true]) {
+        final db = await starte(tester, (db) async {
+          await beleg(db, zu: await zahlung(db));
+          await beleg(db, datum: DateTime.utc(2026, 5, 1));
+        });
+        await bearbeite(tester);
+        await _tippe(tester, knopf('Löschen'));
+        expect(
+          find.text('Die Zahlung vom 12.03.2026 über ${euro(85)} auf „Hausreinigung“ wird '
+              'gelöscht. $importsatzLoeschen'),
+          findsOneWidget,
+        );
+        final kaestchen = find.widgetWithText(CheckboxListTile, 'Steuerbeleg $satz mit löschen');
+        final band = find.descendant(of: find.byType(AlertDialog), matching: find.text(bleibt));
+        expect(tester.widget<CheckboxListTile>(kaestchen).value, isFalse);
+        expect(band, findsOneWidget);
+        if (mit) {
+          await _tippe(tester, kaestchen);
+          expect(band, findsNothing);
+        }
+        await _tippe(tester, find.text('Löschen').last);
+
+        expect(find.byType(Dialog), findsNothing);
+        final uebrig = await belege(tester, db);
+        expect(
+          [for (final b in uebrig) (b.datum, b.zahlungId, b.herkunft)],
+          [
+            if (!mit) (DateTime.utc(2026, 3, 12), null, null),
+            (DateTime.utc(2026, 5, 1), null, null),
+          ],
+        );
+        expect(find.text('Für diesen Vertrag ist noch keine Zahlung erfasst.'), findsOneWidget);
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('die Rückfrage nennt nur den Beleg der gewählten Zahlung', (tester) async {
+      await starte(tester, (db) async {
+        await beleg(db, zu: await zahlung(db));
+        final april = DateTime.utc(2026, 4, 12);
+        await beleg(db, zu: await zahlung(db, datum: april, betrag: 60), datum: april, betrag: 60);
+        await zahlung(db, datum: DateTime.utc(2026, 5, 12), betrag: 70);
+      });
+      for (final (tag, belegtext) in [
+        ('12.03.2026', satz),
+        ('12.04.2026', 'vom 12.04.2026 über ${euro(60)}'),
+        ('12.05.2026', null),
+      ]) {
+        await bearbeite(tester, tag);
+        await _tippe(tester, knopf('Löschen'));
+        expect(find.text('Zahlung löschen?'), findsOneWidget);
+        expect(
+          [
+            for (final t in tester.widgetList<Text>(find.descendant(
+              of: find.byType(CheckboxListTile),
+              matching: find.textContaining('Steuerbeleg'),
+            )))
+              t.data,
+          ],
+          [if (belegtext != null) 'Steuerbeleg $belegtext mit löschen'],
+          reason: tag,
+        );
+        expect(find.text(bleibt), belegtext == null ? findsNothing : findsOneWidget, reason: tag);
+        await _tippe(tester, find.text('Abbrechen').last);
+        await _tippe(tester, find.text('Abbrechen'));
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('in der Rückfrage steht das Band zum Beleg nach dem zum abgeschlossenen Jahr',
+        (tester) async {
+      await starte(
+        tester,
+        (db) async => beleg(db, zu: await zahlung(db)),
+        ueberschreiben: [
+          festgehaltenProvider.overrideWithValue((jahre: const [2026], staende: const [])),
+        ],
+      );
+      await bearbeite(tester);
+      await _tippe(tester, knopf('Löschen'));
+      final texte = tester
+          .widgetList<Hinweisband>(find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(Hinweisband),
+          ))
+          .toList();
+      expect([for (final b in texte) b.typ], [StatusTyp.warnung, StatusTyp.info]);
+      expect(texte.first.text, startsWith('Das Jahr 2026 ist schon abgeschlossen'));
+      expect(texte.last.text, bleibt);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Vertrag löschen?“ nennt, wie viele Steuerbelege bleiben', (tester) async {
+      const anfang = '„Hausreinigung“ und alle dazu erfassten Zahlungen werden gelöscht. ';
+      const ende = 'Das lässt sich nicht rückgängig machen.';
+      for (final (anzahl, belegsatz) in [
+        (0, ''),
+        (1, '1 Steuerbeleg dazu bleibt und zählt weiter. '),
+        (3, '3 Steuerbelege dazu bleiben und zählen weiter. '),
+      ]) {
+        final db = await starte(tester, (db) async {
+          for (var i = 0; i < 3; i++) {
+            final z = await zahlung(db, datum: DateTime.utc(2026, 3 + i, 12));
+            if (i < anzahl) await beleg(db, zu: z);
+          }
+          // Weder ein Beleg von Hand noch einer zu einem anderen Vertrag zählt.
+          await beleg(db);
+          final strom = await (db.select(db.zahlungen)
+                ..where((z) => z.zuordnung.equals('Strom')))
+              .getSingle();
+          await beleg(db, zu: strom.id);
+        });
+        await _vertragLoeschenFragen(tester);
+        expect(find.text('$anfang$belegsatz$ende'), findsOneWidget);
+        await _tippe(tester, find.text('Löschen').last);
+        final uebrig = await belege(tester, db);
+        expect(uebrig, hasLength(anzahl + 2));
+        expect(uebrig.where((b) => b.zahlungId != null), hasLength(1));
+        await beendeApp(tester);
+      }
+    });
+
+    testWidgets('nach dem Umbenennen zählen genau die Belege dieses Vertrags', (tester) async {
+      late final List<int> eigene;
+      late final int fremd;
+      final db = await starte(tester, (db) async {
+        final z = await zahlung(db);
+        // Zwei Belege zur selben Zahlung zählen einzeln.
+        eigene = [await beleg(db, zu: z), await beleg(db, zu: z, betrag: 60)];
+        await db.into(db.vertraege).insert(VertraegeCompanion.insert(
+              name: 'Hausreinigung Büro',
+              kategorie: 'Wohnen',
+              betrag: 40,
+              intervall: 'monatlich',
+            ));
+        final buero = await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+              datum: DateTime.utc(2026, 4, 12),
+              zahlungsart: zahlungsartVertrag,
+              zuordnung: 'Hausreinigung Büro',
+              betrag: 40,
+            ));
+        fremd = await beleg(db, zu: buero, betrag: 40);
+      });
+      await _tippe(tester, find.text('Bearbeiten'));
+      await schreibe(tester, 'Vertrag', 'Hausreinigung neu');
+      await _tippe(tester, find.text('Speichern'));
+      await _vertragLoeschenFragen(tester);
+      expect(
+        find.text('„Hausreinigung neu“ und alle dazu erfassten Zahlungen werden gelöscht. '
+            '2 Steuerbelege dazu bleiben und zählen weiter. '
+            'Das lässt sich nicht rückgängig machen.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, find.text('Löschen').last);
+      expect(
+        {for (final b in await belege(tester, db)) b.id: b.zahlungId == null},
+        {for (final id in eigene) id: true, fremd: false},
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('Stichwörter, Kontostand und Belege stehen in dieser Reihenfolge',
+        (tester) async {
+      final db = await starte(tester, (db) async {
+        await db.update(db.konten).write(KontenCompanion(
+              name: const Value('Giro Alltag'),
+              anfangsstand: const Value(0),
+              anfangsstandAm: Value(DateTime.utc(2026, 1, 1)),
+            ));
+        for (final (position, wort) in [(1, 'Reinigung'), (2, 'Fensterputzer')]) {
+          await db.into(db.stichworte).insert(StichworteCompanion.insert(
+                position: position,
+                stichwort: wort,
+                kategorie: 'Wohnen',
+                ziel: const Value('Zahlungen'),
+                zahlungsart: const Value(zahlungsartVertrag),
+                zuordnung: const Value('Hausreinigung'),
+              ));
+        }
+        for (var i = 0; i < 2; i++) {
+          await beleg(db, zu: await zahlung(db, datum: DateTime.utc(2026, 3 + i, 12)));
+        }
+      });
+      await tester.tap(find.text('Bearbeiten'));
+      await tester.pumpAndSettle();
+      // Ein Beleg, der bei offenem Dialog dazukommt, zählt mit.
+      final mai = (await tester.runAsync(() => zahlung(db, datum: DateTime.utc(2026, 5, 12))))!;
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => beleg(db, zu: mai));
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Löschen'));
+      expect(
+        find.text('„Hausreinigung“ und alle dazu erfassten Zahlungen werden gelöscht. '
+            '2 Stichwörter verlieren ihre Zuordnung; der Kontoimport schlägt dann selbst vor. '
+            'Seine 3 Zahlungen verschwinden auch aus dem Kontostand von „Giro Alltag“. '
+            '3 Steuerbelege dazu bleiben und zählen weiter. '
+            'Das lässt sich nicht rückgängig machen.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Zahlungsliste zeigt den Chip „Steuerbeleg“ vor der Notiz', (tester) async {
+      await starte(tester, (db) async {
+        await zahlung(db, datum: DateTime.utc(2026, 1, 12), notiz: 'Januar');
+        await beleg(db, zu: await zahlung(db, datum: DateTime.utc(2026, 2, 12)));
+        await beleg(db, zu: await zahlung(db, notiz: 'März, zwei Termine'));
+        final april = await zahlung(db, datum: DateTime.utc(2026, 4, 12), eingang: true);
+        await beleg(db, zu: april);
+        await zahlung(db, datum: DateTime.utc(2026, 5, 12), eingang: true);
+      });
+      final chip = find.widgetWithText(StatusChip, 'Steuerbeleg');
+      expect(chip, findsNWidgets(2));
+      expect(tester.widget<StatusChip>(chip.first).typ, StatusTyp.info);
+      final tabelle = tester.widget<Datentabelle>(
+        find.ancestor(of: chip.first, matching: find.byType(Datentabelle)),
+      );
+      expect([for (final s in tabelle.spalten) s.titel], ['Datum', 'Betrag', 'Notiz']);
+      expect(tabelle.zeilenhoehe, 44);
+
+      // Chip und Notiz stehen in der Zeile vom 12.03., der Chip davor.
+      final notiz = tester.getRect(find.text('März, zwei Termine'));
+      final maerz = tester.getRect(chip.first);
+      expect(maerz.center.dy, closeTo(tester.getCenter(find.text('12.03.2026')).dy, 0.5));
+      expect(notiz.center.dy, closeTo(maerz.center.dy, 0.5));
+      expect(notiz.left - maerz.right, closeTo(Mass.abstand8, 0.5));
+      expect(tester.getCenter(chip.last).dy,
+          closeTo(tester.getCenter(find.text('12.02.2026')).dy, 0.5));
+
+      Finder tooltip(String text) =>
+          find.byWidgetPredicate((w) => w is Tooltip && w.message == text);
+      expect(tooltip('Dazu gibt es einen Steuerbeleg $satz.'), findsNWidgets(2));
+      // Ein Eingang zeigt nur seinen Chip; den Beleg nennt der Tooltip.
+      const eingang =
+          'Zählt auf dem Konto als Eingang. Restschuld und Ausgaben rechnen wie bisher.';
+      expect(find.widgetWithText(StatusChip, 'Eingang'), findsNWidgets(2));
+      expect(tester.widget<Tooltip>(tooltip(eingang)).constraints, isNull);
+      final beides = tooltip('$eingang Dazu gibt es einen Steuerbeleg $satz.');
+      expect(tester.widget<Tooltip>(beides).constraints?.maxWidth, 420);
+
+      // Ein Klick auf den Chip öffnet die Zahlung wie die Zeile.
+      await _tippe(tester, chip.first);
+      expect(find.text('Zahlung bearbeiten'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('in der Mindestbreite der Tabelle bleibt der Chip ganz, die Notiz kürzt',
+        (tester) async {
+      await starte(tester, (db) async {
+        await db.into(db.konten).insert(KontenCompanion.insert(
+              name: 'Tagesgeld',
+              art: kontoartTagesgeld,
+              position: const Value(2),
+            ));
+        await beleg(db, zu: await zahlung(db, notiz: 'März, zwei Termine mit Fenstern'));
+      });
+      final chip = find.widgetWithText(StatusChip, 'Steuerbeleg');
+      final voll = tester.getSize(chip).width;
+      expect(_ganz(tester, 'Steuerbeleg'), isTrue);
+
+      tester.view.physicalSize = const Size(700, 700);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(chip).width, voll);
+      expect(_ganz(tester, 'März, zwei Termine mit Fenstern'), isFalse);
+      expect(tester.takeException(), isNull);
       await beendeApp(tester);
     });
   });

@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' hide Column, isNotNull, isNull;
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/steuererklaerungen_repository.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/steuer/abgabe.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
@@ -15,6 +16,7 @@ import 'package:finanzplanung/ui/jahresplan/posten_bezahlt_dialog.dart';
 import 'package:finanzplanung/ui/steuer/erklaerung_dialoge.dart';
 import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/vorauszahlungen_anbieter.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -218,6 +220,31 @@ class Testansicht {
 
   CheckboxListTile kaestchen(String text) =>
       tester.widget<CheckboxListTile>(find.widgetWithText(CheckboxListTile, text));
+}
+
+/// Hält das Speichern der Fristangaben auf, bis [tor] fertig ist.
+class _Haltendes extends SteuererklaerungenRepository {
+  _Haltendes(super.db, this.tor);
+
+  final Future<void> tor;
+
+  @override
+  Future<void> speichereFristangaben(
+    int jahr,
+    Belegperson person, {
+    bool? beratung,
+    String? abgabepflicht,
+    DateTime? abweichendeFrist,
+  }) async {
+    await tor;
+    await super.speichereFristangaben(
+      jahr,
+      person,
+      beratung: beratung,
+      abgabepflicht: abgabepflicht,
+      abweichendeFrist: abweichendeFrist,
+    );
+  }
 }
 
 /// Quelle eines Postens, den die App zu einem Bescheid angelegt hat.
@@ -1691,6 +1718,155 @@ void main() {
       expect((await t.haushalte()).single.festgehaltenAm, tag(2027, 3, 13));
       await t.beende();
     });
+
+    group('offene Vorauszahlungen', () {
+      Future<void> pruefe(
+        WidgetTester tester, {
+        required Future<void> Function(Steuerumgebung u) daten,
+        Belegperson person = gemeinsam,
+        DateTime? stichtag,
+        required String? erwartet,
+      }) async {
+        final t = Testansicht(tester);
+        await t.starte(daten: daten, stichtag: stichtag);
+        await t.oeffne(zeigeAbgabe, person: person);
+        expect(find.byType(AbgabeDialog), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        if (erwartet == null) {
+          expect(teil('als bezahlt eingetragen'), findsNothing);
+        } else {
+          expect(satz(erwartet), findsOneWidget);
+        }
+        await t.beende();
+      }
+
+      testWidgets('zwei fehlen in der festgehaltenen Schätzung', (tester) => pruefe(
+            tester,
+            daten: (u) async {
+              await allein(u);
+              await u.rate(tag(2026, 3, 10), bezahltAm: tag(2026, 3, 9));
+              await u.rate(tag(2026, 9, 10));
+              await u.rate(tag(2026, 12, 10));
+              await u.rate(tag(2027, 3, 10));
+            },
+            erwartet: '2 Raten für 2026 (550,00 €) sind nicht als bezahlt eingetragen und fehlen '
+                'in der festgehaltenen Schätzung.',
+          ));
+
+      testWidgets('eine, und nur die der eigenen Erklärung', (tester) => pruefe(
+            tester,
+            person: p1,
+            daten: (u) async {
+              await zuZweit(u);
+              await u.rate(tag(2026, 12, 10));
+              await u.rate(tag(2026, 12, 10), wer: p2);
+              await u.rate(tag(2026, 9, 10), wer: p2);
+            },
+            erwartet: '1 Rate für 2026 (275,00 €) ist nicht als bezahlt eingetragen und fehlt in '
+                'der festgehaltenen Schätzung.',
+          ));
+
+      testWidgets('ein beschädigter Betrag lässt die Summe weg', (tester) => pruefe(
+            tester,
+            daten: (u) async {
+              await allein(u);
+              await u.rate(tag(2026, 9, 10));
+              await u.rate(tag(2026, 12, 10), einkommensteuer: double.infinity);
+            },
+            erwartet: '2 Raten für 2026 sind nicht als bezahlt eingetragen und fehlen in der '
+                'festgehaltenen Schätzung.',
+          ));
+
+      for (final (am, erwartet) in [
+        (tag(2026, 12, 31), null),
+        (
+          tag(2027, 1, 1),
+          '1 Rate für 2026 (275,00 €) ist nicht als bezahlt eingetragen und fehlt in der '
+              'festgehaltenen Schätzung.',
+        ),
+      ]) {
+        testWidgets(
+          'am ${datumText(am)} ${erwartet == null ? 'zählt sie noch als geplant' : 'fehlt sie'}',
+          (tester) => pruefe(
+            tester,
+            stichtag: am,
+            daten: (u) async {
+              await allein(u);
+              await u.rate(tag(2026, 12, 10));
+            },
+            erwartet: erwartet,
+          ),
+        );
+      }
+
+      testWidgets('ist alles bezahlt, steht nichts da', (tester) => pruefe(
+            tester,
+            daten: (u) async {
+              await allein(u);
+              await u.rate(tag(2026, 12, 10), bezahltAm: tag(2026, 12, 10));
+            },
+            erwartet: null,
+          ));
+
+      testWidgets('ebenso, wenn die Erklärung in der Schätzung nicht zählt', (tester) => pruefe(
+            tester,
+            person: p2,
+            daten: (u) async {
+              await u.namen();
+              await u.einstellungForm(Steuerform.unverheiratet);
+              await u.lohn(2026, p1);
+              await u.rate(tag(2026, 12, 10), wer: p2);
+            },
+            erwartet: null,
+          ));
+
+      testWidgets('und beim Bearbeiten: Der festgehaltene Wert bleibt', (tester) => pruefe(
+            tester,
+            daten: (u) async {
+              await allein(u);
+              await u.erklaerung(2026, gemeinsam, abgegeben());
+              await u.rate(tag(2026, 12, 10));
+            },
+            erwartet: null,
+          ));
+    });
+
+    testWidgets('eine eben bezahlte Vorauszahlung ist in der Schätzung schon enthalten',
+        (tester) async {
+      final t = Testansicht(tester);
+      late int id;
+      await t.starte(
+        daten: (u) async {
+          await allein(u);
+          id = await u.rate(tag(2026, 12, 10));
+        },
+        // Diese Quelle ist langsamer als alle anderen.
+        dazu: [
+          vorauszahlungenProvider.overrideWith((ref) => ref
+                  .watch(vorauszahlungenRepositoryProvider)
+                  .beobachte()
+                  .asyncMap((zeilen) async {
+                for (var i = 0; i < 20; i++) {
+                  await Future<void>.delayed(Duration.zero);
+                }
+                return zeilen;
+              })),
+        ],
+      );
+      // Einmal gelesen und dann nicht mehr beobachtet: Die Anbieter kennen noch
+      // den alten Stand.
+      await t.erklaerungsjahr(2026);
+      await t.lies(() => (t.db.update(t.db.steuervorauszahlungen)..where((z) => z.id.equals(id)))
+          .write(SteuervorauszahlungenCompanion(bezahltAm: Value(tag(2026, 12, 9)))));
+      await t.oeffne(zeigeAbgabe);
+      // Schon beim Öffnen: Danach ließe sich sofort speichern.
+      final ausgang = tester.widget<AbgabeDialog>(find.byType(AbgabeDialog)).ausgang;
+      expect(ausgang.lage!.offeneRaten, isEmpty);
+      expect(teil('als bezahlt eingetragen'), findsNothing);
+      await t.knopf('Abgabe eintragen');
+      expect((await t.zeile())!.schaetzungBereitsGezahlt, 6275);
+      await t.beende();
+    });
   });
 
   group('Bescheid', () {
@@ -2950,7 +3126,227 @@ void main() {
       expect((await t.haushalte()).single.festgehaltenAm, tag(2027, 6, 2));
       await t.beende();
     });
+
+    group('und Vorauszahlungen', () {
+      const absatz =
+          'Setzt der Bescheid auch Vorauszahlungen fest, trägst du sie nach dem Speichern ein.';
+      const eintragen = 'Vorauszahlungen eintragen …';
+      const einzahl = 'Für 2026 ist noch 1 Rate offen (275,00 €). Prüf im Bescheid, ob sie in der '
+          'Nachzahlung schon enthalten ist.';
+      const abweichung = 'Die festgehaltene Schätzung enthält 8.812,40 € bereits gezahlte '
+          'Steuer, nach heutigem Stand sind es 6.275,00 €.';
+
+      testWidgets('der Knopf der Meldung wirkt auch in einem anderen Modul', (tester) async {
+        final t = await offen(tester);
+        expect(satz(absatz), findsOneWidget);
+        expect(find.widgetWithText(TextButton, eintragen), findsNothing);
+        await erstattung(t);
+        await t.knopf('Bescheid eintragen');
+        expect(t.dialogOffen, isFalse);
+        expect(satz('Der Bescheid 2026 ist eingetragen.'), findsOneWidget);
+        // Der Nutzer ist inzwischen woanders: Die Seite von vorhin gibt es nicht mehr.
+        await tester.pumpWidget(UncontrolledProviderScope(
+          container: t.u.container,
+          child: MaterialApp(
+            theme: appThema(),
+            home: const Scaffold(key: ValueKey('Jahresplan'), body: Text('Jahresplan')),
+          ),
+        ));
+        await tester.pump();
+        expect(t.context.mounted, isFalse);
+        // Ein Doppelklick öffnet nur einen Dialog.
+        await tester.tap(find.text(eintragen));
+        await tester.tap(find.text(eintragen), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(satz('Vorauszahlungen 2027'), findsOneWidget);
+        // Angehakt sind nur Termine nach dem Tag des Bescheids.
+        expect(t.kaestchen('10.03.2027').value, isFalse);
+        expect(t.kaestchen('10.06.2027').value, isTrue);
+        await t.taste(LogicalKeyboardKey.escape);
+        expect(satz('Vorauszahlungen 2027'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await t.beende();
+      });
+
+      testWidgets('nach dem letzten Termin geht es ums nächste Jahr', (tester) async {
+        final t = await offen(tester, stichtag: tag(2027, 12, 20));
+        await nachzahlung(t);
+        await t.knopf('Bescheid eintragen');
+        await t.tippe(find.text(eintragen));
+        expect(satz('Vorauszahlungen 2028'), findsOneWidget);
+        await t.beende();
+      });
+
+      testWidgets('beim Bearbeiten öffnet eine Nebenaktion den Dialog darüber', (tester) async {
+        final t = await offen(tester, dazu: (u) => u.bescheid(2026, gemeinsam, 790));
+        expect(satz(absatz), findsNothing);
+        expect(
+          tester.getRect(find.widgetWithText(TextButton, 'Entfernen')).right,
+          lessThan(tester.getRect(find.widgetWithText(TextButton, eintragen)).left),
+        );
+        await t.trageEin('Betrag', '500');
+        await t.trageEin('Kirchensteuer', '12');
+        final knopf = find.widgetWithText(TextButton, eintragen);
+        await tester.ensureVisible(knopf);
+        await tester.pumpAndSettle();
+        await tester.tap(knopf);
+        await tester.tap(knopf, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(satz('Vorauszahlungen 2027'), findsOneWidget);
+        expect(t.kaestchen('10.03.2027').value, isFalse);
+        await t.taste(LogicalKeyboardKey.escape);
+        expect(satz('Vorauszahlungen 2027'), findsNothing);
+        expect(find.byType(BescheidDialog), findsOneWidget);
+        expect((t.inhalt('Betrag'), t.inhalt('Kirchensteuer')), ('500', '12'));
+        expect((await t.zeile())!.bescheidErgebnis, 790);
+        await t.knopf('Speichern');
+        expect((await t.zeile())!.bescheidErgebnis, 500);
+        // Beim Bearbeiten gibt es wie bisher keine Meldung.
+        expect(find.byType(SnackBar), findsNothing);
+        await t.beende();
+      });
+
+      testWidgets('beim Bearbeiten zählt der eingetippte Tag des Bescheids, nicht der gespeicherte',
+          (tester) async {
+        final t = await offen(
+          tester,
+          stichtag: tag(2027, 6, 20),
+          dazu: (u) => u.bescheid(2026, gemeinsam, 790),
+        );
+        Future<(bool?, bool?)> angehakt() async {
+          await t.tippe(find.widgetWithText(TextButton, eintragen));
+          expect(satz('Vorauszahlungen 2027'), findsOneWidget);
+          final haken = (t.kaestchen('10.06.2027').value, t.kaestchen('10.09.2027').value);
+          await t.taste(LogicalKeyboardKey.escape);
+          return haken;
+        }
+
+        expect(t.inhalt('Bescheid vom'), '05.05.2027');
+        expect(await angehakt(), (true, true));
+        // Der berichtigte Tag liegt nach dem Termin im Juni.
+        await t.trageEin('Bescheid vom', '14.06.2027');
+        expect(await angehakt(), (false, true));
+        // Ist der Tag unlesbar, zählt der gespeicherte.
+        await t.trageEin('Bescheid vom', '');
+        expect(await angehakt(), (true, true));
+        expect((await t.zeile())!.bescheidVom, tag(2027, 5, 5));
+        await t.beende();
+      });
+
+      testWidgets('der Hinweis zur offenen Rate steht nur bei einer Nachzahlung da',
+          (tester) async {
+        final t = await offen(tester, dazu: (u) => u.rate(tag(2026, 12, 10)));
+        expect(teil('Rate offen'), findsNothing);
+        await nachzahlung(t);
+        expect(satz(einzahl), findsOneWidget);
+        await t.trageEin('Betrag', '0');
+        expect(teil('Rate offen'), findsNothing);
+        await t.trageEin('Betrag', '450');
+        await t.waehle<bool>('Ergebnis', 'Erstattung');
+        expect(teil('Rate offen'), findsNothing);
+        await t.beende();
+      });
+
+      testWidgets('zwei offene Raten, eine andere ist bezahlt', (tester) async {
+        final t = await offen(tester, dazu: (u) async {
+          await u.rate(tag(2026, 6, 10), bezahltAm: tag(2026, 6, 10));
+          await u.rate(tag(2026, 9, 10));
+          await u.rate(tag(2026, 12, 10));
+        });
+        await nachzahlung(t);
+        expect(
+          satz('Für 2026 sind noch 2 Raten offen (550,00 €). Prüf im Bescheid, ob sie in der '
+              'Nachzahlung schon enthalten sind.'),
+          findsOneWidget,
+        );
+        await t.beende();
+      });
+
+      testWidgets('ein beschädigter Betrag lässt die Summe weg', (tester) async {
+        final t = await offen(
+          tester,
+          dazu: (u) => u.rate(tag(2026, 12, 10), soli: double.infinity),
+        );
+        await nachzahlung(t);
+        expect(tester.takeException(), isNull);
+        expect(
+          satz('Für 2026 ist noch 1 Rate offen. Prüf im Bescheid, ob sie in der Nachzahlung '
+              'schon enthalten ist.'),
+          findsOneWidget,
+        );
+        await t.beende();
+      });
+
+      testWidgets('weicht die festgehaltene gezahlte Steuer ab, steht es unter dem Vergleich',
+          (tester) async {
+        final t = await offen(tester, dazu: (u) async {
+          await u.erklaerung(2026, gemeinsam, abgegeben());
+          await u.rate(tag(2026, 12, 10), bezahltAm: tag(2026, 12, 10));
+        });
+        expect(satz(abweichung), findsOneWidget);
+        expect(
+          tester.getRect(satz(abweichung)).top,
+          greaterThan(tester.getRect(teil('Schätzung bei Abgabe')).bottom),
+        );
+        await t.beende();
+      });
+
+      testWidgets('ohne Raten bleibt es beim Vergleich allein', (tester) async {
+        final t = await offen(
+          tester,
+          dazu: (u) => u.erklaerung(2026, gemeinsam, abgegeben()),
+        );
+        expect(teil('Schätzung bei Abgabe'), findsOneWidget);
+        expect(teil('bereits gezahlte Steuer'), findsNothing);
+        await t.beende();
+      });
+
+      testWidgets('im kleinsten Fenster passen alle Knöpfe des Bearbeitens', (tester) async {
+        final t = await offen(
+          tester,
+          fenster: const Size(1100, 700),
+          dazu: (u) async {
+            await u.bescheid(2026, gemeinsam, -450);
+            await u.rate(tag(2026, 12, 10));
+          },
+        );
+        expect(satz(einzahl), findsOneWidget);
+        await tester.ensureVisible(find.widgetWithText(FilledButton, 'Speichern'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final mitten = {
+          for (final text in ['Entfernen', eintragen, 'Abbrechen', 'Speichern'])
+            tester.getCenter(find.text(text)).dy,
+        };
+        expect(mitten, hasLength(1));
+        expect(mitten.single, lessThan(700));
+        await t.beende();
+      });
+    });
   });
+
+  // Zählt so eine Rate mit, lässt sich das Jahr nicht rechnen.
+  for (final (name, oeffner, dialog) in [
+    ('Abgabe', zeigeAbgabe, AbgabeDialog),
+    ('Bescheid', zeigeBescheid, BescheidDialog),
+  ]) {
+    testWidgets('$name bei einer bezahlten Rate mit beschädigtem Betrag', (tester) async {
+      final t = Testansicht(tester);
+      await t.starte(daten: (u) async {
+        await allein(u);
+        await u.rate(
+          tag(2026, 12, 10),
+          einkommensteuer: double.infinity,
+          bezahltAm: tag(2026, 12, 10),
+        );
+      });
+      await t.oeffne(oeffner);
+      expect(find.byType(dialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(teil('Rate'), findsNothing);
+      await t.beende();
+    });
+  }
 
   group('Bescheid entfernen', () {
     Future<int> mitPosten(Steuerumgebung u, {String? quelle, DateTime? bezahltAm}) async {
@@ -3489,6 +3885,29 @@ void main() {
       expect(satz(fristhinweis(tag(2027, 8, 2))), findsOneWidget);
       await t.knopf('Speichern');
       expect((await t.zeile())!.abgabepflicht, 'pflicht');
+      await t.beende();
+    });
+
+    testWidgets('eine beim Schreiben geöffnete Auswahl hält den Dialog nicht offen',
+        (tester) async {
+      final tor = Completer<void>();
+      final t = await offen(tester, anbieter: [
+        steuererklaerungenRepositoryProvider
+            .overrideWith((ref) => _Haltendes(ref.watch(datenbankProvider), tor.future)),
+      ]);
+      await t.waehle<Pflichtwahl>('Abgabepflicht', 'Pflicht');
+      await t.knopf('Speichern');
+      expect(t.dialogOffen, isTrue);
+      await t.tippe(find.widgetWithText(DropdownButtonFormField<bool>, 'Erstellt'));
+      expect(satz('Mit Beratung'), findsWidgets);
+      tor.complete();
+      await tester.pumpAndSettle();
+      expect(t.dialogOffen, isFalse);
+      expect(satz('Mit Beratung'), findsNothing);
+      // Zugegangen ist nur der Dialog, nicht die Seite darunter.
+      expect(find.byType(Scaffold), findsOneWidget);
+      expect((await t.zeile())!.abgabepflicht, 'pflicht');
+      expect(tester.takeException(), isNull);
       await t.beende();
     });
 

@@ -14,6 +14,7 @@ import '../../data/seed/parameterlieferungen.dart';
 import '../../data/steuer_repository.dart' show steuerPerson1;
 import '../../domain/parameter/parameterlieferung.dart';
 import '../design/tokens.dart';
+import '../jahresplan/posten_bezahlt_dialog.dart' show postenfehlerInsBild;
 import '../kredite/kredite_anbieter.dart' show personennamenProvider;
 import '../steuer/erklaerungen_anbieter.dart' show steuererklaerungenProvider;
 import '../steuer/jahresangaben_rueckfrage.dart';
@@ -21,6 +22,7 @@ import '../steuer/steuer_anbieter.dart';
 import '../widgets/aufzaehlung.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
+import '../widgets/formularpruefung.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
@@ -109,8 +111,8 @@ class _ZahlDialogState extends State<ZahlDialog> {
   }
 }
 
-/// Dialog für Name, Geburtsdatum, Status und Kirchensteuer einer Person
-/// (Figma: „Dialog · Person bearbeiten“).
+/// Dialog für Name, Geburtsdatum, Status, Kirchensteuer und die Angabe zu
+/// Kindern einer Person (Figma: „Dialog · Person bearbeiten“).
 class PersonDialog extends ConsumerStatefulWidget {
   const PersonDialog({super.key, required this.person});
 
@@ -129,6 +131,10 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
   late String _status = widget.person.status;
   late bool _kirchensteuer = widget.person.kirchensteuer;
 
+  /// Ob die Person Kinder hat oder hatte; `null`: nicht angegeben.
+  late bool? _eltern = widget.person.elterneigenschaft;
+  final _fehlerstelle = GlobalKey();
+
   /// Jahre mit festgehaltenen Angaben, wie zuletzt gelesen: Beim Speichern
   /// laden sie neu, und der Hinweis soll dabei stehen bleiben.
   List<int> _festgehalten = const [];
@@ -145,13 +151,20 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
 
   Future<void> _speichern() async {
     if (_fehler != null) setState(() => _fehler = null);
-    if (!_formular.currentState!.validate()) return;
+    if (!formularGueltig(_formular)) return;
     try {
       await _pruefenUndSchreiben();
     } catch (fehler) {
-      if (!mounted) return;
-      setState(() => _fehler = 'Das ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+      _zeigeFehler('Das ließ sich nicht speichern. (${fehlerKurz(fehler)})');
     }
+  }
+
+  /// Zeigt [text] über den Knöpfen und rollt ihn ins Bild: Mit den Hinweisen
+  /// darüber läge er im niedrigen Fenster sonst unter dem Rand.
+  void _zeigeFehler(String text) {
+    if (!mounted) return;
+    setState(() => _fehler = text);
+    postenfehlerInsBild(_fehlerstelle);
   }
 
   Future<void> _pruefenUndSchreiben() async {
@@ -161,13 +174,18 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
       geburtsdatum: Value(datumAusFeld(ref, _geburtsdatum.text)),
       status: Value(_status),
       kirchensteuer: Value(_kirchensteuer),
+      // Auch „Nicht angegeben“ wird geschrieben und leert eine frühere Angabe.
+      elterneigenschaft: Value(_eltern),
     );
     final repo = ref.read(einstellungenRepositoryProvider);
     // Name und Geburtsdatum von Person 1 wirken auf keine Angabe eines
-    // Steuerjahres. Bei Person 2 können sie die Art der Erklärung ändern.
-    if (person.person == steuerPerson1 &&
-        _status == person.status &&
-        _kirchensteuer == person.kirchensteuer) {
+    // Steuerjahres, bei Person 2 können sie die Art der Erklärung ändern. Die
+    // Angabe zu Kindern wirkt bei keiner Person auf ein Steuerjahr.
+    if (_status == person.status &&
+        _kirchensteuer == person.kirchensteuer &&
+        (person.person == steuerPerson1 ||
+            (daten.name.value == person.name &&
+                daten.geburtsdatum.value == person.geburtsdatum))) {
       await repo.speicherePerson(person.id, daten);
       if (mounted) Navigator.of(context).pop();
       return;
@@ -178,11 +196,8 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
     try {
       quellen = await jahresangabenquellenLesen(ref);
     } catch (_) {
-      if (!mounted) return;
-      setState(
-        () => _fehler = 'Die Steuerjahre ließen sich nicht lesen. Gespeichert wurde nichts. '
-            'Bitte noch einmal speichern.',
-      );
+      _zeigeFehler('Die Steuerjahre ließen sich nicht lesen. Gespeichert wurde nichts. Bitte '
+          'noch einmal speichern.');
       return;
     }
     if (!mounted) return;
@@ -214,6 +229,8 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
   Widget build(BuildContext context) {
     final statusliste = ref.watch(listenwerteProvider(Listen.personenstatus)).value ?? const [];
     const pfeil = Icon(Icons.keyboard_arrow_down, size: 20);
+    final klein =
+        Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer);
     if (ref.watch(jahresangabenquellenProvider).value case final quellen?) {
       _festgehalten = quellen.festgehalteneJahre;
     }
@@ -263,23 +280,47 @@ class _PersonDialogState extends ConsumerState<PersonDialog> {
             ],
             onChanged: (k) => _kirchensteuer = k ?? _kirchensteuer,
           ),
-          const SizedBox.shrink(),
+          DropdownButtonFormField<bool?>(
+            isExpanded: true,
+            icon: pfeil,
+            initialValue: _eltern,
+            decoration: const InputDecoration(
+              labelText: 'Hat oder hatte Kinder',
+              // Auch „Nicht angegeben“ ist ein Wert; die Bezeichnung läge sonst darüber.
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+            ),
+            items: const [
+              DropdownMenuItem(value: null, child: Text('Nicht angegeben')),
+              DropdownMenuItem(value: true, child: Text('Ja')),
+              DropdownMenuItem(value: false, child: Text('Nein')),
+            ],
+            onChanged: (e) => _eltern = e,
+          ),
         ]),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Mass.abstand20),
+          child: Text(
+            '„Hat oder hatte Kinder“ zählt nur für den Pflegebeitrag auf die gesetzliche Rente '
+            'und gilt für alle Jahre. Auch erwachsene oder verstorbene Kinder zählen. Bei '
+            'Adoptiv- und Stiefkindern gibt es Ausnahmen, wenn das Kind bei Adoption oder Heirat '
+            'schon erwachsen war. Mit zwei oder mehr Kindern unter 25 Jahren ist der Beitrag '
+            'etwas niedriger; diesen Abschlag rechnet die App nicht.',
+            style: klein,
+          ),
+        ),
         if (_festgehalten.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: Mass.abstand20),
             child: Text(
               'Für ${aufzaehlung([for (final j in _festgehalten) '$j'])} sind Status und '
-              'Kirchensteuer festgehalten. Eine Änderung hier gilt dort nicht. Ändern kannst du '
-              'sie im Modul „Steuer“ unter „Haushalt“.',
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: AppFarben.textSekundaer),
+              'Kirchensteuer festgehalten. Eine Änderung an diesen beiden gilt dort nicht. Ändern '
+              'kannst du sie im Modul „Steuer“ unter „Haushalt“.',
+              style: klein,
             ),
           ),
         if (_fehler case final fehler?)
           Padding(
+            key: _fehlerstelle,
             padding: const EdgeInsets.only(bottom: Mass.abstand20),
             child: Hinweisband(typ: StatusTyp.kritisch, text: fehler),
           ),

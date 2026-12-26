@@ -141,7 +141,8 @@ double kapitalertraegeAus(Finanzmappe mappe) =>
 /// Rente; [spalte] ist `person1` oder `person2`. Rentenbeginn und
 /// Regelaltersrente rechnet die App aus dem Geburtsdatum.
 Personenangaben personenangabenAus(Finanzmappe mappe, String spalte) {
-  final steuer = (mappe.bereich('steuer') as Map<String, dynamic>)['zeilen'] as Map<String, dynamic>;
+  final steuer =
+      (mappe.bereich('steuer') as Map<String, dynamic>)['zeilen'] as Map<String, dynamic>;
   final rente = (mappe.bereich('rente') as Map<String, dynamic>)['zeilen'] as Map<String, dynamic>;
   Object? s(String zeile) => (steuer[zeile] as Map<String, dynamic>)[spalte];
   Object? r(String zeile) => (rente[zeile] as Map<String, dynamic>)[spalte];
@@ -258,9 +259,16 @@ Zuschusspruefung zuschusspruefungAus(Finanzmappe mappe) {
       },
       einnahmen: [
         for (final z in mappe.zeilen('tblEinnahmen'))
-          (kategorie: z['Kategorie'] as String, monatlich: monatlichAus(z)),
+          (
+            kategorie: z['Kategorie'] as String,
+            bezeichnung: z['Bezeichnung'] as String,
+            monatlich: monatlichAus(z),
+          ),
       ],
-      belegkategorien: [for (final b in steuerbelegeAus(mappe)) b.kategorie],
+      riesterjahre: {
+        for (final b in steuerbelegeAus(mappe))
+          if (b.kategorie == kategorieRiester) b.datum.year,
+      },
       kredite: [
         for (final k in kreditrechnungenAus(mappe))
           (

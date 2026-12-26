@@ -79,39 +79,51 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   endet“, „Ausgabe endet“), Zählerablesungen, letzte Kreditraten, Sparziele,
   einmalige Posten des Jahresplans („Abrechnung: …“), Einwendungsfrist, Ende der
   Zinsbindung, Abgabefristen offener Steuererklärungen, Steuerbescheid und
-  Steuernachzahlung und eigene Termine in einer Liste nach Datum mit
-  Dringlichkeit; „Beitrag fällig“ gilt nach dem Zahltag so viele Tage als
-  „Dringend“, wie „Toleranz Zahlungen“ in den Einstellungen erlaubt (Vorgabe
-  7), erst danach als „Überfällig“ – mit derselben Toleranz wie der
-  Zahlungscheck; ein Klick auf einen Termin öffnet sein Modul; Vorschau in
-  Monaten wählbar, eigene Termine anlegen, bearbeiten, löschen – einmalig oder
-  wiederkehrend in ganzen Monaten (monatlich bis alle 240 Monate, jedes
-  Vorkommen vom ersten Datum aus, am Monatsende der Monatsletzte), auf Wunsch
-  mit Enddatum „Bis“ und mehrzeiliger Notiz; Ändern und Löschen gelten für die
-  ganze Reihe; die Liste zeigt je Reihe das nächste Vorkommen und die
-  verstrichenen, solange sie nicht abgehakt und höchstens 30 Tage alt sind.
+  Steuernachzahlung, offene Vorauszahlungen ans Finanzamt („Steuervorauszahlung
+  …“), das Ende bewilligter Leistungen („Weiterantrag …“, bei der
+  Grundsicherung im Alter oder bei Erwerbsminderung das Klären mit dem
+  Sozialamt) und eigene Termine in einer Liste nach Datum mit Dringlichkeit;
+  „Beitrag fällig“ gilt nach dem Zahltag so viele Tage als „Dringend“, wie
+  „Toleranz Zahlungen“ in den Einstellungen erlaubt (Vorgabe 7), erst danach
+  als „Überfällig“ – mit derselben Toleranz wie der Zahlungscheck; ein Klick
+  auf einen Termin öffnet sein Modul; Vorschau in Monaten wählbar, eigene
+  Termine anlegen, bearbeiten, löschen – einmalig oder wiederkehrend in ganzen
+  Monaten (monatlich bis alle 240 Monate, jedes Vorkommen vom ersten Datum aus,
+  am Monatsende der Monatsletzte), auf Wunsch mit Enddatum „Bis“ und
+  mehrzeiliger Notiz; Ändern und Löschen gelten für die ganze Reihe; die Liste
+  zeigt je Reihe das nächste Vorkommen und die verstrichenen, solange sie nicht
+  abgehakt und höchstens 30 Tage alt sind.
   **Abhaken**: Kündigungsfristen, Sonderkündigungen (Vertrag und Zähler), Ende
   der Preisgarantie, Einwendungsfrist, Ende der Zinsbindung, Forward-Darlehen,
-  Steuererklärung, Prüfung des Steuerbescheids, Steuernachzahlung und eigene
-  Termine lassen sich mit Datum und Notiz als erledigt abhaken; sie
-  verschwinden dann aus Liste, Dashboard und Erinnerungen. Der Haken an der
-  Steuererklärung ist dieselbe Angabe wie „Abgegeben am“ im Modul Steuer.
-  Fristen entstehen für jede offene Erklärung ab dem Steuerjahr 2026, dazu
-  „Steuerbescheid … prüfen“ bis zum geschätzten Ende der Einspruchsfrist
-  und „Steuernachzahlung …“, wenn kein einmaliger Posten mit passendem Betrag
-  und Tag dazu eingetragen ist. Den Termin
-  „Abrechnung: …“ eines einmaligen Postens hakt man ab wie den Posten in der
-  Liste des Jahresplans – mit „Bezahlt am“ und, wenn es anders kam, dem
+  Steuererklärung, Prüfung des Steuerbescheids, Steuernachzahlung,
+  Steuervorauszahlung, das Ende einer bewilligten Leistung und eigene Termine
+  lassen sich mit Datum und Notiz als erledigt abhaken; sie verschwinden dann
+  aus Liste, Dashboard und Erinnerungen. Der Haken an der Steuererklärung ist
+  dieselbe Angabe wie „Abgegeben am“ im Modul Steuer. Der Haken an einer
+  Vorauszahlung ist dieselbe Angabe wie „bezahlt am“ an der Rate, ohne Notiz.
+  Eine Rate mit zugeordneter Ausgabe ersetzt höchstens einen Termin „Ausgabe
+  fällig“ – den nächstgelegenen Zahltag, höchstens 45 Tage und höchstens die
+  halbe Zeit zwischen zwei Zahltagen entfernt, und nur, solange die Rate selbst
+  in der Liste steht oder bezahlt ist. Raten, die erst nach dem Steuerjahr
+  fällig sind, ersetzen keinen. Der Termin zu einer bewilligten Leistung
+  wandert von der Erinnerung über das Ende der Bewilligung zum spätesten Tag,
+  wo es einen gibt; ein Haken gilt für alle Stufen. „Einnahme endet“ entfällt,
+  wenn die verknüpfte Einnahme am selben Tag endet. Fristen entstehen für jede
+  offene Erklärung ab dem Steuerjahr 2026, dazu „Steuerbescheid … prüfen“ bis
+  zum geschätzten Ende der Einspruchsfrist und „Steuernachzahlung …“, wenn kein
+  einmaliger Posten mit passendem Betrag und Tag dazu eingetragen ist. Den
+  Termin „Abrechnung: …“ eines einmaligen Postens hakt man ab wie den Posten in
+  der Liste des Jahresplans – mit „Bezahlt am“ und, wenn es anders kam, dem
   tatsächlichen Betrag; ein Posten, der schon vor dem Update fällig war, steht
   nicht mehr als Termin da. Der Filter „Erledigt“ zeigt den Verlauf, auch für
-  gelöschte Verträge, Zähler und Termine und mit den abgehakten einmaligen
-  Posten; dort lässt sich ein Haken ändern oder zurücknehmen. Bei Verträgen mit
-  Verlängerung ist der Haken an der Kündigungsfrist dasselbe wie „Frist geprüft
-  – läuft weiter“, ohne Verlängerung steht danach am Vertrag „Frist geprüft“;
-  beide Stellen nehmen ihn gemeinsam zurück. „Gekündigt – Enddatum eintragen …“
-  öffnet „Vertrag bearbeiten“, um „Endet am“ einzutragen. Ohne Haken rechnet
-  die Liste weiter nach den Regeln der Mappe (30 Tage Rückschau, Grenzen 30 und
-  90 Tage).
+  gelöschte Verträge, Zähler, Termine und Bewilligungen und mit den abgehakten
+  einmaligen Posten und bezahlten Vorauszahlungen; dort lässt sich ein Haken
+  ändern oder zurücknehmen. Bei Verträgen mit Verlängerung ist der Haken an der
+  Kündigungsfrist dasselbe wie „Frist geprüft – läuft weiter“, ohne
+  Verlängerung steht danach am Vertrag „Frist geprüft“; beide Stellen nehmen
+  ihn gemeinsam zurück. „Gekündigt – Enddatum eintragen …“ öffnet „Vertrag
+  bearbeiten“, um „Endet am“ einzutragen. Ohne Haken rechnet die Liste weiter
+  nach den Regeln der Mappe (30 Tage Rückschau, Grenzen 30 und 90 Tage).
   **Benachrichtigungen**: Windows erinnert an jeden nicht abgehakten Termin der
   Liste und bei wiederkehrenden Terminen an jedes Vorkommen in der Vorschau, am
   Tag selbst und – wählbar – 1 bis 60 Tage vorher, zur gewählten vollen Stunde
@@ -119,21 +131,22 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Beiträge, Preise, Ablesungen und Vorräte, Kredite und Baufinanzierung, Steuer
   und Nebenkosten, Einnahmen und Ausgaben, eigene Termine) lässt sich ein
   eigener Vorlauf oder „Nicht erinnern“ wählen – das betrifft nur Windows,
-  Liste und Dashboard zeigen den Termin weiter; eine Vorab-Erinnerung, deren
-  Tag beim Eintragen schon vorbei ist, wird nicht nachgeholt. Termine desselben
-  Tages stehen in einer Benachrichtigung (bei mehr als zwei der erste und „und
-  n weitere“ – unter dem Titel ist Platz für zwei Zeilen). Die Erinnerungen
-  werden bei Windows vorgemerkt und erscheinen deshalb auch, wenn die App
-  geschlossen ist – der Rechner muss zu der Uhrzeit aber laufen, Windows
-  reicht Verpasstes nicht nach (über Fälliges und Überfälliges unterrichtet
-  das Dashboard). Vorgemerkt wird bis zum Ende der Vorschau, höchstens ein
-  Jahr im Voraus; wer die App länger nicht öffnet, wird an spätere Termine
-  nicht erinnert. Ein Klick auf die Benachrichtigung öffnet die
-  Terminliste. Was Windows schon angezeigt hat, bleibt in seiner
-  Benachrichtigungsliste, auch wenn der Termin danach erledigt oder seine
-  Gruppe stumm geschaltet wird; die App nimmt nur Vorgemerktes zurück. Ein- und
-  Ausschalten, Vorlauf, Uhrzeit, Wahl je Gruppe und „Probe senden“ über die
-  Glocke im Modul oder in den Einstellungen
+  Liste und Dashboard zeigen den Termin weiter. Vorauszahlungen gehören zur
+  Gruppe Steuer und Nebenkosten, Termine zu bewilligten Leistungen zu Einnahmen
+  und Ausgaben. Eine Vorab-Erinnerung, deren Tag beim Eintragen schon vorbei
+  ist, wird nicht nachgeholt. Termine desselben Tages stehen in einer
+  Benachrichtigung (bei mehr als zwei der erste und „und n weitere“ – unter dem
+  Titel ist Platz für zwei Zeilen). Die Erinnerungen werden bei Windows
+  vorgemerkt und erscheinen deshalb auch, wenn die App geschlossen ist – der
+  Rechner muss zu der Uhrzeit aber laufen, Windows reicht Verpasstes nicht nach
+  (über Fälliges und Überfälliges unterrichtet das Dashboard). Vorgemerkt wird
+  bis zum Ende der Vorschau, höchstens ein Jahr im Voraus; wer die App länger
+  nicht öffnet, wird an spätere Termine nicht erinnert. Ein Klick auf die
+  Benachrichtigung öffnet die Terminliste. Was Windows schon angezeigt hat,
+  bleibt in seiner Benachrichtigungsliste, auch wenn der Termin danach erledigt
+  oder seine Gruppe stumm geschaltet wird; die App nimmt nur Vorgemerktes
+  zurück. Ein- und Ausschalten, Vorlauf, Uhrzeit, Wahl je Gruppe und „Probe
+  senden“ über die Glocke im Modul oder in den Einstellungen
 - **Jahresplan** – Plan je Monat (Einnahmen, laufende Ausgaben, Verträge,
   Kreditraten, einmalige Posten, Saldo, Kontostand) und Ist aus Haushaltsbuch
   und Zahlungen mit Abweichung der Einnahmen und der Ausgaben; einmalige Posten
@@ -214,7 +227,8 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   zählt wie eine Ausgabe, steht in der Liste mit Warnung und wird in „Daten
   prüfen“ gemeldet. Unteransicht „Konten“ mit Art, Inhaber, Kennung,
   Anfangsstand, Abgleichen und „abgestimmt bis“; ab zwei Konten Kontofilter,
-  Spalte „Konto“ und Gegenkonto der Umbuchung. **Kontoimport** wie im Blatt
+  Spalte „Konto“ und Gegenkonto der Umbuchung. Die angezeigten Buchungen lassen
+  sich als CSV speichern oder kopieren. **Kontoimport** wie im Blatt
   „Kontoimport“ der Mappe: CSV-Datei der Bank wählen (sie wird nur auf diesem
   Rechner gelesen), Spalten für Buchungstag, Betrag, Empfänger und
   Verwendungszweck prüfen und einlesen. Erkannt werden Trennzeichen (Semikolon,
@@ -300,7 +314,7 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   einen Schaden zu behaupten
 - **Hilfe** (auch über F1) – Version und Updates: nach Updates suchen, „Was ist
   neu“, das Update laden und einrichten, die Suche beim Start ein- und
-  ausschalten; eine Kurzanleitung in zwölf Themen mit Sprung in das jeweilige
+  ausschalten; eine Kurzanleitung in 14 Themen mit Sprung in das jeweilige
   Modul; „Über die App“ mit Lizenz, Quelltext und „Fehler melden“; der
   Speicherort der Daten mit „Ordner öffnen“, „Speicherort ändern“ und
   „Sicherungen“. Gibt es eine neue Version, trägt der Eintrag in der
@@ -420,29 +434,40 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Bereich auf den Cent geteilt, Person 1 bekommt den Restcent; die Hälfte ist
   eine Annahme. Lebt nur eine Person im Haushalt, zählen gemeinsame Belege
   ganz. Je Erklärung stehen Abgabe, „keine Erklärung“ und Bescheid mit
-  Vergleich zur Schätzung vom Tag der Abgabe. Die Abgabepflicht kennt drei
-  Ergebnisse – Pflicht, möglich, kein Grund erkannt – und lässt sich von Hand
-  festlegen. Anders als die Mappe vergleicht die App ohne Lohn die Summe der
-  Einkünfte mit dem Grundfreibetrag und verschiebt Fristen vom Wochenende und
-  von bundesweiten Feiertagen auf den nächsten Werktag: für 2026 ist es der
-  02.08.2027 statt des 31.07.2027. Fehlt die Lohnsteuerbescheinigung noch,
-  lässt sich der Lohn aus dem Vorjahr vorläufig übernehmen. Belegsammlung mit
-  Steuerkategorie, Person, Erstattung und Nachweis, Summen je Bereich, Filter
-  und Suche; die § 35a-Anteile der Nebenkostenabrechnung erscheinen von selbst
-  als Belege und lassen sich für ein Steuerjahr festhalten. Lohnangaben gelten
-  je Steuerjahr und Person, Renten je Person, Kapitalerträge je Steuerjahr und
-  auf Wunsch je Person; Art der Erklärung, Kinderzahl, Status und Kirchensteuer
-  gelten für alle Jahre, für die sie nicht festgehalten sind – mit Abgabe,
-  Bescheid oder „keine Erklärung“ oder von Hand. Dazu kommen die Einnahmen der
+  Vergleich zur Schätzung vom Tag der Abgabe. Vorauszahlungen ans Finanzamt
+  stehen je Steuerjahr mit Termin, Steuerart und Zahlungstag in einer eigenen
+  Karte. Offene Raten zählen bis zum 31.12. des Steuerjahres als geplant,
+  danach nur bezahlte; die Kirchensteuer einer Rate ist Sonderausgabe im Jahr
+  der Zahlung. Gemeinsame Raten teilt die App bei zwei Erklärungen je
+  Steuerart: zuerst bis zur offenen Steuer jeder Person, den Überschuss je zur
+  Hälfte – eine vereinfachte Aufteilung. Erstattete Kirchensteuer zieht sie
+  nicht ab. Die Abgabepflicht kennt drei Ergebnisse – Pflicht, möglich, kein
+  Grund erkannt – und lässt sich von Hand festlegen. Anders als die Mappe
+  vergleicht die App ohne Lohn die Summe der Einkünfte mit dem Grundfreibetrag
+  und verschiebt Fristen vom Wochenende und von bundesweiten Feiertagen auf den
+  nächsten Werktag: für 2026 ist es der 02.08.2027 statt des 31.07.2027. Fehlt
+  die Lohnsteuerbescheinigung noch, lässt sich der Lohn aus dem Vorjahr
+  vorläufig übernehmen. Belegsammlung mit Steuerkategorie, Person, Erstattung
+  und Nachweis, Summen je Bereich, Filter und Suche; die § 35a-Anteile der
+  Nebenkostenabrechnung erscheinen von selbst als Belege und lassen sich für
+  ein Steuerjahr festhalten. Aus einer Ausgabe oder einer Vertragszahlung wird
+  mit „Als Steuerbeleg …“ ein Beleg, höchstens einer je Zahlung; die Belege
+  eines Steuerjahres lassen sich als CSV speichern oder kopieren. Lohnangaben
+  gelten je Steuerjahr und Person, Renten je Person, Kapitalerträge je
+  Steuerjahr und auf Wunsch je Person; Art der Erklärung, Kinderzahl, Status
+  und Kirchensteuer gelten für alle Jahre, für die sie nicht festgehalten sind
+  – mit Abgabe, Bescheid oder „keine Erklärung“ oder von Hand. Ob eine Person
+  Kinder hat oder hatte, gilt dagegen für alle Jahre und zählt nur für den
+  Pflegebeitrag auf die gesetzliche Rente. Dazu kommen die Einnahmen der
   Kategorie „Kapitalerträge“ mit dem Teil, der im Steuerjahr anfällt:
   monatliche und solche ohne Beginn je Monat, in dem sie laufen, seltenere mit
   ihren ganzen Zahlungen – bei einem Betragsverlauf und bei früher geteilten
   Einträgen im Rhythmus ab dem ersten Beginn. Die Mappe rechnet jede Zeile mal
   zwölf (Steuer!E49). **Rentenanpassungen** (Karte unter „Renten & Kapital“)
   halten die neuen Monatsrenten einer Person ab einem Monat fest; die Renten
-  selbst bleiben der Stand ab Rentenbeginn. Die Schätzung rechnet jeden Rentenmonat
-  mit dem Betrag, der in ihm gilt (z. B. 6 × 1.240,00 € +
-  6 × 1.286,38 €), auch bei Kranken- und Pflegeversicherung der Rentner. Der
+  selbst bleiben der Stand ab Rentenbeginn. Die Schätzung rechnet jeden
+  Rentenmonat mit dem Betrag, der in ihm gilt (z. B. 6 × 1.240,00 € + 6 ×
+  1.286,38 €), auch bei Kranken- und Pflegeversicherung der Rentner. Der
   geschätzte Rentenfreibetrag bleibt auf dem Stand des Jahres nach
   Rentenbeginn; spätere Anpassungen ändern ihn nicht und sind voll
   steuerpflichtig. Das Steuerjahr folgt dem Planjahr, bis ein anderes
@@ -453,7 +478,9 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Geburtsdatum, abweichender Rentenbeginn, Jahre und Monate bis dahin,
   Aktivrente (genutzt, möglich oder ab wann); Rentenhöhe aus gesetzlicher,
   Betriebs- und privater Rente abzüglich Kranken- und Pflegeversicherung der
-  Rentner (Beitragssätze des Planjahres), Besteuerungsanteil und
+  Rentner (Beitragssätze des Planjahres; den Zuschlag für Kinderlose je Person
+  nach der Angabe „Hat oder hatte Kinder“, ohne sie nach den Kindern im
+  Haushalt, für vor 1940 Geborene nie), Besteuerungsanteil und
   Rentenfreibetrag; Versorgungslücke gegen das gewünschte Einkommen mit
   Kapitalbedarf zum Rentenbeginn (Barwert über Rentendauer und Rendite) und
   nötiger Sparrate. Die Renten sind dieselben wie im Modul Steuer – nach einer
@@ -468,19 +495,38 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Heizkostenentlastung und Einkommensgrenze; Einkommen nach Wohngeldgesetz je
   Person und eine grobe Hilfsrechnung zu Kinderzuschlag und Grundsicherung.
   Lohn und Renten kommen aus der Steuerschätzung des Planjahres, die Renten des
-  Szenarios aus dem Modul Rente, Kindergeld und Nettoeinkommen aus den
-  Einnahmen, die am Stichtag laufen (die Mappe zählt jede Zeile,
-  Zuschüsse!C82), Zinsen und Tilgung aus laufenden Krediten (außer Konsum) –
-  sonst von Hand. Einzutragen sind Haushalt, Wohnung und Szenario; die Kinderzahl
-  gilt wie in der Steuer des Planjahres. Höchstbeträge und Rechenwerte des
-  Wohngelds (Stand 2025/2026) sind fest hinterlegt, alle übrigen Sätze stehen
-  bei den Parametern. Die Arbeitnehmersparzulage rechnet die App mit 20 % von
-  höchstens 400 € für Fonds und 9 % von höchstens 470 € fürs Bausparen, je
-  Vertrag auf volle Euro aufgerundet – zusammen 123 € im Jahr je Arbeitnehmer;
-  die Mappe rechnet 136,30 €. Sie steht nur als Jahresbetrag da und zählt nicht
-  zum Monatsbetrag, weil sie meist erst nach der Sperrfrist ausgezahlt wird.
-  Die Einkommensgrenzen von Arbeitnehmersparzulage und Wohnungsbauprämie gelten
-  je Steuererklärung
+  Szenarios aus dem Modul Rente, Kindergeld (an Kategorie und Bezeichnung
+  erkannt) und Nettoeinkommen aus den Einnahmen, die am Stichtag laufen (die
+  Mappe zählt jede Zeile, Zuschüsse!C82), Zinsen und Tilgung aus laufenden
+  Krediten (außer Konsum) – sonst von Hand. Einzutragen sind Haushalt, Wohnung
+  und Szenario; die Kinderzahl gilt wie in der Steuer des Planjahres.
+  Höchstbeträge und Rechenwerte des Wohngelds (Stand 2025 bis 2027) sind fest
+  hinterlegt, alle übrigen Sätze stehen bei den Parametern. Die
+  Arbeitnehmersparzulage rechnet die App mit 20 % von höchstens 400 € für Fonds
+  und 9 % von höchstens 470 € fürs Bausparen, je Vertrag auf volle Euro
+  aufgerundet – zusammen 123 € im Jahr je Arbeitnehmer; die Mappe rechnet
+  136,30 €. Sie steht nur als Jahresbetrag da und zählt nicht zum Monatsbetrag,
+  weil sie meist erst nach der Sperrfrist ausgezahlt wird. Die
+  Einkommensgrenzen von Arbeitnehmersparzulage und Wohnungsbauprämie gelten je
+  Steuererklärung. Ab dem Planjahr 2027 gelten beim Wohngeld die neuen Regeln:
+  nur Pauschbeträge statt höherer Werbungskosten und höchstens die
+  berücksichtigte Miete samt Entlastungen. Gerechnet wird mit dem geltenden
+  Pauschbetrag von 1.230 €; der für 2027 geplante (1.430 €) ist noch nicht
+  beschlossen. Weicht das Wohngeld damit ab, steht dieser Betrag zusätzlich im
+  Bereich „Wohngeld“, als „vorläufig“ gekennzeichnet; weitergerechnet wird
+  damit nicht. Die Steuerschätzung rechnet schon mit dem geplanten Pauschbetrag
+  oder mit höheren tatsächlichen Werbungskosten. Bewilligte Leistungen stehen
+  mit dem Betrag laut Bescheid in der Check-Liste und zählen nicht als
+  zusätzlich möglich; von Wohngeld und Grundsicherung zählt nur eine. Riester
+  ohne älteren Vertrag steht ab 2027 nur als Höchstbetrag im Jahr da.
+  **Bewilligte Leistungen**: Anträge und Bescheide zu Wohngeld, Kinderzuschlag,
+  Grundsicherungsgeld (früher Bürgergeld) und Grundsicherung im Alter oder bei
+  Erwerbsminderung mit Zeitraum, Betrag, Notiz und verknüpfter Einnahme. Der
+  Termin „Weiterantrag“ wandert von der Erinnerung über das Ende zum spätesten
+  Tag; ein Folgebescheid ab dem Folgetag oder der Haken beendet ihn. Enden zwei
+  Bescheide derselben Leistung am selben Tag, ordnet die App den Folgebescheid
+  über die verknüpfte Einnahme zu. Fristen werden nicht auf Werktage
+  verschoben. Die App rechnet Bescheide nicht nach und ändert keine Einnahme
 - **Szenarien** – Szenario- und Krisenrechner wie im Blatt „Szenarien“ der
   Mappe: Was wird aus dem monatlichen Saldo bei Jobverlust von Person 1 oder
   Person 2 (Arbeitslosengeld I statt Gehalt), bei Rente mit 63 (Netto-Rente
@@ -779,6 +825,80 @@ Tabellen, elf neue Spalten in `Steuerbelege`, `Steuerangaben`,
 Tabellen und drei der Spalten sind noch ungenutzt); wie es zurück zu 1.8.x
 geht, steht unter „Umstellung der Datenbank“.
 
+**Neu in 1.9.1.** Das Modul Steuer führt Vorauszahlungen ans Finanzamt: vier
+übliche Termine auf einmal oder einzelne Raten, mit Haken für die Zahlung,
+Termin und Anrechnung in der Schätzung. Solange du keine Rate einträgst, ändert
+sich dadurch keine Zahl. Offene Raten zählen bis zum 31.12. des Steuerjahres
+als geplant, danach nur bezahlte. Die Kirchensteuer der Raten wirkt über das zu
+versteuernde Einkommen auch auf Grenzen im Modul Zuschüsse. Aus einer Ausgabe
+oder einer Vertragszahlung machst du mit „Als Steuerbeleg …“ einen Beleg mit
+Datum, Betrag und Beschreibung. Löschst du die Zahlung, bleibt der Beleg, außer
+du löschst ihn mit. Steuerbelege eines Jahres und die angezeigten Buchungen im
+Haushaltsbuch speicherst du als CSV oder kopierst sie, zum Beispiel für Excel.
+Das Modul Zuschüsse führt bewilligte Leistungen: Bescheide zu Wohngeld,
+Kinderzuschlag, Grundsicherungsgeld und Grundsicherung im Alter oder bei
+Erwerbsminderung mit Zeitraum und Betrag. Vor dem Ende steht „Weiterantrag“ in
+den Terminen, und die App sagt, wenn die verknüpfte Einnahme nicht zum Bescheid
+passt. Die Zuschüsse rechnen das Wohngeld ab dem Planjahr 2027 nach den neuen
+Regeln, bitten einmal, Mietenstufe und Freibetrag zu prüfen, berücksichtigen
+bewilligte Leistungen, zählen Wohngeld und Grundsicherung nicht mehr zusammen,
+erkennen Kindergeld an der Bezeichnung und nennen die Riester-Förderung ab
+2027. Unter „Einstellungen › Personen“ steht je Person „Hat oder hatte Kinder“.
+Davon hängt der Pflegebeitrag auf die gesetzliche Rente ab, im Modul Rente und
+in der Steuerschätzung, für alle Jahre. Ohne Angabe richtet sich die App wie
+bisher nach den Kindern im Haushalt; rechnet sie dabei mit dem höheren Beitrag
+für Kinderlose, sagt sie es. Hat die App bisher den Zuschlag gerechnet, sinkt
+mit „Ja“ der Pflegebeitrag; weil er abziehbar ist, kann die geschätzte Steuer
+dadurch etwas steigen. Den Abschlag für mehrere Kinder unter 25 Jahren und den
+Beginn des Zuschlags nach dem 23. Geburtstag rechnet sie nicht. **Einige Zahlen
+ändern sich, ohne dass du etwas eingibst:** Sind Wohngeld und Grundsicherung im
+Alter beide möglich, zählt auch 2026 nur der höhere Betrag, bei 240 € und 180 €
+also 240 € statt 420 € im Monat. Läuft in der Kategorie „Kindergeld &
+Zuschüsse“ nur eine Einnahme ohne „Kindergeld“ im Namen, etwa Wohngeld, gilt
+Kindergeld auch 2026 als nicht erfasst, und als zusätzlich möglich zählen 259 €
+je Kind und Monat (2027: vorläufig 267 €) statt bisher 0 €. Bei Riester sinkt
+„Zusätzlich möglich“ ab dem Planjahr 2027 ohne Beleg um 14,58 € im Monat je
+Arbeitnehmer und 25,00 € je Kind; dafür steht ein Höchstbetrag im Jahr da (ein
+Arbeitnehmer, ein Kind: 840 € statt 475 €). Gibt es nur Belege ab 2027, steht
+statt eines Betrags „–“; die Summe ändert sich dort nicht. Beispiel Wohngeld
+2027: allein, 18.000 € Lohn, 3.000 € Werbungskosten, Mietenstufe IV, 550 €
+Miete – 301 € statt 351 € im Monat. Ohne höhere Werbungskosten sind es 301 €
+statt 307 €, weil das Wohngeld jetzt mit dem geltenden Pauschbetrag von 1.230 €
+rechnet; das Ergebnis mit den geplanten 1.430 € steht zusätzlich als
+„vorläufig“ da. Zwei Personen mit 18.000 € und 12.000 € Lohn, Mietenstufe IV,
+700 € Miete: 240 € statt 251 €. Nahe der Einkommensgrenze kann das Wohngeld
+ganz entfallen, allein mit 27.500 € Lohn 0 € statt 21 €; Bildung & Teilhabe und
+Sozialtarife können sich mit ändern. Ab elf Personen mit sehr niedriger Miete
+begrenzt die Miete samt Entlastungen das Wohngeld, im Beispiel auf 392 € statt
+426 €. Bei Renten unter 102 € im Jahr geht nur noch die Rente selbst ab. Der
+Bereich „Einkommen“ und die Kennzahl „Gesamteinkommen nach WoGG“ folgen ab 2027
+dem geltenden Pauschbetrag, im Beispiel mit 978,25 € statt 875,00 € (ohne
+höhere Werbungskosten statt 966,58 €). „Zuschüsse: zusätzlich möglich pro
+Monat“ auf der Startseite zeigt dieselben geänderten Summen; statt „nichts“
+kann dort „nur als Jahresbetrag“ stehen. Für vor dem 01.01.1940 Geborene
+rechnet die App den Zuschlag für Kinderlose nicht mehr mit: Bei 1.500 €
+gesetzlicher Rente sind es 2026 im Monat 54 € statt 63 €, 2027 54 € statt
+67,50 €. Betroffen ist nur, wer kein Kind im Haushalt eingetragen hat. Die
+Rente netto steigt dadurch, Versorgungslücke und Kapitalbedarf können sinken,
+und das Szenario mit der Rente von Person 1 ändert sich mit; in den Zuschüssen
+kann die Grundsicherung im Alter etwas kleiner ausfallen oder „Bedarf gedeckt“
+heißen, und damit auch „Zusätzlich möglich“, der Rundfunkbeitrag und die
+Sozialtarife. Weil weniger abziehbar ist, kann die geschätzte Steuer etwas
+steigen. Alle anderen Beträge für 2026 bleiben gleich, abgesehen von den
+genannten Änderungen in Zuschüssen, Rente, Szenarien und Steuer. Festgehaltene
+Schätzungen und archivierte Jahre bleiben, wie sie sind. Kleinere
+Verbesserungen: Scheitert das Speichern von Renten, Rentenanpassungen, Annahmen
+zur Versorgungslücke, Angaben in den Zuschüssen, Kostenpositionen oder das
+Löschen eines einmaligen Postens, bleibt der Dialog offen und nennt den Grund.
+„Jahr abschließen“ nennt bei einem Fehler die richtige Ursache. In „Jahr
+abschließen“, „Jahr bearbeiten“, „Einmalige Posten übernehmen“ und einigen
+weiteren Dialogen rollt die App zum Feld, das noch fehlt. Die Steuerklasse des
+Vorjahres wird auch dann vorgeschlagen, wenn sich dessen Schätzung nicht
+rechnen lässt. Lange Namen und Hinweise sind in „Rente“ und „Jahr abschließen“
+ganz zu lesen, ebenso der Fehlertext unter „Erstattung“ im Beleg. Die Datenbank
+bleibt bei Stand 22 (neu ist nur die Einstellung `wohngeld_geprueft_ab`); wie
+es zurück zu 1.9.0 geht, steht unter „Umstellung der Datenbank“.
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
 Zahlung), Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
@@ -815,18 +935,21 @@ Aufbau des Codes:
   Zähler, Nebenkostenabrechnung, Baufinanzierung, Jahresabschluss,
   Mehrjahresübersicht, Ausgaben je Kategorie und Jahr, Steuerschätzung mit
   Belegauswertung, Steuererklärungen mit Abgabepflicht und Fristen,
-  Rentenplanung, Wohngeld und Zuschussprüfung, Szenarien,
+  Vorauszahlungen ans Finanzamt mit Anrechnung und Deckung von Zahltagen,
+  Rentenplanung, Wohngeld mit den Regeln je Planjahr und Zuschussprüfung,
+  bewilligte Leistungen mit Fristen und Folgebescheiden, Szenarien,
   Versicherungscheck, Kontoimport (CSV lesen, Stichwörter, Dubletten),
-  Erinnerungen an Termine (auch je Gruppe), wiederkehrende eigene Termine,
-  Zahltage von Beiträgen und Posten, erledigte Termine in der Terminliste,
-  Betragsänderung ab einem Monat, Betrags- und
-  Beitragsverlauf, Laufzeit eines Vertrags bis zu seinem Ende, Zusammenführen
-  geteilter Einträge, Abgleich der Einnahmen und der festen Ausgaben mit dem
-  Haushaltsbuch, Rentenverlauf mit Anpassungen, Versionsnummern und
-  Veröffentlichungen für die Suche nach Updates, Hinweis zum Alter der
-  Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge ohne Ziel, Konten
-  (Konto aus der Umstellung, Hauptkonto, Kontostände und Abgleiche), gemerkte
-  Spalten des Kontoimports und Wiedererkennung eingelesener Umsätze
+  Tabellenausgabe (CSV schreiben, Zwischenablage), Erinnerungen an Termine
+  (auch je Gruppe), wiederkehrende eigene Termine, Zahltage von Beiträgen und
+  Posten, erledigte Termine in der Terminliste, Betragsänderung ab einem Monat,
+  Betrags- und Beitragsverlauf, Laufzeit eines Vertrags bis zu seinem Ende,
+  Zusammenführen geteilter Einträge, Abgleich der Einnahmen und der festen
+  Ausgaben mit dem Haushaltsbuch, Rentenverlauf mit Anpassungen,
+  Versionsnummern und Veröffentlichungen für die Suche nach Updates, Hinweis
+  zum Alter der Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge
+  ohne Ziel, Konten (Konto aus der Umstellung, Hauptkonto, Kontostände und
+  Abgleiche), gemerkte Spalten des Kontoimports und Wiedererkennung
+  eingelesener Umsätze
 - `lib/data` – SQLite-Datenbank (drift) für die Tabellen der Module, Grunddaten,
   Datenzugriff je Modul
 - `lib/ui` – Thema, Seitenleiste und Modul-Screens nach dem Figma-Entwurf
@@ -1008,7 +1131,9 @@ Eine Sicherung aus einer Version vor 1.9.0 bringt keine Abgaben, Fristen und
 Bescheide der Steuererklärungen, keine festgehaltenen Angaben je Steuerjahr zu
 Haushalt und Personen und keine festgehaltenen § 35a-Beträge mit; auch die
 Wahl, ob jede Person eine eigene Erklärung abgibt, ist danach zu prüfen. Ein
-Haken am Termin „Steuererklärung“ gilt weiter als abgegeben.
+Haken am Termin „Steuererklärung“ gilt weiter als abgegeben. Auch
+Vorauszahlungen, bewilligte Leistungen, Verknüpfungen von Belegen mit Zahlungen
+und Buchungen und die Angabe, ob jemand Kinder hat oder hatte, fehlen danach.
 Ist ein zweiter Ordner gewählt, bleiben Anzahl und
 Ordner danach, wie sie waren. Über „Aus Datei wiederherstellen …“ lässt sich
 auch eine Datei von anderswo zurückholen, und ein Start, bei dem sich die
@@ -1119,12 +1244,17 @@ Tabellen `steuererklaerungen`, `steuerhaushalte`, `steuerpersonen`,
 nach der Umstellung leer, und keine vorhandene Zeile ändert sich. Haken an der
 Steuererklärung bleiben, wo sie sind, und gelten als abgegeben, bis du das Jahr
 änderst. `steuervorauszahlungen`, `bewilligungen` und drei der Spalten
-(`buchung_id`, `zahlung_id`, `elterneigenschaft`) benutzt 1.9.0 noch nicht. Ein
-Steuerbeleg zählt im Jahr seines Datums, außer `steuerjahr` nennt ein anderes.
-Neu ist auch die Einstellung `haushaltsform` (`allein`, `unverheiratet` oder
-`einzeln`); leer oder unbekannt heißt: Die App leitet die Form aus den Angaben
-ab. Sie zählt nur ohne Zusammenveranlagung. „Daten prüfen“ bekommt keine neue
-Meldung.
+(`buchung_id`, `zahlung_id`, `elterneigenschaft`) benutzt 1.9.0 noch nicht,
+erst 1.9.1. Ein Steuerbeleg zählt im Jahr seines Datums, außer `steuerjahr`
+nennt ein anderes. Neu ist auch die Einstellung `haushaltsform` (`allein`,
+`unverheiratet` oder `einzeln`); leer oder unbekannt heißt: Die App leitet die
+Form aus den Angaben ab. Sie zählt nur ohne Zusammenveranlagung. „Daten prüfen“
+bekommt keine neue Meldung. 1.9.1 bleibt bei Stand 22 und stellt nichts um.
+Leer heißt bei `elterneigenschaft`: nicht angegeben. Zeigt ein Verweis eines
+Belegs, einer Vorauszahlung oder einer bewilligten Leistung auf etwas, das es
+nicht mehr gibt, gilt er als nicht verknüpft; „Daten prüfen“ meldet das nicht.
+Neu ist nur die Einstellung `wohngeld_geprueft_ab`: das Planjahr, ab dem
+Mietenstufe und Freibetrag des Wohngelds bestätigt sind; leer heißt noch nie.
 
 **Zurück zu einer älteren Version.** Hat ein Update die Datenbank nicht
 umgestellt – so von 1.7.0 auf 1.7.1, beide mit Stand 20 –, öffnet die ältere
@@ -1156,12 +1286,30 @@ zeigt in 1.8.0 wieder die Hinweiszeile „Termine“ und keine Gruppen; die
 Einstellung `einmalig_offen_ab` bleibt dabei stehen, und ein späterer Start
 mit 1.8.1 nimmt den ersten Tag.
 
-Von 1.9.0 zurück zu 1.8.0 oder 1.8.1 geht es nur über die Kopie: 1.9.0 stellt
-die Datei auf Stand 22 um, und die ältere Version öffnet sie danach nicht mehr.
-Die passende Kopie heißt `finanzplanung-vor-update-schema21-<Datum>.sqlite`;
-was seit dem Update eingegeben wurde, fehlt danach, auch Abgaben, Bescheide und
-festgehaltene Angaben. Eine Sicherung aus 1.9.0 lässt sich in 1.8.x ebenso
-wenig wiederherstellen.
+Von 1.9.1 zurück zu 1.9.0 geht ohne Kopie, beide haben Stand 22.
+Vorauszahlungen, bewilligte Leistungen und die Angabe zu Kindern bleiben
+gespeichert, 1.9.0 zeigt und rechnet sie aber nicht: Die Termine und
+Erinnerungen dazu fehlen, „Ausgabe fällig“ und „Einnahme endet“ stehen wieder
+da, und ein Haken am Weiterantrag steht im Verlauf mit „–“. Der Pflegebeitrag
+richtet sich dort allein nach den Kindern im Haushalt, auch bei vor 1940
+Geborenen. Die Zuschüsse rechnen wieder nach den alten Regeln, auch für 2026,
+und zählen Bewilligtes als zusätzlich möglich. Die Schätzung der Steuer kennt
+keine Vorauszahlungen; trägst du in 1.9.0 eine Abgabe ein oder schließt du dort
+ein Jahr ab, hält es die Schätzung ohne sie fest, und 1.9.1 ändert sie danach
+nicht. Löschst du dort eine Zahlung, Buchung, Ausgabe oder Einnahme, ist sie in
+1.9.1 nicht mehr verknüpft, ebenso ein Steuerbeleg, dessen Buchung du dort zur
+Umbuchung machst oder dessen Zahlung du einem Kredit zuordnest. Führst du dort
+geteilte Einträge zusammen, kann die Zuordnung einer Vorauszahlung oder
+Bewilligung verloren gehen; wähle sie danach in 1.9.1 neu. Sonst gilt in 1.9.1
+alles wieder wie vorher.
+
+Von 1.9.0 oder 1.9.1 zurück zu 1.8.0 oder 1.8.1 geht es nur über die Kopie:
+1.9.0 stellt die Datei auf Stand 22 um, und die ältere Version öffnet sie
+danach nicht mehr. Die passende Kopie heißt
+`finanzplanung-vor-update-schema21-<Datum>.sqlite`; was seit dem Update
+eingegeben wurde, fehlt danach, auch Abgaben, Bescheide und festgehaltene
+Angaben. Eine Sicherung aus 1.9.0 oder 1.9.1 lässt sich in 1.8.x ebenso wenig
+wiederherstellen.
 
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die

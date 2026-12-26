@@ -594,12 +594,12 @@ class _StandDialogState extends ConsumerState<StandDialog> {
           sparziele: _freiwillig(_sparziele),
           bisherigerMonat: _bisher?.monat,
         );
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   Future<void> _loeschen() async {
     await ref.read(vermoegenRepositoryProvider).loescheStand(_bisher!.monat);
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   @override

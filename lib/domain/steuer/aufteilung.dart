@@ -69,10 +69,12 @@ double Function(Steuerbereich) belegeFuer(
 
 /// Was bei zwei Erklärungen nicht eingerechnet ist, weil für [person] sonst
 /// nichts eingetragen ist: ihre Hälfte der gemeinsamen Belege – vor Quoten und
-/// Höchstbeträgen – und ihr Anteil an Kapitalerträgen und einbehaltener Steuer.
+/// Höchstbeträgen –, ihr Anteil an Kapitalerträgen und einbehaltener Steuer und
+/// ihr Anteil an gemeinsamen Vorauszahlungen.
 typedef VerfallendeBetraege = ({
   Belegperson person,
   double belege,
   double kapitalertraege,
   double kapitalertragsteuer,
+  double vorauszahlungen,
 });

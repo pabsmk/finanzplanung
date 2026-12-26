@@ -7,19 +7,26 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/data/termine_repository.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
+import 'package:finanzplanung/domain/zuschuesse/bewilligung.dart' show Bewilligung;
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/vorauszahlungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
+import 'package:finanzplanung/ui/termine/titelhinweis.dart';
 import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
+import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
 import 'package:finanzplanung/ui/zaehler/zaehler_anbieter.dart';
+import 'package:finanzplanung/ui/zuschuesse/bewilligungen_anbieter.dart';
+import 'package:finanzplanung/ui/zuschuesse/zuschuesse_screen.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -2096,6 +2103,104 @@ void main() {
     await beendeApp(tester);
   });
 
+  group('ein beim Schreiben geöffneter Kalender hält den Dialog nicht offen:', () {
+    /// Öffnet während des Schreibens den Kalender und gibt dann frei.
+    Future<void> kalenderUndFrei(WidgetTester tester, Completer<void> frei) async {
+      await _tippe(tester, find.byTooltip('Kalender öffnen').first);
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('ließ sich nicht'), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+    }
+
+    testWidgets('Termin erledigt', (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(
+        tester,
+        vorbereiten: (db) => db.into(db.termine).insert(TermineCompanion.insert(
+              datum: DateTime.utc(2026, 11, 20),
+              termin: 'TÜV',
+              bereich: const Value('Mobilität'),
+            )),
+        ueberschreiben: [
+          erledigteTermineRepositoryProvider
+              .overrideWith((ref) => _LangsameHaken(ref.watch(datenbankProvider), frei)),
+        ],
+      );
+      await _oeffneTermine(tester);
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      await _tippe(tester, find.text('Abhaken'));
+      await kalenderUndFrei(tester, frei);
+
+      expect(find.text('„TÜV“ ist erledigt.'), findsOneWidget);
+      expect(await tester.runAsync(() => db.select(db.erledigteTermine).get()), hasLength(1));
+      await beendeApp(tester);
+    });
+
+    for (final zurueck in [false, true]) {
+      testWidgets('Erledigten Termin bearbeiten, ${zurueck ? 'Zurücknehmen' : 'Speichern'}',
+          (tester) async {
+        final frei = Completer<void>();
+        final db = await starteApp(tester, vorbereiten: _tuevMitNotiz, ueberschreiben: [
+          erledigteTermineRepositoryProvider
+              .overrideWith((ref) => _LangsameHaken(ref.watch(datenbankProvider), frei)),
+        ]);
+        await _oeffneTermine(tester);
+        await _tippe(tester, _chip('Erledigt'));
+        await _tippe(tester, find.text('TÜV'));
+        if (zurueck) {
+          await _tippe(tester, find.text('Zurücknehmen'));
+          await _tippe(tester, find.text('Zurücknehmen').last);
+        } else {
+          await tester.enterText(_feld('Notiz'), 'neu');
+          await _tippe(tester, find.text('Speichern'));
+        }
+        await kalenderUndFrei(tester, frei);
+
+        final haken = (await tester.runAsync(() => db.select(db.erledigteTermine).get()))!;
+        expect([for (final h in haken) h.notiz], zurueck ? isEmpty : ['neu']);
+        expect(find.text('„TÜV“ ist wieder offen.'), zurueck ? findsOneWidget : findsNothing);
+        await beendeApp(tester);
+      });
+    }
+  });
+
+  for (final kalender in [true, false]) {
+    testWidgets(
+        '${kalender ? 'ein beim Speichern geöffneter Kalender' : 'eine beim Speichern geöffnete '
+            'Auswahl'} hält den Termindialog nicht offen', (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(tester, ueberschreiben: [
+        termineRepositoryProvider
+            .overrideWith((ref) => _LangsameTermine(ref.watch(datenbankProvider), frei)),
+      ]);
+      await _oeffneTermine(tester);
+      await _tippe(tester, find.text('Neuer Termin').last);
+      await tester.enterText(_feld('Termin'), 'Reisepass verlängern');
+      await tester.enterText(_feld('Datum'), '15.01.2035');
+      await _tippe(tester, find.text('Speichern'));
+      await _tippe(
+        tester,
+        kalender
+            ? find.byTooltip('Kalender öffnen').first
+            : find.byType(DropdownButtonFormField<int?>),
+      );
+      expect(ModalRoute.of(tester.element(_feld('Termin')))!.isCurrent, isFalse);
+
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(DropdownMenuItem<int?>), findsNothing);
+      expect((await _gespeichert(tester, db)).single.datum, DateTime.utc(2035, 1, 15));
+      // Der Tag liegt hinter der Vorschau: Die Übersicht springt zu ihm.
+      expect(tester.widget<AuswahlChip>(_chip('Eigene Termine')).ausgewaehlt, isTrue);
+      await beendeApp(tester);
+    });
+  }
+
   testWidgets('bei 1100 × 700 steht nach dem letzten Haken der Leertext ganz da', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
     tester.view.physicalSize = const Size(1100, 700);
@@ -2312,18 +2417,693 @@ void main() {
       await _oeffneTermine(tester);
       expect(
         find.text('Kündigungsfristen, fällige Beiträge, Einnahmen und Ausgaben mit Zahltag, '
-            'Zählerablesungen, letzte Kreditraten, Zinsbindung, Sparziele, Abrechnungen und '
-            'Steuerfristen erscheinen hier von selbst, sobald sie erfasst sind. Eigene Termine '
-            'wie TÜV oder Ausweis trägst du selbst ein.'),
+            'Zählerablesungen, letzte Kreditraten, Zinsbindung, Sparziele, Abrechnungen, '
+            'Steuerfristen, Vorauszahlungen und Weiteranträge erscheinen hier von selbst, sobald '
+            'sie erfasst sind. Eigene Termine wie TÜV oder Ausweis trägst du selbst ein.'),
         findsOneWidget,
       );
       expect(
         find.text('0 Termine und Fristen aus Verträgen, Einnahmen & Ausgaben, Zählern, '
-            'Krediten, Baufinanzierung, Sparzielen, Abrechnungen, Steuer und eigenen Einträgen'),
+            'Krediten, Baufinanzierung, Sparzielen, Abrechnungen, Steuer, Zuschüssen und '
+            'eigenen Einträgen'),
         findsOneWidget,
       );
       await beendeApp(tester);
     });
+  });
+
+  group('Vorauszahlungen', () {
+    testWidgets('das Häkchen trägt den Tag an der Rate ein und sonst nichts, „Rückgängig“ wirkt '
+        'auch aus einem anderen Modul', (tester) async {
+      late int id;
+      final db = await _starteAm(tester, vorbereiten: (db) async {
+        id = await _rate(db, _tag(2027, 3, 10), notiz: 'Lastschrift');
+        await _rate(db, _tag(2027, 6, 10));
+      });
+      await _oeffneTermine(tester);
+      expect(find.textContaining('2 Termine und Fristen'), findsOneWidget);
+      expect(_kennzahlen(tester).first, ('Dringend', '1', 'davon 1 überfällig'));
+      final vorher = (await _raten(tester, db)).map((r) => r.toJson()).toList();
+
+      await _tippe(tester, find.byTooltip('Abhaken').first);
+      expect(_imDialog('Vorauszahlung bezahlt'), findsOneWidget);
+      expect(_imDialog('Termin erledigt'), findsNothing);
+      expect(_inhalt(tester, 'Bezahlt am'), '15.03.2027');
+      await tester.enterText(_feld('Bezahlt am'), '09.03.2027');
+      await _tippe(tester, find.text('Abhaken'));
+
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Die Vorauszahlung vom 10.03.2027 ist als bezahlt eingetragen.'),
+          findsOneWidget);
+      expect(find.textContaining('1 Termin aus Verträgen'), findsOneWidget);
+      final nachher = (await _raten(tester, db)).map((r) => r.toJson()).toList();
+      expect((await _raten(tester, db)).firstWhere((r) => r.id == id).bezahltAm,
+          _tag(2027, 3, 9));
+      expect(nachher[1], vorher[1]);
+      expect({...nachher[0]}..remove('bezahltAm'), {...vorher[0]}..remove('bezahltAm'));
+      expect(await _terminhaken(tester, db), 0);
+
+      await _tippe(
+        tester,
+        find.descendant(of: find.byType(Seitenleiste), matching: find.text('Verträge')),
+      );
+      await _tippe(tester, find.text('Rückgängig'));
+      expect((await _raten(tester, db)).map((r) => r.toJson()), vorher);
+      expect(await _terminhaken(tester, db), 0);
+      await beendeApp(tester);
+    });
+
+    testWidgets('gibt es die Rate nicht mehr, öffnet das Häkchen nichts', (tester) async {
+      final liste = berechneTermine(stichtag: testStichtag, horizontMonate: 24, eintraege: [
+        Termineintrag.steuervorauszahlung(
+          vorauszahlungId: 4711,
+          steuerjahr: 2026,
+          bezeichnung: 'Steuervorauszahlung 2026 (${euro(275)})',
+          tag: _tag(2026, 12, 10),
+        ),
+      ]);
+      final db = await starteApp(
+        tester,
+        ueberschreiben: [terminlisteProvider.overrideWithValue(AsyncData(liste))],
+      );
+      await _oeffneTermine(tester);
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Diese Vorauszahlung gibt es nicht mehr.'), findsOneWidget);
+      expect(await _terminhaken(tester, db), 0);
+      await beendeApp(tester);
+    });
+
+    testWidgets('zwei Klicks auf das Häkchen, bevor der Dialog steht, öffnen einen',
+        (tester) async {
+      final db = await _starteAm(tester, vorbereiten: (db) => _rate(db, _tag(2027, 3, 10)));
+      await _oeffneTermine(tester);
+      final stelle = tester.getCenter(find.byTooltip('Abhaken'));
+      await tester.tapAt(stelle);
+      await tester.tapAt(stelle);
+      await tester.pumpAndSettle();
+      expect(_imDialog('Vorauszahlung bezahlt'), findsOneWidget);
+      await _tippe(tester, find.text('Abhaken'));
+      expect(find.byType(Dialog), findsNothing);
+      expect((await _raten(tester, db)).single.bezahltAm, _tag(2027, 3, 15));
+      await beendeApp(tester);
+    });
+
+    testWidgets('der Verlauf zeigt vier Raten mit ihrem Termin, dort lassen sie sich öffnen und '
+        'zurücknehmen', (tester) async {
+      final db = await _starteAm(tester, heute: DateTime(2028, 1, 10, 8), vorbereiten: (db) async {
+        await _rate(db, _tag(2027, 3, 10), bezahltAm: _tag(2027, 3, 9));
+        await _rate(db, _tag(2027, 6, 10), bezahltAm: _tag(2027, 6, 10), notiz: ' Lastschrift ');
+        await _rate(db, _tag(2027, 9, 10), bezahltAm: _tag(2027, 9, 10));
+        await _rate(db, _tag(2027, 12, 10), bezahltAm: _tag(2028, 1, 5));
+      });
+      await _oeffneTermine(tester);
+      // Nur Bezahltes: Der Verlauf bleibt erreichbar.
+      expect(find.text('Noch keine Termine'), findsNothing);
+      expect(find.textContaining('0 Termine und Fristen'), findsOneWidget);
+      await _tippe(tester, _chip('Erledigt'));
+      final name = 'Steuervorauszahlung 2027 (${euro(275)})';
+      expect(_tabellentexte(tester), [
+        for (final (am, termin, notiz) in [
+          ('05.01.2028', '10.12.2027', '–'),
+          ('10.09.2027', '10.09.2027', '–'),
+          ('10.06.2027', '10.06.2027', 'Lastschrift'),
+          ('09.03.2027', '10.03.2027', '–'),
+        ])
+          [am, name, termin, 'Steuer', notiz],
+      ]);
+
+      await _suchen(tester, 'lastschrift');
+      expect(_tabellentexte(tester), hasLength(1));
+      await _tippe(tester, _inTabelle(name));
+      expect(_imDialog('Vorauszahlung bezahlt'), findsOneWidget);
+      expect(_inhalt(tester, 'Bezahlt am'), '10.06.2027');
+      expect(_imDialog('Zurücknehmen'), findsOneWidget);
+      await tester.enterText(_feld('Bezahlt am'), '11.06.2027');
+      await _tippe(tester, find.text('Speichern'));
+      expect(_tabellentexte(tester).single.first, '11.06.2027');
+
+      final vorher = (await _raten(tester, db))[1].toJson();
+      await _tippe(tester, find.byTooltip('Zurücknehmen'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Die Vorauszahlung vom 10.06.2027 ist wieder offen.'), findsOneWidget);
+      final raten = await _raten(tester, db);
+      expect(raten[1].toJson(), {...vorher, 'bezahltAm': null});
+      expect([for (final r in raten) r.bezahltAm == null], [false, true, false, false]);
+      expect(await _terminhaken(tester, db), 0);
+      expect(find.text('Keine Termine für diese Auswahl.'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('der gezeigte Tag im Verlauf ist der Werktag, an dem die Rate fällig war',
+        (tester) async {
+      // Der 10.12.2028 ist ein Sonntag.
+      await _starteAm(tester, heute: DateTime(2028, 12, 20, 8), vorbereiten: (db) async {
+        await _rate(db, _tag(2028, 12, 10), bezahltAm: _tag(2028, 12, 8));
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      expect(_tabellentexte(tester).single[2], '11.12.2028');
+      await beendeApp(tester);
+    });
+
+    testWidgets('am selben Tag: Termin, Erklärung, Raten, Posten', (tester) async {
+      final am = _tag(2026, 12, 2);
+      await starteApp(tester, vorbereiten: (db) async {
+        await db.setzeEinstellung(Einstellung.einmaligOffenAb, '2026-01-01');
+        await _bezahlterPosten(db, 'Hundesteuer', plan: -80);
+        await _rate(db, _tag(2026, 9, 10), bezahltAm: am);
+        await _rate(db, _tag(2026, 6, 10), bezahltAm: am, wer: 'Person 2');
+        await _rate(db, _tag(2026, 3, 10), bezahltAm: _tag(2026, 12, 3));
+        await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
+              steuerjahr: 2025,
+              person: 'Gemeinsam',
+              abgegebenAm: Value(am),
+            ));
+        await _abgehakterTermin(db, 'TÜV');
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      final zeilen = _tabellentexte(tester);
+      expect(zeilen.map((z) => z.first), ['03.12.2026', ...List.filled(5, '02.12.2026')]);
+      expect(zeilen.map((z) => z[1]), [
+        'Steuervorauszahlung 2026 (${euro(275)})',
+        'TÜV',
+        startsWith('Steuererklärung 2025'),
+        'Steuervorauszahlung 2026 – Person 2 (${euro(275)})',
+        'Steuervorauszahlung 2026 (${euro(275)})',
+        'Abrechnung: Hundesteuer',
+      ]);
+      expect([zeilen[3][2], zeilen[4][2]], ['10.06.2026', '10.09.2026']);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Doppelklick auf „Zurücknehmen“ im Verlauf öffnet nur eine Rate',
+        (tester) async {
+      final db = await _starteAm(tester, vorbereiten: (db) async {
+        for (final monat in [3, 6, 9]) {
+          await _rate(db, _tag(2027, monat, 10), bezahltAm: _tag(2027, 3, 1));
+        }
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      await _zweiKlicks(tester, find.byTooltip('Zurücknehmen').first, abstand: 300);
+      expect([for (final r in await _raten(tester, db)) r.bezahltAm == null],
+          [false, false, true]);
+      await tester.pump(const Duration(milliseconds: 600));
+      await _tippe(tester, find.byTooltip('Zurücknehmen').first);
+      expect([for (final r in await _raten(tester, db)) r.bezahltAm == null],
+          [false, true, true]);
+
+      // Die beiden stehen wieder als Termine in der Liste, die dritte nicht.
+      await _tippe(tester, _chip('Alle'));
+      expect(find.textContaining('2 Termine und Fristen'), findsOneWidget);
+      final name = 'Steuervorauszahlung 2027 (${euro(275)})';
+      expect(
+        [for (final z in _tabellentexte(tester)) (z.contains(name), z.contains('10.06.2027'))],
+        [(true, true), (true, false)],
+      );
+      expect(_tabellentexte(tester).last, contains('10.09.2027'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine bezahlte Rate ohne Betrag steht im Verlauf, eine mit beschädigtem nicht',
+        (tester) async {
+      await _starteAm(tester, vorbereiten: (db) async {
+        await _rate(db, _tag(2027, 3, 10),
+            bezahltAm: _tag(2027, 3, 9), einkommensteuer: double.infinity);
+        final ohne = await _rate(db, _tag(2027, 6, 10), bezahltAm: _tag(2027, 3, 8));
+        await (db.update(db.steuervorauszahlungen)..where((r) => r.id.equals(ohne))).write(
+          const SteuervorauszahlungenCompanion(
+            einkommensteuer: Value(0),
+            soli: Value(0),
+            kirchensteuer: Value(0),
+          ),
+        );
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      expect(_tabellentexte(tester), [
+        ['08.03.2027', 'Steuervorauszahlung 2027 (${euro(0)})', '10.06.2027', 'Steuer', '–'],
+      ]);
+      expect(find.byType(Hinweisband), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit der Tastatur: Eingabe öffnet den Dialog, Escape schließt ihn und lässt den '
+        'Fokus auf dem Häkchen', (tester) async {
+      final db = await _starteAm(tester, vorbereiten: (db) => _rate(db, _tag(2027, 3, 10)));
+      await _oeffneTermine(tester);
+      await _tabBis(tester, 'Abhaken');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_imDialog('Vorauszahlung bezahlt'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(_knopfImFokus(), 'Abhaken');
+      expect((await _raten(tester, db)).single.bezahltAm, isNull);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect((await _raten(tester, db)).single.bezahltAm, _tag(2027, 3, 15));
+      expect(await _terminhaken(tester, db), 0);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein fremder Haken verdeckt die Rate nicht und lässt sich entfernen',
+        (tester) async {
+      final db = await _starteAm(tester, vorbereiten: (db) async {
+        final id = await _rate(db, _tag(2027, 6, 10));
+        await db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+              art: 'steuervorauszahlung',
+              kennung: Value('$id'),
+              erledigtAm: _tag(2027, 3, 1),
+              bezeichnung: 'Fremder Haken',
+              bereich: 'Steuer',
+            ));
+      });
+      await _oeffneTermine(tester);
+      expect(_inTabelle('Steuervorauszahlung 2027 (${euro(275)})'), findsOneWidget);
+      await _tippe(tester, _chip('Erledigt'));
+      expect(_tabellentexte(tester), [
+        ['01.03.2027', 'Fremder Haken', '–', 'Steuer', '–'],
+      ]);
+      await _tippe(tester, find.byTooltip('Zurücknehmen'));
+      expect(await _terminhaken(tester, db), 0);
+      expect((await _raten(tester, db)).single.bezahltAm, isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Rate öffnet das Steuerjahr, für das sie gezahlt wird', (tester) async {
+      await _starteAm(tester, vorbereiten: (db) => _rate(db, _tag(2028, 4, 18), steuerjahr: 2027));
+      await _oeffneTermine(tester);
+      await _tippe(tester, _inTabelle('Steuervorauszahlung 2027 (${euro(275)})'));
+      expect(find.text('Steuer 2027'), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Weiterantrag', () {
+    const schluss = 'Kommt der neue Bescheid, trag ihn in „Zuschüsse“ ein.';
+    const wohngeld = 'Weiterantrag Wohngeld – bewilligt bis 30.06.2027';
+
+    testWidgets('der Dialog nennt je Leistung, was zu tun ist', (tester) async {
+      await _starteAm(tester, vorbereiten: (db) async {
+        await _bewilligung(db, _tag(2027, 6, 30));
+        await _bewilligung(db, _tag(2027, 8, 31), art: 'kinderzuschlag');
+        await _bewilligung(db, _tag(2027, 3, 31), art: 'grundsicherungsgeld');
+        await _bewilligung(db, _tag(2027, 12, 31), art: 'grundsicherung_alter');
+      });
+      await _oeffneTermine(tester);
+      for (final (bezeichnung, tag, hinweis) in [
+        (
+          wohngeld,
+          '01.05.2027',
+          'Das Bundesbauministerium empfiehlt den neuen Antrag etwa zwei Monate vor Ablauf. Damit '
+              'keine Lücke entsteht, muss er spätestens am 31.07.2027 gestellt sein; danach fehlt '
+              'grundsätzlich für jeden Monat Verspätung ein Monat Wohngeld. Maßgeblich sind dein '
+              'Bescheid und die Wohngeldstelle.',
+        ),
+        (
+          'Weiterantrag Kinderzuschlag – bewilligt bis 31.08.2027',
+          '01.08.2027',
+          'Für jeden Zeitraum ist ein neuer Antrag nötig, für einen Anschluss ohne Lücke '
+              'spätestens am 30.09.2027. Rückwirkend wird nur in Ausnahmefällen gezahlt. '
+              'Maßgeblich sind dein Bescheid und die Familienkasse.',
+        ),
+        (
+          'Weiterantrag Grundsicherungsgeld – bewilligt bis 31.03.2027',
+          '31.03.2027',
+          'Stelle den neuen Antrag vor Ablauf, damit die Zahlung nicht unterbrochen wird. Für '
+              'einen Anschluss ohne Lücke muss er spätestens am 30.04.2027 gestellt sein. '
+              'Maßgeblich sind dein Bescheid und das Jobcenter.',
+        ),
+        (
+          'Grundsicherung beim Sozialamt klären – bewilligt bis 31.12.2027',
+          '01.11.2027',
+          'Kläre vor Ablauf mit dem Sozialamt, ob du einen neuen Antrag stellen musst. '
+              'Maßgeblich sind dein Bescheid und das Sozialamt.',
+        ),
+      ]) {
+        await _suchen(tester, bezeichnung);
+        expect(_inTabelle('Zuschüsse'), findsOneWidget);
+        await _tippe(tester, find.byTooltip('Abhaken'));
+        expect(_imDialog('Termin erledigt'), findsOneWidget);
+        expect(_imDialog('„$bezeichnung“ am $tag'), findsOneWidget);
+        expect(_imDialog('$hinweis $schluss'), findsOneWidget, reason: bezeichnung);
+        await _tippe(tester, find.text('Abbrechen'));
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Hinweis fehlt der Absatz', (tester) async {
+      final liste = berechneTermine(stichtag: testStichtag, horizontMonate: 24, eintraege: [
+        Termineintrag.weiterantrag(
+          bewilligungId: 3,
+          bezeichnung: wohngeld,
+          tag: _tag(2027, 5, 1),
+          bewilligtBis: _tag(2027, 6, 30),
+        ),
+      ]);
+      await starteApp(
+        tester,
+        ueberschreiben: [terminlisteProvider.overrideWithValue(AsyncData(liste))],
+      );
+      await _oeffneTermine(tester);
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      expect(
+        [for (final h in tester.widgetList<Dialoghinweis>(find.byType(Dialoghinweis))) h.text],
+        ['„$wohngeld“ am 01.05.2027'],
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('abhaken, rückgängig, Verlauf und Zurücknehmen mit Rückfrage', (tester) async {
+      final db = await _starteAm(tester, vorbereiten: (db) => _bewilligung(db, _tag(2027, 6, 30)));
+      await _oeffneTermine(tester);
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      await _tippe(tester, find.text('Abhaken'));
+      expect(find.text('„$wohngeld“ ist erledigt.'), findsOneWidget);
+      expect(find.textContaining('0 Termine und Fristen'), findsOneWidget);
+      await _tippe(tester, find.text('Rückgängig'));
+      expect(await _terminhaken(tester, db), 0);
+      expect(_inTabelle(wohngeld), findsOneWidget);
+
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      await tester.enterText(_feld('Notiz'), 'Antrag abgegeben');
+      await _tippe(tester, find.text('Abhaken'));
+      final haken = (await tester.runAsync(() => db.select(db.erledigteTermine).get()))!.single;
+      expect(
+        (haken.art, haken.kennung, haken.anlass, haken.bereich),
+        ('weiterantrag', '1', '2027-06-30', 'Zuschüsse'),
+      );
+      await _tippe(tester, _chip('Erledigt'));
+      expect(_tabellentexte(tester), [
+        ['15.03.2027', wohngeld, 'bewilligt bis 30.06.2027', 'Zuschüsse', 'Antrag abgegeben'],
+      ]);
+      await _tippe(tester, _inTabelle(wohngeld));
+      expect(_imDialog('Erledigten Termin bearbeiten'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      await _tippe(tester, find.byTooltip('Zurücknehmen'));
+      expect(find.text('Haken zurücknehmen?'), findsOneWidget);
+      await _tippe(tester, find.text('Zurücknehmen'));
+      expect(find.text('„$wohngeld“ ist wieder offen.'), findsOneWidget);
+      await _tippe(tester, _chip('Alle'));
+      expect(_inTabelle(wohngeld), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Tag in der Zukunft und ein Fehler beim Speichern halten den Dialog offen',
+        (tester) async {
+      final db = await _starteAm(
+        tester,
+        vorbereiten: (db) => _bewilligung(db, _tag(2027, 6, 30)),
+        ueberschreiben: [
+          erledigteTermineRepositoryProvider
+              .overrideWith((ref) => _GesperrtesAbhaken(ref.watch(datenbankProvider))),
+        ],
+      );
+      await _oeffneTermine(tester);
+      await _tippe(tester, find.byTooltip('Abhaken'));
+      await tester.enterText(_feld('Erledigt am'), '01.05.2027');
+      await tester.enterText(_feld('Notiz'), 'Antrag abgegeben');
+      await _tippe(tester, find.text('Abhaken'));
+      expect(_imDialog('Das Datum liegt in der Zukunft'), findsOneWidget);
+      await tester.enterText(_feld('Erledigt am'), '14.03.2027');
+      await _tippe(tester, find.text('Abhaken'));
+      expect(_imDialog('Der Haken ließ sich nicht speichern. (Bad state: gesperrt)'),
+          findsOneWidget);
+      expect(_inhalt(tester, 'Erledigt am'), '14.03.2027');
+      expect(_inhalt(tester, 'Notiz'), 'Antrag abgegeben');
+      expect(await _terminhaken(tester, db), 0);
+      await _tippe(tester, find.text('Abbrechen'));
+      expect(_inTabelle(wohngeld), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('gibt es die Bewilligung nicht mehr, sagt es der Verlauf', (tester) async {
+      final db = await _starteAm(tester, vorbereiten: (db) async {
+        final id = await _bewilligung(db, _tag(2027, 6, 30));
+        for (final (nummer, name) in [(id, 'Vorhanden'), (id + 7, 'Verschwunden')]) {
+          await _weiterantraghaken(db, nummer, name);
+        }
+      });
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      Finder chip(String name) =>
+          find.descendant(of: _verlaufszeile(name), matching: find.byType(StatusChip));
+      expect(chip('Vorhanden'), findsNothing);
+      expect(tester.widget<StatusChip>(chip('Verschwunden')).text, 'Bewilligung gelöscht');
+
+      // Bearbeiten und Zurücknehmen gehen weiter.
+      await _tippe(tester, _inTabelle('Verschwunden'));
+      expect(_imDialog('Erledigten Termin bearbeiten'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen'));
+      await _tippe(
+        tester,
+        find.descendant(
+          of: _verlaufszeile('Verschwunden'),
+          matching: find.byTooltip('Zurücknehmen'),
+        ),
+      );
+      expect(_inTabelle('Verschwunden'), findsNothing);
+      expect(await _terminhaken(tester, db), 1);
+      await beendeApp(tester);
+    });
+
+    testWidgets('solange die Bewilligungen laden oder nicht lesbar sind, gilt keine als gelöscht',
+        (tester) async {
+      var strom = StreamController<List<Bewilligung>>();
+      addTearDown(() => unawaited(strom.close()));
+      await _starteAm(
+        tester,
+        vorbereiten: (db) => _weiterantraghaken(db, 8, wohngeld),
+        ueberschreiben: [
+          terminlisteProvider.overrideWithValue(const AsyncData(Terminliste([]))),
+          bewilligungenProvider.overrideWith((_) => strom.stream),
+        ],
+      );
+      await _oeffneTermine(tester);
+      await _tippe(tester, _chip('Erledigt'));
+      expect(_inTabelle(wohngeld), findsOneWidget);
+      expect(find.byType(StatusChip), findsNothing);
+
+      strom.add(const []);
+      await tester.pumpAndSettle();
+      expect(find.text('Bewilligung gelöscht'), findsOneWidget);
+
+      // Ebenso wenig zählt der alte Stand, während die Quelle neu lädt.
+      unawaited(strom.close());
+      strom = StreamController<List<Bewilligung>>();
+      final container = ProviderScope.containerOf(tester.element(find.byType(Datentabelle)));
+      container.invalidate(bewilligungenProvider);
+      await tester.pumpAndSettle();
+      final laedt = container.read(bewilligungenProvider);
+      expect(laedt.isLoading, isTrue);
+      expect(laedt.value, isEmpty);
+      expect(_inTabelle(wohngeld), findsOneWidget);
+      expect(find.byType(StatusChip), findsNothing);
+      strom.add(const []);
+      await tester.pumpAndSettle();
+      expect(find.text('Bewilligung gelöscht'), findsOneWidget);
+
+      // Der alte Stand neben einem Fehler zählt nicht.
+      strom.addError(StateError('gesperrt'));
+      await tester.pumpAndSettle();
+      expect(_inTabelle(wohngeld), findsOneWidget);
+      expect(find.byType(StatusChip), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Klick öffnet „Zuschüsse“', (tester) async {
+      await _starteAm(tester, vorbereiten: (db) => _bewilligung(db, _tag(2027, 6, 30)));
+      await _oeffneTermine(tester);
+      await _tippe(tester, _inTabelle(wohngeld));
+      expect(find.byType(ZuschuesseScreen), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Nicht lesbare Quellen', () {
+    final ohneRaten = vorauszahlungenProvider
+        .overrideWith((_) => Stream<List<SteuervorauszahlungZeile>>.error(StateError('gesperrt')));
+    final ohneBewilligungen = bewilligungenProvider
+        .overrideWith((_) => Stream<List<Bewilligung>>.error(StateError('gesperrt')));
+
+    Future<void> daten(AppDatenbank db) async {
+      await _termin(db, 'TÜV');
+      await _rate(db, _tag(2026, 12, 10));
+      await _rate(db, _tag(2026, 9, 10), bezahltAm: _tag(2026, 9, 9));
+      await _bewilligung(db, _tag(2027, 6, 30));
+    }
+
+    final rate = 'Steuervorauszahlung 2026 (${euro(275)})';
+    const antrag = 'Weiterantrag Wohngeld – bewilligt bis 30.06.2027';
+
+    for (final (fall, quellen, text, raten, bewilligungen) in [
+      ('alles lesbar', <Override>[], null, true, true),
+      (
+        'nur die Vorauszahlungen',
+        [ohneRaten],
+        'Die Vorauszahlungen ließen sich nicht lesen. Die Termine dazu fehlen hier, auch '
+            'Abgabefristen der Steuererklärung können fehlen.',
+        false,
+        true,
+      ),
+      (
+        'nur die Bewilligungen',
+        [ohneBewilligungen],
+        'Die Bewilligungen ließen sich nicht lesen. Die Termine dazu fehlen hier.',
+        true,
+        false,
+      ),
+      (
+        'beide',
+        [ohneRaten, ohneBewilligungen],
+        'Vorauszahlungen und Bewilligungen ließen sich nicht lesen. Die Termine dazu fehlen '
+            'hier, auch Abgabefristen der Steuererklärung können fehlen.',
+        false,
+        false,
+      ),
+    ]) {
+      testWidgets('$fall: höchstens ein Band, das Übrige bleibt benutzbar', (tester) async {
+        final db = await starteApp(tester, vorbereiten: daten, ueberschreiben: quellen);
+        await _oeffneTermine(tester);
+        final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
+        expect([for (final b in baender) (b.typ, b.text)],
+            [if (text != null) (StatusTyp.warnung, text)]);
+        expect(_inTabelle(rate), raten ? findsOneWidget : findsNothing);
+        expect(_inTabelle(antrag), bewilligungen ? findsOneWidget : findsNothing);
+        if (text != null) {
+          // Unter dem Kopf und über den Kennzahlen.
+          final band = tester.getRect(find.byType(Hinweisband));
+          expect(tester.getTopLeft(find.byType(KpiKarte).first).dy - band.bottom, Mass.abstand24);
+          expect(tester.getRect(find.textContaining('eigenen Einträgen')).bottom,
+              lessThan(band.top));
+        }
+
+        await _suchen(tester, 'tüv');
+        await _tippe(tester, find.byTooltip('Abhaken'));
+        await _tippe(tester, find.text('Abhaken'));
+        expect(await _terminhaken(tester, db), 1);
+        await _suchen(tester, '');
+        await _tippe(tester, _chip('Erledigt'));
+        expect([for (final z in _tabellentexte(tester)) z[1]], ['TÜV', if (raten) rate]);
+        expect([for (final b in tester.widgetList<Hinweisband>(find.byType(Hinweisband))) b.text],
+            [?text]);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('werden die Vorauszahlungen bei offener Liste unlesbar, zählt der alte Stand '
+        'nicht; danach steht alles wieder da', (tester) async {
+      final strom = StreamController<List<SteuervorauszahlungZeile>>();
+      addTearDown(() => unawaited(strom.close()));
+      final db = await starteApp(tester, vorbereiten: daten, ueberschreiben: [
+        vorauszahlungenProvider.overrideWith((ref) {
+          final abo =
+              ref.watch(vorauszahlungenRepositoryProvider).beobachte().listen(strom.add);
+          ref.onDispose(abo.cancel);
+          return strom.stream;
+        }),
+      ]);
+      await _oeffneTermine(tester);
+      final band = find.text('Die Vorauszahlungen ließen sich nicht lesen. Die Termine dazu '
+          'fehlen hier, auch Abgabefristen der Steuererklärung können fehlen.');
+      Future<void> pruefe({required bool lesbar}) async {
+        await _tippe(tester, _chip('Alle'));
+        expect(_inTabelle(rate), lesbar ? findsOneWidget : findsNothing);
+        expect(_inTabelle('TÜV'), findsOneWidget);
+        expect(band, lesbar ? findsNothing : findsOneWidget);
+        await _tippe(tester, _chip('Erledigt'));
+        expect([for (final z in _tabellentexte(tester)) z[1]], [if (lesbar) rate]);
+        expect(band, lesbar ? findsNothing : findsOneWidget);
+      }
+
+      await pruefe(lesbar: true);
+      final zeilen = await _raten(tester, db);
+      strom.addError(StateError('gesperrt'));
+      await tester.pumpAndSettle();
+      await pruefe(lesbar: false);
+      strom.add(zeilen);
+      await tester.pumpAndSettle();
+      await pruefe(lesbar: true);
+      await beendeApp(tester);
+    });
+
+    testWidgets('auch über dem Leerzustand steht das Band', (tester) async {
+      await starteApp(tester, ueberschreiben: [ohneRaten, ohneBewilligungen]);
+      await _oeffneTermine(tester);
+      expect(find.text('Noch keine Termine'), findsOneWidget);
+      expect(tester.getRect(find.byType(Hinweisband)).bottom,
+          lessThan(tester.getRect(find.text('Noch keine Termine')).top));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ist die ganze Liste ein Fehler, steht nur der Fehler da', (tester) async {
+      await starteApp(tester, ueberschreiben: [
+        ohneRaten,
+        ohneBewilligungen,
+        terminlisteProvider.overrideWithValue(
+          const AsyncError<Terminliste>('Datei beschädigt', StackTrace.empty),
+        ),
+      ]);
+      await _oeffneTermine(tester);
+      expect(find.text('Termine konnten nicht geladen werden: Datei beschädigt'), findsOneWidget);
+      expect(find.byType(Hinweisband), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('1100 × 700 mit dem Band für beide: Kopf, Kennzahlen, Filter und zwei Zeilen',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        for (var i = 0; i < 12; i++) {
+          await _termin(db, 'Ein eigener Termin mit einem sehr langen Namen, der nicht passt $i');
+        }
+      }, ueberschreiben: [ohneRaten, ohneBewilligungen]);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneTermine(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Hinweisband), findsOneWidget);
+      final karte = tester.getRect(find.byType(Datentabelle));
+      expect(karte.bottom, lessThanOrEqualTo(700));
+      final ganz = [
+        for (final z in _zeilen.evaluate())
+          if (tester.getRect(find.byWidget(z.widget)).bottom <= karte.bottom) z,
+      ];
+      expect(ganz.length, greaterThanOrEqualTo(2));
+      await beendeApp(tester);
+    });
+  });
+
+  testWidgets('1100 × 700: Eine Rate mit langem Namen endet mit „…“, der Tooltip nennt sie ganz',
+      (tester) async {
+    const petra = 'Petra Alexandra von und zu Musterhausen-Beispielstadt';
+    await starteApp(tester, vorbereiten: (db) async {
+      await (db.update(db.personen)..where((p) => p.person.equals('Person 2')))
+          .write(const PersonenCompanion(name: Value(petra)));
+      await _rate(db, _tag(2026, 12, 10), wer: 'Person 2');
+      await _rate(db, _tag(2026, 9, 10), wer: 'Person 2', bezahltAm: _tag(2026, 9, 9));
+    });
+    tester.view.physicalSize = const Size(1100, 700);
+    await tester.pumpAndSettle();
+    await _oeffneTermine(tester);
+    final name = 'Steuervorauszahlung 2026 – $petra (${euro(275)})';
+    for (final filter in ['Alle', 'Erledigt']) {
+      await _tippe(tester, _chip(filter));
+      expect(tester.takeException(), isNull);
+      final text = tester.widget<Text>(_inTabelle(name));
+      expect((text.maxLines, text.overflow), (1, TextOverflow.ellipsis));
+      // Die Karte „Nächster Termin“ kürzt den Namen auch.
+      expect(find.descendant(of: find.byType(Datentabelle), matching: tooltipMit(name)),
+          findsOneWidget);
+    }
+    await beendeApp(tester);
   });
 }
 
@@ -2391,6 +3171,85 @@ Future<void> _abgehakterTermin(AppDatenbank db, String name) async {
     bereich: 'Mobilität',
   );
 }
+
+DateTime _tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
+
+/// Startet die App mit der Uhr auf [heute].
+Future<AppDatenbank> _starteAm(
+  WidgetTester tester, {
+  DateTime? heute,
+  Future<void> Function(AppDatenbank db)? vorbereiten,
+  List<Override> ueberschreiben = const [],
+}) =>
+    starteApp(
+      tester,
+      uhr: () => heute ?? DateTime(2027, 3, 15, 8),
+      vorbereiten: vorbereiten,
+      ueberschreiben: ueberschreiben,
+    );
+
+/// Legt eine Vorauszahlung an, ohne andere Angabe über 275 €.
+Future<int> _rate(
+  AppDatenbank db,
+  DateTime faelligAm, {
+  int? steuerjahr,
+  String wer = 'Gemeinsam',
+  DateTime? bezahltAm,
+  String notiz = '',
+  double einkommensteuer = 250,
+}) =>
+    db.into(db.steuervorauszahlungen).insert(SteuervorauszahlungenCompanion.insert(
+          steuerjahr: steuerjahr ?? faelligAm.year,
+          person: wer,
+          faelligAm: faelligAm,
+          einkommensteuer: Value(einkommensteuer),
+          soli: const Value(5),
+          kirchensteuer: const Value(20),
+          bezahltAm: Value(bezahltAm),
+          notiz: Value(notiz),
+        ));
+
+/// Alle gespeicherten Raten nach Nummer.
+Future<List<SteuervorauszahlungZeile>> _raten(WidgetTester tester, AppDatenbank db) async =>
+    (await tester.runAsync(() => db.select(db.steuervorauszahlungen).get()))!
+      ..sort((a, b) => a.id.compareTo(b.id));
+
+/// Legt eine Bewilligung an, die am 01.01.2027 beginnt und am [bis] endet.
+Future<int> _bewilligung(AppDatenbank db, DateTime bis, {String art = 'wohngeld'}) =>
+    db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+          art: art,
+          von: Value(_tag(2027, 1, 1)),
+          bis: Value(bis),
+          betragMonat: const Value(180),
+        ));
+
+/// Hakt den Weiterantrag der Bewilligung [nummer] bis 30.06.2027 ab.
+Future<void> _weiterantraghaken(AppDatenbank db, int nummer, String name) =>
+    ErledigteTermineRepository(db).abhaken(
+      schluessel: (art: Terminart.weiterantrag, kennung: '$nummer', anlass: '2027-06-30'),
+      erledigtAm: _tag(2027, 3, 1),
+      bezeichnung: name,
+      bereich: 'Zuschüsse',
+    );
+
+/// Die Texte jeder Zeile des Verlaufs, von oben nach unten.
+List<List<String>> _tabellentexte(WidgetTester tester) => [
+      for (final t in find
+          .descendant(of: find.byType(Datentabelle), matching: find.byType(Titelhinweis))
+          .evaluate())
+        [
+          for (final text in tester.widgetList<Text>(find.descendant(
+            of: find
+                .ancestor(
+                  of: find.byElementPredicate((e) => e == t),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+            matching: find.byType(Text),
+          )))
+            text.data!,
+        ],
+    ];
 
 /// Wie viele Termine abgehakt sind.
 Future<int> _terminhaken(WidgetTester tester, AppDatenbank db) async =>
@@ -2462,6 +3321,71 @@ class _GesperrtesRepository extends ErledigteTermineRepository {
 
   @override
   Future<ErledigterTerminZeile?> zuruecknehmenSchluessel(Terminschluessel s) async =>
+      throw StateError('gesperrt');
+}
+
+/// Hält Abhaken, Ändern und Zurücknehmen an, bis [frei] fertig ist.
+class _LangsameHaken extends ErledigteTermineRepository {
+  _LangsameHaken(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<int> abhaken({
+    required Terminschluessel schluessel,
+    required DateTime erledigtAm,
+    String notiz = '',
+    required String bezeichnung,
+    required String bereich,
+  }) async {
+    await frei.future;
+    return super.abhaken(
+      schluessel: schluessel,
+      erledigtAm: erledigtAm,
+      notiz: notiz,
+      bezeichnung: bezeichnung,
+      bereich: bereich,
+    );
+  }
+
+  @override
+  Future<void> aendern(int id, {required DateTime erledigtAm, required String notiz}) async {
+    await frei.future;
+    await super.aendern(id, erledigtAm: erledigtAm, notiz: notiz);
+  }
+
+  @override
+  Future<ErledigterTerminZeile?> zuruecknehmen(int id) async {
+    await frei.future;
+    return super.zuruecknehmen(id);
+  }
+}
+
+/// Hält das Speichern eines eigenen Termins an, bis [frei] fertig ist.
+class _LangsameTermine extends TermineRepository {
+  _LangsameTermine(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> speichern(TermineCompanion daten, {int? id}) async {
+    await frei.future;
+    await super.speichern(daten, id: id);
+  }
+}
+
+/// Ein Repository, in dem sich nichts abhaken lässt.
+class _GesperrtesAbhaken extends ErledigteTermineRepository {
+  _GesperrtesAbhaken(super.db);
+
+  @override
+  Future<int> abhaken({
+    required Terminschluessel schluessel,
+    required DateTime erledigtAm,
+    String notiz = '',
+    required String bezeichnung,
+    required String bereich,
+  }) async =>
       throw StateError('gesperrt');
 }
 

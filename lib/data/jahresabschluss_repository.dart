@@ -167,15 +167,17 @@ class KeineRuecknahme implements Exception {
   String toString() => 'Der Abschluss lässt sich nicht mehr zurücknehmen.';
 }
 
-/// Der Abschluss ist nach der Archivkopie gescheitert, oder er ließ sich nach
-/// einem Fehler nicht zurückstellen. [fehler] ist der ursprüngliche Fehler.
+/// Der Abschluss ist gescheitert – beim Schreiben der Zeile, beim Wechsel des
+/// Planjahrs, oder er ließ sich nach einem Fehler nicht zurückstellen. [fehler]
+/// ist der ursprüngliche Fehler.
 class AbschlussGescheitert implements Exception {
   const AbschlussGescheitert(this.fehler, {required this.zurueckgestellt});
 
   final Object fehler;
 
-  /// Zeile und Merkwert stehen wieder wie vor dem Abschluss; sonst sind sie
-  /// geschrieben, und das Planjahr ist noch das abgeschlossene Jahr.
+  /// In der Datenbank steht alles wie vor dem Abschluss – zurückgestellt oder
+  /// gar nicht erst geschrieben. Sonst sind Zeile und Merkwert geschrieben, und
+  /// das Planjahr ist noch das abgeschlossene Jahr.
   final bool zurueckgestellt;
 
   @override
@@ -335,11 +337,12 @@ class JahresabschlussRepository {
   /// Sind alle nach [steuerErwartung] erwarteten Steuerbescheide da, gilt ihre
   /// Summe statt des Steuerergebnisses aus [werte] – auch schon in der Kopie.
   ///
-  /// Schlägt die Archivkopie fehl, bleibt alles, wie es war. Scheitert der
-  /// Wechsel des Planjahrs danach, werden Zeile und Merkwert ebenso
-  /// zurückgestellt ([AbschlussGescheitert]). Steht von einem abgebrochenen
-  /// Abschluss noch dessen Zeile mit passendem Merkwert da, gilt als „vorher“,
-  /// was jener sich gemerkt hat.
+  /// Scheitert schon das Schreiben der Zeile, bleibt alles, wie es war
+  /// ([AbschlussGescheitert]). Schlägt die Archivkopie fehl, bleibt alles, wie
+  /// es war. Scheitert der Wechsel des Planjahrs danach, werden Zeile und
+  /// Merkwert ebenso zurückgestellt ([AbschlussGescheitert]). Steht von einem
+  /// abgebrochenen Abschluss noch dessen Zeile mit passendem Merkwert da, gilt
+  /// als „vorher“, was jener sich gemerkt hat.
   Future<Abschlussergebnis> jahrAbschliessen({
     required JahreCompanion werte,
     required double anfangssaldo,
@@ -353,51 +356,56 @@ class JahresabschlussRepository {
 
     late final JahrZeile? bisher;
     late final String merkwertBisher;
-    await _db.transaction(() async {
-      bisher = await _zeile(jahr);
-      merkwertBisher = await _db.einstellung(Einstellung.abschlussVorher);
-      final planjahr = await _db.einstellung(Einstellung.planjahr);
-      final anfangssaldoBisher = await _db.einstellung(Einstellung.anfangssaldo);
-      final steuerjahr = await _db.einstellung(Einstellung.steuerjahr);
-      final checklisteJahr = await _db.einstellung(Einstellung.checklisteJahr);
-      // Endete die App nach dem ersten Schritt eines Abschlusses dieses Jahres,
-      // ist die vorhandene Zeile dessen halbe – vorher war, was er sich gemerkt hat.
-      final gemerkt = Abschlussvorher.ausJson(merkwertBisher);
-      final halb = gemerkt != null &&
-          gemerkt.jahr == jahr &&
-          bisher?.abgeschlossenAm == gemerkt.abgeschlossenAm &&
-          planjahr == '$jahr' &&
-          gemerkt.planjahr == planjahr &&
-          gemerkt.anfangssaldo == anfangssaldoBisher &&
-          gemerkt.steuerjahr == steuerjahr &&
-          gemerkt.checklisteJahr == checklisteJahr;
-      final bescheide = await liesBescheidstand(_db, jahr, erwartung: steuerErwartung);
-      final vorher = Abschlussvorher(
-        jahr: jahr,
-        planjahr: planjahr,
-        anfangssaldo: anfangssaldoBisher,
-        steuerjahr: steuerjahr,
-        checklisteJahr: checklisteJahr,
-        abgeschlossenAm: tag,
-        zeileBisher: halb ? gemerkt.zeileBisher : bisher,
-        steuerBescheide: halb ? gemerkt.steuerBescheide : _merkwert(bescheide),
-      );
-      await _db.into(_db.jahre).insert(
-            werte.copyWith(
-              anfangssaldo: Value(double.tryParse(vorher.anfangssaldo)),
-              abgeschlossenAm: Value(tag),
-            ),
-            mode: InsertMode.insertOrReplace,
-          );
-      await fuehreSteuerNach(
-        _db,
-        jahr,
-        vorher: Bescheidstand.leer,
-        nachher: bescheide,
-        wahl: Archivwahl.ersetzen,
-      );
-      await _db.setzeEinstellung(Einstellung.abschlussVorher, vorher.alsJson());
-    });
+    try {
+      await _db.transaction(() async {
+        bisher = await _zeile(jahr);
+        merkwertBisher = await _db.einstellung(Einstellung.abschlussVorher);
+        final planjahr = await _db.einstellung(Einstellung.planjahr);
+        final anfangssaldoBisher = await _db.einstellung(Einstellung.anfangssaldo);
+        final steuerjahr = await _db.einstellung(Einstellung.steuerjahr);
+        final checklisteJahr = await _db.einstellung(Einstellung.checklisteJahr);
+        // Endete die App nach dem ersten Schritt eines Abschlusses dieses Jahres,
+        // ist die vorhandene Zeile dessen halbe – vorher war, was er sich gemerkt hat.
+        final gemerkt = Abschlussvorher.ausJson(merkwertBisher);
+        final halb = gemerkt != null &&
+            gemerkt.jahr == jahr &&
+            bisher?.abgeschlossenAm == gemerkt.abgeschlossenAm &&
+            planjahr == '$jahr' &&
+            gemerkt.planjahr == planjahr &&
+            gemerkt.anfangssaldo == anfangssaldoBisher &&
+            gemerkt.steuerjahr == steuerjahr &&
+            gemerkt.checklisteJahr == checklisteJahr;
+        final bescheide = await liesBescheidstand(_db, jahr, erwartung: steuerErwartung);
+        final vorher = Abschlussvorher(
+          jahr: jahr,
+          planjahr: planjahr,
+          anfangssaldo: anfangssaldoBisher,
+          steuerjahr: steuerjahr,
+          checklisteJahr: checklisteJahr,
+          abgeschlossenAm: tag,
+          zeileBisher: halb ? gemerkt.zeileBisher : bisher,
+          steuerBescheide: halb ? gemerkt.steuerBescheide : _merkwert(bescheide),
+        );
+        await _db.into(_db.jahre).insert(
+              werte.copyWith(
+                anfangssaldo: Value(double.tryParse(vorher.anfangssaldo)),
+                abgeschlossenAm: Value(tag),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+        await fuehreSteuerNach(
+          _db,
+          jahr,
+          vorher: Bescheidstand.leer,
+          nachher: bescheide,
+          wahl: Archivwahl.ersetzen,
+        );
+        await _db.setzeEinstellung(Einstellung.abschlussVorher, vorher.alsJson());
+      });
+    } catch (fehler, stapel) {
+      // Die Transaktion hat nichts hinterlassen; eine Archivkopie gibt es noch nicht.
+      Error.throwWithStackTrace(AbschlussGescheitert(fehler, zurueckgestellt: true), stapel);
+    }
 
     // Die Zeile des Jahres und den Merkwert so, wie sie vor dem Abschluss in
     // der Datenbank standen; gibt an, ob das gelang.

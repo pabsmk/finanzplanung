@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
@@ -93,6 +93,41 @@ void main() {
     addTearDown(neu.close);
     expect(await neu.einstellung(Einstellung.terminVorschauMonate), '24');
     expect(await neu.einstellung(Einstellung.warnfristTage), '45');
+  });
+
+  test('das bestätigte Planjahr des Wohngelds kommt leer dazu, ohne Umstellung und ohne Kopie; '
+      'ein gesetzter Wert bleibt', () async {
+    final ordner = Directory.systemTemp.createTempSync('finanzplanung_test');
+    addTearDown(() => ordner.deleteSync(recursive: true));
+    final datei = File('test/fixtures/schema/finanzplanung-v22.sqlite')
+        .copySync('${ordner.path}/finanzplanung.sqlite');
+    var kannteSie = true;
+
+    Future<String> oeffneUndLies({String? setze}) async {
+      final offen = AppDatenbank(
+        NativeDatabase(datei, setup: (roh) {
+          kannteSie = roh.select("SELECT 1 FROM einstellungen WHERE schluessel = "
+              "'wohngeld_geprueft_ab'").isNotEmpty;
+        }),
+        uhr: () => DateTime(2027, 1, 10, 7),
+      );
+      try {
+        final wert = await offen.einstellung(Einstellung.wohngeldGeprueftAb);
+        expect(offen.umstellung, isNull);
+        if (setze != null) await offen.setzeEinstellung(Einstellung.wohngeldGeprueftAb, setze);
+        return wert;
+      } finally {
+        await offen.close();
+      }
+    }
+
+    expect(await oeffneUndLies(setze: '2027'), '');
+    expect(kannteSie, isFalse);
+    expect(await oeffneUndLies(), '2027');
+    expect(kannteSie, isTrue);
+    expect(AppDatenbank.schema, 22);
+    expect(AppDatenbank.standImKopf(datei.path), 22);
+    expect([for (final e in ordner.listSync()) e.uri.pathSegments.last], ['finanzplanung.sqlite']);
   });
 
   test('ein neuer Parameterstand gilt erst ab seinem Jahr', () async {

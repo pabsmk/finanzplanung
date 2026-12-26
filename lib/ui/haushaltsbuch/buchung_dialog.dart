@@ -13,8 +13,11 @@ import '../../domain/konten/kontostand.dart';
 import '../../domain/kontoimport/kontoimport.dart' show Importziel;
 import '../../domain/kontoimport/stichwortkaestchen.dart';
 import '../../domain/kontoimport/zuordnung_konten.dart';
+import '../../domain/steuer/steuerbelege.dart' show Steuerbeleg;
 import '../design/tokens.dart';
 import '../posten/posten_anbieter.dart' show postenuebersichtProvider;
+import '../steuer/beleg_aus_zahlung.dart';
+import '../steuer/steuer_anbieter.dart' show belegquellenProvider;
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -90,14 +93,19 @@ String? _geschlossenFehler(int? id, Iterable<KontoZeile> konten, DateTime? datum
   return '„${konto.name}“ ist seit dem ${datumText(geschlossen)} geschlossen.';
 }
 
-/// Ein Eintrag eines Kontomenüs: ein geschlossenes Konto gedämpft.
+/// Ein Eintrag eines Kontomenüs: ein geschlossenes Konto gedämpft, der ganze Name
+/// im Tooltip.
 DropdownMenuItem<int> _kontoEintrag(KontoZeile k) => DropdownMenuItem(
       value: k.id,
-      child: Text(
-        kontoAnzeige(k),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: k.geschlossenAm == null ? null : const TextStyle(color: AppFarben.textTertiaer),
+      child: Tooltip(
+        message: kontoAnzeige(k),
+        excludeFromSemantics: true,
+        child: Text(
+          kontoAnzeige(k),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: k.geschlossenAm == null ? null : const TextStyle(color: AppFarben.textTertiaer),
+        ),
       ),
     );
 
@@ -135,10 +143,14 @@ Widget kontofeld({
           child: Text(kontoAnzeigeZuId(unbekannt, konten), overflow: TextOverflow.ellipsis),
         ),
     ],
-    // Geschlossen steht der Name ohne Dämpfung.
+    // Geschlossen steht der Name ohne Dämpfung, ein langer ganz im Tooltip.
     selectedItemBuilder: (_) => [
       for (final (_, text) in eintraege)
-        Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+        Tooltip(
+          message: text,
+          excludeFromSemantics: true,
+          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
     ],
     validator: (id) => id == null ? 'Konto wählen' : _geschlossenFehler(id, konten, datum()),
     onChanged: onChanged,
@@ -178,13 +190,7 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
   );
   late String _typ = widget.bisher?.typ ?? buchungstypAusgabe;
 
-  /// Eine Umbuchung steht immer unter „Umbuchung“, auch wenn fremde Daten
-  /// etwas anderes gespeichert haben.
-  late String? _kategorie = widget.bisher == null
-      ? null
-      : buchungswirkung(widget.bisher!.typ) == Buchungswirkung.neutral
-          ? buchungskategorieUmbuchung
-          : widget.bisher!.kategorie;
+  late String? _kategorie = _gespeicherteKategorie;
 
   /// Der rote Satz über der Knopfzeile, wenn Speichern oder Löschen scheitert.
   String? _fehler;
@@ -256,6 +262,11 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
   Kaestchenangebot? _stichwortangebot;
   StichwortZeile? _mitzuziehendes;
 
+  /// Der Steuerbeleg, der gerade aus diesem Dialog angelegt oder verbunden
+  /// wurde. Gemerkt sind nur Nummer und Weg: Das Band dazu steht nur, solange
+  /// die Buchung wirklich mit ihm verbunden ist, und nennt seinen heutigen Stand.
+  ({int belegId, bool verbunden})? _gerade;
+
   @override
   void initState() {
     super.initState();
@@ -263,6 +274,8 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
     // Betrag – beim Anlegen wie beim Bearbeiten.
     _datum.addListener(_neuZeichnen);
     _betrag.addListener(_neuZeichnen);
+    // Auch eine neue Beschreibung sperrt den Weg zum Steuerbeleg.
+    _beschreibung.addListener(_neuZeichnen);
   }
 
   void _neuZeichnen() => setState(() {});
@@ -300,6 +313,112 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
     final bisher = widget.bisher;
     if (bisher == null) return null;
     return bestand == null ? bisher.kontoId : kontoVon(bisher.kontoId, bestand);
+  }
+
+  /// Die gespeicherte Kategorie, wie das Feld sie zeigt: Eine Umbuchung steht
+  /// immer unter „Umbuchung“, auch wenn fremde Daten etwas anderes gespeichert
+  /// haben.
+  String? get _gespeicherteKategorie => switch (widget.bisher) {
+        null => null,
+        final b when buchungswirkung(b.typ) == Buchungswirkung.neutral =>
+          buchungskategorieUmbuchung,
+        final b => b.kategorie,
+      };
+
+  /// Ob in Datum oder Betrag etwas anderes steht als an [bisher]. Mit
+  /// [halbes] zählt auch, was sich gerade nicht lesen lässt. Beträge vergleicht
+  /// [betragAnders].
+  bool _tagOderBetragNeu(BuchungZeile bisher, {bool halbes = false}) {
+    final datum = _datum.datum(ref);
+    final betrag = zahlAusText(_betrag.text);
+    final lesbar = betrag != null && istGueltigerBetrag(betrag);
+    return (datum == null ? halbes : nurDatum(datum) != nurDatum(bisher.datum)) ||
+        (lesbar ? betragAnders(bisher.betrag, betrag) : halbes);
+  }
+
+  /// Ob irgendein Feld vom gespeicherten Stand [bisher] abweicht. Verglichen
+  /// werden Werte, nicht Eingaben: Wer eine Änderung zurücknimmt, hat keine mehr.
+  /// Was der Dialog selbst vorbelegt, zählt nicht.
+  bool _geaendert(BuchungZeile bisher, int? bestand) =>
+      _tagOderBetragNeu(bisher, halbes: true) ||
+      _beschreibung.text.trim() != bisher.beschreibung.trim() ||
+      _typ != bisher.typ ||
+      _kategorie != _gespeicherteKategorie ||
+      ((_kontoGesetzt || _kontoGewaehlt) && _konto != _bisherKonto(bestand)) ||
+      _gegenkonto != _gespeichertesGegenkonto ||
+      _anlegenGewaehlt != null;
+
+  /// „Als Steuerbeleg …“: legt über dem offenen Dialog einen Beleg mit den
+  /// Angaben der Buchung an oder verbindet sie mit einem vorhandenen.
+  Future<void> _belegAnlegen() async {
+    final ergebnis = await showDialog<Belegergebnis>(
+      context: context,
+      builder: (_) => BelegAusZahlungDialog.buchung(widget.bisher!),
+    );
+    if (ergebnis == null || !mounted) return;
+    setState(() => _gerade = (belegId: ergebnis.belegId, verbunden: ergebnis.verbunden));
+  }
+
+  /// „Steuerbeleg öffnen“: Danach gilt wieder nur, was dort gespeichert ist.
+  Future<void> _belegOeffnen(int belegId) async {
+    setState(() => _gerade = null);
+    await showDialog<void>(
+      context: context,
+      builder: (_) => VerbundenerBelegDialog(belegId: belegId),
+    );
+  }
+
+  /// Das eine Band zum verbundenen [beleg]; was durch das Speichern mit ihm
+  /// geschieht, geht vor.
+  Hinweisband _belegband(BuchungZeile bisher, Steuerbeleg beleg) {
+    final wirkungen = {buchungswirkung(_typ), buchungswirkung(bisher.typ)};
+    if (buchungswirkung(_typ) == Buchungswirkung.neutral) {
+      return Hinweisband(
+        typ: StatusTyp.warnung,
+        text: 'Der Steuerbeleg über ${euro(beleg.betrag)} bleibt und zählt weiter, ist aber '
+            'nach dem Speichern nicht mehr mit dieser Buchung verbunden.',
+      );
+    }
+    if (wirkungen.contains(Buchungswirkung.einnahme) ||
+        wirkungen.contains(Buchungswirkung.erstattung)) {
+      return Hinweisband(
+        typ: StatusTyp.warnung,
+        text: 'Zu dieser Buchung gibt es einen Steuerbeleg über ${euro(beleg.betrag)}. Er zählt '
+            'weiter. Prüfe, ob das noch stimmt.',
+      );
+    }
+    if (_tagOderBetragNeu(bisher)) {
+      return Hinweisband(
+        typ: StatusTyp.info,
+        text: 'Der Steuerbeleg ${belegSatz(beleg)} bleibt, wie er ist – ändere ihn bei Bedarf '
+            'selbst.',
+      );
+    }
+    final gerade = _gerade;
+    if (gerade != null && gerade.belegId == beleg.id) {
+      if (!gerade.verbunden) {
+        return Hinweisband(
+          typ: StatusTyp.positiv,
+          text: 'Steuerbeleg für ${beleg.steuerjahr} angelegt.',
+        );
+      }
+      if (beleg.steuerjahr != bisher.datum.year) {
+        return Hinweisband(
+          typ: StatusTyp.warnung,
+          text: 'Verbunden. Der Steuerbeleg zählt für ${beleg.steuerjahr}, bezahlt hast du '
+              '${bisher.datum.year} – ändere bei Bedarf sein Datum.',
+        );
+      }
+      return Hinweisband(
+        typ: StatusTyp.positiv,
+        text: 'Mit dem Steuerbeleg ${belegSatz(beleg)} verbunden.',
+      );
+    }
+    final jahr = belegjahrSatz(beleg, bisher.datum);
+    return Hinweisband(
+      typ: StatusTyp.info,
+      text: [belegVorhandenText(beleg), ?jahr].join(' '),
+    );
   }
 
   /// Die Konten, die „Gegenkonto“ für den Typ [typ] anbietet (ohne den
@@ -468,7 +587,7 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
           'Die Buchung konnte nicht gespeichert werden. (${fehlerKurz(fehler)})');
       return;
     }
-    if (mounted) Navigator.of(context).pop(datum);
+    if (mounted) schliesseDialog(context, datum);
   }
 
   Future<void> _loeschen() async {
@@ -530,6 +649,17 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
     final imVerlauf = !verlauf.isLoading &&
         !verlauf.hasError &&
         (verlauf.value?.containsKey(buchung.id) ?? false);
+    // Laden die Steuerbelege noch oder sind sie nicht lesbar, fragt der Dialog
+    // nicht nach ihnen: Sie bleiben dann, nur die Verbindung löst sich.
+    final belegwert = ref.read(belegquellenProvider);
+    final belege =
+        belegwert.isLoading || belegwert.hasError ? null : belegwert.value?.belegZuBuchung;
+    final belegKaestchen = switch (belege?[buchung.id]) {
+      null => null,
+      final b => Rueckfragekaestchen('Steuerbeleg ${belegSatz(b)} mit löschen', vorgabe: false),
+    };
+    final belegDerGegenbuchung =
+        gegenbuchung != null && (belege?.containsKey(gegenbuchung.id) ?? false);
 
     final bestaetigt = await loeschenBestaetigen(
       context,
@@ -544,8 +674,21 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
         if (abgleichDerGegenbuchung != null)
           Rueckfragehinweis(StatusTyp.warnung, abgleichDerGegenbuchung, nurMitKaestchen: true),
         if (imVerlauf) const Rueckfragehinweis(StatusTyp.info, _verlaufsatzLoeschen),
+        if (belegKaestchen != null)
+          Rueckfragehinweis(
+            StatusTyp.info,
+            'Der Steuerbeleg bleibt und zählt weiter.',
+            nurOhne: belegKaestchen,
+          ),
+        if (belegDerGegenbuchung)
+          const Rueckfragehinweis(
+            StatusTyp.info,
+            'Der Steuerbeleg zur Gegenbuchung bleibt und zählt weiter.',
+            nurMitKaestchen: true,
+          ),
       ],
       kaestchen: kaestchen,
+      zweitesKaestchen: belegKaestchen,
     );
     // Wer abbricht, ändert nichts – auch nicht an einem stehenden Fehlersatz.
     if (!bestaetigt || !mounted) return;
@@ -554,13 +697,14 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
       await ref.read(buchungenRepositoryProvider).loeschen(
             buchung.id,
             gegenbuchungId: (kaestchen?.wert ?? false) ? gegenbuchung!.id : null,
+            mitBeleg: belegKaestchen?.wert ?? false,
           );
     } catch (fehler) {
       if (!mounted) return;
       setState(() => _fehler = 'Die Buchung konnte nicht gelöscht werden. (${fehlerKurz(fehler)})');
       return;
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   @override
@@ -577,6 +721,8 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
     final verlaufWert = ref.watch(buchungenImVerlaufProvider);
     final laeufe = ref.watch(importlaeufeProvider);
     final bisher = widget.bisher;
+    // Eine neue Buchung hat noch keinen Steuerbeleg.
+    final belegwert = bisher == null ? null : ref.watch(belegquellenProvider);
 
     if (bisher != null && !_gegenseiteGelesen) {
       if (ref.watch(gegenseitenProvider) case AsyncData(:final value)) {
@@ -804,8 +950,7 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
     // das ein Band.
     final bleibtText = bisher != null &&
             gegenseite != null &&
-            ((datum != null && nurDatum(datum) != nurDatum(bisher.datum)) ||
-                (betrag != null && centVon(betrag) != centVon(bisher.betrag)))
+            _tagOderBetragNeu(bisher)
         ? gegenbuchungBleibtText(
             konto: kontoname(gegenseite.kontoId, konten),
             datum: gegenseite.datum,
@@ -841,6 +986,28 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
       abgleiche.addAll(
           abgleichsaetze(konten: konten, staende: staende, vorher: vorher, nachher: nachher));
     }
+
+    // Der Weg zum Steuerbeleg. Der Fehler zählt vor dem Laden: Riverpod
+    // versucht es von selbst wieder und meldet so lange beides. Sind die Belege
+    // nicht lesbar, bleibt der Weg frei – der Beleg-Dialog sagt es dann selbst.
+    final belegeLaden = belegwert != null &&
+        !belegwert.hasError &&
+        (belegwert.isLoading || !belegwert.hasValue);
+    final beleg = belegwert == null || belegeLaden || belegwert.hasError
+        ? null
+        : belegwert.requireValue.belegZuBuchung[bisher!.id];
+    final mitBelegknopf = beleg != null ||
+        (bisher != null &&
+            buchungswirkung(bisher.typ) == Buchungswirkung.ausgabe &&
+            wirkung == Buchungswirkung.ausgabe);
+    // Der Beleg entstünde aus der gespeicherten Buchung, nicht aus den Feldern.
+    final belegsperre = !mitBelegknopf
+        ? null
+        : _geaendert(bisher!, bestand)
+            ? 'Speichere zuerst deine Änderungen und öffne die Buchung dann noch einmal.'
+            : belegeLaden
+                ? 'Steuerbelege werden geladen …'
+                : null;
 
     final hinweise = <Widget>[
       if (wirkungstext != null) Hinweisband(typ: StatusTyp.info, text: wirkungstext),
@@ -883,6 +1050,7 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
       if (bleibtText != null) Hinweisband(typ: StatusTyp.info, text: bleibtText),
       for (final satz in abgleiche) Hinweisband(typ: StatusTyp.warnung, text: satz),
       if (archivtext != null) Hinweisband(typ: StatusTyp.warnung, text: archivtext),
+      if (beleg != null) _belegband(bisher!, beleg),
     ];
 
     final vorherTyp = bisher?.vorherTyp;
@@ -933,6 +1101,16 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
       // solange die Kontostände laden, stimmten die Bänder nicht.
       onSpeichern: laden ? null : _speichern,
       onLoeschen: bisher == null ? null : _loeschen,
+      nebenaktionText: !mitBelegknopf
+          ? null
+          : beleg == null
+              ? 'Als Steuerbeleg …'
+              : 'Steuerbeleg öffnen',
+      onNebenaktion: belegsperre != null
+          ? null
+          : beleg == null
+              ? _belegAnlegen
+              : () => _belegOeffnen(beleg.id!),
       kinder: [
         if (umgestellt != null) ...[umgestellt, const SizedBox(height: Mass.abstand20)],
         Formularzeile(felder: [
@@ -1064,11 +1242,16 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
               helperMaxLines: 3,
             ),
             items: [
-              // Der aktuelle Wert bleibt wählbar, auch wenn er nicht in der Liste steht.
-              for (final k in {..._grundliste(_typ, einnahmen, ausgaben), ?_kategorie})
+              // Der aktuelle Wert bleibt wählbar, auch wenn er nicht in der Liste
+              // steht – ebenso der gespeicherte, solange der Typ nicht wechselte.
+              for (final k in {
+                ..._grundliste(_typ, einnahmen, ausgaben),
+                if (!_typGewechselt) ?_gespeicherteKategorie,
+                ?_kategorie,
+              })
                 DropdownMenuItem(value: k, child: Text(k, overflow: TextOverflow.ellipsis)),
             ],
-            onChanged: umbuchung ? null : (k) => _kategorie = k,
+            onChanged: umbuchung ? null : (k) => setState(() => _kategorie = k),
             validator: (k) => k == null ? 'Pflichtfeld' : null,
           ),
           TextFormField(
@@ -1091,6 +1274,15 @@ class _BuchungDialogState extends ConsumerState<BuchungDialog> {
           Padding(
             padding: const EdgeInsets.only(bottom: Mass.abstand20),
             child: Text(fehler, style: text.bodySmall?.copyWith(color: AppFarben.statusKritisch)),
+          ),
+        // Eigene Zeile über den Knöpfen: Neben ihnen ist für den Satz kein Platz.
+        if (belegsperre != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: Mass.abstand4),
+            child: Text(
+              belegsperre,
+              style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+            ),
           ),
       ],
     );

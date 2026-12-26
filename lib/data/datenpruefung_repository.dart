@@ -4,6 +4,7 @@ import '../domain/datenpruefung/datenpruefung.dart';
 import '../domain/konten/konten.dart';
 import '../domain/posten/zusammenfuehren.dart';
 import '../domain/verlauf/verlauf.dart';
+import 'belegverweise.dart';
 import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
 import 'konten_repository.dart' show KontoZeileKern, bestandskontoIdLesen;
@@ -515,8 +516,9 @@ class DatenpruefungRepository {
       );
 
   /// Ob eine Zahlung ins Leere zeigt: Ihr Vertrag bzw. Kredit fehlt, oder die
-  /// App kennt ihre Zahlungsart nicht. Steht in derselben Abfrage wie die
-  /// Änderung – zwischen Prüfung und Abhilfe kann jemand das Ziel angelegt haben.
+  /// App kennt ihre Zahlungsart nicht. Steht in derselben Abfrage oder derselben
+  /// Transaktion wie die Änderung – zwischen Prüfung und Abhilfe kann jemand das
+  /// Ziel angelegt haben.
   Expression<bool> _zahlungOhneZiel($ZahlungenTable z) {
     final vertraege = _db.selectOnly(_db.vertraege)..addColumns([_db.vertraege.name]);
     final kredite = _db.selectOnly(_db.kredite)..addColumns([_db.kredite.name]);
@@ -530,11 +532,25 @@ class DatenpruefungRepository {
         ]);
   }
 
+  /// Die Nummern aus [ids], deren Zahlung jetzt noch ins Leere zeigt.
+  /// Liest nur sie: Ein unlesbares Datum darf die Abhilfe nicht aufhalten.
+  Future<List<int>> _ohneZielIn(Iterable<int> ids) {
+    final z = _db.zahlungen;
+    return (_db.selectOnly(z)
+          ..addColumns([z.id])
+          ..where(z.id.isIn(ids) & _zahlungOhneZiel(z)))
+        .map((zeile) => zeile.read(z.id)!)
+        .get();
+  }
+
   /// Gibt die Zahlungen [ids] dem Vertrag bzw. Kredit [name]. Eine
   /// Sondertilgung bleibt auf einem Kredit Sondertilgung, alles andere wird
   /// zur Kreditrate bzw. Vertragszahlung. Zahlungen, die inzwischen wieder ein
   /// Ziel haben, bleiben, wie sie sind. Liefert die Zahl der geänderten
   /// Zahlungen. Wirft [ZahlungszielFehlt], wenn es das Ziel nicht gibt.
+  ///
+  /// Zu einer Kreditzahlung gibt es keinen Steuerbeleg: Was auf einen Kredit
+  /// geht, verliert die Verbindung zu seinem Beleg; der Beleg bleibt.
   Future<int> zahlungenZuordnen(
     Iterable<int> ids, {
     required bool kredit,
@@ -548,6 +564,7 @@ class DatenpruefungRepository {
                 ..where((z) => z.id.isIn(ids) & _zahlungOhneZiel(z)))
               .write(ziel.copyWith(zahlungsart: const Value(zahlungsartVertrag)));
         }
+        await loeseBelegeIn(_db, zahlungen: await _ohneZielIn(ids));
         final raten = await (_db.update(_db.zahlungen)
               ..where((z) =>
                   z.id.isIn(ids) &
@@ -564,9 +581,13 @@ class DatenpruefungRepository {
       });
 
   /// Löscht die Zahlungen [ids], die ins Leere zeigen; die übrigen bleiben.
-  /// Liefert die Zahl der gelöschten Zahlungen.
-  Future<int> zahlungenLoeschen(Iterable<int> ids) =>
-      (_db.delete(_db.zahlungen)..where((z) => z.id.isIn(ids) & _zahlungOhneZiel(z))).go();
+  /// Steuerbelege zu den gelöschten bleiben und zählen weiter, nur ihre
+  /// Verbindung löst sich. Liefert die Zahl der gelöschten Zahlungen.
+  Future<int> zahlungenLoeschen(Iterable<int> ids) => _db.transaction(() async {
+        final ohneZiel = await _ohneZielIn(ids);
+        await loeseBelegeIn(_db, zahlungen: ohneZiel);
+        return (_db.delete(_db.zahlungen)..where((z) => z.id.isIn(ohneZiel))).go();
+      });
 
   /// Stellt die Importzeilen [importIds] wieder auf „nach Vorschlag“: Beim
   /// Übernehmen schlägt die App dann selbst einen Vertrag oder Kredit vor.
@@ -626,6 +647,7 @@ class DatenpruefungRepository {
   /// von vorher merkt sie sich, wenn sie sich noch keine gemerkt hat. Nur
   /// solange Typ und Gegenkonto noch [typ] und [gegenkontoId] sind – sonst
   /// ändert sie nichts und liefert `false`. Eine Gegenbuchung legt sie nicht an.
+  /// Ein Steuerbeleg zur Buchung bleibt, nur seine Verbindung löst sich.
   Future<bool> zurUmbuchungMachen(int buchungId,
           {required String typ, required int gegenkontoId}) =>
       _db.transaction(() async {
@@ -639,6 +661,7 @@ class DatenpruefungRepository {
         if (neuerTyp == null || b == null || b.typ != typ || b.gegenkontoId != gegenkontoId) {
           return false;
         }
+        await loeseBelegeIn(_db, buchungen: [buchungId]);
         final vorherMerken = b.vorherTyp == null;
         await (_db.update(_db.buchungen)..where((x) => x.id.equals(buchungId))).write(
           BuchungenCompanion(

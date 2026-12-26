@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/jahresabschluss_repository.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
@@ -94,6 +96,23 @@ VermoegensstaendeCompanion _stand({
       automatischAm: Value(automatischAm),
     );
 
+/// Trägt das Ergebnis ein wie das echte Repository und kehrt erst zurück, wenn
+/// [frei] erfüllt ist.
+class _LangsamesRepository extends JahresabschlussRepository {
+  _LangsamesRepository(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> nebenkostenErgebnisEintragen({required int jahr, double? betrag}) async {
+    await super.nebenkostenErgebnisEintragen(jahr: jahr, betrag: betrag);
+    await frei.future;
+  }
+}
+
+/// Mit [frei] endet das Eintragen des Nebenkostenergebnisses erst, wenn es
+/// erfüllt ist.
+///
 /// [zuruecknehmbar] ersetzt immer den Anbieter des Jahres, das sich zurücknehmen
 /// lässt – `null` heißt: keines. So hängt kein Fall davon ab, was der Anbieter
 /// in der App gerade rechnet.
@@ -104,6 +123,7 @@ Future<AppDatenbank> _starte(
   int? zuruecknehmbar,
   DateTime Function()? uhr,
   Future<void> Function(AppDatenbank db)? dazu,
+  Completer<void>? frei,
 }) =>
     starteApp(
       tester,
@@ -115,7 +135,12 @@ Future<AppDatenbank> _starte(
         }
         if (stand != null) await db.into(db.vermoegensstaende).insert(stand);
       },
-      ueberschreiben: [zuruecknehmbaresJahrProvider.overrideWith((ref) => zuruecknehmbar)],
+      ueberschreiben: [
+        zuruecknehmbaresJahrProvider.overrideWith((ref) => zuruecknehmbar),
+        if (frei != null)
+          jahresabschlussRepositoryProvider
+              .overrideWith((ref) => _LangsamesRepository(ref.watch(datenbankProvider), frei)),
+      ],
     );
 
 /// Eine Zeile für Blätter ohne Datenbank.
@@ -878,6 +903,47 @@ void main() {
 
     expect(find.text('Nebenkosten 2026: Ergebnis laut Abrechnung'), findsOneWidget);
     expect(find.textContaining('Das Ergebnis konnte nicht gespeichert werden. ('), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('scheitert erst das Schließen, meldet der Ergebnis-Dialog kein gescheitertes '
+      'Speichern', (tester) async {
+    final db = await _starte(tester, jahre: [_abgeschlossen()]);
+    await _oeffnen(tester);
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Guthaben (+)'), '12');
+    await legeStoerendeSeiteDarueber(tester);
+    final fehler = druecke(tester, 'Speichern');
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Das Ergebnis konnte nicht gespeichert werden.'), findsNothing);
+    expect(fehler, hasLength(1));
+    expect((await _zeile(tester, db, 2026)).nebenkostenErgebnis, 12);
+    await beendeApp(tester);
+  });
+
+  testWidgets('Escape gleich nach „Speichern“ schließt nur den Ergebnis-Dialog, nicht das '
+      'Jahresblatt dahinter', (tester) async {
+    final frei = Completer<void>();
+    final db = await _starte(tester, jahre: [_abgeschlossen()], frei: frei);
+    await _oeffnen(tester);
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Guthaben (+)'), '12');
+    await tester.pumpAndSettle();
+    // Escape noch vor dem nächsten Bild: Der Dialog blendet aus, während das
+    // Schreiben endet.
+    await tester.tap(find.text('Speichern'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('Nebenkosten 2026: Ergebnis laut Abrechnung'), findsOneWidget);
+    frei.complete();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Nebenkosten 2026: Ergebnis laut Abrechnung'), findsNothing);
+    expect(find.byType(JahresblattDialog), findsOneWidget);
+    expect((await _zeile(tester, db, 2026)).nebenkostenErgebnis, 12);
     await beendeApp(tester);
   });
 

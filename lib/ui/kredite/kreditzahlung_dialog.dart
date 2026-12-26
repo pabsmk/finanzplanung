@@ -164,7 +164,7 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
               eingang: _eingangGezeigt ? _eingang : null,
             );
       }
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) schliesseDialog(context);
     } on ZahlungszielFehlt catch (e) {
       // Der Kredit wurde gelöscht oder umbenannt, während der Dialog offen war.
       if (!mounted) return;
@@ -174,7 +174,7 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
       // Die Zahlung verschwand, während der Dialog offen war: Es gibt nichts
       // mehr zu bearbeiten.
       if (!mounted) return;
-      Navigator.of(context).pop();
+      schliesseDialog(context);
       melder.showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }
@@ -218,10 +218,10 @@ class _KreditzahlungDialogState extends ConsumerState<KreditzahlungDialog> {
     final melder = ScaffoldMessenger.of(context);
     try {
       await ref.read(zahlungenRepositoryProvider).loeschen(bisher.id, kredit: true);
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) schliesseDialog(context);
     } on ZahlungFehlt catch (e) {
       if (!mounted) return;
-      Navigator.of(context).pop();
+      schliesseDialog(context);
       melder.showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }

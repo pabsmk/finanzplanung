@@ -1,10 +1,13 @@
-import 'package:finanzplanung/data/db/datenbank.dart' show StichwortZeile;
+import 'package:finanzplanung/data/db/datenbank.dart'
+    show BuchungZeile, StichwortZeile, ZahlungZeile;
 import 'package:finanzplanung/domain/konten/konten.dart' show gegenkontoKeines;
 import 'package:finanzplanung/domain/kontoimport/kontoimport.dart';
 import 'package:finanzplanung/domain/kontoimport/uebertragswahl.dart';
 import 'package:finanzplanung/domain/kontoimport/zuordnung_konten.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/importregel.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/uebertragstexte.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart'
+    show Belegquelle, Belegquellen, Buchungsquelle, Zahlungsquelle;
 import 'package:flutter_test/flutter_test.dart';
 
 // Die Formatierer setzen vor „€“ ein geschütztes Leerzeichen.
@@ -1174,5 +1177,81 @@ void main() {
     for (final s in saetze) {
       expect(s.toLowerCase(), isNot(contains('gegenseite')), reason: s);
     }
+  });
+
+  group('Satz zu gelösten Steuerbelegen', () {
+    const zurBuchung = 'Der Steuerbeleg zu dieser Buchung bleibt und zählt weiter, ist aber '
+        'nicht mehr mit ihr verbunden.';
+    const zurZahlung = 'Der Steuerbeleg zu dieser Zahlung bleibt und zählt weiter, ist aber '
+        'nicht mehr mit ihr verbunden.';
+    Belegquelle buchung(int id) => Buchungsquelle(BuchungZeile(
+          id: id,
+          datum: DateTime.utc(2026, 11, 12),
+          beschreibung: 'Malerarbeiten Flur',
+          kategorie: 'Wohnen',
+          typ: 'Ausgabe',
+          betrag: 480,
+        ));
+    Belegquelle zahlung(int id) => Zahlungsquelle(ZahlungZeile(
+          id: id,
+          datum: DateTime.utc(2026, 11, 12),
+          zahlungsart: 'Vertrag',
+          zuordnung: 'Hausreinigung',
+          betrag: 85,
+          gezahltVon: 'Gemeinsam',
+          notiz: '',
+        ));
+    // Buchung 21 hat einen Beleg, Buchung 22 zwei, Zahlung 30 einen, 31 zwei.
+    // Auch Zahlung 21 gibt es: Gleiche Nummern dürfen sich nicht vermischen.
+    final quellen = Belegquellen(
+      quelleZuBeleg: {
+        1: buchung(21),
+        2: buchung(22),
+        3: buchung(22),
+        4: zahlung(30),
+        5: zahlung(31),
+        6: zahlung(31),
+        7: zahlung(21),
+      },
+      belegZuBuchung: const {},
+      belegZuZahlung: const {},
+      alle: const [],
+    );
+    Bewegungsaenderung aenderung(Knoten seite, Aenderungsart art, {String? typ}) => (
+          seite: seite,
+          art: art,
+          typ: typ,
+          kategorie: null,
+          gegenkontoId: null,
+          vorherSchreiben: false,
+        );
+    Bewegungsaenderung umstellen(int id, [String typ = 'Umbuchung (Abgang)']) =>
+        aenderung(_buchungK(id), Aenderungsart.umstellen, typ: typ);
+    Bewegungsaenderung umbuchen(int id) =>
+        aenderung(_zahlungK(id), Aenderungsart.zahlungZuUmbuchung, typ: 'Umbuchung (Abgang)');
+
+    test('in Einzahl zu Buchung oder Zahlung, in Mehrzahl gemeinsam', () {
+      expect(belegVerbindungText([umstellen(21)], quellen), zurBuchung);
+      expect(belegVerbindungText([umstellen(21, 'Umbuchung (Zugang)')], quellen), zurBuchung);
+      expect(belegVerbindungText([umbuchen(30)], quellen), zurZahlung);
+      const zwei = 'Die 2 Steuerbelege dazu bleiben und zählen weiter, sind aber nicht mehr '
+          'verbunden.';
+      expect(belegVerbindungText([umstellen(22)], quellen), zwei);
+      expect(belegVerbindungText([umbuchen(31)], quellen), zwei);
+      expect(belegVerbindungText([umbuchen(30), umstellen(21, 'Umbuchung (Zugang)')], quellen),
+          zwei);
+    });
+
+    test('keiner, wenn nichts gelöst wird oder die Belege nicht da sind', () {
+      expect(belegVerbindungText(const [], quellen), isNull);
+      expect(belegVerbindungText([umstellen(20)], quellen), isNull);
+      expect(belegVerbindungText([umbuchen(22)], quellen), isNull);
+      expect(belegVerbindungText([umstellen(21)], null), isNull);
+      // Eine Sparrate bleibt Ausgabe, und nur ein Gegenkonto löst nichts.
+      expect(belegVerbindungText([umstellen(21, 'Ausgabe')], quellen), isNull);
+      expect(
+          belegVerbindungText([aenderung(_buchungK(21), Aenderungsart.nurGegenkonto)], quellen),
+          isNull);
+    });
   });
 }

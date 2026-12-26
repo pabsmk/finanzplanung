@@ -9,6 +9,7 @@ import '../../domain/kontoimport/stichwortkaestchen.dart';
 import '../../domain/kontoimport/uebertragswahl.dart';
 import '../../domain/kontoimport/zuordnung_konten.dart';
 import '../design/tokens.dart';
+import '../steuer/steuer_anbieter.dart' show Belegquellen, belegquellenProvider;
 import '../widgets/hinweisband.dart';
 import '../widgets/status_chip.dart';
 import 'gegenkontofeld.dart';
@@ -160,6 +161,7 @@ class Uebertragsabschnitt extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final lagewert = ref.watch(uebertragslageProvider);
     final einordnung = ref.watch(einordnungProvider);
+    final belege = ref.watch(belegquellenProvider);
     final lage = stand?.lage ?? lagewert.value;
     final alle = stand?.alle ?? einordnung.value;
     final z = alle?[zeileId];
@@ -171,6 +173,7 @@ class Uebertragsabschnitt extends ConsumerWidget {
       alle: alle,
       z: z,
       konten: ref.watch(kontenProvider).value ?? const [],
+      belege: belege.isLoading || belege.hasError ? null : belege.value,
       // „Überträge prüfen“ öffnet nur mit geladenen Werten.
       sammelBereit: !lagewert.isLoading &&
           !lagewert.hasError &&
@@ -192,6 +195,7 @@ class _Abschnittsinhalt extends StatefulWidget {
     required this.alle,
     required this.z,
     required this.konten,
+    required this.belege,
     required this.sammelBereit,
     required this.wahl,
     required this.onWahl,
@@ -204,6 +208,10 @@ class _Abschnittsinhalt extends StatefulWidget {
   final Map<int, Zuordnung> alle;
   final Zuordnung z;
   final List<KontoZeile> konten;
+
+  /// Die Steuerbelege zu Buchungen und Zahlungen; null, solange sie laden oder
+  /// nicht lesbar sind.
+  final Belegquellen? belege;
   final bool sammelBereit;
   final Abschnittswahl wahl;
   final ValueChanged<Abschnittswahl> onWahl;
@@ -362,13 +370,15 @@ class _AbschnittsinhaltState extends State<_Abschnittsinhalt> {
     );
   }
 
-  /// Unter dem gewählten Ziel, eingerückt: seine Pflichtfelder und der Satz zur
-  /// Wirkung, sobald die Wahl vollständig ist.
+  /// Unter dem gewählten Ziel, eingerückt: seine Pflichtfelder und, sobald die
+  /// Wahl vollständig ist, der Satz zur Wirkung und der zu einem Steuerbeleg,
+  /// dessen Verbindung sich dabei löst.
   Widget _zumZiel(BuildContext context, Wahl w) {
     final text = Theme.of(context).textTheme;
     final klein = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
     final p = pflichtfelder(_lage, _z, w.ziel, kandidat: w.kandidat);
-    final wirkung = wirkungszeile(_lage, _z, w);
+    final angabe = wirkungszeile(_lage, _z, w);
+    final belegtext = belegVerbindungText(wirkung(_lage, _z, w), widget.belege);
     final konten = {for (final k in widget.konten) k.id: k};
     return Padding(
       padding: const EdgeInsets.only(left: Mass.abstand32, bottom: Mass.abstand8),
@@ -430,10 +440,15 @@ class _AbschnittsinhaltState extends State<_Abschnittsinhalt> {
                     : null,
               ),
             ),
-          if (wirkung != null)
+          if (angabe != null)
             Padding(
               padding: const EdgeInsets.only(top: Mass.abstand4),
-              child: Text(wirkungssatz(_lage, wirkung), style: klein),
+              child: Text(wirkungssatz(_lage, angabe), style: klein),
+            ),
+          if (belegtext != null)
+            Padding(
+              padding: const EdgeInsets.only(top: Mass.abstand4),
+              child: Text(belegtext, style: klein),
             ),
         ],
       ),

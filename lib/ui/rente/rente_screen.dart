@@ -1,12 +1,17 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/anbieter.dart';
 import '../../core/format.dart';
+import '../../data/db/datenbank.dart' show PersonZeile;
 import '../../data/steuer_repository.dart';
 import '../../domain/rente/rentenplanung.dart';
 import '../design/tokens.dart';
+import '../einstellungen/einstellung_dialoge.dart' show PersonDialog, anzahlText;
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../steuer/steuer_dialoge.dart';
+import '../termine/titelhinweis.dart';
+import '../widgets/aufzaehlung.dart';
 import '../widgets/fortschrittsbalken.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
@@ -51,15 +56,38 @@ String aktivrenteText(Rentenperson person) => switch (person.aktivrente) {
       Aktivrentenstand.spaeter => 'ab ${monatText(person.regelaltersrente!)}',
     };
 
+/// Was Rentner zur Pflegeversicherung zahlen: ein Satz, solange er für alle
+/// gleich ist, sonst jeder mit dem Namen davor. Es zählen die Personen mit
+/// gesetzlicher Rente; hat keine eine, zählt Person 1.
+String pflegesatzText(Rentenplanung plan, (String, String) namen) {
+  final personen = [(plan.person1, namen.$1), (plan.person2, namen.$2)];
+  final mitRente = [
+    for (final eintrag in personen)
+      if (eintrag.$1.angaben.gesetzlicheRente > 0) eintrag,
+  ];
+  final saetze = [
+    for (final (person, name) in mitRente.isEmpty ? personen.take(1) : mitRente)
+      (name, person.pflegebeitragssatz),
+  ];
+  final ersterSatz = saetze.first.$2;
+  final text = saetze.every((s) => s.$2 == ersterSatz)
+      ? rentenanteil(ersterSatz)
+      : [for (final (name, satz) in saetze) '$name ${rentenanteil(satz)}'].join(', ');
+  return 'Rentner zahlen voll: $text';
+}
+
 String _datum(DateTime? datum) => datum == null ? '–' : datumText(datum);
 
 String _jaNein(bool? wert) => wert == null ? '–' : (wert ? 'Ja' : 'Nein');
 
 /// Baut die Zeilen der Rententabellen aus der Planung.
 class _Zeilen {
-  const _Zeilen(this.plan);
+  const _Zeilen(this.plan, this.namen);
 
   final Rentenplanung plan;
+
+  /// Anzeigenamen von Person 1 und Person 2.
+  final (String, String) namen;
 
   double _p(String schluessel) => plan.parameter.wert(schluessel);
 
@@ -163,8 +191,7 @@ class _Zeilen {
         _betraege(
           'Pflegeversicherung',
           (p) => p.pflegeversicherung,
-          hinweis: 'Rentner zahlen voll: '
-              '${rentenanteil(_p(plan.person1.kinder > 0 ? 'P_PV' : 'P_PVKinderlos'))}',
+          hinweis: pflegesatzText(plan, namen),
         ),
         _betraege(
           'Rente netto vor Steuern',
@@ -277,6 +304,18 @@ class _RenteScreenState extends ConsumerState<RenteScreen> {
         ),
       );
 
+  /// Öffnet den Dialog zu [person] mit ihrem jetzigen Stand: Die Übersicht
+  /// behält beim Neuladen der Personen die alte Zeile, und der Dialog schriebe
+  /// daraus eine inzwischen geänderte Angabe zurück. Solange die Personen
+  /// laden oder wenn es die Zeile nicht mehr gibt, geschieht nichts.
+  void _personBearbeiten(PersonZeile person) {
+    final personen = ref.read(personenProvider);
+    if (nochNichtFrisch<void>([personen]) != null) return;
+    final jetzt = personen.requireValue.where((p) => p.id == person.id).firstOrNull;
+    if (jetzt == null) return;
+    showDialog<void>(context: context, builder: (_) => PersonDialog(person: jetzt));
+  }
+
   @override
   Widget build(BuildContext context) {
     final uebersicht = ref.watch(rentenuebersichtProvider);
@@ -335,9 +374,45 @@ class _RenteScreenState extends ConsumerState<RenteScreen> {
     );
   }
 
+  /// Das Band zur Angabe „Hat oder hatte Kinder“, wenn sie jemandem mit
+  /// gesetzlicher Rente fehlt oder nicht zu den Kindern im Haushalt passt;
+  /// beides zugleich gibt es nicht. Ohne Personenzeile gibt es keinen Dialog
+  /// und darum keinen Knopf.
+  Widget? _kinderband(Rentenuebersicht u) {
+    final fehlt = u.kinderangabeFehlt;
+    final rollen = fehlt.isNotEmpty ? fehlt : u.kinderangabePruefen;
+    if (rollen.isEmpty) return null;
+    final namen = aufzaehlung([
+      for (final rolle in rollen) rolle == steuerPerson1 ? u.namen.$1 : u.namen.$2,
+    ]);
+    final kinder = u.planung.person1.kinder;
+    final (typ, text, aktion) = fehlt.isNotEmpty
+        ? (
+            StatusTyp.info,
+            'Bitte angeben, ob $namen Kinder '
+                '${rollen.length == 1 ? 'hat oder hatte' : 'haben oder hatten'}. Bis dahin '
+                'rechnet die App mit dem höheren Beitrag für Kinderlose.',
+            'Angabe ergänzen',
+          )
+        : (
+            StatusTyp.neutral,
+            'Für $namen steht bei „Hat oder hatte Kinder“ „Nein“, im Haushalt '
+                '${kinder == 1 ? 'ist' : 'sind'} aber ${anzahlText(kinder, 'Kind', 'Kinder')} '
+                'eingetragen. Bitte prüfen – stimmt beides, ist nichts zu tun.',
+            'Angabe prüfen',
+          );
+    final person = u.personFuer(rollen);
+    return Hinweisband(
+      typ: typ,
+      text: text,
+      aktion: person == null ? null : aktion,
+      onAktion: person == null ? null : () => _personBearbeiten(person),
+    );
+  }
+
   List<Widget> _inhalt(Rentenuebersicht u) {
     final plan = u.planung;
-    final zeilen = _Zeilen(plan);
+    final zeilen = _Zeilen(plan, u.namen);
     final (hinweisTyp, hinweisText) = _hinweis(u);
     const abstand = SizedBox(height: Mass.abstand24);
 
@@ -358,6 +433,8 @@ class _RenteScreenState extends ConsumerState<RenteScreen> {
               ('${u.namen.$2} ändern', () => bearbeiten(false)),
             ],
           ],
+          // In den Knöpfen stehen Namen, und die können lang sein.
+          kopfUmbrechend: bearbeiten != null,
         );
 
     return [
@@ -392,6 +469,10 @@ class _RenteScreenState extends ConsumerState<RenteScreen> {
         text: hinweisText,
         zusatz: parameterZusatz(u.parameterjahr, u.parameter),
       ),
+      if (_kinderband(u) case final band?) ...[
+        const SizedBox(height: Mass.abstand8),
+        band,
+      ],
       abstand,
       Wrap(
         spacing: Mass.abstand8,
@@ -499,11 +580,15 @@ class _Deckungskarte extends StatelessWidget {
                   children: [
                     SizedBox(
                       width: 170,
-                      child: Text(
-                        bezeichnung,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: normal,
+                      child: Titelhinweis(
+                        titel: bezeichnung,
+                        stil: normal,
+                        child: Text(
+                          bezeichnung,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: normal,
+                        ),
                       ),
                     ),
                     const SizedBox(width: Mass.abstand12),

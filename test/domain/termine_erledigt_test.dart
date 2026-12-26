@@ -121,6 +121,26 @@ void main() {
       }
     });
 
+    test('der Haken am Weiterantrag gilt an jedem Tag des Termins, bis sich das Ende ändert', () {
+      Terminliste antrag(DateTime am, DateTime bis) => liste([
+            Termineintrag.weiterantrag(
+              bewilligungId: 3,
+              bezeichnung: 'Weiterantrag Wohngeld',
+              tag: am,
+              bewilligtBis: bis,
+            ),
+          ]);
+      const erledigt = {(art: Terminart.weiterantrag, kennung: '3', anlass: '2027-06-30')};
+
+      for (final am in [tag(2027, 5, 1), tag(2027, 6, 30), tag(2027, 7, 31)]) {
+        final offen = antrag(am, tag(2027, 6, 30));
+        expect(offen.termine, hasLength(1));
+        expect(ohneErledigte(offen, erledigt).termine, isEmpty, reason: '$am');
+      }
+      final geaendert = antrag(tag(2027, 5, 1), tag(2027, 5, 31));
+      expect(ohneErledigte(geaendert, erledigt).termine, hasLength(1));
+    });
+
     test('Haken am Steuerbescheid und an der Nachzahlung gelten je Erklärung und Bescheid', () {
       List<String> offen(DateTime bescheidVom, Set<Terminschluessel> erledigt) => zeilen(
             ohneErledigte(

@@ -148,16 +148,16 @@ const steuerparameter2027 = <GelieferterWert>[
   GelieferterWert('P_SonstVors', 1900.0, '§ 10 Abs. 4 EStG'),
   // § 20 Abs. 9 EStG; https://www.gesetze-im-internet.de/estg/__20.html (abgerufen 06.12.2026)
   GelieferterWert('P_SparerPB', 1000.0, '§ 20 Abs. 9 EStG'),
-  // § 13 Abs. 2 5. VermBG; https://www.gesetze-im-internet.de/vermbg_5/__13.html (abgerufen
+  // § 13 Abs. 2 5. VermBG; https://www.gesetze-im-internet.de/vermbg_2/__13.html (abgerufen
   // 06.12.2026)
   GelieferterWert('P_VLBau', 0.09, ''),
-  // § 13 Abs. 2 5. VermBG; https://www.gesetze-im-internet.de/vermbg_5/__13.html (abgerufen
+  // § 13 Abs. 2 5. VermBG; https://www.gesetze-im-internet.de/vermbg_2/__13.html (abgerufen
   // 06.12.2026)
   GelieferterWert('P_VLFonds', 0.2, ''),
-  // § 13 Abs. 1 5. VermBG; https://www.gesetze-im-internet.de/vermbg_5/__13.html (abgerufen
+  // § 13 Abs. 1 5. VermBG; https://www.gesetze-im-internet.de/vermbg_2/__13.html (abgerufen
   // 06.12.2026)
   GelieferterWert('P_VLGrenze', 40000.0, 'Zusammenveranlagung × 2'),
-  // § 13 Abs. 2 5. VermBG; https://www.gesetze-im-internet.de/vermbg_5/__13.html (abgerufen
+  // § 13 Abs. 2 5. VermBG; https://www.gesetze-im-internet.de/vermbg_2/__13.html (abgerufen
   // 06.12.2026)
   GelieferterWert('P_VLMax', 470.0, '5. VermBG'),
   // § 9a Satz 1 Nr. 3 EStG; https://www.gesetze-im-internet.de/estg/__9a.html (abgerufen

@@ -5,6 +5,7 @@ import '../parameter/parametersatz.dart';
 import 'einkommensteuer.dart';
 import 'erklaerung.dart';
 import 'steuerschaetzung.dart';
+import 'vorauszahlungen.dart' show Ratenanteil, Steuerbetraege;
 
 /// Die Schätzung für genau eine Steuererklärung: gemeinsam für zwei Personen
 /// oder vollständig für eine.
@@ -20,6 +21,7 @@ class Erklaerungsschaetzung {
     required this.kostenHandwerker,
     required this.zaehlt,
     required this.parameter,
+    this.vorauszahlungen = const Ratenanteil(),
   });
 
   /// Bei einer einzigen Erklärung im Jahr „Gemeinsam“.
@@ -45,6 +47,26 @@ class Erklaerungsschaetzung {
   /// nur, wenn die Person eigene Angaben hat – oder keine der beiden.
   final bool zaehlt;
   final Parametersatz parameter;
+
+  /// Was dieser Erklärung an Vorauszahlungen angerechnet wird: die eigenen Raten
+  /// und ihr Anteil an gemeinsamen.
+  final Ratenanteil vorauszahlungen;
+
+  /// Dieselbe Erklärung mit anderen Vorauszahlungen. Zu versteuerndes Einkommen
+  /// und Steuer hängen davon nicht ab.
+  Erklaerungsschaetzung mitRaten(Ratenanteil raten) => Erklaerungsschaetzung(
+        schluessel: schluessel,
+        form: form,
+        personen: personen,
+        kinder: kinder,
+        kapitalertraege: kapitalertraege,
+        einbehalteneKapitalertragsteuer: einbehalteneKapitalertragsteuer,
+        kostenHaushaltsnah: kostenHaushaltsnah,
+        kostenHandwerker: kostenHandwerker,
+        zaehlt: zaehlt,
+        parameter: parameter,
+        vorauszahlungen: raten,
+      );
 
   int get koepfe => personen.length;
 
@@ -154,7 +176,24 @@ class Erklaerungsschaetzung {
   double get steuerGesamt => festzusetzendeSteuer + solidaritaetszuschlag + kirchensteuer;
 
   /// Lohnsteuer, Solidaritätszuschlag und Kirchensteuer vom Lohn.
-  double get bereitsGezahlt => summe((p) => p.bereitsGezahlt);
+  double get lohnabzug => summe((p) => p.bereitsGezahlt);
+
+  /// Was je Steuerart nach Lohnabzug und [eigeneRaten] noch zu zahlen ist, nie
+  /// unter 0 und auf den Cent; ohne Kapitalerträge.
+  Steuerbetraege restschuld(Steuerbetraege eigeneRaten) {
+    double rest(double steuer, double Function(Personenangaben a) abzug, double raten) =>
+        round(math.max(0.0, steuer - summe((p) => abzug(p.angaben)) - raten), 2);
+    return (
+      einkommensteuer:
+          rest(festzusetzendeSteuer, (a) => a.lohnsteuer, eigeneRaten.einkommensteuer),
+      soli: rest(solidaritaetszuschlag, (a) => a.solidaritaetszuschlag, eigeneRaten.soli),
+      kirchensteuer: rest(kirchensteuer, (a) => a.kirchensteuer, eigeneRaten.kirchensteuer),
+    );
+  }
+
+  /// [lohnabzug] und die Vorauszahlungen, bezahlte wie geplante.
+  double get bereitsGezahlt =>
+      vorauszahlungen.leer ? lohnabzug : lohnabzug + vorauszahlungen.summe;
 
   double get ergebnisEinkommensteuer => bereitsGezahlt - steuerGesamt;
 

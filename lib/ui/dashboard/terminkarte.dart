@@ -29,6 +29,7 @@ class Terminkarte extends ConsumerWidget {
     required this.onModulOeffnen,
     required this.onAusgabenOeffnen,
     required this.onSteuerOeffnen,
+    this.onBewilligungenOeffnen,
   });
 
   /// Öffnet das Modul, in dem die Quelle eines Termins gepflegt wird, und
@@ -41,9 +42,14 @@ class Terminkarte extends ConsumerWidget {
   /// Öffnet das Modul „Steuer“ mit diesem Steuerjahr.
   final ValueChanged<int> onSteuerOeffnen;
 
+  /// Öffnet „Zuschüsse“ an der Karte „Bewilligte Leistungen“; ohne öffnet
+  /// [onModulOeffnen] das Modul am Anfang.
+  final VoidCallback? onBewilligungenOeffnen;
+
   /// Springt wie ein Klick in der Terminliste: Ein eigener Termin öffnet
   /// seinen Dialog, eine Ausgabe den Reiter „Ausgaben“, ein Termin der Steuer
-  /// ihr Modul mit seinem Steuerjahr, alles andere das Modul seiner Quelle.
+  /// ihr Modul mit seinem Steuerjahr, ein Weiterantrag die Karte der bewilligten
+  /// Leistungen, alles andere das Modul seiner Quelle.
   void _oeffnen(BuildContext context, WidgetRef ref, Termin termin) {
     final id = termin.eintrag.eigenerTerminId;
     if (id != null) {
@@ -63,6 +69,11 @@ class Terminkarte extends ConsumerWidget {
     }
     if (steuerjahrVon(termin.eintrag) case final jahr?) {
       onSteuerOeffnen(jahr);
+      return;
+    }
+    final zurKarte = onBewilligungenOeffnen;
+    if (zurKarte != null && oeffnetBewilligungen(termin.eintrag)) {
+      zurKarte();
       return;
     }
     final modul = modulFuer(termin.eintrag.quelle);

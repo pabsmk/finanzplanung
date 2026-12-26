@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
@@ -252,5 +253,94 @@ void main() {
         .get();
     expect(zahlungen.map((z) => (z.zufluss, z.gezahltVon)),
         [(true, gezahltVonGemeinsam), (null, gezahltVonGemeinsam)]);
+  });
+
+  group('Löschen und Steuerbelege', () {
+    /// Legt einen Beleg mit diesem Verweis an und liefert seine Nummer.
+    Future<int> beleg({String? herkunft, int? buchung, int? zahlung}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2027, 3, 12),
+              beschreibung: 'Malerarbeiten',
+              steuerkategorie: 'Handwerkerleistungen',
+              betrag: 480,
+              herkunft: Value(herkunft),
+              buchungId: Value(buchung),
+              zahlungId: Value(zahlung),
+            ));
+
+    /// Alle Belege nach Nummer.
+    Future<Map<int, SteuerbelegZeile>> belege() async =>
+        {for (final b in await db.select(db.steuerbelege).get()) b.id: b};
+
+    /// Der Beleg [b], wie er ohne Verbindung aussieht: sonst Feld für Feld gleich.
+    SteuerbelegZeile geloest(SteuerbelegZeile b) => b.copyWith(
+          herkunft: const Value(null),
+          buchungId: const Value(null),
+          zahlungId: const Value(null),
+        );
+
+    /// Zwei Zahlungen auf „Auto“ und eine auf „Küche“, jede mit einem Beleg.
+    late List<int> eigene;
+    late int fremder;
+
+    setUp(() async {
+      await repo.speichern(kredit('Auto'));
+      await repo.speichern(kredit('Küche'));
+      for (final (name, tag) in [('Auto', 1), ('Auto', 2), ('Küche', 3)]) {
+        await repo.zahlungErfassen(
+            kredit: name,
+            datum: DateTime.utc(2027, 3, tag),
+            betrag: 95,
+            sondertilgung: tag == 2);
+      }
+      final zahlungen = await (db.select(db.zahlungen)
+            ..orderBy([(z) => OrderingTerm(expression: z.id)]))
+          .get();
+      final alle = [
+        for (final z in zahlungen) await beleg(herkunft: belegherkunftZahlung, zahlung: z.id),
+      ];
+      eigene = alle.sublist(0, 2);
+      fremder = alle.last;
+    });
+
+    Future<void> loesche() async => repo.loeschen(
+        (await repo.beobachteKredite().first).firstWhere((x) => x.name == 'Auto'));
+
+    test('die Belege seiner Zahlungen bleiben und sind gelöst, andere bleiben verbunden',
+        () async {
+      final vorher = await belege();
+
+      await loesche();
+
+      expect((await db.select(db.zahlungen).get()).map((z) => z.zuordnung), ['Küche']);
+      expect(await belege(), {
+        for (final id in eigene) id: geloest(vorher[id]!),
+        fremder: vorher[fremder]!,
+      });
+    });
+
+    test('auch mit einer Zahlung, deren Datum sich nicht lesen lässt', () async {
+      final vorher = await belege();
+      await db.customStatement("UPDATE zahlungen SET datum = '' WHERE zuordnung <> 'Küche'");
+
+      await loesche();
+
+      expect((await db.select(db.zahlungen).get()).map((z) => z.zuordnung), ['Küche']);
+      expect(await belege(), {
+        for (final id in eigene) id: geloest(vorher[id]!),
+        fremder: vorher[fremder]!,
+      });
+    });
+
+    test('scheitert das Löschen, bleiben Zahlungen und Belege, wie sie sind', () async {
+      final vorher = await belege();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE DELETE ON kredite '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(loesche(), throwsA(anything));
+
+      expect(await db.select(db.zahlungen).get(), hasLength(3));
+      expect(await belege(), vorher);
+    });
   });
 }

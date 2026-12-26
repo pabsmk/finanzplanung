@@ -18,6 +18,7 @@ import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/kontoimport_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/uebertrag_abschnitt.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart' show belegquellenProvider;
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/zahlungen/zahlungen_anbieter.dart' show festgehaltenProvider;
 import 'package:finanzplanung/ui/zahlungen/zahlungshinweise.dart' show festhaltetext;
@@ -349,6 +350,19 @@ class _Wartend extends UebertraegeRepository {
 
   @override
   Future<void> gegenkontoLeeren(int buchungId) => halt.future;
+}
+
+/// Hält das Schreiben an, bis [frei] fertig ist, und schreibt dann.
+class _Langsam extends UebertraegeRepository {
+  _Langsam(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> gegenbuchungenAnlegen(List<NeueGegenbuchung> neue) async {
+    await frei.future;
+    await super.gegenbuchungenAnlegen(neue);
+  }
 }
 
 void main() {
@@ -1306,6 +1320,51 @@ void main() {
     await beendeApp(tester);
   });
 
+  for (final kalender in [true, false]) {
+    testWidgets(
+        '${kalender ? 'ein beim Übernehmen geöffneter Kalender' : 'eine beim Übernehmen geöffnete '
+            'Auswahl'} hält „Gegenbuchung fehlt“ nicht offen', (tester) async {
+      final frei = Completer<void>();
+      final lage = _Lage()
+        ..konto('Giro', kontoartGirokonto, 3000, _tag(2026, 1, 1))
+        ..konto('Tagesgeld', kontoartTagesgeld, 4000, _tag(2026, 1, 1))
+        ..zugang('Tagesgeld', _tag(2026, 4, 10), 'Gutschrift Sparplan', 100, 'Giro');
+      final app = await _start(tester, lage, ueberschreiben: [
+        uebertraegeRepositoryProvider
+            .overrideWith((ref) => _Langsam(ref.watch(datenbankProvider), frei)),
+      ]);
+
+      await _oeffne(tester, 'Gutschrift Sparplan', _tag(2026, 4, 10));
+      await _waehle(tester, 'Das Geld kam von „Giro“ – Abbuchung dort eintragen');
+      await _waehle(tester, 'Sparrate – bleibt Ausgabe');
+      final kategorie = _imDialog(find.byType(DropdownButtonFormField<String>));
+      if (tester.widget<DropdownButtonFormField<String>>(kategorie).initialValue != _sparen) {
+        await _tippe(tester, kategorie);
+        await _tippe(tester, find.text(_sparen).last);
+      }
+      await _tippe(tester, _imDialog(find.widgetWithText(FilledButton, 'Übernehmen')));
+      await _tippe(
+        tester,
+        kalender ? _imDialog(find.byTooltip('Kalender öffnen')).first : kategorie,
+      );
+      expect(
+        ModalRoute.of(tester.element(find.byType(GegenbuchungFehltDialog)))!.isCurrent,
+        isFalse,
+      );
+
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Gegenbuchung angelegt.'), findsOneWidget);
+      expect((await _buchungen(tester, app)).where((b) => b.startsWith('Giro | ')), [
+        'Giro | 10.04.2026 | Gutschrift Sparplan | Ausgabe | $_sparen | 100.0 | Tagesgeld',
+      ]);
+      expect(_fehlend(app), 0);
+      await beendeApp(tester);
+    });
+  }
+
   testWidgets('solange geschrieben wird, ist auch „Buchung bearbeiten …“ gesperrt',
       (tester) async {
     late _Wartend wartend;
@@ -1336,4 +1395,28 @@ void main() {
     expect(find.text('Gegenkonto entfernt.'), findsOneWidget);
     await beendeApp(tester);
   });
+
+  for (final (fall, wert) in [
+    ('laden', () => const AsyncLoading<Never>()),
+    ('nicht lesbar', () => AsyncError<Never>(StateError('kaputt'), StackTrace.empty)),
+  ]) {
+    testWidgets('Steuerbelege $fall: kein Satz dazu, verbinden geht trotzdem', (tester) async {
+      final lage = _Lage()
+        ..konto('Giro', kontoartGirokonto, 3000, _tag(2026, 1, 1))
+        ..konto('Tagesgeld', kontoartTagesgeld, 5000, _tag(2026, 1, 1))
+        ..ausgabe('Giro', _tag(2026, 6, 12), 'Malerarbeiten Flur', 'Wohnen', 480)
+        ..zugang('Tagesgeld', _tag(2026, 6, 20), 'Gutschrift Sparen', 480, 'Giro');
+      final app = await _start(tester, lage, ueberschreiben: [
+        belegquellenProvider.overrideWith((ref) => wert()),
+      ]);
+      await _oeffne(tester, 'Gutschrift Sparen', _tag(2026, 6, 20));
+      await _waehle(tester, 'Die Abbuchung steht schon auf „Giro“');
+      await _waehle(tester, 'Umschichten – zählt nicht als Ausgabe');
+      expect(find.textContaining('Steuerbeleg'), findsNothing);
+      expect(_frei(tester), isTrue);
+      await _uebernimm(tester);
+      expect(_fehlend(app), 0);
+      await beendeApp(tester);
+    });
+  }
 }

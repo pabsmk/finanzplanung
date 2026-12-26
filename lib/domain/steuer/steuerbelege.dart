@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import '../../core/excel/datum.dart';
 import '../../data/seed/steuerlisten.dart';
+import '../konten/kontostand.dart' show centVon, istGueltigerBetrag;
 
 /// Bereich, in den das Blatt Steuer einen Beleg rechnet (tblSteuerKat[Bereich]),
 /// in der Reihenfolge der Summen neben der Belegtabelle.
@@ -94,6 +96,8 @@ class Steuerbeleg {
     this.automatisch = false,
     this.gewaehltesSteuerjahr,
     this.herkunft,
+    this.buchungId,
+    this.zahlungId,
   });
 
   final DateTime datum;
@@ -123,6 +127,12 @@ class Steuerbeleg {
   /// einem von Hand erfassten.
   final String? herkunft;
 
+  /// Nummer der Buchung oder der Vertragszahlung, zu der ein gespeicherter
+  /// Beleg gehört, wie sie in der Datenbank steht. Ob es sie noch gibt, sagt
+  /// die Nummer allein nicht.
+  final int? buchungId;
+  final int? zahlungId;
+
   /// Betrag abzüglich Erstattung, nie negativ (Spalte „Absetzbar“).
   double get absetzbar => math.max(0, betrag - erstattung);
 
@@ -133,6 +143,43 @@ class Steuerbeleg {
 
   /// Das festgelegte Steuerjahr, sonst das Jahr des Belegdatums.
   int get steuerjahr => gewaehltesSteuerjahr ?? datum.year;
+}
+
+/// So viele Kalendertage darf ein Beleg höchstens von einer Zahlung entfernt
+/// sein, um ihr ähnlich zu sein.
+const aehnlicheBelegeTage = 31;
+
+/// Die [belege], die schon zu einer Zahlung vom [datum] gehören könnten: ohne
+/// Quelle ([hatQuelle]), mit einem der [centbetraege] und höchstens
+/// [aehnlicheBelegeTage] Tage davor oder danach, auch über den Jahreswechsel.
+/// Der nächstgelegene steht vorn, bei gleichem Abstand der mit der kleinsten
+/// Nummer; Belege ohne Nummer stehen dann hinten.
+List<Steuerbeleg> aehnlicheBelege(
+  Iterable<Steuerbeleg> belege, {
+  required DateTime datum,
+  required Set<int> centbetraege,
+  required bool Function(Steuerbeleg) hatQuelle,
+}) {
+  final treffer = [
+    for (final (stelle, beleg) in belege.indexed)
+      if (tageZwischen(datum, beleg.datum).abs() case final abstand
+          when abstand <= aehnlicheBelegeTage &&
+              // Ein beschädigter Betrag hat keine Cent und ist keinem gleich.
+              istGueltigerBetrag(beleg.betrag) &&
+              centbetraege.contains(centVon(beleg.betrag)) &&
+              !hatQuelle(beleg))
+        (beleg: beleg, abstand: abstand, stelle: stelle),
+  ]..sort((a, b) {
+      final nachAbstand = a.abstand.compareTo(b.abstand);
+      if (nachAbstand != 0) return nachAbstand;
+      return switch ((a.beleg.id, b.beleg.id)) {
+        (final int x, final int y) => x.compareTo(y),
+        (int(), null) => -1,
+        (null, int()) => 1,
+        (null, null) => a.stelle.compareTo(b.stelle),
+      };
+    });
+  return [for (final t in treffer) t.beleg];
 }
 
 /// Summe eines Bereichs im Steuerjahr (Steuerbelege!O5:Q17).

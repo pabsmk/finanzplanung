@@ -8,6 +8,7 @@ import 'package:finanzplanung/app/sicherung.dart';
 import 'package:finanzplanung/app/sicherungslauf.dart';
 import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart'
     show buchungstypAusgabe, buchungstypEinnahme, buchungstypErstattung;
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
@@ -539,6 +540,52 @@ void main() {
     ))!;
     expect((zahlung.zahlungsart, zahlung.zuordnung), (zahlungsartKreditrate, 'Autokredit'));
     await beendeApp(tester);
+  });
+
+  testWidgets('beim Löschen von Zahlungen nennt die Rückfrage, wie viele Steuerbelege bleiben',
+      (tester) async {
+    for (final (zahlungen, belege, titel, text) in [
+      (2, 0, 'Zahlungen löschen?', '2 Zahlungen auf „Strom alt“ über zusammen ${euro(98)} werden '
+          'gelöscht. '),
+      (1, 1, 'Zahlung löschen?', '1 Zahlung auf „Strom alt“ über ${euro(49)} wird gelöscht. '
+          '1 Steuerbeleg dazu bleibt und zählt weiter. '),
+      (3, 2, 'Zahlungen löschen?', '3 Zahlungen auf „Strom alt“ über zusammen ${euro(147)} werden '
+          'gelöscht. 2 Steuerbelege dazu bleiben und zählen weiter. '),
+    ]) {
+      Future<void> beleg(AppDatenbank db, int zahlung) =>
+          db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+                datum: _tag(1, 15),
+                beschreibung: 'Wartung',
+                steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+                betrag: 49,
+                herkunft: const Value(belegherkunftZahlung),
+                zahlungId: Value(zahlung),
+              ));
+
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        for (var i = 0; i < zahlungen; i++) {
+          final id = await _zahlung(db, zahlungsartVertrag, 'Strom alt', _tag(i + 1, 15), 49);
+          if (i < belege) await beleg(db, id);
+        }
+        // Der Beleg zu einer Zahlung mit Vertrag zählt nicht mit.
+        await _vertrag(db, 'Stadtwerke');
+        await beleg(db, await _zahlung(db, zahlungsartVertrag, 'Stadtwerke', _tag(5, 1), 49));
+      });
+
+      // Von der Startseite aus: Steuer und Haushaltsbuch waren noch nicht offen.
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Löschen'));
+      expect(find.text(titel), findsOneWidget);
+      expect(find.text('${text}Das lässt sich nicht rückgängig machen.'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      await _tippe(tester, _knopf('Löschen').last);
+
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      final uebrig = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!;
+      expect(uebrig, hasLength(belege + 1));
+      expect(uebrig.where((b) => b.zahlungId != null), hasLength(1));
+      await beendeApp(tester);
+    }
   });
 
   testWidgets('verschwindet das Ziel vor dem Zuordnen, bleibt alles, wie es war', (tester) async {

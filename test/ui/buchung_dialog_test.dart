@@ -5,17 +5,23 @@ import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/steuer_repository.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/buchung_dialog.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_screen.dart';
+import 'package:finanzplanung/ui/steuer/beleg_aus_zahlung.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/steuer_dialoge.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'steuerumgebung.dart' show zurueckgehalten;
 import 'test_app.dart';
 
 const _erstattungHilfe = 'Mindert die Ausgaben dieser Kategorie im Monat des Datums.';
@@ -115,11 +121,12 @@ Future<void> _kategorie(WidgetTester tester, String kategorie) async {
 bool _frei<T extends ButtonStyleButton>(WidgetTester tester, String text) =>
     tester.widget<T>(find.widgetWithText(T, text)).onPressed != null;
 
-/// Wartet beim Speichern, bis der Test es freigibt.
+/// Wartet beim Speichern und Löschen, bis der Test es freigibt.
 class _WartendesRepository extends BuchungenRepository {
   _WartendesRepository(super.db);
 
   final completer = Completer<void>();
+  int aufrufe = 0;
 
   @override
   Future<void> speichern(
@@ -129,6 +136,7 @@ class _WartendesRepository extends BuchungenRepository {
     bool gegenbuchungAnlegen = false,
     int? gegenbuchungUmstellen,
   }) async {
+    aufrufe++;
     await completer.future;
     await super.speichern(daten,
         id: id,
@@ -136,7 +144,40 @@ class _WartendesRepository extends BuchungenRepository {
         gegenbuchungAnlegen: gegenbuchungAnlegen,
         gegenbuchungUmstellen: gegenbuchungUmstellen);
   }
+
+  @override
+  Future<void> loeschen(int id, {int? gegenbuchungId, bool mitBeleg = false}) async {
+    aufrufe++;
+    await completer.future;
+    await super.loeschen(id, gegenbuchungId: gegenbuchungId, mitBeleg: mitBeleg);
+  }
 }
+
+const _alsBeleg = 'Als Steuerbeleg …';
+const _belegOeffnen = 'Steuerbeleg öffnen';
+const _erstSpeichern =
+    'Speichere zuerst deine Änderungen und öffne die Buchung dann noch einmal.';
+const _belegeLaden = 'Steuerbelege werden geladen …';
+
+/// Liest die Belege erst, wenn [frei] fertig ist – oder nie, wenn es scheitert.
+class _SteuerRepository extends SteuerRepository {
+  _SteuerRepository(super.db, this.frei);
+
+  final Future<void> frei;
+
+  @override
+  Stream<List<SteuerbelegZeile>> beobachteBelege() =>
+      zurueckgehalten(super.beobachteBelege(), frei);
+}
+
+/// Beträge tragen ein geschütztes Leerzeichen; hier steht ein gewöhnliches.
+String _glatt(String text) => text.replaceAll('\u00a0', ' ');
+
+/// Die Bänder im obersten Dialog von oben nach unten.
+List<(StatusTyp, String)> _baender(WidgetTester tester) => [
+      for (final b in tester.widgetList<Hinweisband>(find.byType(Hinweisband)))
+        (b.typ, _glatt(b.text)),
+    ];
 
 void main() {
   group('Typmenü', () {
@@ -674,6 +715,118 @@ void main() {
       expect(find.text(euro(90)), findsOneWidget);
       await beendeApp(tester);
     });
+
+    testWidgets('eine beim Speichern geöffnete Auswahl hält „Neue Buchung“ nicht offen',
+        (tester) async {
+      late _WartendesRepository repository;
+      final db = await starteApp(tester, ueberschreiben: [
+        buchungenRepositoryProvider.overrideWith(
+          (ref) => repository = _WartendesRepository(ref.watch(datenbankProvider)),
+        ),
+      ]);
+      await _neueBuchung(tester);
+      await tester.enterText(_feld('Beschreibung'), 'Wocheneinkauf');
+      await _kategorie(tester, 'Lebensmittel');
+      await tester.enterText(_feld('Betrag'), '10');
+      await tester.tap(find.text('Speichern'));
+      await _settle(tester, _auswahl('Kategorie'));
+      expect(find.text('Lebensmittel'), findsWidgets);
+
+      repository.completer.complete();
+      await tester.pumpAndSettle();
+      // Dialog und Auswahl sind zu, das Haushaltsbuch steht noch da.
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(DropdownMenuItem<String>), findsNothing);
+      expect(find.byType(HaushaltsbuchScreen), findsOneWidget);
+      expect(await _gespeichert(tester, db), hasLength(1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine beim Speichern geöffnete Auswahl hält „Buchung bearbeiten“ nicht offen',
+        (tester) async {
+      late _WartendesRepository repository;
+      final db = await starteApp(
+        tester,
+        vorbereiten: eineBuchung,
+        ueberschreiben: [
+          buchungenRepositoryProvider.overrideWith(
+            (ref) => repository = _WartendesRepository(ref.watch(datenbankProvider)),
+          ),
+        ],
+      );
+      await _bearbeite(tester, 'Supermarkt Musterstadt');
+      await tester.enterText(_feld('Betrag'), '90');
+      await tester.tap(find.text('Speichern'));
+      await _settle(tester, _auswahl('Kategorie'));
+      expect(ModalRoute.of(tester.element(find.byType(Dialog)))!.isCurrent, isFalse);
+
+      repository.completer.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(HaushaltsbuchScreen), findsOneWidget);
+      expect([for (final b in await _gespeichert(tester, db)) b.betrag], [90]);
+      expect(repository.aufrufe, 1);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Escape gleich nach „Speichern“ schließt nur „Neue Buchung“, nicht die Seite '
+        'dahinter', (tester) async {
+      late _WartendesRepository repository;
+      final db = await starteApp(tester, ueberschreiben: [
+        buchungenRepositoryProvider.overrideWith(
+          (ref) => repository = _WartendesRepository(ref.watch(datenbankProvider)),
+        ),
+      ]);
+      await _neueBuchung(tester);
+      await tester.enterText(_feld('Beschreibung'), 'Wocheneinkauf');
+      await _kategorie(tester, 'Lebensmittel');
+      await tester.enterText(_feld('Betrag'), '10');
+      // Ohne ein Bild dazwischen sind die Knöpfe noch nicht gesperrt.
+      await tester.tap(find.text('Speichern'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      // Der Dialog blendet noch aus, wenn das Schreiben endet.
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(ModalRoute.of(tester.element(find.byType(Dialog)))!.isActive, isFalse);
+
+      repository.completer.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(HaushaltsbuchScreen), findsOneWidget);
+      expect(await _gespeichert(tester, db), hasLength(1));
+      expect(repository.aufrufe, 1);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine beim Löschen geöffnete Auswahl hält „Buchung bearbeiten“ nicht offen',
+        (tester) async {
+      late _WartendesRepository repository;
+      final db = await starteApp(
+        tester,
+        vorbereiten: eineBuchung,
+        ueberschreiben: [
+          buchungenRepositoryProvider.overrideWith(
+            (ref) => repository = _WartendesRepository(ref.watch(datenbankProvider)),
+          ),
+        ],
+      );
+      await _bearbeite(tester, 'Supermarkt Musterstadt');
+      await _settle(tester, find.text('Löschen'));
+      await _settle(tester, find.text('Löschen').last);
+      await _settle(tester, _auswahl('Kategorie'));
+
+      repository.completer.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(HaushaltsbuchScreen), findsOneWidget);
+      expect(await _gespeichert(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
   });
 
   group('Konto', () {
@@ -744,4 +897,616 @@ void main() {
       await beendeApp(tester);
     });
   });
+
+  group('Steuerbeleg', () {
+    /// Öffnet eine Buchung vom 12.03. in [jahr] über [betrag] ohne den Weg über die
+    /// Liste; mit [mitBeleg] ist ein Beleg mit ihr verbunden.
+    Future<(AppDatenbank, int)> oeffne(
+      WidgetTester tester, {
+      String typ = buchungstypAusgabe,
+      String kategorie = 'Wohnen',
+      double betrag = 480,
+      int jahr = 2026,
+      bool mitBeleg = false,
+      int? steuerjahr,
+      bool mehrereKonten = false,
+      Future<void> Function(AppDatenbank db, int id)? dazu,
+      Future<void>? belegeFrei,
+    }) async {
+      late BuchungZeile buchung;
+      final db = await starteApp(
+        tester,
+        ueberschreiben: [
+          if (belegeFrei != null)
+            steuerRepositoryProvider.overrideWith(
+              (ref) => _SteuerRepository(ref.watch(datenbankProvider), belegeFrei),
+            ),
+        ],
+        vorbereiten: (db) async {
+          if (mehrereKonten) {
+            await db.into(db.konten).insert(
+                  KontenCompanion.insert(name: 'Tagesgeld', art: kontoartTagesgeld),
+                );
+          }
+          buchung = await db.into(db.buchungen).insertReturning(BuchungenCompanion.insert(
+                datum: DateTime.utc(jahr, 3, 12),
+                beschreibung: 'Malerarbeiten Flur',
+                kategorie: kategorie,
+                typ: typ,
+                betrag: betrag,
+              ));
+          if (mitBeleg) {
+            await _beleg(db, DateTime.utc(2026, 3, 12), 480,
+                buchung: buchung.id, steuerjahr: steuerjahr);
+          }
+          await dazu?.call(db, buchung.id);
+        },
+      );
+      await _settle(tester, find.text('Haushaltsbuch'));
+      unawaited(showDialog<DateTime>(
+        context: tester.element(find.byType(HaushaltsbuchScreen)),
+        builder: (_) => BuchungDialog(bisher: buchung, vorgabeDatum: DateTime.utc(2026, 12, 3)),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Buchung bearbeiten'), findsOneWidget);
+      return (db, buchung.id);
+    }
+
+    Future<void> gib(WidgetTester tester, String feld, String text) async {
+      await tester.enterText(_feld(feld), text);
+      await tester.pumpAndSettle();
+    }
+
+    Future<List<SteuerbelegZeile>> belege(WidgetTester tester, AppDatenbank db) async =>
+        (await tester.runAsync(() => db.select(db.steuerbelege).get()))!;
+
+    /// Füllt im offenen Dialog „Beleg erfassen“ das eine leere Pflichtfeld und
+    /// speichert.
+    Future<void> belegSpeichern(WidgetTester tester) async {
+      expect(find.byType(BelegDialog), findsOneWidget);
+      await _settle(tester, _auswahl('Steuerkategorie'));
+      // Die Liste ist länger als das Bild.
+      if (find.text(_handwerker).evaluate().isEmpty) {
+        await tester.scrollUntilVisible(find.text(_handwerker), 100,
+            scrollable: find.byType(Scrollable).last);
+        await tester.pumpAndSettle();
+      }
+      await _settle(tester, find.text(_handwerker).last);
+      final knopf = find.descendant(
+        of: find.byType(BelegDialog),
+        matching: find.widgetWithText(FilledButton, 'Speichern'),
+      );
+      await _settle(tester, knopf);
+      expect(find.byType(BelegDialog), findsNothing);
+    }
+
+    testWidgets('eine Ausgabe ohne Beleg bietet „Als Steuerbeleg …“ zwischen den Knöpfen',
+        (tester) async {
+      await oeffne(tester);
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      expect(find.text(_belegOeffnen), findsNothing);
+      expect(find.text(_erstSpeichern), findsNothing);
+      expect(_baender(tester), isEmpty);
+      // Reihenfolge der Knöpfe, zugleich die der Tabulatortaste.
+      final namen = ['Löschen', _alsBeleg, 'Abbrechen', 'Speichern'];
+      final mitten = [for (final n in namen) tester.getCenter(_imDialog(find.text(n)))];
+      for (var i = 1; i < mitten.length; i++) {
+        expect(mitten[i].dx, greaterThan(mitten[i - 1].dx));
+        expect(mitten[i].dy, closeTo(mitten[0].dy, 1));
+      }
+      await tester.tap(_feld('Betrag'));
+      await tester.pump();
+      for (final n in namen) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final fokus = FocusManager.instance.primaryFocus!.context!;
+        expect(
+          find.descendant(of: find.byWidget(fokus.widget), matching: find.text(n)),
+          findsOneWidget,
+          reason: n,
+        );
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine neue Buchung hat keinen Weg zum Steuerbeleg', (tester) async {
+      await starteApp(tester);
+      await _neueBuchung(tester);
+      await gib(tester, 'Beschreibung', 'Malerarbeiten');
+      expect(find.text(_alsBeleg), findsNothing);
+      expect(find.text(_erstSpeichern), findsNothing);
+      await beendeApp(tester);
+    });
+
+    for (final (typ, kategorie) in [
+      (buchungstypEinnahme, 'Gehalt'),
+      (buchungstypErstattung, 'Wohnen'),
+      (buchungstypUmbuchungAbgang, buchungskategorieUmbuchung),
+      ('Bonus', 'Wohnen'),
+    ]) {
+      testWidgets('ohne Beleg kein Knopf: $typ', (tester) async {
+        await oeffne(tester, typ: typ, kategorie: kategorie);
+        expect(find.text(_alsBeleg), findsNothing);
+        expect(find.text(_belegOeffnen), findsNothing);
+        // Auch die Wahl „Ausgabe“ bringt ihn nicht: Gespeichert ist noch nichts.
+        await _typ(tester, 'Ausgabe');
+        expect(find.text(_alsBeleg), findsNothing);
+        expect(find.text(_erstSpeichern), findsNothing);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ein anderer Typ nimmt „Als Steuerbeleg …“ weg, zurück ist er gesperrt',
+        (tester) async {
+      await oeffne(tester);
+      await _typ(tester, 'Einnahme');
+      expect(find.text(_alsBeleg), findsNothing);
+      expect(find.text(_erstSpeichern), findsNothing);
+      // Der Wechsel hat die Kategorie geleert; mit ihr ist alles wie vorher.
+      await _typ(tester, 'Ausgabe');
+      expect(_frei<TextButton>(tester, _alsBeleg), isFalse);
+      expect(find.text(_erstSpeichern), findsOneWidget);
+      await _kategorie(tester, 'Wohnen');
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      expect(find.text(_erstSpeichern), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('jede Änderung sperrt den Knopf, ihre Rücknahme gibt ihn frei', (tester) async {
+      await oeffne(tester);
+      void gesperrt(String wo) {
+        expect(_frei<TextButton>(tester, _alsBeleg), isFalse, reason: wo);
+        expect(find.text(_erstSpeichern), findsOneWidget, reason: wo);
+      }
+
+      void frei(String wo) {
+        expect(_frei<TextButton>(tester, _alsBeleg), isTrue, reason: wo);
+        expect(find.text(_erstSpeichern), findsNothing, reason: wo);
+      }
+
+      frei('unverändert');
+      for (final (feld, neu, alt) in [
+        ('Beschreibung', 'Malerarbeiten', ' Malerarbeiten Flur '),
+        ('Betrag', '520', '480'),
+        ('Betrag', 'abc', '480,00'),
+        ('Betrag', '', '480,00 €'),
+        ('Datum', '13.03.2026', '12.3.2026'),
+        ('Datum', '40.40.', '12.03.2026'),
+      ]) {
+        await gib(tester, feld, neu);
+        gesperrt('$feld „$neu“');
+        await gib(tester, feld, alt);
+        frei('$feld „$alt“');
+      }
+      await _kategorie(tester, 'Lebensmittel');
+      gesperrt('Kategorie');
+      await _kategorie(tester, 'Wohnen');
+      frei('Kategorie zurück');
+
+      // Der Satz steht in einer eigenen Zeile 8 über den Knöpfen.
+      await gib(tester, 'Betrag', '520');
+      final satz = tester.getRect(find.text(_erstSpeichern));
+      final knoepfe = tester.getRect(find.ancestor(
+        of: find.widgetWithText(FilledButton, 'Speichern'),
+        matching: find.byType(Row),
+      ).first);
+      expect(knoepfe.top - satz.bottom, 8);
+      expect(satz.left, knoepfe.left);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein Betrag mit mehr als zwei Stellen gilt gerundet als unverändert',
+        (tester) async {
+      await oeffne(tester, betrag: 12.345);
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      await gib(tester, 'Betrag', '12,99');
+      expect(_frei<TextButton>(tester, _alsBeleg), isFalse);
+      await beendeApp(tester);
+    });
+
+    // Die Anzeige rundet diese Beträge ab, der Vergleich in Cent rundet sie auf.
+    for (final (betrag, feld) in [(1.045, '1,04'), (250.755, '250,75')]) {
+      testWidgets('ein halber Cent sperrt unberührt nichts: $betrag', (tester) async {
+        await oeffne(tester, betrag: betrag, mitBeleg: true);
+        void unveraendert() {
+          expect(_frei<TextButton>(tester, _belegOeffnen), isTrue);
+          expect(find.text(_erstSpeichern), findsNothing);
+          expect(_baender(tester).single.$2, startsWith('Dazu gibt es einen Steuerbeleg'));
+        }
+
+        expect(tester.widget<TextFormField>(_feld('Betrag')).controller!.text, feld);
+        unveraendert();
+        await gib(tester, 'Betrag', '99');
+        expect(_frei<TextButton>(tester, _belegOeffnen), isFalse);
+        expect(_baender(tester).single.$2, contains('bleibt, wie er ist'));
+        await gib(tester, 'Betrag', feld);
+        unveraendert();
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ein Doppelklick öffnet nur einen Dialog', (tester) async {
+      final (db, _) = await oeffne(tester);
+      await tester.tap(find.text(_alsBeleg));
+      await tester.tap(find.text(_alsBeleg), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(BelegAusZahlungDialog), findsOneWidget);
+      await belegSpeichern(tester);
+      expect(find.byType(BelegAusZahlungDialog), findsNothing);
+      expect(await belege(tester, db), hasLength(1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Kategorie außerhalb der Liste lässt sich ab- und wieder wählen',
+        (tester) async {
+      await oeffne(tester, kategorie: 'Renovierung');
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      await _kategorie(tester, 'Wohnen');
+      expect(_frei<TextButton>(tester, _alsBeleg), isFalse);
+      await _kategorie(tester, 'Renovierung');
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      await beendeApp(tester);
+    });
+
+    testWidgets('mehrere Konten: die leere Kontospalte sperrt nicht, ein anderes Konto schon',
+        (tester) async {
+      await oeffne(tester, mehrereKonten: true);
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      final konto = find.widgetWithText(DropdownButtonFormField<int>, 'Konto');
+      await _settle(tester, konto);
+      await _settle(tester, find.text('Tagesgeld').last);
+      expect(_frei<TextButton>(tester, _alsBeleg), isFalse);
+      await _settle(tester, konto);
+      await _settle(tester, find.text('Girokonto').last);
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      final gegenkonto = find.widgetWithText(DropdownButtonFormField<int>, 'Gegenkonto');
+      await _settle(tester, gegenkonto);
+      await _settle(tester, find.text('Tagesgeld').last);
+      expect(_frei<TextButton>(tester, _alsBeleg), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('solange die Belege laden, ist der Knopf gesperrt', (tester) async {
+      final frei = Completer<void>();
+      final (db, _) = await oeffne(tester, mitBeleg: true, belegeFrei: frei.future);
+      expect(_frei<TextButton>(tester, _alsBeleg), isFalse);
+      expect(find.text(_belegeLaden), findsOneWidget);
+      expect(_baender(tester), isEmpty);
+      // Wer etwas ändert, liest den Satz, der auch nach dem Laden gilt.
+      await gib(tester, 'Betrag', '520');
+      expect(find.text(_belegeLaden), findsNothing);
+      expect(find.text(_erstSpeichern), findsOneWidget);
+      await gib(tester, 'Betrag', '480');
+
+      // Die Rückfrage nennt keinen Beleg; er bleibt, nur gelöst.
+      await _settle(tester, find.text('Löschen'));
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(_baender(tester), isEmpty);
+      await _settle(tester, find.text('Abbrechen').last);
+
+      await tester.runAsync(() async {
+        frei.complete();
+        await db.select(db.steuerbelege).get();
+      });
+      await tester.pumpAndSettle();
+      expect(_frei<TextButton>(tester, _belegOeffnen), isTrue);
+      expect(find.text(_belegeLaden), findsNothing);
+      expect(_baender(tester), hasLength(1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('sind die Belege nicht lesbar, ist der Knopf frei und nichts behauptet',
+        (tester) async {
+      final fehler = Completer<void>()..completeError(StateError('kaputt'));
+      fehler.future.ignore();
+      final (db, _) = await oeffne(tester, mitBeleg: true, belegeFrei: fehler.future);
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      expect(find.text(_belegeLaden), findsNothing);
+      expect(_baender(tester), isEmpty);
+      await _settle(tester, find.text('Löschen'));
+      expect(find.byType(CheckboxListTile), findsNothing);
+      await _settle(tester, find.text('Löschen').last);
+      final zeile = (await belege(tester, db)).single;
+      expect(zeile.buchungId, isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit Beleg steht ein Band da, und „Steuerbeleg öffnen“ zeigt ihn',
+        (tester) async {
+      final (db, _) = await oeffne(tester, mitBeleg: true);
+      expect(find.text(_alsBeleg), findsNothing);
+      expect(_baender(tester),
+          [(StatusTyp.info, 'Dazu gibt es einen Steuerbeleg vom 12.03.2026 über 480,00 €.')]);
+      await _settle(tester, find.text(_belegOeffnen));
+      expect(find.byType(VerbundenerBelegDialog), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(VerbundenerBelegDialog), findsNothing);
+      expect(find.text('Buchung bearbeiten'), findsOneWidget);
+      expect(_frei<TextButton>(tester, _belegOeffnen), isTrue);
+      expect(await belege(tester, db), hasLength(1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('zählt der Beleg für ein anderes Jahr, sagt es das Band', (tester) async {
+      await oeffne(tester, mitBeleg: true, steuerjahr: 2025);
+      expect(_baender(tester), [
+        (
+          StatusTyp.info,
+          'Dazu gibt es einen Steuerbeleg vom 12.03.2026 über 480,00 €. Er zählt für 2025, '
+              'bezahlt hast du 2026.',
+        ),
+      ]);
+      await beendeApp(tester);
+    });
+
+    testWidgets('das Band folgt der Änderung, und der Knopf ist dabei gesperrt', (tester) async {
+      await oeffne(tester, mitBeleg: true);
+      const bleibt = (
+        StatusTyp.info,
+        'Der Steuerbeleg vom 12.03.2026 über 480,00 € bleibt, wie er ist – ändere ihn bei '
+            'Bedarf selbst.',
+      );
+      const vorhanden =
+          (StatusTyp.info, 'Dazu gibt es einen Steuerbeleg vom 12.03.2026 über 480,00 €.');
+      await gib(tester, 'Betrag', '520');
+      expect(_baender(tester), [bleibt]);
+      expect(_frei<TextButton>(tester, _belegOeffnen), isFalse);
+      expect(find.text(_erstSpeichern), findsOneWidget);
+      // Halb Getipptes ist noch keine Änderung am Betrag.
+      await gib(tester, 'Betrag', '');
+      expect(_baender(tester), [vorhanden]);
+      expect(_frei<TextButton>(tester, _belegOeffnen), isFalse);
+      await gib(tester, 'Betrag', '480');
+      await gib(tester, 'Datum', '14.03.2026');
+      expect(_baender(tester), [bleibt]);
+
+      // Der Typ wiegt schwerer als der Tag.
+      const zaehltWeiter = (
+        StatusTyp.warnung,
+        'Zu dieser Buchung gibt es einen Steuerbeleg über 480,00 €. Er zählt weiter. Prüfe, ob '
+            'das noch stimmt.',
+      );
+      await _typ(tester, 'Einnahme');
+      expect(_baender(tester), [zaehltWeiter]);
+      expect(find.text(_belegOeffnen), findsOneWidget);
+      await _typ(tester, 'Erstattung (mindert Ausgaben)');
+      expect(_baender(tester), [zaehltWeiter]);
+      await _typ(tester, 'Umbuchung (Abgang)');
+      expect(_baender(tester), [
+        (
+          StatusTyp.warnung,
+          'Der Steuerbeleg über 480,00 € bleibt und zählt weiter, ist aber nach dem Speichern '
+              'nicht mehr mit dieser Buchung verbunden.',
+        ),
+      ]);
+      expect(_frei<TextButton>(tester, _belegOeffnen), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Beschreibung sperrt nur und ändert das Band nicht', (tester) async {
+      await oeffne(tester, mitBeleg: true);
+      await gib(tester, 'Beschreibung', 'Maler');
+      expect(_baender(tester).single.$2, startsWith('Dazu gibt es einen Steuerbeleg'));
+      expect(_frei<TextButton>(tester, _belegOeffnen), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Einnahme mit Beleg behält den Knopf und das Warnband', (tester) async {
+      await oeffne(tester, typ: buchungstypEinnahme, kategorie: 'Gehalt', mitBeleg: true);
+      expect(_frei<TextButton>(tester, _belegOeffnen), isTrue);
+      expect(_baender(tester).single.$1, StatusTyp.warnung);
+      expect(_baender(tester).single.$2, contains('Prüfe, ob das noch stimmt.'));
+      // Auch wenn sie jetzt zur Ausgabe werden soll: Gespeichert ist es nicht.
+      await _typ(tester, 'Ausgabe');
+      expect(_baender(tester).single.$2, contains('Prüfe, ob das noch stimmt.'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('das Belegband steht hinter dem Band zum abgeschlossenen Jahr', (tester) async {
+      await oeffne(tester, mitBeleg: true, dazu: (db, _) => _abgeschlossen2025(db));
+      await gib(tester, 'Datum', '30.12.2025');
+      expect(_baender(tester), hasLength(2));
+      expect(_baender(tester).first.$2, contains('Das Jahr 2025 ist schon abgeschlossen'));
+      expect(_baender(tester).last.$2, startsWith('Der Steuerbeleg vom 12.03.2026'));
+      await beendeApp(tester);
+    });
+
+    testWidgets('anlegen, öffnen, Betrag ändern: das Band folgt dem Beleg', (tester) async {
+      final (db, id) = await oeffne(tester);
+      await _settle(tester, find.text(_alsBeleg));
+      await belegSpeichern(tester);
+      expect(find.text('Buchung bearbeiten'), findsOneWidget);
+      expect(_baender(tester), [(StatusTyp.positiv, 'Steuerbeleg für 2026 angelegt.')]);
+      expect(_frei<TextButton>(tester, _belegOeffnen), isTrue);
+      final zeile = (await belege(tester, db)).single;
+      expect((zeile.buchungId, zeile.betrag), (id, 480.0));
+
+      await _settle(tester, find.text(_belegOeffnen));
+      final beleg = find.byType(BelegDialog);
+      await tester.enterText(
+          find.descendant(of: beleg, matching: _feld('Betrag')), '300');
+      await tester.pumpAndSettle();
+      await _settle(
+          tester, find.descendant(of: beleg, matching: find.text('Speichern')));
+      expect(beleg, findsNothing);
+      expect(_baender(tester),
+          [(StatusTyp.info, 'Dazu gibt es einen Steuerbeleg vom 12.03.2026 über 300,00 €.')]);
+      expect((await _gespeichert(tester, db)).single.betrag, 480);
+      await beendeApp(tester);
+    });
+
+    testWidgets('anlegen, öffnen, löschen: danach wie ohne Beleg', (tester) async {
+      final (db, _) = await oeffne(tester);
+      await _settle(tester, find.text(_alsBeleg));
+      await belegSpeichern(tester);
+      await _settle(tester, find.text(_belegOeffnen));
+      await _settle(
+          tester, find.descendant(of: find.byType(BelegDialog), matching: find.text('Löschen')));
+      await _settle(tester, find.text('Löschen').last);
+      expect(find.byType(BelegDialog), findsNothing);
+      expect(await belege(tester, db), isEmpty);
+      expect(_baender(tester), isEmpty);
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      await beendeApp(tester);
+    });
+
+    testWidgets('wer „Beleg erfassen“ abbricht, ändert nichts', (tester) async {
+      final (db, _) = await oeffne(tester);
+      await _settle(tester, find.text(_alsBeleg));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Buchung bearbeiten'), findsOneWidget);
+      expect(_baender(tester), isEmpty);
+      expect(_frei<TextButton>(tester, _alsBeleg), isTrue);
+      expect(await belege(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    for (final (jahr, band) in [
+      (null, (StatusTyp.positiv, 'Mit dem Steuerbeleg vom 12.03.2026 über 480,00 € verbunden.')),
+      (
+        2025,
+        (
+          StatusTyp.warnung,
+          'Verbunden. Der Steuerbeleg zählt für 2025, bezahlt hast du 2026 – ändere bei Bedarf '
+              'sein Datum.',
+        ),
+      ),
+    ]) {
+      testWidgets('ein vorhandener Beleg lässt sich verbinden, Steuerjahr ${jahr ?? 'gleich'}',
+          (tester) async {
+        final (db, id) = await oeffne(
+          tester,
+          dazu: (db, _) => _beleg(db, DateTime.utc(2026, 3, 12), 480, steuerjahr: jahr),
+        );
+        expect(_baender(tester), isEmpty);
+        await _settle(tester, find.text(_alsBeleg));
+        await _settle(tester, find.text('Diesen Beleg verbinden'));
+        expect(find.byType(BelegDialog), findsNothing);
+        expect(_baender(tester), [band]);
+        expect((await belege(tester, db)).single.buchungId, id);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('Löschen mit Beleg: Kästchen aus, der Beleg bleibt und ist gelöst',
+        (tester) async {
+      final (db, _) = await oeffne(tester, mitBeleg: true);
+      await _settle(tester, find.text('Löschen'));
+      final kaestchen = tester.widget<CheckboxListTile>(find.byType(CheckboxListTile));
+      expect(kaestchen.value, isFalse);
+      expect(_glatt((kaestchen.title! as Text).data!),
+          'Steuerbeleg vom 12.03.2026 über 480,00 € mit löschen');
+      expect(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(Hinweisband, 'Der Steuerbeleg bleibt und zählt weiter.'),
+      ), findsOneWidget);
+      await _settle(tester, find.text('Löschen').last);
+      expect(await _gespeichert(tester, db), isEmpty);
+      final zeile = (await belege(tester, db)).single;
+      expect((zeile.betrag, zeile.buchungId), (480.0, null));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Löschen mit gesetztem Kästchen nimmt alle verbundenen Belege mit',
+        (tester) async {
+      final (db, _) = await oeffne(tester, mitBeleg: true, dazu: (db, id) async {
+        // Aus alten Daten: ein zweiter zur selben Buchung, dazu ein fremder.
+        await _beleg(db, DateTime.utc(2026, 4, 1), 50, buchung: id);
+        await _beleg(db, DateTime.utc(2026, 5, 1), 70);
+      });
+      await _settle(tester, find.text('Löschen'));
+      expect(find.textContaining('Steuerbeleg vom 12.03.2026'), findsWidgets);
+      expect(find.textContaining('01.04.2026'), findsNothing);
+      await _settle(tester, find.byType(CheckboxListTile));
+      expect(find.text('Der Steuerbeleg bleibt und zählt weiter.'), findsNothing);
+      await _settle(tester, find.text('Löschen').last);
+      expect(await _gespeichert(tester, db), isEmpty);
+      expect((await belege(tester, db)).single.betrag, 70);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Löschen im abgeschlossenen Jahr: erst dessen Band, dann das zum Beleg',
+        (tester) async {
+      final (db, _) = await oeffne(
+        tester,
+        jahr: 2025,
+        mitBeleg: true,
+        dazu: (db, _) => _abgeschlossen2025(db),
+      );
+      await _settle(tester, find.text('Löschen'));
+      List<String> baender() => [
+            for (final b in tester.widgetList<Hinweisband>(find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(Hinweisband),
+            )))
+              b.text,
+          ];
+      expect(baender(), [_satz2025, 'Der Steuerbeleg bleibt und zählt weiter.']);
+      await _settle(tester, find.byType(CheckboxListTile));
+      expect(baender(), [_satz2025]);
+      await _settle(tester, find.text('Löschen').last);
+      expect(await _gespeichert(tester, db), isEmpty);
+      expect(await belege(tester, db), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert das Löschen, bleiben Buchung und Beleg verbunden', (tester) async {
+      final (db, id) = await oeffne(tester, mitBeleg: true);
+      await tester.runAsync(() => db.customStatement(
+            'CREATE TRIGGER sperre BEFORE DELETE ON buchungen '
+            "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END",
+          ));
+      await _settle(tester, find.text('Löschen'));
+      await _settle(tester, find.byType(CheckboxListTile));
+      await _settle(tester, find.text('Löschen').last);
+      expect(find.textContaining('Die Buchung konnte nicht gelöscht werden. ('), findsOneWidget);
+      expect((await belege(tester, db)).single.buchungId, id);
+      expect(_frei<TextButton>(tester, _belegOeffnen), isTrue);
+      await beendeApp(tester);
+    });
+
+    testWidgets('als Umbuchung gespeichert, ist die Verbindung gelöst', (tester) async {
+      final (db, _) = await oeffne(tester, mitBeleg: true);
+      await _typ(tester, 'Umbuchung (Abgang)');
+      await _settle(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      final zeile = (await belege(tester, db)).single;
+      expect((zeile.betrag, zeile.buchungId), (480.0, null));
+      await beendeApp(tester);
+    });
+
+    testWidgets('im kleinsten Fenster passt alles, der Dialog rollt', (tester) async {
+      await oeffne(tester, mitBeleg: true, mehrereKonten: true);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_feld('Betrag'));
+      await gib(tester, 'Betrag', '520');
+      await tester.ensureVisible(find.text(_erstSpeichern));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(_baender(tester).last.$2, contains('bleibt, wie er ist'));
+      await beendeApp(tester);
+    });
+  });
 }
+
+const _handwerker = 'Handwerkerleistungen (Arbeitskosten)';
+
+/// Ein gespeicherter Steuerbeleg, mit [buchung] mit ihr verbunden.
+Future<int> _beleg(
+  AppDatenbank db,
+  DateTime datum,
+  double betrag, {
+  int? buchung,
+  int? steuerjahr,
+}) =>
+    db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+          datum: datum,
+          beschreibung: 'Maler',
+          steuerkategorie: _handwerker,
+          betrag: betrag,
+          steuerjahr: Value(steuerjahr),
+          buchungId: Value(buchung),
+        ));

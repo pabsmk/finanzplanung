@@ -23,6 +23,7 @@ import '../kredite/kredite_anbieter.dart';
 import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
 import '../termine/termine_anbieter.dart';
+import '../termine/titelhinweis.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../widgets/anteilskarte.dart';
 import '../widgets/fokuszeile.dart';
@@ -144,6 +145,7 @@ class DashboardScreen extends ConsumerWidget {
     required this.onKontoimportOeffnen,
     required this.onAusgabenOeffnen,
     required this.onSteuerOeffnen,
+    this.onBewilligungenOeffnen,
   });
 
   /// Wechselt in das Modul, auf das ein Hinweis verweist.
@@ -157,6 +159,10 @@ class DashboardScreen extends ConsumerWidget {
 
   /// Öffnet das Modul „Steuer“ mit diesem Steuerjahr.
   final ValueChanged<int> onSteuerOeffnen;
+
+  /// Öffnet „Zuschüsse“ an der Karte „Bewilligte Leistungen“; ohne öffnet
+  /// [onModulOeffnen] das Modul am Anfang.
+  final VoidCallback? onBewilligungenOeffnen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -181,6 +187,7 @@ class DashboardScreen extends ConsumerWidget {
       onModulOeffnen: onModulOeffnen,
       onAusgabenOeffnen: onAusgabenOeffnen,
       onSteuerOeffnen: onSteuerOeffnen,
+      onBewilligungenOeffnen: onBewilligungenOeffnen,
     );
 
     final kopf = Modulkuerzel(
@@ -578,8 +585,12 @@ class DashboardScreen extends ConsumerWidget {
       if (zuschuesse != null)
         _Hinweis(
           text: 'Zuschüsse: zusätzlich möglich pro Monat',
-          typ: zuschuesse > 0 ? StatusTyp.info : StatusTyp.neutral,
-          status: zuschuesse > 0 ? euro(zuschuesse) : 'nichts',
+          typ: zuschuesse > 0 || daten.zuschuesseNurJahr ? StatusTyp.info : StatusTyp.neutral,
+          status: zuschuesse > 0
+              ? euro(zuschuesse)
+              : daten.zuschuesseNurJahr
+                  ? 'nur als Jahresbetrag'
+                  : 'nichts',
           modul: Modul.zuschuesse,
           gruppe: Hinweisgruppe.lage,
         ),
@@ -935,19 +946,31 @@ class _Hinweiszeile extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     return Fokuszeile(
       onTap: onTap,
-      child: Row(
-        children: [
-          Expanded(
-            child: _Hinweistext(
-              hinweis.text,
-              stil: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+      child: LayoutBuilder(
+        builder: (context, grenzen) => Row(
+          children: [
+            Expanded(
+              child: _Hinweistext(
+                hinweis.text,
+                stil: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+              ),
             ),
-          ),
-          const SizedBox(width: Mass.abstand12),
-          StatusChip(typ: hinweis.typ, text: hinweis.status),
-          const SizedBox(width: Mass.abstand12),
-          const Icon(Icons.chevron_right, size: 20, color: AppFarben.textTertiaer),
-        ],
+            const SizedBox(width: Mass.abstand12),
+            // Ein sehr langer Name im Chip lässt dem Text daneben ein Viertel der Zeile.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: grenzen.maxWidth * 0.75),
+              child: Titelhinweis(
+                titel: hinweis.status,
+                stil: text.labelMedium,
+                // Der Punkt und die Ränder des Chips.
+                platz: (breite) => breite - 32,
+                child: StatusChip(typ: hinweis.typ, text: hinweis.status),
+              ),
+            ),
+            const SizedBox(width: Mass.abstand12),
+            const Icon(Icons.chevron_right, size: 20, color: AppFarben.textTertiaer),
+          ],
+        ),
       ),
     );
   }
@@ -976,6 +999,7 @@ class _Hinweistext extends StatelessWidget {
       if (!gekuerzt) return zeile;
       return Tooltip(
         message: text,
+        excludeFromSemantics: true,
         constraints: const BoxConstraints(maxWidth: 420),
         child: zeile,
       );

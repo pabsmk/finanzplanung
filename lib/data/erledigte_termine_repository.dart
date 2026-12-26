@@ -52,8 +52,9 @@ class ErledigteTermineRepository {
   /// „Frist geprüft“ am Vertrag gesetzt. Hier bliebe die Warnung am Vertrag
   /// stehen, obwohl der Verlauf den Haken zeigt.
   ///
-  /// Einen einmaligen Posten hakt man am Posten ab und die Steuererklärung an
-  /// der Erklärung; dafür wirft dies [ArgumentError], ohne etwas zu schreiben.
+  /// Einen einmaligen Posten hakt man am Posten ab, die Steuererklärung an der
+  /// Erklärung und eine Vorauszahlung an der Rate; dafür wirft dies
+  /// [ArgumentError], ohne etwas zu schreiben.
   Future<int> abhaken({
     required Terminschluessel schluessel,
     required DateTime erledigtAm,
@@ -66,6 +67,7 @@ class ErledigteTermineRepository {
           schluessel.art.name, 'schluessel', 'Einmalige Posten hakt man am Posten ab');
     }
     if (schluessel.art == Terminart.steuererklaerung) throw _anDerErklaerung();
+    if (schluessel.art == Terminart.steuervorauszahlung) throw _anDerRate();
     _pruefeAnlass(schluessel.anlass);
     return _db.transaction(() => _abhaken(
           schluessel,
@@ -107,9 +109,11 @@ class ErledigteTermineRepository {
       });
 
   /// Wie [zuruecknehmen], aber über den Schlüssel. Auch ein ungültiger Anlass
-  /// wirft [ArgumentError], ebenso jeder Schlüssel einer Steuererklärung.
+  /// wirft [ArgumentError], ebenso jeder Schlüssel einer Steuererklärung oder
+  /// einer Vorauszahlung.
   Future<ErledigterTerminZeile?> zuruecknehmenSchluessel(Terminschluessel s) async {
     if (s.art == Terminart.steuererklaerung) throw _anDerErklaerung();
+    if (s.art == Terminart.steuervorauszahlung) throw _anDerRate();
     _pruefeAnlass(s.anlass);
     return _db.transaction(() async {
       final zeile = await finde(s);
@@ -219,6 +223,12 @@ class ErledigteTermineRepository {
   /// Repository der Steuererklärungen.
   static ArgumentError _anDerErklaerung() => ArgumentError.value(Terminart.steuererklaerung.name,
       'schluessel', 'Die Steuererklärung hakt man an der Erklärung ab');
+
+  /// Ob eine Vorauszahlung bezahlt ist, sagt allein ihre Rate. Einen Eintrag
+  /// dieser Art schreibt die App nie; einer von anderswo lässt sich über seine
+  /// Nummer ändern und entfernen.
+  static ArgumentError _anDerRate() => ArgumentError.value(Terminart.steuervorauszahlung.name,
+      'schluessel', 'Eine Vorauszahlung hakt man an der Rate ab');
 
   static void _pruefeAnlass(String anlass) {
     if (!anlassGueltig(anlass)) {

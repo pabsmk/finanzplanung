@@ -542,15 +542,15 @@ void main() {
     tester.view.physicalSize = const Size(1900, 960);
     await tester.pumpAndSettle();
     expect(_inTabelle(lang), findsOneWidget);
-    expect(find.byTooltip(lang), findsNothing);
+    expect(tooltipMit(lang), findsNothing);
 
     tester.view.physicalSize = const Size(1100, 700);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byTooltip(lang), findsOneWidget);
+    expect(tooltipMit(lang), findsOneWidget);
     // Mit einer Notiz bleibt es in der Tabelle bei deren Tooltip.
     expect(
-      find.descendant(of: find.byType(Datentabelle), matching: find.byTooltip(termin)),
+      find.descendant(of: find.byType(Datentabelle), matching: tooltipMit(termin)),
       findsNothing,
     );
     expect(find.byTooltip('Unterlagen im Schrank'), findsOneWidget);
@@ -566,7 +566,7 @@ void main() {
     await _oeffne(tester, _zuZweit);
     final karte = find.widgetWithText(KpiKarte, 'Nächster Termin');
     expect(tester.widget<KpiKarte>(karte).zusatz, titel);
-    final hinweis = find.ancestor(of: karte, matching: find.byTooltip(titel));
+    final hinweis = find.ancestor(of: karte, matching: tooltipMit(titel));
     final zusatz = find.descendant(of: karte, matching: find.text(titel));
     bool gekuerzt() => tester.renderObject<RenderParagraph>(zusatz).didExceedMaxLines;
     for (final (fenster, passt) in [

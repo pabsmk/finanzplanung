@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kontoimport_repository.dart';
@@ -895,5 +896,99 @@ void main() {
   test('die Meldung zum fehlenden Umsatz nennt das andere Konto', () {
     expect(const BewegungFehlt((art: Knotenart.buchung, id: 1)).toString(),
         'Ein Umsatz auf dem anderen Konto ist inzwischen geändert oder gelöscht.');
+  });
+
+  group('Steuerbeleg zu einer gebuchten Bewegung', () {
+    /// Legt einen Beleg mit diesem Verweis an und liefert seine Nummer.
+    Future<int> beleg({String? herkunft, int? buchung, int? zahlung}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2027, 3, 12),
+              beschreibung: 'Malerarbeiten',
+              steuerkategorie: 'Handwerkerleistungen',
+              betrag: 480,
+              herkunft: Value(herkunft),
+              buchungId: Value(buchung),
+              zahlungId: Value(zahlung),
+            ));
+
+    /// Alle Belege nach Nummer.
+    Future<Map<int, SteuerbelegZeile>> belege() async =>
+        {for (final b in await db.select(db.steuerbelege).get()) b.id: b};
+
+    /// Der Beleg [b], wie er ohne Verbindung aussieht: sonst Feld für Feld gleich.
+    SteuerbelegZeile geloest(SteuerbelegZeile b) => b.copyWith(
+          herkunft: const Value(null),
+          buchungId: const Value(null),
+          zahlungId: const Value(null),
+        );
+
+    test('ein Übertrag löst ihn an Zahlung und Buchung, die zur Umbuchung werden', () async {
+      await vertrag('Bausparvertrag');
+      final z = await zahlung('Bausparrate Dezember');
+      final b = await buchung('Visa Ausgleich');
+      final nurGegenkonto = await buchung('Sparrate');
+      final zahlungsbeleg = await beleg(herkunft: belegherkunftZahlung, zahlung: z);
+      final buchungsbeleg = await beleg(herkunft: belegherkunftBuchung, buchung: b);
+      final bleibt = await beleg(herkunft: belegherkunftBuchung, buchung: nurGegenkonto);
+      final vorher = await belege();
+
+      await repo.uebertragSchreiben(
+        schritt([
+          aenderung(Knotenart.zahlung, z, Aenderungsart.zahlungZuUmbuchung, gegenkonto: tagesgeld),
+          aenderung(Knotenart.buchung, b, Aenderungsart.umstellen,
+              typ: buchungstypUmbuchungAbgang,
+              kategorie: buchungskategorieUmbuchung,
+              gegenkonto: visa),
+          aenderung(Knotenart.buchung, nurGegenkonto, Aenderungsart.nurGegenkonto,
+              gegenkonto: tagesgeld),
+        ]),
+        verarbeitetAm: am,
+      );
+
+      expect(await db.select(db.zahlungen).get(), isEmpty);
+      expect(await belege(), {
+        zahlungsbeleg: geloest(vorher[zahlungsbeleg]!),
+        buchungsbeleg: geloest(vorher[buchungsbeleg]!),
+        bleibt: vorher[bleibt]!,
+      });
+    });
+
+    test('scheitert der Übertrag an einer offenen Zeile, bleibt er verbunden', () async {
+      await vertrag('Bausparvertrag');
+      final z = await zahlung('Bausparrate Dezember');
+      await beleg(herkunft: belegherkunftZahlung, zahlung: z);
+      final offen = await zeile('Gutschrift Zinsen', 1.25, konto: tagesgeld);
+      final vorher = await belege();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON importzeilen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.uebertragSchreiben(
+          schritt([
+            aenderung(Knotenart.zahlung, z, Aenderungsart.zahlungZuUmbuchung,
+                gegenkonto: tagesgeld),
+            aenderung(Knotenart.zeile, offen, Aenderungsart.zeileKeinUebertrag),
+          ]),
+          verarbeitetAm: am,
+        ),
+        throwsA(anything),
+      );
+
+      expect((await db.select(db.zahlungen).get()).map((x) => x.id), [z]);
+      expect(await belege(), vorher);
+    });
+
+    test('ein umgehängter gleicher Umsatz behält ihn unverändert', () async {
+      final b = await buchung('Maler', konto: visa);
+      await beleg(herkunft: belegherkunftBuchung, buchung: b);
+      final vorher = await belege();
+      final offen = await zeile('Maler', -50);
+
+      await repo.gleichenUmsatzUmhaengen(
+          importId: offen, eintrag: (art: Knotenart.buchung, id: b), verarbeitetAm: am);
+
+      expect((await lies(b)).kontoId, giro);
+      expect(await belege(), vorher);
+    });
   });
 }

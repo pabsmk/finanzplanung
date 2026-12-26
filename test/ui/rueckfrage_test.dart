@@ -207,4 +207,141 @@ void main() {
         of: find.byType(StatefulBuilder), matching: find.byType(Column)).first;
     expect(tester.widget<Column>(spalte).children.last, isA<CheckboxListTile>());
   });
+
+  group('Zwei Kästchen', () {
+    const belegtext = 'Steuerbeleg vom 12.03.2027 über 480,00 € mit löschen';
+    const belegBleibt = 'Der Steuerbeleg bleibt und zählt weiter.';
+    const belegGeht = 'Der Steuerbeleg fehlt danach in der Schätzung.';
+    Finder kachel(String text) => find.widgetWithText(CheckboxListTile, text);
+
+    testWidgets('stehen mit 16, 8 und 16 untereinander und schalten unabhängig', (tester) async {
+      final erstes = Rueckfragekaestchen(_kaestchentext);
+      final zweites = Rueckfragekaestchen(belegtext, vorgabe: false);
+      final antwort = await _zeige(
+        tester,
+        (c) => rueckfrage(
+          c,
+          titel: 'Buchung löschen?',
+          text: _text,
+          bestaetigen: 'Löschen',
+          hinweise: [
+            const Rueckfragehinweis(StatusTyp.warnung, _gegenseite, nurMitKaestchen: true),
+            Rueckfragehinweis(StatusTyp.info, belegBleibt, nurOhne: zweites),
+            Rueckfragehinweis(StatusTyp.info, belegGeht, nurMit: zweites),
+          ],
+          kaestchen: erstes,
+          zweitesKaestchen: zweites,
+        ),
+      );
+
+      final oben = kachel(_kaestchentext);
+      final unten = kachel(belegtext);
+      expect(_oben(tester, oben) - _unten(tester, find.text(_text)), 16);
+      expect(_oben(tester, unten) - _unten(tester, oben), 8);
+      expect(_oben(tester, _band(_gegenseite)) - _unten(tester, unten), 16);
+      expect(_oben(tester, _band(belegBleibt)) - _unten(tester, _band(_gegenseite)), 8);
+      expect(_band(belegGeht), findsNothing);
+      expect([for (final k in [oben, unten]) tester.widget<CheckboxListTile>(k).value],
+          [true, false]);
+
+      // Das zweite lässt das erste und dessen Band stehen.
+      await tester.tap(unten);
+      await tester.pumpAndSettle();
+      expect((erstes.wert, zweites.wert), (true, true));
+      expect(_band(_gegenseite), findsOneWidget);
+      expect(_band(belegBleibt), findsNothing);
+      expect(_band(belegGeht), findsOneWidget);
+
+      // Und umgekehrt.
+      await tester.tap(oben);
+      await tester.pumpAndSettle();
+      expect((erstes.wert, zweites.wert), (false, true));
+      expect(_band(_gegenseite), findsNothing);
+      expect(_band(belegGeht), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Löschen'));
+      await tester.pumpAndSettle();
+      expect(await antwort, isTrue);
+      expect((erstes.wert, zweites.wert), (false, true));
+    });
+
+    testWidgets('nurMit und nurOhne gelten auch für das erste', (tester) async {
+      final erstes = Rueckfragekaestchen(_kaestchentext);
+      await _zeige(
+        tester,
+        (c) => loeschenBestaetigen(
+          c,
+          'Buchung löschen?',
+          _text,
+          hinweise: [
+            Rueckfragehinweis(StatusTyp.info, belegBleibt, nurMit: erstes),
+            Rueckfragehinweis(StatusTyp.info, _verlauf, nurOhne: erstes),
+          ],
+          kaestchen: erstes,
+          zweitesKaestchen: Rueckfragekaestchen(belegtext, vorgabe: false),
+        ),
+      );
+      expect(_band(belegBleibt), findsOneWidget);
+      expect(_band(_verlauf), findsNothing);
+      await tester.tap(kachel(_kaestchentext));
+      await tester.pumpAndSettle();
+      expect(_band(belegBleibt), findsNothing);
+      expect(_band(_verlauf), findsOneWidget);
+      await _abbrechen(tester);
+    });
+
+    testWidgets('das zweite allein: 16 nach dem Text, und sein Band wechselt', (tester) async {
+      final zweites = Rueckfragekaestchen(belegtext, vorgabe: false);
+      await _zeige(
+        tester,
+        (c) => loeschenBestaetigen(
+          c,
+          'Buchung löschen?',
+          _text,
+          hinweise: [
+            // Ohne erstes Kästchen steht dieses nie, auch nicht mit dem zweiten.
+            const Rueckfragehinweis(StatusTyp.warnung, _gegenseite, nurMitKaestchen: true),
+            Rueckfragehinweis(StatusTyp.info, belegBleibt, nurOhne: zweites),
+          ],
+          zweitesKaestchen: zweites,
+        ),
+      );
+      expect(find.byType(CheckboxListTile), findsOneWidget);
+      expect(_oben(tester, kachel(belegtext)) - _unten(tester, find.text(_text)), 16);
+      expect(_oben(tester, _band(belegBleibt)) - _unten(tester, kachel(belegtext)), 16);
+
+      await tester.tap(kachel(belegtext));
+      await tester.pumpAndSettle();
+      expect(zweites.wert, isTrue);
+      expect(find.byType(Hinweisband), findsNothing);
+      await tester.tap(kachel(belegtext));
+      await tester.pumpAndSettle();
+      expect(zweites.wert, isFalse);
+      expect(_band(belegBleibt), findsOneWidget);
+      await _abbrechen(tester);
+    });
+
+    testWidgets('das zweite allein: Im kleinen Fenster rollt die Rückfrage', (tester) async {
+      tester.view.physicalSize = const Size(600, 260);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _zeige(
+        tester,
+        (c) => loeschenBestaetigen(
+          c,
+          'Buchung löschen?',
+          '$_text $_verlauf $_verlauf $_verlauf',
+          zweitesKaestchen: Rueckfragekaestchen(belegtext, vorgabe: false),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.widget<AlertDialog>(find.byType(AlertDialog)).scrollable, isTrue);
+      await tester.ensureVisible(kachel(belegtext));
+      await tester.pumpAndSettle();
+      await tester.tap(kachel(belegtext));
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(kachel(belegtext)).value, isTrue);
+      await _abbrechen(tester);
+    });
+  });
 }

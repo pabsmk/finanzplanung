@@ -25,6 +25,7 @@ import '../vermoegen/vermoegen_anbieter.dart';
 import '../vermoegen/vermoegen_dialoge.dart';
 import '../widgets/aufzaehlung.dart';
 import '../widgets/dialograhmen.dart';
+import '../widgets/formularpruefung.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
@@ -90,8 +91,11 @@ Widget _betragsfeld(
         helperText: hilfe,
         helperStyle: gesperrt ? _hilfeGesperrt : null,
         // Flutter kürzte längere Hilfetexte sonst auf eine Zeile mit „…“; der
-        // Hinweis „vorläufig“ braucht im schmalen Feld drei Zeilen.
-        helperMaxLines: 3,
+        // Hinweis zu einer Abrechnung mit Zeitraum braucht im schmalen Feld bis zu
+        // vier Zeilen.
+        helperMaxLines: 4,
+        // „Der Wert darf nicht negativ sein“ braucht im schmalen Feld zwei Zeilen.
+        errorMaxLines: 2,
       ),
       validator: gesperrt ? null : (t) => _betragPruefen(t, pflicht: pflicht, negativ: negativ),
       onChanged: onChanged,
@@ -395,7 +399,9 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
 
   Future<void> _abschliessen() async {
     final v = _vorlage;
-    if (v == null || !_formular.currentState!.validate()) return;
+    if (v == null) return;
+    if (_fehler != null) setState(() => _fehler = null);
+    if (!formularGueltig(_formular)) return;
     setState(() {
       _speichert = true;
       _fehler = null;
@@ -418,13 +424,13 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       _anfangssaldo,
       v.kontostandVorbelegung.wert ?? v.plan.kontostandJahresende,
     )!;
+    final Abschlussergebnis ergebnis;
     try {
-      final ergebnis = await ref.read(jahresabschlussRepositoryProvider).jahrAbschliessen(
+      ergebnis = await ref.read(jahresabschlussRepositoryProvider).jahrAbschliessen(
             werte: abschlusszeile(v, eingabe),
             anfangssaldo: anfangssaldo,
             steuerErwartung: v.steuerErwartung,
           );
-      if (mounted) Navigator.of(context).pop(ergebnis);
     } catch (fehler) {
       if (!mounted) return;
       setState(() {
@@ -441,7 +447,10 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
               '(${fehlerKurz(fehler)})',
         };
       });
+      return;
     }
+    // Erst hier: Ein Fehler beim Schließen ist kein gescheiterter Abschluss.
+    if (mounted) schliesseDialog(context, ergebnis);
   }
 
   Dialograhmen _rahmen({required List<Widget> kinder, Dialogaktion? onSpeichern}) =>
@@ -533,7 +542,8 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
             'bevor du abschließt.',
         aktion: 'Anfangssaldo anpassen …',
         // Beim Neuladen ist die Summe noch die alte; ins Feld kommt erst die neue.
-        onAktion: v.laedtNeu
+        // Ein Dialog darüber ginge am Ende des Abschlusses ungespeichert mit zu.
+        onAktion: v.laedtNeu || _speichert
             ? null
             : () => showDialog<void>(
                   context: context,
@@ -565,7 +575,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
           text: 'Den Stand zum 31.12.$j hat die App am ${am == null ? '' : datumText(am)} '
               'selbst festgehalten. Prüfe ihn gegen deine Auszüge, bevor du abschließt.',
           aktion: 'Stand prüfen',
-          onAktion: v.dezemberstand == null
+          onAktion: v.dezemberstand == null || _speichert
               ? null
               : () => showDialog<void>(
                     context: context,
@@ -578,10 +588,12 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
           text: 'Für den 31.12.$j ist kein Stand festgehalten – Vermögen, liquide Mittel und '
               'Sparziele wären die von heute.',
           aktion: 'Stand zum 31.12. festhalten',
-          onAktion: () => showDialog<void>(
-            context: context,
-            builder: (_) => StandDialog(monat: jahresende(j)),
-          ),
+          onAktion: _speichert
+              ? null
+              : () => showDialog<void>(
+                    context: context,
+                    builder: (_) => StandDialog(monat: jahresende(j)),
+                  ),
         );
       case Abschlusswarnung.zeileVorhanden:
         final notiz = v.vorhandeneZeile?.notiz.trim() ?? '';
@@ -765,7 +777,7 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
       text: 'Für die Summe deiner Konten zum 31.12.$_jahr fehlt noch der Anfangsstand bei: '
           '${aufzaehlung([for (final konto in k.ohneStand) konto.name])}.',
       aktion: 'Konten öffnen',
-      onAktion: _kontenOeffnen,
+      onAktion: _speichert ? null : _kontenOeffnen,
     );
   }
 
@@ -933,7 +945,8 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
   /// Ohne [archivsteuer] steht im Feld kein gültiges Jahr – dann scheitert die
   /// Prüfung des Formulars.
   Future<void> _speichern(Archivsteuer? archivsteuer) async {
-    if (!_formular.currentState!.validate() || archivsteuer == null) return;
+    if (_fehler != null) setState(() => _fehler = null);
+    if (!formularGueltig(_formular) || archivsteuer == null) return;
     setState(() {
       _speichert = true;
       _fehler = null;
@@ -973,21 +986,24 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
             bisherigesJahr: bisher?.jahr,
             steuerErwartung: archivsteuer.erwartung,
           );
-      if (mounted) Navigator.of(context).pop();
     } on JahrVergeben {
       if (!mounted) return;
       setState(() {
         _speichert = false;
         _vergeben = jahr;
       });
-      _formular.currentState!.validate();
+      // Der Dialog rollt zum Feld „Jahr“, das den Grund nennt.
+      formularGueltig(_formular);
+      return;
     } catch (fehler) {
       if (!mounted) return;
       setState(() {
         _speichert = false;
         _fehler = 'Das Jahr konnte nicht gespeichert werden. (${fehlerKurz(fehler)})';
       });
+      return;
     }
+    if (mounted) schliesseDialog(context);
   }
 
   /// Das gesperrte Steuerfeld: was heute in der Zeile steht, beim neuen Jahr die
@@ -1031,7 +1047,7 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
         suffixText: '€',
         helperText: hilfe,
         helperStyle: _hilfeGesperrt,
-        helperMaxLines: 3,
+        helperMaxLines: 4,
       ),
     );
   }
@@ -1050,14 +1066,15 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
     });
     try {
       await ref.read(jahresabschlussRepositoryProvider).loescheJahr(jahr);
-      if (mounted) Navigator.of(context).pop();
     } catch (fehler) {
       if (!mounted) return;
       setState(() {
         _speichert = false;
         _fehler = 'Das Jahr konnte nicht gelöscht werden. (${fehlerKurz(fehler)})';
       });
+      return;
     }
+    if (mounted) schliesseDialog(context);
   }
 
   @override
@@ -1110,6 +1127,8 @@ class _JahrDialogState extends ConsumerState<JahrDialog> {
                       : null,
               helperStyle: abgeschlossen || jahrMitBescheid ? _hilfeGesperrt : null,
               helperMaxLines: 2,
+              // „Für … gibt es schon eine Zeile“ braucht im schmalen Feld zwei Zeilen.
+              errorMaxLines: 2,
             ),
             validator: _jahrPruefen,
             // Zu jedem Jahr gehören eigene Bescheide.
@@ -1214,12 +1233,12 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
       await ref
           .read(jahresabschlussRepositoryProvider)
           .ausIstNeuBerechnenMitKonten(_jahr, ist: ist, stand: stand, kontostand: kontostand);
-      if (mounted) Navigator.of(context).pop(true);
     } on StateError {
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) schliesseDialog(context);
       messenger.showSnackBar(SnackBar(
         content: Text('Das Jahr $_jahr steht nicht mehr in der Mehrjahresübersicht.'),
       ));
+      return;
     } catch (fehler) {
       // Die Neuberechnung läuft in einer Transaktion – gescheitert bleibt alles.
       if (mounted) {
@@ -1227,7 +1246,9 @@ class _JahrNeuBerechnenDialogState extends ConsumerState<JahrNeuBerechnenDialog>
             'Das Jahr konnte nicht neu berechnet werden – es wurde nichts geändert. '
             '(${fehlerKurz(fehler)})');
       }
+      return;
     }
+    if (mounted) schliesseDialog(context, true);
   }
 
   Dialograhmen _rahmen(List<Widget> kinder, {Dialogaktion? onSpeichern}) => Dialograhmen(

@@ -100,7 +100,7 @@ class _BaufinanzierungDialogState extends ConsumerState<BaufinanzierungDialog> {
             stressZins: Value(anteil(_stressZins)),
           ),
         );
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   Future<void> _loeschen() async {
@@ -112,7 +112,7 @@ class _BaufinanzierungDialogState extends ConsumerState<BaufinanzierungDialog> {
     );
     if (!bestaetigt) return;
     await ref.read(baufinanzierungRepositoryProvider).loesche();
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   @override

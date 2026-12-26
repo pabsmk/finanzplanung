@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../../core/excel/runden.dart';
 import '../../data/seed/wohngeldtabellen.dart';
 import '../parameter/parametersatz.dart';
+import 'wohngeldregeln.dart';
 
 /// Wohnsituationen (tblWohnform).
 const wohnformMiete = 'Miete';
@@ -47,6 +48,7 @@ class Wohngeld {
 
   /// Rechnet das Wohngeld aus [miete] (Bruttokaltmiete, beim Eigenheim die
   /// Belastung) und [einkommen] (monatliches Gesamteinkommen nach WoGG).
+  /// [regeln] sagt, ob die Obergrenze ab 2027 gilt.
   factory Wohngeld.berechne({
     required int haushaltsmitglieder,
     required String mietenstufe,
@@ -54,6 +56,7 @@ class Wohngeld {
     required double miete,
     required double einkommen,
     required Parametersatz parameter,
+    required Wohngeldregeln regeln,
   }) {
     final n = math.max(1, haushaltsmitglieder);
     final stufe = math.max(0, mietenstufen.indexOf(mietenstufe));
@@ -67,13 +70,14 @@ class Wohngeld {
         weitere * wohngeldHoechstbetraege.last[stufe];
     final klima = bis5.klima! + weitere * parameter.wert('P_WoGKlimaMehr');
     final heizkosten = bis5.heizkosten! + weitere * parameter.wert('P_WoGHeizMehr');
-    final m = math.max(werte.mMin, math.min(miete, hoechstbetrag + klima) + heizkosten);
+    final mVorAnhebung = math.min(miete, hoechstbetrag + klima) + heizkosten;
+    final m = math.max(werte.mMin, mVorAnhebung);
     final y = math.max(werte.yMin, einkommen);
 
     final faktor = parameter.wert('P_WoGFaktor');
     final minimum = parameter.wert('P_WoGMin');
     final ungerundet = faktor * (m - (werte.a + werte.b * m + werte.c * y) * y);
-    final gerundet = round(ungerundet, 0);
+    final gerundet = round(regeln.begrenzt(ungerundet, mVorAnhebung), 0);
     // Bis zu diesem Einkommen ergibt die Formel noch den Mindestbetrag.
     final ab = werte.a + werte.b * m;
     final grenze =
@@ -114,7 +118,8 @@ class Wohngeld {
   /// Höchstbetrag für Miete und Belastung (Anlage 1 WoGG).
   final double hoechstbetrag;
 
-  /// Klimakomponente (§ 12 Abs. 7 WoGG).
+  /// Klimakomponente (bis 2026 § 12 Abs. 7 WoGG, ab 2027 Anlage 1 zu § 12 Abs. 1
+  /// WoGG).
   final double klimakomponente;
 
   /// Entlastung bei den Heizkosten (§ 12 Abs. 6 WoGG).
@@ -131,7 +136,8 @@ class Wohngeld {
   final double b;
   final double c;
 
-  /// `1,15 × (M − (a + b·M + c·Y) · Y)` vor Rundung und Mindestbetrag.
+  /// `1,15 × (M − (a + b·M + c·Y) · Y)` vor Obergrenze, Rundung und
+  /// Mindestbetrag.
   final double ungerundet;
 
   /// Wohngeld pro Monat; 0 unter dem Mindestbetrag (§ 21 WoGG).

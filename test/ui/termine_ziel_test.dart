@@ -17,9 +17,10 @@ void main() {
       Terminquelle.baufinanzierung: Modul.baufinanzierung,
       Terminquelle.rente: Modul.rente,
       Terminquelle.posten: Modul.posten,
+      Terminquelle.zuschuesse: Modul.zuschuesse,
     };
     // Kommt eine Quelle dazu, muss sie hier ihr Ziel bekommen.
-    expect(Terminquelle.values.length, 11);
+    expect(Terminquelle.values.length, 12);
     for (final quelle in Terminquelle.values) {
       expect(ziele.containsKey(quelle), isTrue, reason: quelle.name);
       expect(modulFuer(quelle), ziele[quelle], reason: quelle.name);
@@ -101,5 +102,51 @@ void main() {
       expect(steuerjahrVon(mit(Terminart.steuererklaerung, kennung)), isNull, reason: '$kennung');
     }
     expect(steuerjahrVon(mit(null, '2026')), isNull);
+  });
+
+  test('eine Vorauszahlung nennt ihr Steuerjahr selbst, nie ihre Nummer oder ihren Zahltag', () {
+    final rate = Termineintrag.steuervorauszahlung(
+      vorauszahlungId: 2030,
+      steuerjahr: 2027,
+      bezeichnung: 'Steuervorauszahlung 2027 (275,00 €)',
+      tag: DateTime.utc(2028, 4, 18),
+    );
+    expect(steuerjahrVon(rate), 2027);
+    expect(modulFuer(rate.quelle), Modul.steuer);
+    expect(oeffnetAusgaben(rate), isFalse);
+  });
+
+  test('ein Weiterantrag öffnet die Zuschüsse ohne Steuerjahr', () {
+    final antrag = Termineintrag.weiterantrag(
+      bewilligungId: 2027,
+      bezeichnung: 'Weiterantrag Wohngeld – bewilligt bis 30.06.2027',
+      tag: DateTime.utc(2027, 5, 1),
+      bewilligtBis: DateTime.utc(2027, 6, 30),
+    );
+    expect(steuerjahrVon(antrag), isNull);
+    expect(modulFuer(antrag.quelle), Modul.zuschuesse);
+    expect(oeffnetAusgaben(antrag), isFalse);
+    expect(oeffnetBewilligungen(antrag), isTrue);
+  });
+
+  test('nur ein Weiterantrag öffnet die Karte der bewilligten Leistungen', () {
+    final tag = DateTime.utc(2027, 5, 1);
+    Termineintrag mit(Terminart? art) => Termineintrag(
+          quelle: Terminquelle.zuschuesse,
+          datum: tag,
+          bezeichnung: 'Termin',
+          art: art,
+          kennung: '1',
+          anlasstag: tag,
+        );
+    for (final art in Terminart.values) {
+      expect(
+        oeffnetBewilligungen(mit(art)),
+        art == Terminart.weiterantrag,
+        reason: art.name,
+      );
+    }
+    // Ein anderer Termin der Zuschüsse öffnet das Modul am Anfang.
+    expect(oeffnetBewilligungen(mit(null)), isFalse);
   });
 }

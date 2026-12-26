@@ -374,13 +374,15 @@ void main() {
         final bekannteSchluessel = {
           for (final zeile in vorher['einstellungen']!) zeile['schluessel'],
         };
-        final neueEinstellungen =
-            Einstellung.values.where((e) => !bekannteSchluessel.contains(e.schluessel)).length;
-        expect(neueEinstellungen, 0);
+        final neueEinstellungen = {
+          for (final e in Einstellung.values)
+            if (!bekannteSchluessel.contains(e.schluessel)) e.schluessel,
+        };
+        expect(neueEinstellungen, {'wohngeld_geprueft_ab'});
         for (final tabelle in vorher.entries) {
           final dazu = switch (tabelle.key) {
             'parameterwerte' => parameterErwartet.length,
-            'einstellungen' => neueEinstellungen,
+            'einstellungen' => neueEinstellungen.length,
             _ => 0,
           };
           expect(

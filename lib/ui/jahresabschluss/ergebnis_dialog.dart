@@ -47,12 +47,13 @@ class _ErgebnisDialogState extends ConsumerState<ErgebnisDialog> {
             jahr: widget.blatt.jahr,
             betrag: _keines ? null : zahlAusText(_betrag.text),
           );
-      if (mounted) Navigator.of(context).pop();
     } catch (fehler) {
       if (!mounted) return;
       setState(() => _fehler =
           'Das Ergebnis konnte nicht gespeichert werden. (${fehlerKurz(fehler)})');
+      return;
     }
+    if (mounted) schliesseDialog(context);
   }
 
   @override

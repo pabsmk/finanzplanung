@@ -1419,6 +1419,54 @@ void main() {
     expect(personen.firstWhere((p) => p.id != person1.id).name, 'Person 2');
   });
 
+  test('die Angabe zu Kindern lässt sich setzen und wieder leeren', () async {
+    Future<PersonZeile> person1() =>
+        (db.select(db.personen)..where((p) => p.person.equals('Person 1'))).getSingle();
+    final vorher = await person1();
+    expect(vorher.elterneigenschaft, isNull);
+    // Ein festgehaltenes Jahr mit anderen Angaben als die Person.
+    await db.into(db.steuerhaushalte).insert(SteuerhaushalteCompanion.insert(
+          steuerjahr: const Value(2025),
+          form: 'einzeln',
+          kinder: 2,
+          status1: 'Rentner',
+          status2: 'Arbeitnehmer',
+          kirchensteuer1: !vorher.kirchensteuer,
+          kirchensteuer2: true,
+          herkunft: herkunftBewusst,
+          festgehaltenAm: DateTime.utc(2026, 12, 3),
+        ));
+    final festgehalten = await db.select(db.steuerhaushalte).get();
+
+    for (final wert in [true, false, null]) {
+      await repo.speicherePerson(
+          vorher.id, PersonenCompanion(elterneigenschaft: Value(wert)));
+      // Status, Kirchensteuer und alles Übrige bleiben, wie sie sind.
+      expect(await person1(), vorher.copyWith(elterneigenschaft: Value(wert)));
+      expect(await db.select(db.steuerhaushalte).get(), festgehalten);
+    }
+  });
+
+  test('wer die Angabe zu Kindern nicht nennt, lässt sie stehen', () async {
+    Future<PersonZeile> person1() =>
+        (db.select(db.personen)..where((p) => p.person.equals('Person 1'))).getSingle();
+    final id = (await person1()).id;
+    for (final wert in [true, false]) {
+      await repo.speicherePerson(id, PersonenCompanion(elterneigenschaft: Value(wert)));
+      await repo.speicherePerson(
+        id,
+        PersonenCompanion(
+          name: Value('Markus $wert'),
+          geburtsdatum: Value(DateTime.utc(1972, 8, 20)),
+          status: const Value('Rentner'),
+          kirchensteuer: Value(wert),
+        ),
+      );
+      final p = await person1();
+      expect((p.name, p.kirchensteuer, p.elterneigenschaft), ('Markus $wert', wert, wert));
+    }
+  });
+
   group('Person mit festgehaltenen Steuerjahren', () {
     const bisher = Jahresangaben(
       form: Steuerform.zusammen,

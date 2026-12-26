@@ -12,6 +12,7 @@ import '../haushaltsbuch/konten_anbieter.dart' show kontenProvider, kontoabgleic
 import '../widgets/aufzaehlung.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
+import '../widgets/formularpruefung.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
@@ -79,7 +80,8 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
   void _neuZeichnen() => setState(() {});
 
   Future<void> _speichern() async {
-    if (!_formular.currentState!.validate()) return;
+    if (_fehler != null) setState(() => _fehler = null);
+    if (!formularGueltig(_formular)) return;
     final bezahltAm = _bezahltAm.datum(ref);
     // Ohne „Bezahlt am“ ist nach der Prüfung auch der Betrag leer: Der Haken
     // fällt weg. Ginge dabei ein abweichender Betrag verloren, wird gefragt;
@@ -138,8 +140,22 @@ class _AbrechnungDialogState extends ConsumerState<AbrechnungDialog> {
       '„${abrechnung.name}“ wird gelöscht und zählt dann nicht mehr im Plan. '
           'Soll er nur vorübergehend nicht zählen, stelle „Im Plan berücksichtigen“ auf Nein.',
     );
-    if (!bestaetigt) return;
-    await ref.read(abrechnungenRepositoryProvider).loeschen(abrechnung.id);
+    if (!bestaetigt || !mounted) return;
+    setState(() {
+      _speichert = true;
+      _fehler = null;
+    });
+    try {
+      await ref.read(abrechnungenRepositoryProvider).loeschen(abrechnung.id);
+    } catch (fehler) {
+      if (!mounted) return;
+      setState(() {
+        _speichert = false;
+        _fehler = 'Der einmalige Posten ließ sich nicht löschen. (${fehlerKurz(fehler)})';
+      });
+      postenfehlerInsBild(_fehlerstelle);
+      return;
+    }
     if (mounted) Navigator.of(context).pop();
   }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
@@ -833,6 +835,243 @@ void main() {
       final einnahme = (await repo.beobachte(Postenart.einnahme).first).single;
       expect((einnahme.bezeichnung, einnahme.betrag, einnahme.zielkontoId), ('Gehalt', 4000, null));
       expect(await db.select(db.ausgaben).get(), isEmpty);
+    });
+  });
+
+  group('Verweise von Vorauszahlungen und bewilligten Leistungen', () {
+    Future<void> posten(Postenart art, String name, {DateTime? beginn, DateTime? ende}) =>
+        repo.speichern(Posten(
+          art: art,
+          bezeichnung: name,
+          kategorie: art == Postenart.einnahme ? 'Kindergeld & Zuschüsse' : 'Steuern',
+          kostenart: art == Postenart.einnahme ? null : 'Fix',
+          betrag: 275,
+          intervall: 'vierteljährlich',
+          beginn: beginn,
+          ende: ende,
+        ));
+
+    /// Drei Glieder einer geteilten Reihe (ids 1 bis 3) und ein Posten daneben
+    /// (id 4) – bei Einnahmen und Ausgaben gleich, damit die Nummern beider
+    /// Seiten übereinstimmen.
+    Future<void> reihen() async {
+      for (final art in Postenart.values) {
+        await posten(art, 'Reihe', beginn: DateTime.utc(2026), ende: DateTime.utc(2026, 6, 30));
+        await posten(art, 'Reihe',
+            beginn: DateTime.utc(2026, 7), ende: DateTime.utc(2026, 12, 31));
+        await posten(art, 'Reihe', beginn: DateTime.utc(2027));
+        await posten(art, 'Daneben');
+      }
+    }
+
+    Future<void> rate(int? ausgabe) =>
+        db.into(db.steuervorauszahlungen).insert(SteuervorauszahlungenCompanion.insert(
+              steuerjahr: 2027,
+              person: 'Person 2',
+              faelligAm: DateTime.utc(2027, 3, 10),
+              einkommensteuer: const Value(250),
+              soli: const Value(10),
+              kirchensteuer: const Value(15),
+              bezahltAm: Value(DateTime.utc(2027, 3, 9)),
+              ausgabeId: Value(ausgabe),
+              notiz: const Value('Bescheid'),
+            ));
+
+    Future<void> bewilligung(int? einnahme) =>
+        db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+              art: 'wohngeld',
+              von: Value(DateTime.utc(2027)),
+              bis: Value(DateTime.utc(2027, 6, 30)),
+              betragMonat: const Value(301),
+              beantragtAm: Value(DateTime.utc(2026, 11, 2)),
+              bescheidVom: Value(DateTime.utc(2026, 12, 10)),
+              einnahmeId: Value(einnahme),
+              notiz: const Value('Az. 1'),
+            ));
+
+    Future<List<SteuervorauszahlungZeile>> raten() => (db.select(db.steuervorauszahlungen)
+          ..orderBy([(r) => OrderingTerm(expression: r.id)]))
+        .get();
+    Future<List<BewilligungZeile>> bewilligungen() => (db.select(db.bewilligungen)
+          ..orderBy([(b) => OrderingTerm(expression: b.id)]))
+        .get();
+
+    Posten nr(Postenart art, int id) => Posten(
+          id: id,
+          art: art,
+          bezeichnung: 'Reihe',
+          kategorie: '',
+          betrag: 275,
+          intervall: 'vierteljährlich',
+        );
+
+    setUp(() async {
+      await reihen();
+      for (final ziel in [2, 3, 3, 4, null]) {
+        await rate(ziel);
+        await bewilligung(ziel);
+      }
+    });
+
+    test('gezählt wird je Art, wie viele auf den Posten zeigen', () async {
+      // Eine Rate mehr als Bewilligungen: So fiele eine vertauschte Seite auf.
+      await rate(4);
+      for (final (id, ausgabe, einnahme) in [
+        (1, 0, 0),
+        (2, 1, 1),
+        (3, 2, 2),
+        (4, 2, 1),
+        (9, 0, 0),
+      ]) {
+        expect(await repo.anzahlVerweise(Postenart.ausgabe, id), ausgabe, reason: '$id');
+        expect(await repo.anzahlVerweise(Postenart.einnahme, id), einnahme, reason: '$id');
+      }
+    });
+
+    test('Löschen einer Ausgabe leert den Verweis ihrer Raten, sonst ändert sich nichts',
+        () async {
+      final ratenVorher = await raten();
+      final bewilligungenVorher = await bewilligungen();
+
+      await repo.loeschen(nr(Postenart.ausgabe, 3));
+
+      expect([for (final a in await db.select(db.ausgaben).get()) a.id], [1, 2, 4]);
+      expect(await raten(), [
+        for (final r in ratenVorher)
+          r.ausgabeId == 3 ? r.copyWith(ausgabeId: const Value(null)) : r,
+      ]);
+      expect([for (final r in await raten()) r.ausgabeId], [2, null, null, 4, null]);
+      expect(await bewilligungen(), bewilligungenVorher);
+    });
+
+    test('Löschen einer Einnahme leert den Verweis ihrer Bewilligungen, sonst ändert sich nichts',
+        () async {
+      final ratenVorher = await raten();
+      final bewilligungenVorher = await bewilligungen();
+
+      await repo.loeschen(nr(Postenart.einnahme, 3));
+
+      expect([for (final e in await db.select(db.einnahmen).get()) e.id], [1, 2, 4]);
+      expect(await bewilligungen(), [
+        for (final b in bewilligungenVorher)
+          b.einnahmeId == 3 ? b.copyWith(einnahmeId: const Value(null)) : b,
+      ]);
+      expect([for (final b in await bewilligungen()) b.einnahmeId], [2, null, null, 4, null]);
+      expect(await raten(), ratenVorher);
+    });
+
+    test('scheitert das Löschen, bleiben die Verweise', () async {
+      final ratenVorher = await raten();
+      final bewilligungenVorher = await bewilligungen();
+      for (final tabelle in ['ausgaben', 'einnahmen']) {
+        await db.customStatement('CREATE TRIGGER stoerung_$tabelle BEFORE DELETE ON $tabelle '
+            "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+      }
+
+      for (final art in Postenart.values) {
+        await expectLater(
+          repo.loeschen(nr(art, 3)),
+          throwsA(predicate((e) => '$e'.contains('gestört'))),
+        );
+        // Ebenso, wenn das Zusammenführen mittendrin scheitert.
+        await expectLater(
+          repo.zusammenfuehren(art, [1, 2, 3]),
+          throwsA(predicate((e) => '$e'.contains('gestört'))),
+        );
+      }
+      expect(await raten(), ratenVorher);
+      expect(await bewilligungen(), bewilligungenVorher);
+    });
+
+    test('Zusammenführen von Ausgaben setzt die Raten der übrigen Glieder auf das erste',
+        () async {
+      await rate(1);
+      final bewilligungenVorher = await bewilligungen();
+      final ratenVorher = await raten();
+
+      expect(await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]), 2);
+
+      expect([for (final r in await raten()) r.ausgabeId], [1, 1, 1, 4, null, 1]);
+      expect(await raten(), [
+        for (final r in ratenVorher)
+          r.ausgabeId == 2 || r.ausgabeId == 3 ? r.copyWith(ausgabeId: const Value(1)) : r,
+      ]);
+      expect(await bewilligungen(), bewilligungenVorher);
+    });
+
+    test('Zusammenführen von Einnahmen setzt die Bewilligungen der übrigen Glieder auf das erste',
+        () async {
+      await bewilligung(1);
+      final ratenVorher = await raten();
+      final bewilligungenVorher = await bewilligungen();
+
+      expect(await repo.zusammenfuehren(Postenart.einnahme, [1, 2, 3]), 2);
+
+      expect([for (final b in await bewilligungen()) b.einnahmeId], [1, 1, 1, 4, null, 1]);
+      expect(await bewilligungen(), [
+        for (final b in bewilligungenVorher)
+          b.einnahmeId == 2 || b.einnahmeId == 3 ? b.copyWith(einnahmeId: const Value(1)) : b,
+      ]);
+      expect(await raten(), ratenVorher);
+    });
+
+    test('ist es keine Kette mehr, bleibt jeder Verweis', () async {
+      final ratenVorher = await raten();
+      final bewilligungenVorher = await bewilligungen();
+      for (final art in Postenart.values) {
+        await expectLater(
+          repo.zusammenfuehren(art, [1, 3, 2]),
+          throwsA(isA<PostenketteGeaendert>()),
+        );
+      }
+      expect(await raten(), ratenVorher);
+      expect(await bewilligungen(), bewilligungenVorher);
+    });
+
+    test('ein Verweis ins Leere bleibt stehen und trifft keinen neuen Posten', () async {
+      // Der Posten 4 verschwindet, ohne dass jemand den Verweis leert.
+      await (db.delete(db.ausgaben)..where((a) => a.id.equals(4))).go();
+      await (db.delete(db.einnahmen)..where((e) => e.id.equals(4))).go();
+
+      for (final art in Postenart.values) {
+        await posten(art, 'Neu');
+        await repo.loeschen(nr(art, 1));
+        expect(await repo.anzahlVerweise(art, 4), 1, reason: '$art');
+      }
+      expect([for (final a in await db.select(db.ausgaben).get()) a.id], [2, 3, 5]);
+      expect([for (final e in await db.select(db.einnahmen).get()) e.id], [2, 3, 5]);
+      expect([for (final r in await raten()) r.ausgabeId], [2, 3, 3, 4, null]);
+      expect([for (final b in await bewilligungen()) b.einnahmeId], [2, 3, 3, 4, null]);
+    });
+
+    test('Löschen und Zusammenführen melden sich an den Strömen der Raten und Bewilligungen',
+        () async {
+      final ausRaten = StreamIterator(db.select(db.steuervorauszahlungen).watch());
+      final ausBewilligungen = StreamIterator(db.select(db.bewilligungen).watch());
+      addTearDown(ausRaten.cancel);
+      addTearDown(ausBewilligungen.cancel);
+      Future<List<int?>> naechsteRaten() async {
+        expect(await ausRaten.moveNext().timeout(const Duration(seconds: 10)), isTrue);
+        return [for (final r in ausRaten.current) r.ausgabeId];
+      }
+
+      Future<List<int?>> naechsteBewilligungen() async {
+        expect(await ausBewilligungen.moveNext().timeout(const Duration(seconds: 10)), isTrue);
+        return [for (final b in ausBewilligungen.current) b.einnahmeId];
+      }
+
+      expect(await naechsteRaten(), [2, 3, 3, 4, null]);
+      expect(await naechsteBewilligungen(), [2, 3, 3, 4, null]);
+
+      await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]);
+      expect(await naechsteRaten(), [1, 1, 1, 4, null]);
+      await repo.loeschen(nr(Postenart.ausgabe, 1));
+      expect(await naechsteRaten(), [null, null, null, 4, null]);
+
+      await repo.zusammenfuehren(Postenart.einnahme, [1, 2, 3]);
+      expect(await naechsteBewilligungen(), [1, 1, 1, 4, null]);
+      await repo.loeschen(nr(Postenart.einnahme, 1));
+      expect(await naechsteBewilligungen(), [null, null, null, 4, null]);
     });
   });
 }

@@ -148,6 +148,7 @@ class DashboardDaten {
     required this.leer,
     this.abgelaufeneFristen = const [],
     this.bescheide = const {},
+    this.zuschuesseNurJahr = false,
   });
 
   final Jahresplan plan;
@@ -198,8 +199,12 @@ class DashboardDaten {
   final Rentenplanung? rente;
 
   /// Was an Zuschüssen pro Monat zusätzlich möglich ist; `null`, solange kein
-  /// Einkommen erfasst ist.
+  /// Einkommen erfasst ist oder sich die Bewilligungen nicht lesen lassen.
   final double? zuschuesse;
+
+  /// Ob im Monat nichts, aber mindestens eine Leistung mit einem Betrag im Jahr
+  /// möglich ist.
+  final bool zuschuesseNurJahr;
 
   /// Monatlicher Saldo im schwächsten Szenario; `null`, solange der
   /// Jahresplan weder Einnahmen noch Ausgaben enthält.
@@ -269,7 +274,13 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
       steuerjahr == null ? null : ref.watch(erklaerungsjahrProvider(steuerjahr)).value;
   final offeneErklaerungen = ref.watch(offeneErklaerungenProvider).value?.offen;
   final rente = ref.watch(rentenuebersichtProvider).value?.planung;
-  final zuschuesse = ref.watch(zuschussuebersichtProvider).value?.pruefung;
+  final zuschussuebersicht = ref.watch(zuschussuebersichtProvider).value;
+  // Ohne Einkommen oder ohne die Bewilligungen sagt die Prüfung hier nichts aus.
+  final zuschuesse = zuschussuebersicht != null &&
+          zuschussuebersicht.pruefung.hatEinkommen &&
+          !zuschussuebersicht.bewilligungenUnlesbar
+      ? zuschussuebersicht.pruefung
+      : null;
   final szenarien = ref.watch(szenarienuebersichtProvider).value;
   final versicherungen = ref.watch(versicherungsuebersichtProvider).value;
   final importOhneKategorie = ref.watch(importOhneKategorieProvider);
@@ -361,8 +372,10 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
         baufinanzierung.requireValue?.darlehen.aktiv ?? false ? baufinanzierung.requireValue : null,
     steuer: steuer == null ? null : _steuerzeile(steuer),
     rente: rente != null && rente.wunscheinkommen > 0 ? rente : null,
-    zuschuesse:
-        zuschuesse != null && zuschuesse.hatEinkommen ? zuschuesse.zusaetzlichMoeglich : null,
+    zuschuesse: zuschuesse?.zusaetzlichMoeglich,
+    zuschuesseNurJahr: zuschuesse != null &&
+        zuschuesse.zusaetzlichMoeglich == 0 &&
+        zuschuesse.jahresleistungen.isNotEmpty,
     szenario:
         szenarien == null || szenarien.ohnePlan ? null : szenarien.rechnung.schwaechstes.saldo,
     versicherungenFehlend: versicherungen == null ||

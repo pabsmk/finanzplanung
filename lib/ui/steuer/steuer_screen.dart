@@ -13,14 +13,17 @@ import '../../domain/steuer/erklaerung.dart';
 import '../../domain/steuer/erklaerungsschaetzung.dart';
 import '../../domain/steuer/steuerbelege.dart';
 import '../../domain/steuer/steuerschaetzung.dart';
+import '../../domain/steuer/vorauszahlungen.dart';
 import '../design/tokens.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../shell/modulkuerzel.dart';
+import '../termine/titelhinweis.dart';
 import '../widgets/aufzaehlung.dart';
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/kennzahlkarte.dart';
+import '../widgets/listenausgabe.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/personentabelle.dart';
 import '../widgets/planjahrfehler.dart';
@@ -30,10 +33,13 @@ import '../widgets/tabellenkopf.dart';
 import '../widgets/wertetabelle.dart';
 import '../widgets/zeitraumwahl.dart';
 import '../zaehler/nebenkosten_anbieter.dart' show paragraf35aStandProvider;
+import 'belegausgabe.dart';
 import 'erklaerungen_anbieter.dart';
 import 'erklaerungskarte.dart';
 import 'steuer_anbieter.dart';
 import 'steuer_dialoge.dart';
+import 'vorauszahlungen_anbieter.dart';
+import 'vorauszahlungskarte.dart';
 
 const _untertitel = 'Grobe Schätzung aus Lohnsteuerbescheinigung, Renten und Belegen – '
     'ersetzt keine Steuerberatung.';
@@ -102,6 +108,21 @@ String _aenderung(Rentenbetraege vorher, Rentenbetraege neu) {
   ];
   return teile.isEmpty ? 'unverändert' : teile.join(' · ');
 }
+
+/// Der Zusatz der Kennzahl „Steuer gesamt“. Als „gezahlt“ steht dort nur, was
+/// geleistet ist; noch geplante Vorauszahlungen stehen daneben.
+String gezahltZusatz(Steuerschaetzung s) {
+  final geplant = s.vorauszahlungenGeplant;
+  if (geplant == 0) return 'bereits gezahlt ${euro(s.bereitsGezahlt)}';
+  return 'gezahlt ${euro(summeAufCent([s.bereitsGezahlt, -geplant]))}, geplant ${euro(geplant)}';
+}
+
+/// Die Kirchensteuer aus Vorauszahlungen, die im Haushalt als Sonderausgabe
+/// zählt, auf den Cent.
+Kirchensteueranteil _kirchensteuerAusRaten(Steuerschaetzung s) => (
+      gezahlt: summeAufCent([s.summe((p) => p.kirchensteuerAusRaten.gezahlt)]),
+      geplant: summeAufCent([s.summe((p) => p.kirchensteuerAusRaten.geplant)]),
+    );
 
 /// Baut die Zeilen der Steuertabellen aus einer Schätzung.
 class _Zeilen {
@@ -355,11 +376,12 @@ class _Zeilen {
         _jeErklaerung('Steuer gesamt', (e) => e.steuerGesamt, summe: true),
         _jeErklaerung(
           'Bereits gezahlt (Lohnsteuer, Soli, Kirchensteuer)',
-          (e) => e.bereitsGezahlt,
+          (e) => e.lohnabzug,
           hinweis: _vorlaeufig.isEmpty
               ? 'laut Lohnsteuerbescheinigung'
               : 'vorläufig – Lohnsteuerbescheinigung ${u.steuerjahr} fehlt noch',
         ),
+        if (s.erklaerungen.any((e) => !e.vorauszahlungen.leer)) ..._vorauszahlungen,
         _jeErklaerung(
           'Ergebnis Einkommensteuer',
           (e) => e.ergebnisEinkommensteuer,
@@ -380,6 +402,24 @@ class _Zeilen {
         ),
         _durchschnittssteuersatz,
       ];
+
+  /// Die angerechneten Raten und was damit gezahlt ist. Solange noch geplante
+  /// dabei sind, sagt es auch die Zwischensumme.
+  List<Personenzeile> get _vorauszahlungen {
+    final geplant = s.vorauszahlungenGeplant;
+    return [
+      _jeErklaerung(
+        'Vorauszahlungen',
+        (e) => e.vorauszahlungen.summe,
+        hinweis: geplant == 0 ? 'als bezahlt eingetragen' : 'davon ${euro(geplant)} geplant',
+      ),
+      _jeErklaerung(
+        geplant == 0 ? 'Bereits gezahlt gesamt' : 'Gezahlt und geplant gesamt',
+        (e) => e.bereitsGezahlt,
+        summe: true,
+      ),
+    ];
+  }
 
   /// Satz und Höchstbetrag je Topf. Gilt für Handwerker ein eigener Satz, steht er
   /// dabei; sonst gilt der eine für beide.
@@ -695,12 +735,31 @@ class _Zeilen {
         _betraege(
           'Kranken-, Pflege- und sonstige Vorsorge abziehbar',
           (p) => p.vorsorgeAbziehbar,
+          hinweis: u.pflegebeitragAngenommen
+              ? 'Pflegebeitrag für Kinderlose angenommen – Angabe unter '
+                  '„Einstellungen › Personen“'
+              : '',
           summe: true,
         ),
       ];
 
+  /// Wie viel der gezahlten Kirchensteuer aus Vorauszahlungen kommt, und was
+  /// davon noch offen ist.
+  String get _hinweisKirchensteuer {
+    final (:gezahlt, :geplant) = _kirchensteuerAusRaten(s);
+    final gesamt = summeAufCent([gezahlt, geplant]);
+    if (gesamt == 0) return '';
+    final offen =
+        geplant == 0 ? '' : ', ${euro(geplant)} noch nicht gezahlt – eine Annahme der App';
+    return 'davon ${euro(gesamt)} aus Vorauszahlungen$offen';
+  }
+
   List<Personenzeile> get weitereSonderausgaben => [
-        _betraege('Gezahlte Kirchensteuer', (p) => p.kirchensteuerGezahlt),
+        _betraege(
+          'Gezahlte Kirchensteuer',
+          (p) => p.kirchensteuerGezahlt,
+          hinweis: _hinweisKirchensteuer,
+        ),
         _betraege('Spenden und Mitgliedsbeiträge', (p) => p.spenden),
         _betraege(
           'Kinderbetreuung',
@@ -756,7 +815,10 @@ enum Hinweisziel {
 
   /// Betrifft es beide, führt der Knopf in den Bereich statt in einen Dialog.
   lohnBeide('Lohn eintragen …'),
-  belege('Zu den Belegen');
+  belege('Zu den Belegen'),
+
+  /// Die Belege aller Personen zur Kirchensteuer.
+  kirchensteuerbelege('Zu den Belegen');
 
   const Hinweisziel(this.knopf);
   final String knopf;
@@ -785,6 +847,8 @@ List<Steuerhinweis> steuerhinweise(Steueruebersicht u) {
   final ohneLohn = wer(u.lohnFehlt);
   final vorlaeufig = wer(u.lohnVorlaeufig);
   final verfallend = u.schaetzung.verfallend;
+  final raten = u.schaetzung.raten;
+  final geplant = u.schaetzung.vorauszahlungenGeplant;
 
   return [
     (
@@ -824,8 +888,9 @@ List<Steuerhinweis> steuerhinweise(Steueruebersicht u) {
         text: [
           'Für ${aufzaehlung([for (final p in ohneLohn) name(p)])} fehlt der Arbeitslohn $jahr.',
           if (verfallend != null && ohneLohn.contains(verfallend.person))
-            'Bis dahin zählt die Hälfte von ${name(verfallend.person)} an den gemeinsamen '
-                'Beträgen nicht mit.',
+            // Vorauszahlungen teilt die App nach der Restschuld, nicht je zur Hälfte.
+            'Bis dahin zählt ${verfallend.vorauszahlungen == 0 ? 'die Hälfte' : 'der Anteil'} '
+                'von ${name(verfallend.person)} an den gemeinsamen Beträgen nicht mit.',
         ].join(' '),
         ziel: lohnziel(ohneLohn),
       ),
@@ -839,19 +904,111 @@ List<Steuerhinweis> steuerhinweise(Steueruebersicht u) {
       ),
     // Fehlt der Lohn, kommt die Hälfte mit ihm von selbst zurück.
     if (verfallend != null && !ohneLohn.contains(verfallend.person))
-      _verfallendeHaelfte(verfallend, name),
+      _verfallenderTeil(verfallend, name, raten.offeneEigene(verfallend.person)),
     if (u.schaetzung.person2Uebergangen)
       (
         typ: StatusTyp.info,
         text: 'Für ${u.namen.$2} gibt es Angaben, die bei einer Person nicht zählen.',
         ziel: Hinweisziel.haushalt,
       ),
+    if (raten.offenNachJahresende case final offene when offene.isNotEmpty)
+      (
+        typ: StatusTyp.warnung,
+        text: offene.length == 1
+            ? '1 Rate für $jahr${_betragInKlammern(offene)} ist nicht als bezahlt eingetragen '
+                'und zählt nicht mit. Hast du sie gezahlt, trag den Tag ein.'
+            : '${offene.length} Raten für $jahr${_betragInKlammern(offene)} sind nicht als '
+                'bezahlt eingetragen und zählen nicht mit. Hast du sie gezahlt, trag den Tag '
+                'ein.',
+        ziel: null,
+      ),
+    for (final person in Belegperson.values)
+      if (raten.unpassend.where((r) => r.person == person).length case final anzahl
+          when anzahl > 0)
+        (
+          typ: StatusTyp.warnung,
+          text: _unpassendeRaten(
+            anzahl,
+            jahr,
+            von: person == Belegperson.gemeinsam ? null : name(person),
+          ),
+          ziel: Hinweisziel.haushalt,
+        ),
+    if (geplant != 0)
+      (
+        typ: StatusTyp.neutral,
+        text: 'Noch nicht gezahlte Raten sind in der Schätzung als geplant enthalten '
+            '(${euro(geplant)}). Angerechnet wird am Ende nur, was du wirklich gezahlt hast.',
+        ziel: null,
+      ),
+    if (_kirchensteuerDoppelt(u.schaetzung))
+      (
+        typ: StatusTyp.info,
+        text: 'Es gibt auch einen Beleg „Kirchensteuer (zusätzlich gezahlt)“. Prüf, ob er '
+            'dieselbe Zahlung meint.',
+        ziel: Hinweisziel.kirchensteuerbelege,
+      ),
   ];
 }
 
-Steuerhinweis _verfallendeHaelfte(
+/// „ (550,00 €)“: die Summe der [raten]. Leer, wenn der Betrag einer von ihnen
+/// beschädigt ist – die Summe der übrigen wäre falsch.
+String _betragInKlammern(List<Vorauszahlung> raten) =>
+    raten.every((r) => gueltigeBetraege(r.betraege))
+        ? ' (${euro(summeAufCent([for (final r in raten) r.summe]))})'
+        : '';
+
+/// Raten, zu denen die Form des Haushalts nicht passt; ohne [von] gemeinsame.
+String _unpassendeRaten(int anzahl, int jahr, {required String? von}) {
+  final wessen = von == null ? '' : ' von $von';
+  final art = von == null ? 'gemeinsame ' : '';
+  return anzahl == 1
+      ? 'Für $jahr ist eine ${art}Vorauszahlung$wessen eingetragen, zu der die Angaben unter '
+          'Haushalt nicht passen. Sie zählt nicht mit.'
+      : 'Für $jahr sind $anzahl ${art}Vorauszahlungen$wessen eingetragen, zu denen die Angaben '
+          'unter Haushalt nicht passen. Sie zählen nicht mit.';
+}
+
+/// Ob Kirchensteuer sowohl aus Vorauszahlungen als auch aus einem Beleg zählt.
+bool _kirchensteuerDoppelt(Steuerschaetzung s) {
+  final (:gezahlt, :geplant) = _kirchensteuerAusRaten(s);
+  return summeAufCent([gezahlt, geplant]) != 0 &&
+      s.belege.belege.any((b) => b.bereich == Steuerbereich.kirchensteuer && b.absetzbar > 0);
+}
+
+/// Das Band zu offenen Raten vergangener Steuerjahre, die gerade nicht gewählt
+/// sind; `jahr` ist das älteste davon. `null`, wenn es keine gibt. Auch Raten,
+/// die nicht zum Haushalt passen, zählen: Gezahlt sind sie trotzdem nicht.
+({int jahr, String text})? offeneRatenAndererJahre(
+  List<Vorauszahlungslage> lagen, {
+  required int angezeigt,
+  required DateTime stichtag,
+}) {
+  final offene = [
+    for (final Vorauszahlungslage(:rate) in lagen)
+      if (rate.steuerjahr < stichtag.year && rate.steuerjahr != angezeigt && rate.offenMitBetrag)
+        rate,
+  ];
+  if (offene.isEmpty) return null;
+  final jahre = {for (final r in offene) r.steuerjahr}.toList()..sort();
+  final fuer = 'Für ${aufzaehlung([for (final jahr in jahre) '$jahr'])}';
+  final betrag = _betragInKlammern(offene);
+  return (
+    jahr: jahre.first,
+    text: offene.length == 1
+        ? '$fuer ist noch 1 Rate$betrag nicht als bezahlt eingetragen. Sie zählt dort nicht mit.'
+        : '$fuer sind noch ${offene.length} Raten$betrag nicht als bezahlt eingetragen. Sie '
+            'zählen dort nicht mit.',
+  );
+}
+
+/// Was wegfällt, weil die Erklärung einer Person nicht zählt. Mit
+/// [offeneEigene] liegt es an ihren eigenen Raten, die nicht als bezahlt
+/// eingetragen sind.
+Steuerhinweis _verfallenderTeil(
   VerfallendeBetraege v,
   String Function(Belegperson person) name,
+  int offeneEigene,
 ) {
   final person = name(v.person);
   final andere =
@@ -859,11 +1016,25 @@ Steuerhinweis _verfallendeHaelfte(
   final kapital = 'die Hälfte der Kapitalerträge (${euro(v.kapitalertraege)}, einbehalten '
       '${euro(v.kapitalertragsteuer)})';
   final mitKapital = v.kapitalertraege != 0 || v.kapitalertragsteuer != 0;
-  final anfang = 'Für $person ist nichts Eigenes eingetragen.';
+  final anteil = 'der Anteil an den gemeinsamen Vorauszahlungen (${euro(v.vorauszahlungen)})';
+  final anfang = '${nichtsEigenes(person, offeneRaten: offeneEigene)}.';
+  final auchRaten = 'Auch $anteil zählt nicht mit.';
+  if (v.belege == 0 && !mitKapital) {
+    return (
+      typ: StatusTyp.warnung,
+      text: '$anfang Darum zählt $anteil nicht mit.',
+      // Ist die eigene Rate bezahlt, zählt der Anteil von selbst wieder.
+      ziel: offeneEigene == 0 ? Hinweisziel.haushalt : null,
+    );
+  }
   if (v.belege == 0) {
     return (
       typ: StatusTyp.warnung,
-      text: '$anfang Darum zählt $kapital nicht mit.',
+      text: [
+        anfang,
+        'Darum zählt $kapital nicht mit.',
+        if (v.vorauszahlungen != 0) auchRaten,
+      ].join(' '),
       ziel: Hinweisziel.haushalt,
     );
   }
@@ -875,6 +1046,7 @@ Steuerhinweis _verfallendeHaelfte(
       'Hat $andere sie allein bezahlt, ordne die Belege $andere zu.',
       if (mitKapital)
         'Auch $kapital fehlt; eigene Beträge trägst du unter „Haushalt ändern“ ein.',
+      if (v.vorauszahlungen != 0) auchRaten,
     ].join(' '),
     ziel: Hinweisziel.belege,
   );
@@ -888,15 +1060,24 @@ final _erzeugteNotiz = RegExp(
   r'^aus der Nebenkostenabrechnung( \d{2}\.\d{2}\.\d{4} – \d{2}\.\d{2}\.\d{4})?$',
 );
 
-/// Die kleine zweite Zeile eines Belegs: seine Notiz, bei einem festgehaltenen
-/// zuerst die Herkunft. Was die App selbst als Notiz eingetragen hat, sagt
-/// dasselbe und steht nicht doppelt da.
-String belegzeile(Steuerbeleg b) {
-  if (b.automatisch || b.herkunft != belegherkunftNebenkosten) return b.notiz;
+/// Die kleine zweite Zeile eines Belegs: seine Notiz, davor die Herkunft, wenn
+/// er festgehalten ist oder zu einer [quelle] gehört, die es noch gibt. Was die
+/// App beim Festhalten selbst als Notiz eingetragen hat, sagt dasselbe und steht
+/// nicht doppelt da.
+String belegzeile(Steuerbeleg b, {Belegquelle? quelle}) {
+  final festgehalten = !b.automatisch && b.herkunft == belegherkunftNebenkosten;
+  final herkunft = festgehalten
+      ? 'aus der Nebenkostenabrechnung festgehalten'
+      : switch (quelle) {
+          Buchungsquelle() => 'aus dem Haushaltsbuch',
+          Zahlungsquelle() => 'aus einer Vertragszahlung',
+          null => null,
+        };
+  if (herkunft == null) return b.notiz;
   final notiz = b.notiz.trim();
   return [
-    'aus der Nebenkostenabrechnung festgehalten',
-    if (notiz.isNotEmpty && !_erzeugteNotiz.hasMatch(notiz)) notiz,
+    herkunft,
+    if (notiz.isNotEmpty && !(festgehalten && _erzeugteNotiz.hasMatch(notiz))) notiz,
   ].join(' · ');
 }
 
@@ -941,7 +1122,13 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
     ref.read(steuerRepositoryProvider).setzeSteuerjahr(jahr);
   }
 
-  Future<void> _belegBearbeiten(Steueruebersicht u, [Steuerbeleg? bisher]) async {
+  /// Öffnet einen Beleg, ohne [bisher] einen neuen. [quelle] ist die Buchung
+  /// oder Zahlung, zu der er gehört.
+  Future<void> _belegBearbeiten(
+    Steueruebersicht u, {
+    Steuerbeleg? bisher,
+    Belegquelle? quelle,
+  }) async {
     if (bisher?.automatisch ?? false) {
       return _melden(
         'Dieser Beleg stammt aus der Nebenkostenabrechnung und wird dort geändert.',
@@ -952,6 +1139,7 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
       context: context,
       builder: (_) => BelegDialog(
         bisher: bisher,
+        quelle: quelle,
         namen: u.namen,
         zweiErklaerungen: u.zweiErklaerungen,
         mitPerson2: !u.ohnePerson2,
@@ -981,10 +1169,7 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
           steuerperson: erste ? u.steuerpersonen.$1 : u.steuerpersonen.$2,
           vorjahr: erste ? u.lohnVorjahr.$1 : u.lohnVorjahr.$2,
           steuerklasseVorjahr:
-              switch (ref.read(steueruebersichtFuerProvider(u.steuerjahr - 1)).value) {
-            final v? => (erste ? v.steuerpersonen.$1 : v.steuerpersonen.$2)?.steuerklasse,
-            null => null,
-          },
+              erste ? u.steuerklassenVorjahr.$1 : u.steuerklassenVorjahr.$2,
           aufSteuerklasse: aufSteuerklasse,
         ),
       );
@@ -1000,15 +1185,21 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
       case Hinweisziel.lohnBeide:
         setState(() => _bereich = _Bereich.arbeitslohn);
       case Hinweisziel.belege:
-        // Ein alter Filter oder Suchtext verdeckte sonst die Belege, um die es geht.
-        setState(() {
-          _bereich = _Bereich.belege;
-          _person = Belegperson.gemeinsam;
-          _ohneNachweis = false;
-          _suche.clear();
-        });
+        _belegeZeigen(person: Belegperson.gemeinsam);
+      case Hinweisziel.kirchensteuerbelege:
+        // Der Beleg kann jeder Person gehören; gefunden wird er an der Kategorie.
+        _belegeZeigen(suche: 'Kirchensteuer');
     }
   }
+
+  /// Wechselt zu den Belegen und setzt alle Filter neu: Ein alter verdeckte
+  /// sonst die Belege, um die es geht.
+  void _belegeZeigen({Belegperson? person, String suche = ''}) => setState(() {
+        _bereich = _Bereich.belege;
+        _person = person;
+        _ohneNachweis = false;
+        _suche.text = suche;
+      });
 
   void _rentenBearbeiten(Steueruebersicht u, {required bool erste}) => showDialog<void>(
         context: context,
@@ -1137,12 +1328,9 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
     }
     if (!uebersicht.hasValue) return const Center(child: CircularProgressIndicator());
 
-    // Die Dialoge lesen diese beiden und die Nebenkosten beim Öffnen. Ein Anbieter, dem niemand
-    // zuhört, nennte dann zuerst einen alten Stand.
-    final jahr = uebersicht.requireValue.steuerjahr;
-    ref
-      ..watch(erklaerungsjahrProvider(jahr))
-      ..watch(steueruebersichtFuerProvider(jahr - 1));
+    // Die Dialoge lesen die Erklärungen des Jahres und die Nebenkosten beim Öffnen. Ein
+    // Anbieter, dem niemand zuhört, nennte dann zuerst einen alten Stand.
+    ref.watch(erklaerungsjahrProvider(uebersicht.requireValue.steuerjahr));
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
@@ -1209,6 +1397,12 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
     final jahr = u.steuerjahr;
     final zeilen = _Zeilen(u);
     final fehlend = s.belege.fehlendeBelege;
+    // Solange die Raten laden, fehlt nur ihr Band.
+    final andereJahre = offeneRatenAndererJahre(
+      ref.watch(vorauszahlungslagenProvider).value ?? const [],
+      angezeigt: jahr,
+      stichtag: ref.watch(stichtagProvider),
+    );
     const abstand = SizedBox(height: Mass.abstand24);
 
     Widget tabelle(
@@ -1271,7 +1465,7 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
                 'Durchschnittssteuersatz '
                     '${prozent(s.durchschnittssteuersatz, nachkommastellen: 1)}',
               ),
-              ('Steuer gesamt', euro(s.steuerGesamt), 'bereits gezahlt ${euro(s.bereitsGezahlt)}'),
+              ('Steuer gesamt', euro(s.steuerGesamt), gezahltZusatz(s)),
               (
                 'Belege $jahr',
                 '${u.belege.length}',
@@ -1307,6 +1501,8 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
         ),
       ),
       abstand,
+      Vorauszahlungskarte(steuerjahr: jahr, namen: u.namen),
+      abstand,
       for (final (i, hinweis) in steuerhinweise(u).indexed) ...[
         if (i > 0) const SizedBox(height: Mass.abstand8),
         Hinweisband(
@@ -1318,6 +1514,15 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
             final ziel? => () => _hinweisFolgen(u, ziel),
             null => null,
           },
+        ),
+      ],
+      if (andereJahre case (jahr: final aeltestes, :final text)) ...[
+        const SizedBox(height: Mass.abstand8),
+        Hinweisband(
+          typ: StatusTyp.warnung,
+          text: text,
+          aktion: 'Zu $aeltestes',
+          onAktion: () => _jahrWaehlen(aeltestes),
         ),
       ],
       abstand,
@@ -1413,6 +1618,11 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
 
   List<Widget> _belege(Steueruebersicht u) {
     final suche = _suche.text.trim().toLowerCase();
+    // Lädt die Verbindung zu Buchungen und Zahlungen oder ist sie nicht lesbar,
+    // steht die Liste ohne diese Herkunft da.
+    final verbindung = ref.watch(belegquellenProvider);
+    final quellen = verbindung.isLoading ? null : verbindung.value;
+    Belegquelle? quelle(Steuerbeleg b) => quellen?.quelleZuBeleg[b.id];
     // Bei einer Person fehlt Person 2 im Filter – außer es gibt noch Belege von
     // ihr, sonst wären sie nur unter „Alle“ zu finden.
     final personen = [
@@ -1425,11 +1635,12 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
         if ((person == null || b.person == person) &&
             (!_ohneNachweis || !b.belegVorhanden) &&
             (suche.isEmpty ||
-                '${b.beschreibung} ${b.kategorie} ${b.notiz} ${belegzeile(b)}'
+                '${b.beschreibung} ${b.kategorie} ${b.notiz} ${belegzeile(b, quelle: quelle(b))}'
                     .toLowerCase()
                     .contains(suche)))
           b,
     ];
+    final gefiltert = person != null || _ohneNachweis || suche.isNotEmpty;
 
     return [
       Wrap(
@@ -1460,14 +1671,32 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
             focusNode: _suchfokus,
             hinweis: 'Beleg oder Kategorie suchen',
             onChanged: (_) => setState(() {}),
+            // Schmaler als sonst, damit die Knöpfe daneben in der Zeile bleiben.
+            breite: 280,
           ),
+          _ausgabe(u, quellen, laedt: verbindung.isLoading),
         ],
       ),
+      if (gefiltert && u.belege.isNotEmpty) ...[
+        const SizedBox(height: Mass.abstand8),
+        Text(
+          '„Als CSV speichern“ und „Kopieren“ nehmen '
+          '${switch (u.belege.length) {
+            1 => 'den einen Beleg',
+            final n => 'alle ${ganzzahlText(n)} Belege',
+          }} für ${u.steuerjahr}.',
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: AppFarben.textSekundaer),
+        ),
+      ],
       const SizedBox(height: Mass.abstand24),
       _Belegtabelle(
         uebersicht: u,
         belege: sichtbar,
-        onTap: (beleg) => _belegBearbeiten(u, beleg),
+        quelle: quelle,
+        onTap: (beleg) => _belegBearbeiten(u, bisher: beleg, quelle: quelle(beleg)),
       ),
       const SizedBox(height: Mass.abstand24),
       Row(
@@ -1493,16 +1722,50 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
       ),
     ];
   }
+
+  /// „Als CSV speichern“ und „Kopieren“ für alle Belege des Jahres, was auch
+  /// immer gefiltert ist. Solange die Verbindung zu Buchungen und Zahlungen
+  /// lädt, wäre die Herkunft falsch; ist sie nicht lesbar, bleibt sie leer.
+  Widget _ausgabe(Steueruebersicht u, Belegquellen? quellen, {required bool laedt}) {
+    final jahr = u.steuerjahr;
+    final leer = u.belege.isEmpty;
+    final gesperrt = leer
+        ? 'Für $jahr gibt es noch keine Belege.'
+        : laedt
+            ? 'Steuerbelege werden geladen …'
+            : null;
+    final einer = u.belege.length == 1;
+    final belege = einer
+        ? 'Der eine Beleg für $jahr'
+        : 'Alle ${ganzzahlText(u.belege.length)} Belege für $jahr';
+    final filter = einer ? '' : ', auch wenn ein Filter gesetzt ist';
+    return Listenausgabe(
+      tabelle: gesperrt == null ? () => belegtabelle(u, quellen) : null,
+      dateiname: belegdateiname(jahr),
+      dialogtitel: 'Steuerbelege speichern',
+      was: (eine: 'Beleg', mehrere: 'Belege'),
+      csvTooltip: gesperrt ?? '$belege$filter. Die Datei ist nicht verschlüsselt.',
+      kopierenTooltip: gesperrt ?? '$belege in die Zwischenablage$filter.',
+    );
+  }
 }
 
 /// Tabelle nach dem Figma-Baustein „Tabelle/Belegzeile“.
 class _Belegtabelle extends StatelessWidget {
-  const _Belegtabelle({required this.uebersicht, required this.belege, required this.onTap});
+  const _Belegtabelle({
+    required this.uebersicht,
+    required this.belege,
+    required this.quelle,
+    required this.onTap,
+  });
 
   final Steueruebersicht uebersicht;
 
   /// Die Belege nach Filter und Suche.
   final List<Steuerbeleg> belege;
+
+  /// Die Buchung oder Zahlung, zu der ein Beleg gehört.
+  final Belegquelle? Function(Steuerbeleg beleg) quelle;
   final ValueChanged<Steuerbeleg> onTap;
 
   @override
@@ -1546,7 +1809,12 @@ class _Belegtabelle extends StatelessWidget {
             b.steuerjahr == b.datum.year ? '' : 'zählt für ${b.steuerjahr}',
             stil: normal,
           ),
-          _Zweizeilen(b.beschreibung, belegzeile(b), stil: betont, untenGanz: true),
+          _Zweizeilen(
+            b.beschreibung,
+            belegzeile(b, quelle: quelle(b)),
+            stil: betont,
+            untenGanz: true,
+          ),
           _Zweizeilen(
             b.kategorie,
             b.bereich == null ? '⚠ Kategorie prüfen' : b.anlage,
@@ -1575,7 +1843,8 @@ class _Belegtabelle extends StatelessWidget {
   }
 }
 
-/// Zelle mit einer Hauptzeile und, falls vorhanden, einer kleinen zweiten.
+/// Zelle mit einer Hauptzeile und, falls vorhanden, einer kleinen zweiten. Eine
+/// gekürzte Hauptzeile steht ganz im Tooltip.
 class _Zweizeilen extends StatelessWidget {
   const _Zweizeilen(
     this.oben,
@@ -1602,8 +1871,15 @@ class _Zweizeilen extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: rechts ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: [
-        Text(oben, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil),
-        if (unten.isNotEmpty) untenGanz ? Tooltip(message: unten, child: zweite) : zweite,
+        Titelhinweis(
+          titel: oben,
+          stil: stil,
+          child: Text(oben, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil),
+        ),
+        if (unten.isNotEmpty)
+          untenGanz
+              ? Tooltip(message: unten, excludeFromSemantics: true, child: zweite)
+              : zweite,
       ],
     );
   }

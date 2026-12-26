@@ -15,6 +15,7 @@ import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/ui/einstellungen/datenpruefung_anbieter.dart';
+import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -323,6 +324,59 @@ Future<AppDatenbank> starteApp(
   ));
   await tester.pumpAndSettle();
   return db;
+}
+
+/// Der Tooltip mit dem Text [text]. Anders als `find.byTooltip` findet das auch
+/// einen, der sich vor Vorlesehilfen verbirgt.
+Finder tooltipMit(String text) =>
+    find.byWidgetPredicate((w) => w is Tooltip && w.message == text);
+
+/// Alles, was Vorlesehilfen als Tooltip bekommen.
+List<String> vorgeleseneTooltips(WidgetTester tester) {
+  final gefunden = <String>[];
+  bool sammle(SemanticsNode knoten) {
+    if (knoten.tooltip.isNotEmpty) gefunden.add(knoten.tooltip);
+    knoten.visitChildren(sammle);
+    return true;
+  }
+
+  sammle(tester.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!);
+  return gefunden;
+}
+
+/// Drückt den Knopf [text] und sammelt, was danach unbehandelt scheitert.
+List<Object> druecke(WidgetTester tester, String text) {
+  final fehler = <Object>[];
+  final knopf = tester.widget<ButtonStyleButton>(
+    find.ancestor(of: find.text(text), matching: find.bySubtype<ButtonStyleButton>()),
+  );
+  runZonedGuarded(() => knopf.onPressed!(), (f, _) => fehler.add(f));
+  return fehler;
+}
+
+/// Legt über alles eine durchsichtige Seite, deren Schließen mit einem Fehler
+/// endet. Schließt ein Dialog darunter nach dem Schreiben auch sie, scheitert
+/// genau das Schließen – und nicht das Schreiben.
+Future<void> legeStoerendeSeiteDarueber(WidgetTester tester) async {
+  final angaben = _Stoerangaben();
+  unawaited(tester.state<NavigatorState>(find.byType(Navigator).first).push(
+        PageRouteBuilder<void>(
+          opaque: false,
+          settings: RouteSettings(arguments: angaben),
+          pageBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
+      ));
+  await tester.pumpAndSettle();
+  angaben.stoert = true;
+}
+
+/// Angaben einer Seite, die der Navigator nach jedem Öffnen und Schließen als
+/// Text liest; das scheitert, sobald [stoert] gilt.
+class _Stoerangaben {
+  bool stoert = false;
+
+  @override
+  String toString() => stoert ? throw StateError('Schließen') : 'Angaben';
 }
 
 /// Baut die App ab und lässt die Aufräum-Timer der Datenbank-Abfragen ablaufen.

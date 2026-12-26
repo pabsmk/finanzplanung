@@ -1,6 +1,7 @@
 // Dialoge des Jahresabschlusses: „Jahr abschließen“, „Jahr bearbeiten“, „Aus
 // dem Ist neu berechnen“ und die Rücknahme.
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/app/anbieter.dart';
@@ -77,6 +78,19 @@ Future<void> _oeffneAbschluss(WidgetTester tester) async {
 Finder get _abschliessen => find.descendant(
       of: find.byType(Dialog),
       matching: find.widgetWithText(FilledButton, 'Jahr abschließen'),
+    );
+
+/// Prüft, dass [ziel] ganz im sichtbaren Teil des Dialogs steht.
+void _erwarteImBild(WidgetTester tester, Finder ziel) {
+  final sichtbar = _sichtbar(tester);
+  final stelle = tester.getRect(ziel);
+  expect(stelle.top, greaterThanOrEqualTo(sichtbar.top));
+  expect(stelle.bottom, lessThanOrEqualTo(sichtbar.bottom));
+}
+
+/// Der Ausschnitt, in dem der Inhalt des Dialogs rollt.
+Rect _sichtbar(WidgetTester tester) => tester.getRect(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(SingleChildScrollView)).first,
     );
 
 Future<JahrZeile?> _zeile(WidgetTester tester, AppDatenbank db, int jahr) async =>
@@ -164,6 +178,48 @@ class _ScheiterndesRepository extends JahresabschlussRepository {
   @override
   Future<Abschlussvorher> abschlussZuruecknehmen({required Steuererwartung steuerErwartung}) =>
       Future.error(Exception('Datei gesperrt'));
+}
+
+/// Schreibt wie das echte Repository und wartet dann, bis [frei] fertig ist.
+class _LangsamesRepository extends JahresabschlussRepository {
+  _LangsamesRepository(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> speichereJahr(
+    JahreCompanion daten, {
+    int? bisherigesJahr,
+    required Steuererwartung steuerErwartung,
+  }) async {
+    await super.speichereJahr(
+      daten,
+      bisherigesJahr: bisherigesJahr,
+      steuerErwartung: steuerErwartung,
+    );
+    await frei.future;
+  }
+
+  @override
+  Future<void> loescheJahr(int jahr) async {
+    await super.loescheJahr(jahr);
+    await frei.future;
+  }
+
+  @override
+  Future<void> ausIstNeuBerechnenMitKonten(
+    int jahr, {
+    required Istjahr ist,
+    VermoegensstandZeile? stand,
+    required Kontostandvorbelegung? kontostand,
+  }) async {
+    // Auch „das Jahr fehlt“ meldet sich erst nach dem Warten.
+    try {
+      await super.ausIstNeuBerechnenMitKonten(jahr, ist: ist, stand: stand, kontostand: kontostand);
+    } finally {
+      await frei.future;
+    }
+  }
 }
 
 final _scheitert = jahresabschlussRepositoryProvider
@@ -591,6 +647,268 @@ void main() {
         await beendeApp(tester);
       });
     }
+
+    testWidgets('scheitert das Schreiben vor der Archivkopie, nennt die Fehlerzeile sie nicht',
+        (tester) async {
+      final db = await starteApp(tester, uhr: _uhr14022027, vorbereiten: (db) async {
+        await _nurPlanjahr(db);
+        await db.customStatement('CREATE TRIGGER sperre BEFORE INSERT ON jahre '
+            "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END");
+      });
+      await _oeffneAbschluss(tester);
+      await _eintragen(tester, 'Notiz', 'bleibt stehen');
+      await _tippe(tester, _abschliessen);
+
+      expect(find.byType(JahrAbschliessenDialog), findsOneWidget);
+      final fehler = find.textContaining(
+        'Der Jahreswechsel konnte nicht gespeichert werden – es wurde nichts geändert. (',
+      );
+      expect(fehler, findsOneWidget);
+      expect(tester.widget<Text>(fehler).data, allOf(contains('gesperrt'), endsWith(')')));
+      expect(find.textContaining('Die Archivkopie konnte nicht angelegt werden'), findsNothing);
+      expect(_text(tester, 'Notiz'), 'bleibt stehen');
+      expect(tester.widget<FilledButton>(_abschliessen).onPressed, isNotNull);
+      expect(await _zeile(tester, db, 2026), isNull);
+      expect(await _einstellung(tester, db, Einstellung.planjahr), '2026');
+      expect(await _einstellung(tester, db, Einstellung.abschlussVorher), '');
+
+      // Schon ein Versuch, der an der Prüfung hängen bleibt, nimmt die Meldung weg.
+      final einnahmen = _text(tester, 'Einnahmen');
+      await _eintragen(tester, 'Einnahmen', '');
+      await _tippe(tester, _abschliessen);
+      expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
+      expect(fehler, findsNothing);
+      await _eintragen(tester, 'Einnahmen', einnahmen);
+
+      await tester.runAsync(() => db.customStatement('DROP TRIGGER sperre'));
+      await _tippe(tester, _abschliessen);
+      expect(find.byType(JahrAbschliessenDialog), findsNothing);
+      expect((await _zeile(tester, db, 2026))!.notiz, 'bleibt stehen');
+      expect(await _einstellung(tester, db, Einstellung.planjahr), '2027');
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine beim Abschließen geöffnete Auswahl: Der Dialog schließt und meldet den '
+        'Abschluss, nicht einen Fehler', (tester) async {
+      final weiter = Completer<String?>();
+      final kopien = <int>[];
+      final db = await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: _nurPlanjahr,
+        ueberschreiben: [
+          jahresabschlussRepositoryProvider.overrideWith((ref) => JahresabschlussRepository(
+                ref.watch(datenbankProvider),
+                archivkopie: (jahr) {
+                  kopien.add(jahr);
+                  return weiter.future;
+                },
+              )),
+        ],
+      );
+      await _oeffneAbschluss(tester);
+      await _tippe(tester, _abschliessen);
+      expect(kopien, [2026]);
+      await _tippe(tester, find.byType(DropdownButtonFormField<Ergebnisstand>).first);
+      expect(
+        ModalRoute.of(tester.element(find.byType(JahrAbschliessenDialog)))!.isCurrent,
+        isFalse,
+      );
+
+      weiter.complete(null);
+      await tester.pumpAndSettle();
+      // Offen und mit freiem Knopf schlösse ein zweiter Klick auch 2027 ab.
+      expect(tester.takeException(), isNull);
+      expect(find.byType(JahrAbschliessenDialog), findsNothing);
+      expect(find.byType(DropdownMenuItem<Ergebnisstand>), findsNothing);
+      expect(find.textContaining('es wurde nichts geändert'), findsNothing);
+      expect(
+        find.textContaining('Jahr 2026 abgeschlossen – das Planjahr ist jetzt 2027.'),
+        findsOneWidget,
+      );
+      expect(await _zeile(tester, db, 2026), isNotNull);
+      expect(await _zeile(tester, db, 2027), isNull);
+      expect(await _einstellung(tester, db, Einstellung.planjahr), '2027');
+      await beendeApp(tester);
+    });
+
+    Future<void> anfangssaldoWeichtAb(AppDatenbank db) async {
+      await _nurPlanjahr(db);
+      await db.setzeEinstellung(Einstellung.anfangssaldo, '2000');
+      await _giro(db, 2000, _tag(2026, 1, 1));
+      await _konto(db, 'Tagesgeld', kontoartTagesgeld, 10000, am: _tag(2026, 1, 1));
+    }
+
+    for (final (aktion, vorbereiten) in <(String, Future<void> Function(AppDatenbank db))>[
+      ('Anfangssaldo anpassen …', anfangssaldoWeichtAb),
+      (
+        'Stand prüfen',
+        (db) async {
+          await legeStandDatenAn(db);
+          await VermoegenRepository(db).halteJahresendstandFest(
+            jahr: 2026,
+            vermoegen: 71640,
+            schulden: 11320.15,
+            liquide: 18640,
+            kontostand: 2395.10,
+            sparziele: 6550,
+            am: DateTime.utc(2027, 1, 2),
+          );
+        },
+      ),
+      (
+        'Stand zum 31.12. festhalten',
+        (db) async {
+          await legeStandDatenAn(db);
+          await db.setzeEinstellung(Einstellung.jahresendstandJahr, '2026');
+        },
+      ),
+      (
+        'Konten öffnen',
+        (db) async {
+          await _nurPlanjahr(db);
+          await db.setzeEinstellung(Einstellung.anfangssaldo, '2000');
+          await _giro(db, 2000, _tag(2026, 1, 1));
+          await _konto(db, 'Tagesgeld', kontoartTagesgeld, null);
+        },
+      ),
+    ]) {
+      testWidgets('während des Abschlusses ist „$aktion“ gesperrt', (tester) async {
+        final weiter = Completer<String?>();
+        await starteApp(
+          tester,
+          uhr: _uhr14022027,
+          vorbereiten: vorbereiten,
+          ueberschreiben: [
+            jahresabschlussRepositoryProvider.overrideWith((ref) => JahresabschlussRepository(
+                  ref.watch(datenbankProvider),
+                  archivkopie: (_) => weiter.future,
+                )),
+          ],
+        );
+        await _oeffneAbschluss(tester);
+        Hinweisband band() => tester
+            .widgetList<Hinweisband>(_imDialog(find.byType(Hinweisband)))
+            .singleWhere((b) => b.aktion == aktion);
+        expect(band().onAktion, isNotNull);
+
+        await _tippe(tester, _abschliessen);
+        // Ein Dialog darüber ginge am Ende des Abschlusses mit zu und schlösse
+        // danach noch die Seite; ein geschlossener Dialog meldete nichts mehr.
+        expect(band().onAktion, isNull);
+        final knopf = _imDialog(find.text(aktion));
+        await tester.ensureVisible(knopf);
+        await tester.pumpAndSettle();
+        await tester.tap(knopf, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsOneWidget);
+
+        weiter.complete(null);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsNothing);
+        expect(
+          find.textContaining('Jahr 2026 abgeschlossen – das Planjahr ist jetzt 2027.'),
+          findsOneWidget,
+        );
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('scheitert der Abschluss, sind die Aktionen der Bänder wieder frei',
+        (tester) async {
+      await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: anfangssaldoWeichtAb,
+        ueberschreiben: [
+          jahresabschlussRepositoryProvider.overrideWith((ref) => JahresabschlussRepository(
+                ref.watch(datenbankProvider),
+                archivkopie: (_) => throw const FileSystemException('Datenträger voll'),
+              )),
+        ],
+      );
+      await _oeffneAbschluss(tester);
+      await _tippe(tester, _abschliessen);
+      final baender = tester.widgetList<Hinweisband>(_imDialog(find.byType(Hinweisband)));
+      expect(
+        [for (final b in baender) if (b.onAktion != null) b.aktion],
+        contains('Anfangssaldo anpassen …'),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert die Archivkopie, nennt die Fehlerzeile sie wie bisher', (tester) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        vorbereiten: _nurPlanjahr,
+        ueberschreiben: [
+          jahresabschlussRepositoryProvider.overrideWith((ref) => JahresabschlussRepository(
+                ref.watch(datenbankProvider),
+                archivkopie: (_) => throw const FileSystemException('Datenträger voll'),
+              )),
+        ],
+      );
+      await _oeffneAbschluss(tester);
+      await _tippe(tester, _abschliessen);
+      expect(
+        find.textContaining(
+          'Die Archivkopie konnte nicht angelegt werden – es wurde nichts geändert. (',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Der Jahreswechsel konnte nicht'), findsNothing);
+      expect(await _zeile(tester, db, 2026), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei 1100 × 700 rollt der Dialog zum obersten Feld mit Fehler', (tester) async {
+      final db = await starteApp(tester, uhr: _uhr14022027, vorbereiten: _nurPlanjahr);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneAbschluss(tester);
+      await _eintragen(tester, 'Anfangssaldo Girokonto 2027', '');
+      await _eintragen(tester, 'Einnahmen', '');
+      await tester.ensureVisible(_abschliessen);
+      await tester.pumpAndSettle();
+      final feld = _imDialog(_feld('Einnahmen'));
+      expect(tester.getRect(feld).bottom, lessThan(_sichtbar(tester).top));
+
+      await tester.tap(_abschliessen);
+      await tester.pumpAndSettle();
+      expect(find.text('Bitte eine Zahl angeben'), findsNWidgets(2));
+      _erwarteImBild(tester, feld);
+      _erwarteImBild(tester, find.text('Bitte eine Zahl angeben').first);
+      expect(await _zeile(tester, db, 2026), isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei 1100 × 700 ist der längste Hilfetext ganz zu lesen', (tester) async {
+      await starteApp(tester, uhr: _uhr14022027, vorbereiten: (db) async {
+        await _nurPlanjahr(db);
+        final nk = NebenkostenRepository(db);
+        await nk.speichereEckdaten(NebenkosteneckdatenCompanion(
+          von: Value(DateTime.utc(2025)),
+          bis: Value(DateTime.utc(2025, 12, 31)),
+        ));
+        await nk.speicherePosition(NebenkostenpositionenCompanion.insert(
+          kostenart: 'Grundsteuer',
+          schluessel: 'Direkt / Verbrauch',
+          kostenHaus: const Value(480),
+        ));
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffneAbschluss(tester);
+      final hilfe = find.text('Die erfasste Abrechnung gilt für 01.01.2025–31.12.2025 – das '
+          'Ergebnis für 2026 trägst du später im Jahresblatt ein.');
+      await tester.ensureVisible(hilfe);
+      await tester.pumpAndSettle();
+      expect(tester.renderObject<RenderParagraph>(hilfe).didExceedMaxLines, isFalse);
+      expect(tester.widget<Text>(hilfe).maxLines, 4);
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
 
     testWidgets('Gleichstand mit dem Plan zeigt die Abweichung ohne Vorzeichen', (tester) async {
       await starteApp(
@@ -1676,6 +1994,114 @@ void main() {
       );
       await beendeApp(tester);
     });
+  });
+
+  group('nach dem Schreiben schließt', () {
+    /// Öffnet über einer Testseite „Jahr bearbeiten“ bzw. „Aus dem Ist neu
+    /// berechnen“ für 2025.
+    Future<AppDatenbank> oeffne(
+      WidgetTester tester,
+      Completer<void> frei, {
+      required bool neuBerechnen,
+    }) async {
+      final db = await starteApp(
+        tester,
+        uhr: _uhr14022027,
+        ueberschreiben: [
+          jahresabschlussRepositoryProvider
+              .overrideWith((ref) => _LangsamesRepository(ref.watch(datenbankProvider), frei)),
+        ],
+        vorbereiten: (db) async {
+          await _nurPlanjahr(db);
+          await _neunMonateBuchungen(db, jahr: 2025);
+          await db.into(db.jahre).insert(JahreCompanion.insert(
+                jahr: const Value(2025),
+                einnahmen: 61250,
+                ausgaben: 54980,
+                gesamtvermoegen: 50000,
+                schulden: 2000,
+              ));
+        },
+      );
+      final zeile = (await _zeile(tester, db, 2025))!;
+      await _testseite(
+        tester,
+        (context, ref) => _oeffner(
+          context,
+          neuBerechnen ? JahrNeuBerechnenDialog(zeile: zeile) : JahrDialog(bisher: zeile),
+        ),
+      );
+      await _tippe(tester, find.text('Öffnen'));
+      return db;
+    }
+
+    for (final (knopf, dialog, jahrFehlt) in [
+      ('Speichern', '„Jahr bearbeiten“', false),
+      ('Übernehmen', '„Aus dem Ist neu berechnen“', false),
+      ('Übernehmen', '„Aus dem Ist neu berechnen“ zu einem inzwischen gelöschten Jahr', true),
+    ]) {
+      testWidgets('$dialog nur sich selbst, auch wenn er schon ausblendet', (tester) async {
+        final frei = Completer<void>();
+        final db = await oeffne(tester, frei, neuBerechnen: knopf == 'Übernehmen');
+        if (jahrFehlt) {
+          await tester
+              .runAsync(() => (db.delete(db.jahre)..where((j) => j.jahr.equals(2025))).go());
+          await tester.pumpAndSettle();
+        }
+        final ziel = find.widgetWithText(FilledButton, knopf);
+        await tester.ensureVisible(ziel);
+        await tester.pumpAndSettle();
+        // Escape noch vor dem nächsten Bild: Der Dialog blendet aus, während
+        // das Schreiben endet.
+        await tester.tap(ziel);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(find.byType(Dialog), findsOneWidget);
+        frei.complete();
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.text('Öffnen'), findsOneWidget);
+        expect(find.text('Das Jahr 2025 steht nicht mehr in der Mehrjahresübersicht.'),
+            jahrFehlt ? findsOneWidget : findsNothing);
+        await beendeApp(tester);
+      });
+    }
+
+    for (final (knopf, dialog) in [
+      ('Speichern', '„Jahr bearbeiten“'),
+      ('Löschen', '„Jahr bearbeiten“ beim Löschen'),
+      ('Übernehmen', '„Aus dem Ist neu berechnen“'),
+    ]) {
+      testWidgets('$dialog ohne „konnte nicht“, wenn erst das Schließen scheitert',
+          (tester) async {
+        final frei = Completer<void>();
+        final db = await oeffne(tester, frei, neuBerechnen: knopf == 'Übernehmen');
+        if (knopf == 'Speichern') await _eintragen(tester, 'Notiz', 'neu');
+        final fehler = druecke(tester, knopf);
+        await tester.pumpAndSettle();
+        if (knopf == 'Löschen') await _tippe(tester, find.text(knopf).last);
+        await legeStoerendeSeiteDarueber(tester);
+        frei.complete();
+        await tester.pumpAndSettle();
+
+        // Der Fehler beim Schließen heißt nicht „es wurde nichts geändert“.
+        expect(find.textContaining('konnte nicht'), findsNothing);
+        expect(fehler, hasLength(1));
+        final danach = await _zeile(tester, db, 2025);
+        switch (knopf) {
+          case 'Speichern':
+            expect(danach!.notiz, 'neu');
+          case 'Löschen':
+            expect(danach, isNull);
+          case _:
+            expect(danach!.einnahmen, isNot(61250));
+        }
+        await beendeApp(tester);
+      });
+    }
   });
 
   group('Abschluss zurücknehmen', () {

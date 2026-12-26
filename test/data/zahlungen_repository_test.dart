@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
@@ -347,5 +348,102 @@ void main() {
     expect((await zeile(rate)).zufluss, null);
     await aendere();
     expect((await zeile(rate)).zufluss, null);
+  });
+
+  group('Steuerbeleg zur Zahlung', () {
+    /// Legt einen Beleg mit diesem Verweis an und liefert seine Nummer.
+    Future<int> beleg({String? herkunft, int? buchung, int? zahlung}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2027, 3, 12),
+              beschreibung: 'Malerarbeiten',
+              steuerkategorie: 'Handwerkerleistungen',
+              betrag: 480,
+              herkunft: Value(herkunft),
+              buchungId: Value(buchung),
+              zahlungId: Value(zahlung),
+            ));
+
+    /// Alle Belege nach Nummer.
+    Future<Map<int, SteuerbelegZeile>> belege() async =>
+        {for (final b in await db.select(db.steuerbelege).get()) b.id: b};
+
+    /// Der Beleg [b], wie er ohne Verbindung aussieht: sonst Feld für Feld gleich.
+    SteuerbelegZeile geloest(SteuerbelegZeile b) => b.copyWith(
+          herkunft: const Value(null),
+          buchungId: const Value(null),
+          zahlungId: const Value(null),
+        );
+
+    test('Löschen ohne mitBeleg löst ihn, mit mitBeleg geht er mit', () async {
+      for (final (id, kredit) in [(vertragszahlung, false), (rate, true)]) {
+        final eigener = await beleg(herkunft: belegherkunftZahlung, zahlung: id);
+        await beleg(herkunft: belegherkunftZahlung, zahlung: sondertilgung);
+        // Die Nummer einer Buchung ist nicht die einer Zahlung.
+        await beleg(herkunft: belegherkunftBuchung, buchung: id);
+        final vorher = await belege();
+
+        await repo.loeschen(id, kredit: kredit);
+
+        expect(await belege(), {...vorher, eigener: geloest(vorher[eigener]!)});
+      }
+
+      final mitgeloescht = await beleg(herkunft: belegherkunftZahlung, zahlung: kuechenrate);
+      final vorher = await belege();
+      await repo.loeschen(kuechenrate, kredit: true, mitBeleg: true);
+      expect(await belege(), {...vorher}..remove(mitgeloescht));
+      expect((await alleZahlungen()).map((z) => z.id), [sondertilgung]);
+    });
+
+    test('ein Beleg aus der Nebenkostenabrechnung geht auch mit mitBeleg nicht mit', () async {
+      final id = await beleg(herkunft: 'nebenkosten', zahlung: vertragszahlung);
+      final vorher = await belege();
+
+      await repo.loeschen(vertragszahlung, kredit: false, mitBeleg: true);
+
+      expect(await belege(), {id: vorher[id]!.copyWith(zahlungId: const Value(null))});
+    });
+
+    test('fehlt die Zahlung auf dieser Seite, bleibt ihr Beleg verbunden', () async {
+      await beleg(herkunft: belegherkunftZahlung, zahlung: vertragszahlung);
+      final vorher = await belege();
+
+      for (final mitBeleg in [false, true]) {
+        await expectLater(repo.loeschen(vertragszahlung, kredit: true, mitBeleg: mitBeleg),
+            throwsA(isA<ZahlungFehlt>()));
+        expect(await belege(), vorher);
+      }
+    });
+
+    test('scheitert das Löschen, sind Zahlung und Beleg noch da', () async {
+      await beleg(herkunft: belegherkunftZahlung, zahlung: vertragszahlung);
+      final vorher = await belege();
+      final zahlungen = await alleZahlungen();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE DELETE ON zahlungen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      for (final mitBeleg in [false, true]) {
+        await expectLater(repo.loeschen(vertragszahlung, kredit: false, mitBeleg: mitBeleg),
+            throwsA(anything));
+        expect(await alleZahlungen(), zahlungen);
+        expect(await belege(), vorher);
+      }
+    });
+
+    test('Ändern von Vertrag, Tag, Betrag und Eingang lässt ihn verbunden', () async {
+      await beleg(herkunft: belegherkunftZahlung, zahlung: vertragszahlung);
+      final vorher = await belege();
+
+      await repo.aendern(vertragszahlung,
+          kredit: false,
+          zuordnung: 'Fitnessstudio',
+          zahlungsart: zahlungsartVertrag,
+          datum: DateTime.utc(2028, 1, 4),
+          betrag: 12,
+          notiz: 'anders',
+          eingang: true);
+
+      expect((await zeile(vertragszahlung)).zufluss, true);
+      expect(await belege(), vorher);
+    });
   });
 }

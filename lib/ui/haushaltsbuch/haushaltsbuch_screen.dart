@@ -10,16 +10,21 @@ import '../../domain/haushaltsbuch/istsummen.dart';
 import '../../domain/konten/konten.dart';
 import '../../domain/konten/umbuchungspaare.dart' show Fehlbuchung;
 import '../../domain/kontoimport/zuordnung_konten.dart' show gegenseitenfenster;
+import '../../domain/steuer/steuerbelege.dart' show Steuerbeleg;
 import '../design/tokens.dart';
 import '../shell/modulkuerzel.dart';
+import '../steuer/beleg_aus_zahlung.dart' show Belegkennzeichen;
+import '../steuer/steuer_anbieter.dart' show belegquellenProvider;
 import '../widgets/datentabelle.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kontofilter.dart';
+import '../widgets/listenausgabe.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/zeitraumwahl.dart';
 import 'buchung_dialog.dart';
+import 'buchungsausgabe.dart';
 import 'buchungshinweise.dart';
 import 'gegenbuchung_anbieter.dart';
 import 'gegenbuchung_dialog.dart';
@@ -178,6 +183,41 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
     if (ergebnis == Gegenbuchungsergebnis.bearbeiten && mounted) await _oeffnen(buchung);
   }
 
+  /// „Als CSV speichern“ und „Kopieren“ geben genau die Buchungen [sichtbar]
+  /// heraus. [konten] ist mit nur einem Konto null; [auswahl] sagt, ob die Liste
+  /// weniger zeigt, als im Zeitraum steht.
+  Widget _ausgabe(
+    List<BuchungZeile> sichtbar, {
+    required List<KontoZeile>? konten,
+    required int? bestand,
+    required bool auswahl,
+  }) {
+    final anzahl = sichtbar.length;
+    final welche = anzahl == 1
+        ? 'Die eine angezeigte Buchung'
+        : 'Die ${ganzzahlText(anzahl)} angezeigten Buchungen';
+    const keine = 'Keine Buchung zum Speichern oder Kopieren.';
+    return Listenausgabe(
+      tabelle: anzahl == 0
+          ? null
+          : () => buchungstabelle(
+                sichtbar,
+                konten: konten == null ? null : {for (final k in konten) k.id: k},
+                bestandskonto: bestand,
+              ),
+      dateiname: buchungsdateiname(
+        jahr: _monat.year,
+        monat: _ganzesJahr ? null : _monat.month,
+        auswahl: auswahl,
+      ),
+      dialogtitel: 'Buchungen speichern',
+      was: (eine: 'Buchung', mehrere: 'Buchungen'),
+      csvTooltip:
+          anzahl == 0 ? keine : '$welche. $_ohneZahlungen Die Datei ist nicht verschlüsselt.',
+      kopierenTooltip: anzahl == 0 ? keine : '$welche in die Zwischenablage. $_ohneZahlungen',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     switch (_ansicht) {
@@ -205,6 +245,12 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
     // dann gar nicht erst gelesen. Lädt sie oder hat sie einen Fehler, steht
     // die Liste ohne Kennzeichen da.
     final gegenbuchung = mehrere ? ref.watch(gegenbuchungslageProvider).value : null;
+    // Ebenso ohne Kennzeichen, solange die Steuerbelege laden oder nicht
+    // lesbar sind.
+    final belegwert = ref.watch(belegquellenProvider);
+    final belege = belegwert.isLoading || belegwert.hasError
+        ? const <int, Steuerbeleg>{}
+        : belegwert.value?.belegZuBuchung ?? const <int, Steuerbeleg>{};
     final filter = _wirksam(kontenWert);
     final gefiltert = _gefiltertesKonto(kontenWert);
     // Der Kontofilter wirkt vor allem anderen: auf Summen und Tabelle.
@@ -333,6 +379,12 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
                   hinweis: 'Buchung oder Kategorie suchen',
                   onChanged: (_) => setState(() {}),
                 ),
+                _ausgabe(
+                  sichtbar,
+                  konten: mehrere ? konten : null,
+                  bestand: bestand,
+                  auswahl: _typ != _Typfilter.alle || filter != null || suchtext.isNotEmpty,
+                ),
               ],
             ),
             const SizedBox(height: Mass.abstand24),
@@ -346,6 +398,7 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
                 konten: konten,
                 bestand: bestand,
                 gegenbuchung: gegenbuchung,
+                belege: belege,
                 // Ein Konto, auf dem noch gar nichts steht, sagt das statt
                 // nur vom Zeitraum zu sprechen.
                 leerText: gefiltert != null && !alle.any(aufKonto)
@@ -359,6 +412,10 @@ class _HaushaltsbuchScreenState extends ConsumerState<HaushaltsbuchScreen> {
     );
   }
 }
+
+/// Das Ende der Tooltips an „Als CSV speichern“ und „Kopieren“: Wer die Liste
+/// für seine Ausgaben hält, soll wissen, was ihr fehlt.
+const _ohneZahlungen = 'Zahlungen auf Verträge und Kredite sind nicht dabei.';
 
 /// Das Konto, auf dem eine Buchung steht: ohne eigenes Konto das Konto aus
 /// der Umstellung; gibt es das nicht, steht sie auf keinem.
@@ -407,6 +464,7 @@ class _Buchungstabelle extends StatelessWidget {
     required this.konten,
     required this.bestand,
     required this.gegenbuchung,
+    required this.belege,
     required this.leerText,
   });
 
@@ -424,6 +482,10 @@ class _Buchungstabelle extends StatelessWidget {
   /// Die Lage zu „Gegenbuchung fehlt“; null mit einem Konto, beim Laden und
   /// bei einem Fehler.
   final Gegenbuchungslage? gegenbuchung;
+
+  /// Der Steuerbeleg je Nummer einer Buchung; leer, solange sie laden oder
+  /// nicht lesbar sind.
+  final Map<int, Steuerbeleg> belege;
   final String leerText;
 
   String _kontoname(BuchungZeile b) {
@@ -539,16 +601,19 @@ class _Buchungstabelle extends StatelessWidget {
           Buchungswirkung.erstattung => StatusTyp.info,
           Buchungswirkung.unbekannt => StatusTyp.warnung,
         };
-        // Eine Erstattung steht mit Minus, wie sie in den Ausgaben zählt; eine
-        // Umbuchung zählt nirgends, deshalb ist nur ihr Betrag gedämpft.
-        final betrag = switch (wirkung) {
-          Buchungswirkung.erstattung => Text(euro(-b.betrag), style: betont),
-          Buchungswirkung.neutral => Text(euro(b.betrag), style: gedaempft),
-          _ => Text(euro(b.betrag), style: betont),
-        };
+        // Derselbe Betrag geht in die Datei. Eine Umbuchung zählt nirgends,
+        // deshalb ist nur ihr Betrag gedämpft.
+        final betrag = Text(
+          euro(angezeigterBetrag(b)),
+          style: wirkung == Buchungswirkung.neutral ? gedaempft : betont,
+        );
+        final beleg = belege[b.id];
         return [
           Text(datumText(b.datum), style: sekundaer),
-          Text(b.beschreibung, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
+          zelle(
+            Text(b.beschreibung, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont),
+            beleg == null ? null : Belegkennzeichen(beleg),
+          ),
           if (mitKonten) konto(b),
           kategorie(b),
           StatusChip(typ: chiptyp, text: b.typ),

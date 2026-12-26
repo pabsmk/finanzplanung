@@ -835,6 +835,56 @@ void main() {
       await beendeApp(tester);
     });
 
+    testWidgets('Vorauszahlung und Weiterantrag folgen der Wahl ihrer Gruppe', (tester) async {
+      const rate = 'Steuervorauszahlung 2026 (275,00\u00a0€)';
+      const antrag = 'Weiterantrag Wohngeld – bewilligt bis 28.02.2027';
+      final dienst = _Protokoll();
+      final db = await starte(tester, dienst, vorbereiten: (db) async {
+        await db.into(db.steuervorauszahlungen).insert(SteuervorauszahlungenCompanion.insert(
+              steuerjahr: 2026,
+              person: 'Gemeinsam',
+              faelligAm: DateTime.utc(2026, 12, 17),
+              einkommensteuer: const Value(275),
+            ));
+        await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+              art: 'wohngeld',
+              von: Value(DateTime.utc(2026, 3, 1)),
+              bis: Value(DateTime.utc(2027, 2, 28)),
+            ));
+      });
+      await abgleichen(tester);
+      List<DateTime> zeiten(String termin) => [
+            for (final e in dienst.plaene.last)
+              if (erinnertAn([e], termin)) e.zeitpunkt,
+          ];
+      final [vorher, am] = [DateTime(2026, 12, 10, 9), DateTime(2026, 12, 17, 9)];
+      expect(zeiten(rate), [vorher, am]);
+      // Vom Weiterantrag nur der Tag, der jetzt in der Liste steht, nicht das Ende
+      // und nicht der späteste Tag.
+      final erinnerung = [DateTime(2026, 12, 25, 9), DateTime(2027, 1, 1, 9)];
+      expect(zeiten(antrag), erinnerung);
+      expect([for (final e in dienst.plaene.last) e.zeitpunkt], [vorher, am, ...erinnerung]);
+
+      await oeffneDialog(tester);
+      await waehle<Gruppenwahl?>(tester, 'Steuer und Nebenkosten', 'Nicht erinnern');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(await einstellung(tester, db, Einstellung.benachrichtigungJeGruppe), 'steuer=aus');
+      expect(zeiten(rate), isEmpty);
+      expect(zeiten(antrag), erinnerung);
+
+      await tester.tap(find.byTooltip('Benachrichtigungen'));
+      await tester.pumpAndSettle();
+      await waehle<Gruppenwahl?>(tester, 'Steuer und Nebenkosten', 'Wie oben');
+      await waehle<Gruppenwahl?>(tester, 'Einnahmen und Ausgaben', 'Nicht erinnern');
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      expect(zeiten(rate), [vorher, am]);
+      expect(zeiten(antrag), isEmpty);
+
+      await beendeApp(tester);
+    });
+
     testWidgets('eine Reihe wird an jedem künftigen Vorkommen erinnert', (tester) async {
       final dienst = _Protokoll();
       await starte(

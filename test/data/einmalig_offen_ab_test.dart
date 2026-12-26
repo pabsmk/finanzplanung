@@ -68,6 +68,12 @@ void main() {
     expect(Einstellung.einmaligOffenAb.vorgabe, isNull);
   });
 
+  test('davor steht das bestätigte Planjahr des Wohngelds, anfangs leer', () {
+    expect(Einstellung.values[Einstellung.values.length - 2], Einstellung.wohngeldGeprueftAb);
+    expect(Einstellung.wohngeldGeprueftAb.schluessel, 'wohngeld_geprueft_ab');
+    expect(Einstellung.wohngeldGeprueftAb.vorgabe, '');
+  });
+
   group('eine neue Datenbank', () {
     test('bekommt den Tag der Uhr – um 23:30 noch den Tag selbst – und das Jahr als Planjahr',
         () async {

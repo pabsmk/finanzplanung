@@ -1,7 +1,14 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zaehler/zaehler_anbieter.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +46,38 @@ int _status(WidgetTester tester, String text) => tester
 
 bool _gesperrt<T extends ButtonStyleButton>(WidgetTester tester, String text) =>
     tester.widget<T>(find.widgetWithText(T, text)).onPressed == null;
+
+/// Hält das Speichern eines Zählers an, bis [frei] fertig ist.
+class _LangsamesAnlegen extends ZaehlerRepository {
+  _LangsamesAnlegen(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<int> speichereZaehler(ZaehlerCompanion daten, {int? id}) async {
+    await frei.future;
+    return super.speichereZaehler(daten, id: id);
+  }
+}
+
+/// Hält das Löschen an, bis [frei] fertig ist.
+class _LangsamesLoeschen extends ZaehlerRepository {
+  _LangsamesLoeschen(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> loeschePreisstand(int id) async {
+    await frei.future;
+    await super.loeschePreisstand(id);
+  }
+
+  @override
+  Future<void> loescheLieferung(int id) async {
+    await frei.future;
+    await super.loescheLieferung(id);
+  }
+}
 
 void main() {
   final mappe = Finanzmappe.laden();
@@ -377,6 +416,112 @@ void main() {
     expect(_status(tester, 'Aktuell'), 3);
     await beendeApp(tester);
   });
+
+  group('ein beim Löschen geöffneter Kalender hält den Dialog nicht offen:', () {
+    /// Löscht im offenen Dialog, öffnet dabei den Kalender und gibt dann frei.
+    Future<void> loesche(WidgetTester tester, Completer<void> frei) async {
+      await _tippe(tester, find.text('Löschen'));
+      await _tippe(tester, find.text('Löschen').last);
+      await _tippe(tester, find.byTooltip('Kalender öffnen').first);
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+    }
+
+    testWidgets('Preisstand', (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+        zaehlerRepositoryProvider
+            .overrideWith((ref) => _LangsamesLoeschen(ref.watch(datenbankProvider), frei)),
+      ]);
+      await _oeffne(tester, 'Preise');
+      await _tippe(tester, find.text('0,32 €/kWh'));
+      await loesche(tester, frei);
+
+      // Offen schriebe „Speichern“ Preisbestandteile ohne ihren Preisstand.
+      expect(find.text('0,32 €/kWh'), findsNothing);
+      final staende = (await tester.runAsync(() => db.select(db.preisstaende).get()))!;
+      final teile = (await tester.runAsync(() => db.select(db.preisbestandteile).get()))!;
+      expect(staende, hasLength(2));
+      expect({for (final t in teile) t.preisstandId}, {for (final s in staende) s.id});
+      await beendeApp(tester);
+    });
+
+    testWidgets('Lieferung', (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        final tank = await db.into(db.zaehler).insert(const ZaehlerCompanion(
+              name: Value('Öltank'),
+              medium: Value('Heizöl'),
+              zaehlernummer: Value(''),
+              istVorrat: Value(true),
+              einheit: Value('l'),
+              abrechnungseinheit: Value(''),
+              preisInCent: Value(false),
+            ));
+        await db.into(db.lieferungen).insert(LieferungenCompanion.insert(
+              zaehlerId: tank,
+              datum: DateTime.utc(2026, 3, 1),
+              menge: 2000,
+              betrag: 1800,
+            ));
+      }, ueberschreiben: [
+        zaehlerRepositoryProvider
+            .overrideWith((ref) => _LangsamesLoeschen(ref.watch(datenbankProvider), frei)),
+      ]);
+      await _oeffne(tester, 'Lieferungen');
+      await _tippe(tester, find.text('2.000 l'));
+      await tester.enterText(_feld('Bestand danach'), '2800');
+      await loesche(tester, frei);
+
+      // Offen trüge „Speichern“ den Bestand der gelöschten Lieferung noch als
+      // Ablesung ein.
+      expect(await tester.runAsync(() => db.select(db.lieferungen).get()), isEmpty);
+      expect(await tester.runAsync(() => db.select(db.zaehlerstaende).get()), isEmpty);
+      await beendeApp(tester);
+    });
+  });
+
+  for (final (fall, vorrat, kalender) in [
+    ('neuer Zähler, Auswahl', false, false),
+    ('neuer Zähler, Kalender', false, true),
+    ('neuer Vorrat, Auswahl', true, false),
+  ]) {
+    testWidgets('was beim Speichern aufgeht, hält den Dialog nicht offen: $fall', (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+        zaehlerRepositoryProvider
+            .overrideWith((ref) => _LangsamesAnlegen(ref.watch(datenbankProvider), frei)),
+      ]);
+      await _oeffne(tester);
+      await _tippe(tester, find.text('Neuer Zähler'));
+      await tester.enterText(_feld('Zähler oder Vorrat'), 'Keller');
+      final medium = find.widgetWithText(DropdownButtonFormField<String>, 'Medium');
+      if (vorrat) {
+        await _tippe(tester, medium);
+        await _tippe(tester, find.text('Heizöl').last);
+      }
+      await _tippe(tester, find.text('Speichern'));
+      await _tippe(tester, kalender ? find.byTooltip('Kalender öffnen').first : medium);
+      expect(
+        ModalRoute.of(tester.element(_feld('Zähler oder Vorrat')))!.isCurrent,
+        isFalse,
+      );
+
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(DatePickerDialog), findsNothing);
+      expect(find.text('Neuer Zähler oder Vorrat'), findsNothing);
+      expect(await tester.runAsync(() => db.select(db.zaehler).get()), hasLength(4));
+      // Nach dem ersten Preis fragt die App nur bei einem Zähler.
+      expect(find.text('Neuer Preisstand'), vorrat ? findsNothing : findsOneWidget);
+      expect(find.byType(Dialog), vorrat ? findsNothing : findsOneWidget);
+      await beendeApp(tester);
+    });
+  }
 
   testWidgets('Vorrat: Lieferungen, Bestand, Durchschnittspreis und Reichweite', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);

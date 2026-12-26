@@ -5,8 +5,12 @@ import '../domain/steuer/erklaerung.dart';
 import '../domain/steuer/jahresangaben.dart';
 import '../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../domain/termine/termine.dart' show Terminart;
+import 'belegverweise.dart';
+import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
+import 'nebenkosten_repository.dart' show belegherkunftNebenkosten;
 import 'steuerarchiv.dart' show erklaerungsdatenAus;
+import 'vertraege_repository.dart' show zahlungsartVertrag;
 
 /// Werte der Spalte `person` in [Steuerangaben] und [Rentenangaben].
 const steuerPerson1 = 'Person 1';
@@ -64,6 +68,59 @@ class BelegFehlt implements Exception {
 
   @override
   String toString() => 'Diesen Beleg gibt es nicht mehr.';
+}
+
+/// Die Buchung oder, mit [zahlung], die Zahlung, zu der ein Beleg entstehen
+/// oder gehören soll, gibt es nicht mehr.
+class BelegquelleFehlt implements Exception {
+  const BelegquelleFehlt({required this.zahlung});
+
+  final bool zahlung;
+
+  @override
+  String toString() =>
+      zahlung ? 'Die Zahlung gibt es nicht mehr.' : 'Die Buchung gibt es nicht mehr.';
+}
+
+/// Zu der Buchung oder, mit [zahlung], der Zahlung passt kein Steuerbeleg: Die
+/// Buchung ist keine Ausgabe, die Zahlung ein Eingang oder – mit
+/// [ohneVertrag] – keine Vertragszahlung.
+class BelegquelleUngeeignet implements Exception {
+  const BelegquelleUngeeignet({required this.zahlung, this.ohneVertrag = false});
+
+  final bool zahlung;
+
+  /// Die Zahlung gehört zu keinem Vertrag, etwa weil sie inzwischen einem
+  /// Kredit zugeordnet ist. Das geht vor dem Eingang aufs Konto.
+  final bool ohneVertrag;
+
+  @override
+  String toString() => !zahlung
+      ? 'Die Buchung ist keine Ausgabe mehr.'
+      : ohneVertrag
+          ? 'Die Zahlung gehört nicht mehr zu einem Vertrag.'
+          : 'Die Zahlung ist jetzt ein Eingang aufs Konto.';
+}
+
+/// Zu der Buchung oder, mit [zahlung], der Zahlung gibt es schon einen Beleg.
+class BelegSchonVorhanden implements Exception {
+  const BelegSchonVorhanden({required this.zahlung});
+
+  final bool zahlung;
+
+  @override
+  String toString() => zahlung
+      ? 'Zu dieser Zahlung gibt es schon einen Steuerbeleg.'
+      : 'Zu dieser Buchung gibt es schon einen Steuerbeleg.';
+}
+
+/// Der Beleg, der zu einer Quelle gehören soll, hat schon eine andere oder
+/// stammt aus der Nebenkostenabrechnung.
+class BelegAnderweitigVerbunden implements Exception {
+  const BelegAnderweitigVerbunden();
+
+  @override
+  String toString() => 'Der Beleg gehört schon zu einer anderen Zahlung.';
 }
 
 /// [betrag] auf den Cent gerundet, aus -0 wird 0. Wirft [ArgumentError] mit
@@ -226,6 +283,118 @@ class SteuerRepository {
 
   Future<void> loescheBeleg(int id) =>
       (_db.delete(_db.steuerbelege)..where((b) => b.id.equals(id))).go();
+
+  /// Legt einen Beleg zu genau einer Quelle an, der Buchung [buchungId] oder
+  /// der Zahlung [zahlungId], und liefert seine Nummer. Er zählt im Jahr seines
+  /// Datums; ein Steuerjahr in [beleg] zählt nicht. Beträge stehen wie bei
+  /// [speichereBeleg] auf den Cent genau da.
+  ///
+  /// Wirft [ArgumentError], bevor es etwas liest, wenn nicht genau eine Quelle
+  /// genannt ist oder ein Betrag keine endliche Zahl ist; [BelegquelleFehlt],
+  /// [BelegquelleUngeeignet] und [BelegSchonVorhanden] in dieser Reihenfolge.
+  /// Wirft es, ist nichts geschrieben.
+  Future<int> belegAusQuelleAnlegen(
+    SteuerbelegeCompanion beleg, {
+    int? buchungId,
+    int? zahlungId,
+  }) async {
+    final verweis = _verweisAuf(buchungId: buchungId, zahlungId: zahlungId);
+    final daten = beleg.copyWith(
+      betrag: _centWert(beleg.betrag, 'betrag'),
+      erstattung: _centWert(beleg.erstattung, 'erstattung'),
+      steuerjahr: const Value(null),
+      herkunft: verweis.herkunft,
+      buchungId: verweis.buchungId,
+      zahlungId: verweis.zahlungId,
+    );
+    return _db.transaction(() async {
+      await _pruefeBelegquelle(buchungId: buchungId, zahlungId: zahlungId);
+      return _db.into(_db.steuerbelege).insert(daten);
+    });
+  }
+
+  /// Verbindet den vorhandenen Beleg [belegId] mit genau einer Quelle, der
+  /// Buchung [buchungId] oder der Zahlung [zahlungId]. Sein Inhalt und sein
+  /// Steuerjahr bleiben, wie sie sind.
+  ///
+  /// Wirft wie [belegAusQuelleAnlegen], danach [BelegFehlt] und zuletzt
+  /// [BelegAnderweitigVerbunden]. Wirft es, ist nichts geschrieben.
+  Future<void> belegVerbinden(int belegId, {int? buchungId, int? zahlungId}) async {
+    final verweis = _verweisAuf(buchungId: buchungId, zahlungId: zahlungId);
+    await _db.transaction(() async {
+      await _pruefeBelegquelle(buchungId: buchungId, zahlungId: zahlungId);
+      final beleg = await (_db.select(_db.steuerbelege)..where((b) => b.id.equals(belegId)))
+          .getSingleOrNull();
+      if (beleg == null) throw const BelegFehlt();
+      if (beleg.herkunft == belegherkunftNebenkosten || await _lebendeHerkunft(beleg) != null) {
+        throw const BelegAnderweitigVerbunden();
+      }
+      await (_db.update(_db.steuerbelege)..where((b) => b.id.equals(belegId))).write(verweis);
+    });
+  }
+
+  /// Herkunft und Nummern eines Belegs zu genau einer Quelle; die andere
+  /// Nummer ist ausdrücklich leer. Wirft [ArgumentError], wenn keine oder zwei
+  /// Quellen genannt sind.
+  static SteuerbelegeCompanion _verweisAuf({int? buchungId, int? zahlungId}) {
+    if ((buchungId == null) == (zahlungId == null)) {
+      throw ArgumentError('Ein Beleg gehört zu genau einer Buchung oder einer Zahlung.');
+    }
+    return SteuerbelegeCompanion(
+      herkunft: Value(buchungId == null ? belegherkunftZahlung : belegherkunftBuchung),
+      buchungId: Value(buchungId),
+      zahlungId: Value(zahlungId),
+    );
+  }
+
+  /// Prüft die eine genannte Quelle: Es gibt sie, sie ist eine Ausgabe des
+  /// Haushaltsbuchs bzw. eine Vertragszahlung, die kein Eingang ist, und sie
+  /// hat noch keinen Beleg.
+  Future<void> _pruefeBelegquelle({int? buchungId, int? zahlungId}) async {
+    final zahlung = zahlungId != null;
+    if (zahlung) {
+      final z = await (_db.select(_db.zahlungen)..where((z) => z.id.equals(zahlungId)))
+          .getSingleOrNull();
+      if (z == null) throw const BelegquelleFehlt(zahlung: true);
+      final ohneVertrag = z.zahlungsart != zahlungsartVertrag;
+      if (ohneVertrag || z.zufluss == true) {
+        throw BelegquelleUngeeignet(zahlung: true, ohneVertrag: ohneVertrag);
+      }
+    } else {
+      final b = await (_db.select(_db.buchungen)..where((b) => b.id.equals(buchungId!)))
+          .getSingleOrNull();
+      if (b == null) throw const BelegquelleFehlt(zahlung: false);
+      if (b.typ != buchungstypAusgabe) throw const BelegquelleUngeeignet(zahlung: false);
+    }
+
+    final belege = await (_db.select(_db.steuerbelege)
+          ..where((b) =>
+              zahlung ? b.zahlungId.equals(zahlungId) : b.buchungId.equals(buchungId!)))
+        .get();
+    final herkunft = zahlung ? belegherkunftZahlung : belegherkunftBuchung;
+    for (final beleg in belege) {
+      if (await _lebendeHerkunft(beleg) == herkunft) throw BelegSchonVorhanden(zahlung: zahlung);
+    }
+  }
+
+  /// Fragt [lebendeBelegherkunft], wozu [beleg] heute gehört, und liest dafür
+  /// nur, was die Antwort braucht: Entscheidet schon die Buchung, stört eine
+  /// Zahlung mit unlesbarem Datum nicht, und zu einem Beleg aus der
+  /// Nebenkostenabrechnung wird gar nichts gelesen.
+  Future<String?> _lebendeHerkunft(SteuerbelegZeile beleg) async {
+    if (beleg.herkunft == belegherkunftNebenkosten) return null;
+    final buchungId = beleg.buchungId;
+    final buchung = buchungId == null
+        ? null
+        : await (_db.select(_db.buchungen)..where((b) => b.id.equals(buchungId)))
+            .getSingleOrNull();
+    final ohneZahlung = lebendeBelegherkunft(beleg, buchung: buchung, zahlung: null);
+    final zahlungId = beleg.zahlungId;
+    if (ohneZahlung != null || zahlungId == null) return ohneZahlung;
+    final zahlung = await (_db.select(_db.zahlungen)..where((z) => z.id.equals(zahlungId)))
+        .getSingleOrNull();
+    return lebendeBelegherkunft(beleg, buchung: buchung, zahlung: zahlung);
+  }
 
   /// Die Lohnangaben aller Jahre und Personen.
   Stream<List<SteuerangabenZeile>> beobachteAngaben() => _db.select(_db.steuerangaben).watch();

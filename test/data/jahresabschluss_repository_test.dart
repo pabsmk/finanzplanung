@@ -558,6 +558,59 @@ void main() {
       expect(danach.$3, vorher.$3);
     });
 
+    // Der Merkwert wird erst nach der Zeile geschrieben: Dann muss auch sie wieder weg sein.
+    for (final (schritt, sperre) in [
+      ('der Zeile', 'BEFORE INSERT ON jahre'),
+      (
+        'des Merkwerts',
+        "BEFORE UPDATE ON einstellungen WHEN NEW.schluessel = 'abschluss_vorher'",
+      ),
+    ]) {
+      for (final schonArchiviert in [false, true]) {
+        test(
+            'scheitert schon das Schreiben $schritt, gibt es keine Archivkopie und nichts ist '
+            'geändert${schonArchiviert ? ' – auch die vorhandene Zeile nicht' : ''}', () async {
+          final kopien = <int>[];
+          final mitKopie = JahresabschlussRepository(db, archivkopie: (jahr) async {
+            kopien.add(jahr);
+            return null;
+          });
+          Future<Object?> schliesseAb() => mitKopie.jahrAbschliessen(
+                werte: _jahr(2026),
+                anfangssaldo: 500,
+                steuerErwartung: keineErwartung,
+              );
+          await repo.speichereJahr(_jahr(2025), steuerErwartung: keineErwartung);
+          if (schonArchiviert) {
+            await repo.speichereJahr(_voll(2026), steuerErwartung: keineErwartung);
+          }
+          await db.setzeEinstellung(Einstellung.abschlussVorher, '{"alt":true}');
+          final vorher = await bestand();
+          await db.customStatement('CREATE TRIGGER sperre $sperre '
+              "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END");
+
+          await expectLater(
+            schliesseAb(),
+            throwsA(isA<AbschlussGescheitert>()
+                .having((f) => f.zurueckgestellt, 'zurückgestellt', isTrue)
+                .having((f) => f.fehler, 'fehler', isNot(isA<AbschlussGescheitert>()))
+                .having((f) => '${f.fehler}', 'fehler', contains('gesperrt'))
+                .having((f) => '$f', 'Text', contains('gesperrt'))),
+          );
+          expect(kopien, isEmpty);
+          final danach = await bestand();
+          expect(danach.$1, vorher.$1);
+          expect(danach.$2, vorher.$2);
+          expect(danach.$3, vorher.$3);
+
+          await db.customStatement('DROP TRIGGER sperre');
+          await schliesseAb();
+          expect(kopien, [2026]);
+          expect(await db.einstellung(Einstellung.planjahr), '2027');
+        });
+      }
+    }
+
     test('lässt sich auch nichts zurückstellen, kommt der ursprüngliche Fehler mit', () async {
       await db.customStatement('CREATE TRIGGER sperre BEFORE UPDATE ON einstellungen '
           "WHEN NEW.schluessel = 'planjahr' BEGIN SELECT RAISE(ABORT, 'Planjahr gesperrt'); END");

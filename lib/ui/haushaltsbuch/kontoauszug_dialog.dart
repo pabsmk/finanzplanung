@@ -209,7 +209,8 @@ class _KontoauszugDialogState extends ConsumerState<KontoauszugDialog> {
     }
     // Die Ansicht meldet, wie viele Umsätze dazugekommen sind.
     if (mounted) {
-      Navigator.of(context).pop<Einleseergebnis>((kontoId: kontoId, anzahl: zeilen.length));
+      final Einleseergebnis ergebnis = (kontoId: kontoId, anzahl: zeilen.length);
+      schliesseDialog(context, ergebnis);
     }
   }
 

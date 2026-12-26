@@ -7,6 +7,7 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/vertraege_repository.dart';
 import '../../domain/konten/konten.dart';
+import '../../domain/steuer/steuerbelege.dart';
 import '../../domain/termine/termine.dart';
 import '../../domain/termine/zahltermine.dart';
 import '../../domain/vertraege/vertragsfristen.dart';
@@ -15,6 +16,8 @@ import '../design/tokens.dart';
 import '../einstellungen/einstellung_dialoge.dart' show anzahlText;
 import '../haushaltsbuch/konten_anbieter.dart';
 import '../shell/modulkuerzel.dart';
+import '../steuer/beleg_aus_zahlung.dart' show belegVorhandenText;
+import '../steuer/steuer_anbieter.dart' show belegquellenProvider;
 import '../termine/erledigt_dialog.dart' show hakenMitNotiz;
 import '../termine/termine_anbieter.dart' show erledigteTermineRepositoryProvider;
 import '../widgets/datentabelle.dart';
@@ -398,20 +401,28 @@ String _kontoname(ZahlungZeile z, List<KontoZeile> konten, int? bestand) {
 }
 
 /// Die Notiz einer Zahlung; eine Zahlung, die aufs Konto eingeht, trägt davor
-/// den Chip „Eingang“.
-Widget _notizzelle(ZahlungZeile z, TextStyle? stil) {
+/// den Chip „Eingang“, eine mit einem Steuerbeleg den Chip „Steuerbeleg“. Trifft
+/// beides zu, steht nur „Eingang“ da, und sein Tooltip nennt den [beleg].
+Widget _notizzelle(ZahlungZeile z, TextStyle? stil, Steuerbeleg? beleg) {
   final notiz = Text(z.notiz, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
-  if (z.zufluss != true) return notiz;
-  const chip = Tooltip(
-    message: 'Zählt auf dem Konto als Eingang. Restschuld und Ausgaben rechnen wie bisher.',
-    child: StatusChip(typ: StatusTyp.info, text: 'Eingang'),
+  final eingang = z.zufluss == true;
+  if (!eingang && beleg == null) return notiz;
+  final chip = Tooltip(
+    message: [
+      if (eingang)
+        'Zählt auf dem Konto als Eingang. Restschuld und Ausgaben rechnen wie bisher.',
+      if (beleg != null) belegVorhandenText(beleg),
+    ].join(' '),
+    // Nur mit beiden Sätzen ist er so lang, dass er umbrechen muss.
+    constraints: eingang && beleg != null ? const BoxConstraints(maxWidth: 420) : null,
+    child: StatusChip(typ: StatusTyp.info, text: eingang ? 'Eingang' : 'Steuerbeleg'),
   );
   // In einer schmalen Spalte (kleines Fenster) kürzen Chip und Notiz beide, der Chip weniger,
   // statt über den Rand zu laufen; sonst behält der Chip seine Breite.
   return LayoutBuilder(
     builder: (context, platz) => Row(
       children: [
-        if (platz.maxWidth < _schmaleNotiz) const Flexible(flex: 2, child: chip) else chip,
+        if (platz.maxWidth < _schmaleNotiz) Flexible(flex: 2, child: chip) else chip,
         const SizedBox(width: Mass.abstand8),
         Flexible(child: notiz),
       ],
@@ -419,7 +430,7 @@ Widget _notizzelle(ZahlungZeile z, TextStyle? stil) {
   );
 }
 
-/// Unter dieser Breite der Notizspalte kürzt auch der Chip „Eingang“.
+/// Unter dieser Breite der Notizspalte kürzt auch der Chip davor.
 const _schmaleNotiz = 160.0;
 
 /// Die erfassten Zahlungen des Vertrags, neueste zuerst; eine Zeile öffnet
@@ -437,6 +448,8 @@ class _Zahlungstabelle extends ConsumerWidget {
     final mitKonten = ref.watch(mehrereKontenProvider);
     final konten = ref.watch(kontenProvider).value ?? const <KontoZeile>[];
     final bestand = ref.watch(bestandskontoProvider).value?.id;
+    // Laden die Steuerbelege oder sind sie nicht lesbar, fehlen nur ihre Chips.
+    final belege = ref.watch(belegquellenProvider).value?.belegZuZahlung ?? const {};
     if (zeilen == null) {
       return const Padding(
         padding: EdgeInsets.all(Mass.abstand32),
@@ -477,7 +490,7 @@ class _Zahlungstabelle extends ConsumerWidget {
               style: sekundaer,
             ),
           Text(euro(z.betrag), style: betont),
-          _notizzelle(z, normal),
+          _notizzelle(z, normal, belege[z.id]),
         ];
       },
     );

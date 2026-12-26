@@ -1593,6 +1593,10 @@ enum Einstellung {
   /// Planung der Erinnerungen.
   benachrichtigungJeGruppe('benachrichtigung_je_gruppe', ''),
 
+  /// Planjahr, ab dem Mietenstufe und Freibetrag des Wohngelds bestätigt sind;
+  /// leer: noch nie bestätigt.
+  wohngeldGeprueftAb('wohngeld_geprueft_ab', ''),
+
   /// Tag `JJJJ-MM-TT`, ab dem ein nicht abgehakter einmaliger Posten nach
   /// seiner Fälligkeit als überfällig gilt; was davor fällig war, gilt als
   /// erledigt. Angelegt mit dem Tag, an dem die App die Datenbank öffnet und

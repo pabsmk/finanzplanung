@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/nebenkosten_repository.dart' show belegherkunftNebenkosten;
 import 'package:finanzplanung/ui/haushaltsbuch/buchung_dialog.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/gegenbuchung_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/konten_anbieter.dart';
@@ -158,6 +159,24 @@ Future<(int, int)> _paar(
 
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+
+/// Ein Steuerbeleg über [betrag], verbunden mit einer Buchung oder Zahlung.
+Future<int> _steuerbeleg(
+  AppDatenbank db, {
+  double betrag = 480,
+  int? buchung,
+  int? zahlung,
+  String? herkunft,
+}) =>
+    db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+          datum: DateTime.utc(2026, 11, 2),
+          beschreibung: 'Rechnung',
+          steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+          betrag: betrag,
+          buchungId: Value(buchung),
+          zahlungId: Value(zahlung),
+          herkunft: Value(herkunft),
+        ));
 
 void main() {
   testWidgets('neue Umbuchung: Konto und Gegenkonto, Gegenbuchung je nach Einlesevorgang',
@@ -922,5 +941,210 @@ void main() {
       expect((gespeichert.gegenkontoId, gespeichert.betrag), (gegenkonto, 55.0));
     }
     await beendeApp(tester);
+  });
+
+  group('Steuerbeleg', () {
+    const alsBeleg = 'Als Steuerbeleg …';
+    bool frei(WidgetTester tester) =>
+        tester.widget<TextButton>(find.widgetWithText(TextButton, alsBeleg)).onPressed != null;
+    List<String> glatt(WidgetTester tester) =>
+        [for (final b in _baender(tester)) b.replaceAll('\u00a0', ' ')];
+
+    testWidgets('das vorbelegte „Gegenbuchung anlegen“ sperrt nicht, sein Umschalten schon',
+        (tester) async {
+      final (db, k) = await starteBeispielhaushalt(tester);
+      await _lege(
+          tester,
+          db,
+          BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 12),
+            beschreibung: 'Altersvorsorge',
+            kategorie: 'Sparen & Vorsorge',
+            typ: buchungstypAusgabe,
+            betrag: 150,
+            kontoId: Value(k.giro),
+            gegenkontoId: Value(k.tagesgeld),
+          ));
+      await _bearbeite(tester, db, 'Altersvorsorge');
+      expect(_haken(tester, _anlegen), isTrue);
+      expect(frei(tester), isTrue);
+      await _tippe(tester, find.widgetWithText(CheckboxListTile, _anlegen));
+      expect(frei(tester), isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('solange die Konten laden, sperrt ihr leeres Feld nicht', (tester) async {
+      var laedt = false;
+      final nie = StreamController<List<KontoZeile>>();
+      addTearDown(nie.close);
+      final (db, k) = await starteBeispielhaushalt(tester, ueberschreiben: [
+        kontenProvider.overrideWith((ref) => laedt
+            ? nie.stream
+            : ref.watch(kontenRepositoryProvider).beobachteKonten()),
+      ]);
+      final id = await _lege(
+          tester,
+          db,
+          BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 12),
+            beschreibung: 'Malerarbeiten Flur',
+            kategorie: 'Wohnen',
+            typ: buchungstypAusgabe,
+            betrag: 480,
+            kontoId: Value(k.haushalt),
+          ));
+      final zeile = (await _zeile(tester, db, id))!;
+      laedt = true;
+      _container(tester).invalidate(kontenProvider);
+      unawaited(showDialog<Object?>(
+        context: tester.element(find.byType(Scaffold).first),
+        builder: (_) => BuchungDialog(bisher: zeile, vorgabeDatum: beispielStichtag),
+      ));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(_kontoauswahl('Konto'), findsNothing);
+      expect(frei(tester), isTrue);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Löschen mit Gegenbuchung: zwei Kästchen, die Bänder zuletzt', (tester) async {
+      final (db, k) = await starteBeispielhaushalt(tester);
+      // Eine Sparrate samt Eingang; am Abgang hängt ein Beleg.
+      Future<int> seite(String text, String kategorie, String typ, int konto, int gegen) => _lege(
+          tester,
+          db,
+          BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 12),
+            beschreibung: text,
+            kategorie: kategorie,
+            typ: typ,
+            betrag: 480,
+            kontoId: Value(konto),
+            gegenkontoId: Value(gegen),
+          ));
+      final ab = await seite(
+          'Altersvorsorge', 'Sparen & Vorsorge', buchungstypAusgabe, k.giro, k.tagesgeld);
+      final zu = await seite('Eingang Altersvorsorge', buchungskategorieUmbuchung,
+          buchungstypUmbuchungZugang, k.tagesgeld, k.giro);
+      final beleg = await tester.runAsync(() => _steuerbeleg(db, buchung: ab));
+      await tester.pumpAndSettle();
+      await _bearbeite(tester, db, 'Altersvorsorge');
+      await _tippe(tester, find.text('Löschen'));
+      List<(String, bool?)> kaestchen() => [
+            for (final x in tester.widgetList<CheckboxListTile>(find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(CheckboxListTile),
+            )))
+              ((x.title! as Text).data!.replaceAll('\u00a0', ' '), x.value),
+          ];
+      const gegen = 'Gegenbuchung auf „Tagesgeld Beispielbank“ vom 12.11.2026 mit löschen';
+      const mitBeleg = 'Steuerbeleg vom 02.11.2026 über 480,00 € mit löschen';
+      expect(kaestchen(), [(gegen, true), (mitBeleg, false)]);
+      expect(glatt(tester).last, 'Der Steuerbeleg bleibt und zählt weiter.');
+      // Eine Umbuchung hat nie einen verbundenen Beleg.
+      expect(glatt(tester), isNot(contains(contains('zur Gegenbuchung'))));
+      await _tippe(tester, find.text('Löschen').last);
+      expect(await _zeile(tester, db, ab), isNull);
+      expect(await _zeile(tester, db, zu), isNull);
+      final zeile = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!.single;
+      expect((zeile.id, zeile.buchungId), (beleg, null));
+      await beendeApp(tester);
+    });
+
+    testWidgets('beide Kästchen: Nur der eigene Beleg geht, die übrigen sind gelöst',
+        (tester) async {
+      final (db, k) = await starteBeispielhaushalt(tester);
+      Future<int> seite(String text, String kategorie, String typ, int konto, int gegen) => _lege(
+          tester,
+          db,
+          BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 12),
+            beschreibung: text,
+            kategorie: kategorie,
+            typ: typ,
+            betrag: 480,
+            kontoId: Value(konto),
+            gegenkontoId: Value(gegen),
+          ));
+      final ab = await seite(
+          'Altersvorsorge', 'Sparen & Vorsorge', buchungstypAusgabe, k.giro, k.tagesgeld);
+      final zu = await seite('Eingang Altersvorsorge', buchungskategorieUmbuchung,
+          buchungstypUmbuchungZugang, k.tagesgeld, k.giro);
+      // Einzeln, damit die Anzeige zwischen den Schritten nachkommt.
+      Future<int> beleg(double betrag, int buchung, [String? herkunft]) async {
+        final id = await tester.runAsync(
+            () => _steuerbeleg(db, betrag: betrag, buchung: buchung, herkunft: herkunft));
+        await tester.pumpAndSettle();
+        return id!;
+      }
+
+      await beleg(480, ab);
+      // Den aus der Nebenkostenabrechnung löscht die App hier nie.
+      final abrechnung = await beleg(70, ab, belegherkunftNebenkosten);
+      // Der dritte nennt die Gegenbuchung; zu einer Umbuchung gehört kein Beleg.
+      final fremd = await beleg(90, zu);
+      await _bearbeite(tester, db, 'Altersvorsorge');
+      await _tippe(tester, find.text('Löschen'));
+      await _tippe(tester, find.widgetWithText(CheckboxListTile,
+          'Steuerbeleg vom 02.11.2026 über ${euro(480)} mit löschen'));
+      expect([
+        for (final x in tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile))) x.value,
+      ], [true, true]);
+      expect(glatt(tester), isNot(contains(startsWith('Der Steuerbeleg'))));
+      await _tippe(tester, find.text('Löschen').last);
+      expect(await _zeile(tester, db, ab), isNull);
+      expect(await _zeile(tester, db, zu), isNull);
+      final belege = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!;
+      expect([for (final b in belege) (b.id, b.buchungId, b.herkunft)], [
+        (abrechnung, null, belegherkunftNebenkosten),
+        (fremd, null, null),
+      ]);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Löschen eines Eingangs: Der Beleg der Gegenbuchung bleibt', (tester) async {
+      final (db, k) = await starteBeispielhaushalt(tester);
+      final ab = await _lege(
+          tester,
+          db,
+          BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 12),
+            beschreibung: 'Altersvorsorge',
+            kategorie: 'Sparen & Vorsorge',
+            typ: buchungstypAusgabe,
+            betrag: 480,
+            kontoId: Value(k.giro),
+            gegenkontoId: Value(k.tagesgeld),
+          ));
+      await _lege(
+          tester,
+          db,
+          BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 11, 12),
+            beschreibung: 'Eingang Altersvorsorge',
+            kategorie: buchungskategorieUmbuchung,
+            typ: buchungstypUmbuchungZugang,
+            betrag: 480,
+            kontoId: Value(k.tagesgeld),
+            gegenkontoId: Value(k.giro),
+          ));
+      await tester.runAsync(() => _steuerbeleg(db, buchung: ab));
+      await tester.pumpAndSettle();
+      await _bearbeite(tester, db, 'Eingang Altersvorsorge');
+      await _tippe(tester, find.text('Löschen'));
+      const satz = 'Der Steuerbeleg zur Gegenbuchung bleibt und zählt weiter.';
+      expect(find.byType(CheckboxListTile), findsOneWidget);
+      expect(glatt(tester).last, satz);
+      // Ohne den Haken bleibt die Gegenbuchung selbst; der Satz entfällt.
+      await _tippe(tester, find.byType(CheckboxListTile));
+      expect(glatt(tester), isNot(contains(satz)));
+      await _tippe(tester, find.byType(CheckboxListTile));
+      await _tippe(tester, find.text('Löschen').last);
+      expect(await _zeile(tester, db, ab), isNull);
+      final zeile = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!.single;
+      expect((zeile.betrag, zeile.buchungId), (480.0, null));
+      await beendeApp(tester);
+    });
   });
 }

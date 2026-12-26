@@ -11,6 +11,7 @@ import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/steuer/abgabe.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
+import 'package:finanzplanung/domain/steuer/vorauszahlungen.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresplan/jahresplan_anbieter.dart';
@@ -18,6 +19,7 @@ import 'package:finanzplanung/ui/posten/posten_anbieter.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/vorauszahlungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
 import 'package:flutter/widgets.dart' show ErrorWidget, Placeholder;
@@ -681,6 +683,84 @@ void main() {
       expect([for (final l in (await jahr(2026)).lagen) l.verfallend], [null, null]);
     });
 
+    test('eine eigene Rate lässt den Bescheid erwarten, aber keinen Abgabetermin', () async {
+      await u.namen();
+      await u.einstellungForm(Steuerform.unverheiratet);
+      await u.lohn(2026, p1);
+      expect((await jahr(2026)).rahmen.erwartung.personen, [p1]);
+      await u.rate(tag(2026, 3, 10), wer: p2, bezahltAm: tag(2026, 3, 9));
+      final j = await jahr(2026);
+      expect(j.rahmen.erwartung.personen, [p1, p2]);
+      expect([for (final l in j.lagen) (l.zaehlt, l.erwartet, l.offen)],
+          [(true, true, true), (true, true, false)]);
+      expect(j.lagen.last.schaetzung.erstattung, 275);
+      expect(kennungen(await offene(sommer2027)), [kennung(2026, p1)]);
+    });
+
+    test('jede Erklärung nennt ihre Raten und wie viele eigene offen sind', () async {
+      await zuZweit();
+      await u.einstellungForm(Steuerform.einzeln);
+      final erste = await u.rate(tag(2026, 3, 10), bezahltAm: tag(2026, 3, 9));
+      final zweite = await u.rate(tag(2026, 6, 10), wer: gemeinsam);
+      final dritte = await u.rate(tag(2026, 9, 10), wer: p2);
+      final leere = await u.rate(tag(2026, 12, 10),
+          wer: p2, einkommensteuer: 0, soli: 0, kirchensteuer: 0);
+      await u.rate(tag(2027, 3, 10));
+      List<int> nummern(Iterable<Vorauszahlung> raten) => [for (final r in raten) r.id];
+
+      final [markus, petra] = (await jahr(2026)).lagen;
+      expect(nummern(markus.raten), [erste, zweite]);
+      expect(nummern(markus.offeneRaten), [zweite]);
+      expect(markus.offeneEigeneRaten, 0);
+      expect(nummern(petra.raten), [zweite, dritte, leere]);
+      expect(nummern(petra.offeneRaten), [zweite, dritte]);
+      expect(petra.offeneEigeneRaten, 1);
+
+      await u.einstellungForm(Steuerform.zusammen);
+      final eine = (await jahr(2026)).lagen.single;
+      expect(nummern(eine.raten), [erste, zweite, dritte, leere]);
+      expect(nummern(eine.offeneRaten), [zweite, dritte]);
+      expect(eine.offeneEigeneRaten, 0);
+    });
+
+    test('eine gemeinsame Rate gehört bei zwei Unverheirateten zu keiner Erklärung', () async {
+      await zuZweit();
+      await u.rate(tag(2026, 3, 10), wer: gemeinsam);
+      final eigene = await u.rate(tag(2026, 6, 10), wer: p2);
+      final j = await jahr(2026);
+      expect([for (final l in j.lagen) [for (final r in l.raten) r.id]], [
+        isEmpty,
+        [eigene],
+      ]);
+      expect([for (final l in j.lagen) l.offeneRaten.length], [0, 1]);
+    });
+
+    test('eine offene Rate mit beschädigtem Betrag zählt nach dem Jahresende als offen', () async {
+      await zuZweit();
+      await u.rate(tag(2026, 12, 10), wer: p2, einkommensteuer: double.infinity);
+      final petra = (await jahr(2026)).lagen.last;
+      expect((petra.offeneRaten.length, petra.offeneEigeneRaten), (1, 1));
+      expect(petra.schaetzung.vorauszahlungen.leer, isTrue);
+    });
+
+    test('ihr Anteil an gemeinsamen Raten verfällt mit der Erklärung', () async {
+      await u.namen();
+      await u.einstellungForm(Steuerform.einzeln);
+      await u.lohn(2026, p1);
+      await u.rate(tag(2026, 3, 10),
+          wer: gemeinsam,
+          einkommensteuer: 1000,
+          soli: 0,
+          kirchensteuer: 0,
+          bezahltAm: tag(2026, 3, 9));
+      final [markus, petra] = (await jahr(2026)).lagen;
+      expect((markus.verfallend, petra.zaehlt), (null, false));
+      final v = petra.verfallend!;
+      expect((v.belege, v.vorauszahlungen), (0, petra.schaetzung.vorauszahlungen.summe));
+      expect(v.vorauszahlungen, greaterThan(0));
+      expect(v.vorauszahlungen + markus.schaetzung.vorauszahlungen.summe, 1000);
+    });
+
     test('festgehaltene Angaben und ein Jahr ohne Einkünfte sind erkennbar', () async {
       await u.einstellungForm(Steuerform.allein);
       var j = await jahr(2026);
@@ -768,6 +848,7 @@ void main() {
         'Lohnersatz': () =>
             u.steuerperson(2026, p1, const SteuerpersonenCompanion(lohnersatz: Value(500))),
         'Beleg': () => u.beleg(tag(2026, 6, 1), 400, wer: p1),
+        'Vorauszahlung': () => u.rate(tag(2026, 3, 10), bezahltAm: tag(2026, 3, 9)),
         'Name': () => u.person(p2, const PersonenCompanion(name: Value('Petra M.'))),
         'Form': () => u.einstellungForm(Steuerform.einzeln),
         'Beratung': () => u.erklaerung(
@@ -955,6 +1036,7 @@ void main() {
       await zuZweit();
       await u.bescheid(2026, p1, 300);
       await u.archivjahr(2026, steuer: 500, vorlaeufig: false);
+      await u.rate(tag(2026, 3, 10), bezahltAm: tag(2026, 3, 9));
       final richtig = await jahr(2026);
       final frei = Completer<void>();
       u.starte(stichtag: sommer2027, dazu: dazu(frei.future));
@@ -989,6 +1071,10 @@ void main() {
     test('Erklärungen', () => pruefe((frei) => [
           steuererklaerungenRepositoryProvider
               .overrideWithValue(GehaltenesErklaerungenRepository(u.db, frei)),
+        ]));
+    test('Vorauszahlungen', () => pruefe((frei) => [
+          vorauszahlungenProvider.overrideWith(
+              (ref) => zurueckgehalten(u.db.select(u.db.steuervorauszahlungen).watch(), frei)),
         ]));
     test('erledigte Termine', () => pruefe((frei) => [
           erledigteTermineProvider.overrideWith(

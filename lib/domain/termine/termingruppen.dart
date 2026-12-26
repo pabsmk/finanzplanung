@@ -8,11 +8,11 @@ enum Termingruppe {
   preise('preise', 'Preise', 'Preisgarantie, Preiswechsel'),
   ablesungen('ablesungen', 'Ablesungen und Vorräte', 'Zählerstände, Nachbestellen'),
   kredite('kredite', 'Kredite und Baufinanzierung', 'Letzte Rate, Zinsbindung'),
-  steuer('steuer', 'Steuer und Nebenkosten', 'Erklärung, Bescheid, Einwendungen'),
+  steuer('steuer', 'Steuer und Nebenkosten', 'Erklärung, Vorauszahlung, Bescheid'),
   einnahmenAusgaben(
     'einnahmen_ausgaben',
     'Einnahmen und Ausgaben',
-    'Zahltage, Abrechnungen, Sparziele',
+    'Zahltage, Sparziele, Weiteranträge',
   ),
   eigene('eigene', 'Eigene Termine', 'Alles, was du selbst einträgst');
 
@@ -52,6 +52,7 @@ Termingruppe gruppeVon(Terminart art) => switch (art) {
       Terminart.steuererklaerung ||
       Terminart.bescheidPruefen ||
       Terminart.steuernachzahlung ||
+      Terminart.steuervorauszahlung ||
       Terminart.einwendungsfrist =>
         Termingruppe.steuer,
       Terminart.einnahmeFaellig ||
@@ -59,7 +60,8 @@ Termingruppe gruppeVon(Terminart art) => switch (art) {
       Terminart.einnahmeEndet ||
       Terminart.ausgabeEndet ||
       Terminart.abrechnung ||
-      Terminart.sparziel =>
+      Terminart.sparziel ||
+      Terminart.weiterantrag =>
         Termingruppe.einnahmenAusgaben,
       Terminart.eigener => Termingruppe.eigene,
     };

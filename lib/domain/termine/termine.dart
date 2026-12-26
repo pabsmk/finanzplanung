@@ -31,7 +31,10 @@ enum Terminquelle {
   rente('Rente'),
 
   /// Fällige und endende Einnahmen und Ausgaben.
-  posten('Einnahmen & Ausgaben');
+  posten('Einnahmen & Ausgaben'),
+
+  /// Bewilligte Leistungen und was an ihrem Ende zu tun ist.
+  zuschuesse('Zuschüsse');
 
   const Terminquelle(this.bereich);
 
@@ -69,7 +72,9 @@ enum Terminart {
   einnahmeEndet(Terminquelle.posten),
   ausgabeEndet(Terminquelle.posten),
   bescheidPruefen(Terminquelle.steuer, abhakbar: true),
-  steuernachzahlung(Terminquelle.steuer, abhakbar: true);
+  steuernachzahlung(Terminquelle.steuer, abhakbar: true),
+  steuervorauszahlung(Terminquelle.steuer, abhakbar: true),
+  weiterantrag(Terminquelle.zuschuesse, abhakbar: true);
 
   const Terminart(this.quelle, {this.abhakbar = false});
 
@@ -78,14 +83,17 @@ enum Terminart {
   /// Ob sich ein Termin dieser Art von Hand abhaken lässt. Die übrigen
   /// erledigen sich durch die Eingaben in ihrem Modul von selbst.
   ///
-  /// Beim Termin eines einmaligen Postens steht der Haken am Posten selbst,
-  /// nicht unter den erledigten Terminen.
+  /// Beim Termin eines einmaligen Postens und einer Vorauszahlung steht der
+  /// Haken an der Zeile selbst, nicht unter den erledigten Terminen.
   final bool abhakbar;
 }
 
 /// Woran ein abgehakter Termin wiedererkannt wird: Art, Nummer der Quelle
 /// (bei den Terminen der Steuer das Steuerjahr, bei zwei Erklärungen mit `/1`
 /// oder `/2` dahinter) und Anlass als `JJJJ-MM-TT`; Fehlendes steht als ''.
+/// Eine Vorauszahlung trägt die Nummer der Rate und keinen Anlass, ein
+/// Weiterantrag die Nummer der Bewilligung und als Anlass das Ende ihres
+/// Zeitraums – nie den Tag, an dem der Termin gerade steht.
 /// Records vergleichen nach Wert und taugen deshalb als Element einer Menge.
 typedef Terminschluessel = ({Terminart art, String kennung, String anlass});
 
@@ -141,6 +149,7 @@ String zumTermin(Terminschluessel s) {
     Terminart.kuendigungsfrist => 'zum $text',
     Terminart.sonderkuendigungVertrag => 'Erhöhung ab $text',
     Terminart.forwardDarlehen => 'Zinsbindung bis $text',
+    Terminart.weiterantrag => 'bewilligt bis $text',
     Terminart.eigener ||
     Terminart.sonderkuendigungZaehler ||
     Terminart.preisgarantie ||
@@ -162,6 +171,8 @@ class Termineintrag {
     this.kennung,
     this.anlasstag,
     this.toleranzTage = 0,
+    this.steuerjahr,
+    this.hinweis,
   });
 
   // Die Nummern der Quellen sind freiwillig, damit Aufrufe ohne sie weiter
@@ -434,6 +445,43 @@ class Termineintrag {
           anlasstag: bescheidVom,
         );
 
+  /// Zahltag einer offenen Vorauszahlung ans Finanzamt. Die [bezeichnung]
+  /// kommt fertig herein, damit Termin und Verlauf denselben Text zeigen. Das
+  /// [steuerjahr] steht eigens dabei: Die Kennung ist die Nummer der Rate, und
+  /// eine Nummer wie 2027 läse sich sonst als Jahr.
+  const Termineintrag.steuervorauszahlung({
+    required int vorauszahlungId,
+    required int steuerjahr,
+    required String bezeichnung,
+    required DateTime? tag,
+  }) : this(
+          quelle: Terminquelle.steuer,
+          datum: tag,
+          bezeichnung: bezeichnung,
+          art: Terminart.steuervorauszahlung,
+          kennung: '$vorauszahlungId',
+          steuerjahr: steuerjahr,
+        );
+
+  /// Was am Ende einer bewilligten Leistung zu tun ist. Der [tag] wandert von
+  /// der Erinnerung zum Ende und weiter; Anlass ist deshalb [bewilligtBis] –
+  /// so gilt ein Haken für alle diese Tage und nur für diesen Zeitraum.
+  const Termineintrag.weiterantrag({
+    required int bewilligungId,
+    required String bezeichnung,
+    required DateTime? tag,
+    required DateTime bewilligtBis,
+    String? hinweis,
+  }) : this(
+          quelle: Terminquelle.zuschuesse,
+          datum: tag,
+          bezeichnung: bezeichnung,
+          art: Terminart.weiterantrag,
+          kennung: '$bewilligungId',
+          anlasstag: bewilligtBis,
+          hinweis: hinweis,
+        );
+
   /// Zieldatum eines Sparziels.
   const Termineintrag.sparziel({
     required String name,
@@ -541,6 +589,13 @@ class Termineintrag {
   /// Tage nach dem Datum, in denen der Termin noch als dringend gilt statt als
   /// überfällig – bei „Beitrag fällig“ die Toleranz des Zahlungschecks.
   final int toleranzTage;
+
+  /// Das Steuerjahr einer Vorauszahlung, deren Kennung keines nennt; `null`
+  /// bei allen anderen Terminen.
+  final int? steuerjahr;
+
+  /// Zusatz zum Termin im Dialog „Termin erledigt“; `null`: keiner.
+  final String? hinweis;
 
   String get bereich => _bereich ?? quelle.bereich;
 

@@ -10,14 +10,24 @@ import 'status_chip.dart';
 const rueckfrageTextbreite = 480 - 2 * Mass.abstand24;
 
 /// Ein weiteres Band einer Rückfrage. Mit [nurMitKaestchen] steht es nur,
-/// solange das Kästchen der Rückfrage angehakt ist – es gehört zu dem, was
-/// das Kästchen mitnimmt.
+/// solange das erste Kästchen der Rückfrage angehakt ist – es gehört zu dem,
+/// was das Kästchen mitnimmt. [nurMit] und [nurOhne] nennen das Kästchen
+/// selbst: Das Band steht nur, solange es angehakt beziehungsweise nicht
+/// angehakt ist. Mehrere Bedingungen gelten zusammen.
 class Rueckfragehinweis {
-  const Rueckfragehinweis(this.typ, this.text, {this.nurMitKaestchen = false});
+  const Rueckfragehinweis(
+    this.typ,
+    this.text, {
+    this.nurMitKaestchen = false,
+    this.nurMit,
+    this.nurOhne,
+  });
 
   final StatusTyp typ;
   final String text;
   final bool nurMitKaestchen;
+  final Rueckfragekaestchen? nurMit;
+  final Rueckfragekaestchen? nurOhne;
 }
 
 /// Ein Kästchen zwischen Text und Bändern einer Rückfrage. Die Rückfrage
@@ -37,7 +47,7 @@ class Rueckfragekaestchen {
 /// die Zeile zeigt, an der sie ausgelöst wurde.
 /// Ein [hinweis] steht als Band vom Typ [hinweisTyp] unter dem Text, danach
 /// die [hinweise] in ihrer Reihenfolge. Ein [kaestchen] steht zwischen Text
-/// und Bändern.
+/// und Bändern, ein [zweitesKaestchen] darunter – oder allein an seiner Stelle.
 /// `true` nur, wenn bestätigt wurde – Escape und ein Klick daneben brechen ab.
 Future<bool> rueckfrage(
   BuildContext context, {
@@ -50,28 +60,34 @@ Future<bool> rueckfrage(
   StatusTyp hinweisTyp = StatusTyp.info,
   List<Rueckfragehinweis> hinweise = const [],
   Rueckfragekaestchen? kaestchen,
+  Rueckfragekaestchen? zweitesKaestchen,
 }) async {
+  final alleKaestchen = [?kaestchen, ?zweitesKaestchen];
+  bool steht(Rueckfragehinweis h) =>
+      (!h.nurMitKaestchen || (kaestchen?.wert ?? false)) &&
+      (h.nurMit?.wert ?? true) &&
+      !(h.nurOhne?.wert ?? false);
+
   // Mit Kästchen baut der ganze Inhalt bei jedem Umschalten neu, weil Bänder
-  // mit [Rueckfragehinweis.nurMitKaestchen] erscheinen und verschwinden.
+  // je nach Kästchen erscheinen und verschwinden.
   Widget inhalt(StateSetter setState) {
     final baender = [
       if (hinweis != null) Hinweisband(typ: hinweisTyp, text: hinweis),
       for (final h in hinweise)
-        if (!h.nurMitKaestchen || (kaestchen?.wert ?? false))
-          Hinweisband(typ: h.typ, text: h.text),
+        if (steht(h)) Hinweisband(typ: h.typ, text: h.text),
     ];
-    if (kaestchen == null && baender.isEmpty) return Text(text);
+    if (alleKaestchen.isEmpty && baender.isEmpty) return Text(text);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(text),
-        if (kaestchen != null) ...[
-          const SizedBox(height: Mass.abstand16),
+        for (final (i, k) in alleKaestchen.indexed) ...[
+          SizedBox(height: i == 0 ? Mass.abstand16 : Mass.abstand8),
           CheckboxListTile(
-            value: kaestchen.wert,
-            onChanged: (wert) => setState(() => kaestchen.wert = wert ?? false),
-            title: Text(kaestchen.text),
+            value: k.wert,
+            onChanged: (wert) => setState(() => k.wert = wert ?? false),
+            title: Text(k.text),
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: EdgeInsets.zero,
             dense: true,
@@ -91,11 +107,11 @@ Future<bool> rueckfrage(
     builder: (context) => AlertDialog(
       // Mit Kästchen und mehreren Bändern kann der Inhalt höher werden als ein
       // kleines Fenster; dann rollt er. Ohne beides bleibt der Dialog wie immer.
-      scrollable: kaestchen != null || hinweise.isNotEmpty,
+      scrollable: alleKaestchen.isNotEmpty || hinweise.isNotEmpty,
       title: Text(titel),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: rueckfrageTextbreite),
-        child: kaestchen == null
+        child: alleKaestchen.isEmpty
             ? inhalt((_) {})
             : StatefulBuilder(builder: (context, setState) => inhalt(setState)),
       ),
@@ -130,8 +146,8 @@ Future<bool> rueckfrage(
 
 /// Fragt nach, bevor etwas gelöscht wird: [titel] wie „Buchung löschen?“,
 /// [was] sagt, was verschwindet; ein [hinweis] und die [hinweise] stehen als
-/// Bänder darunter, ein [kaestchen] dazwischen – wie bei [rueckfrage]. Mit
-/// [gefuellt] ist „Löschen“ ein gefüllter roter Knopf.
+/// Bänder darunter, ein [kaestchen] und ein [zweitesKaestchen] dazwischen – wie
+/// bei [rueckfrage]. Mit [gefuellt] ist „Löschen“ ein gefüllter roter Knopf.
 Future<bool> loeschenBestaetigen(
   BuildContext context,
   String titel,
@@ -141,6 +157,7 @@ Future<bool> loeschenBestaetigen(
   StatusTyp hinweisTyp = StatusTyp.info,
   List<Rueckfragehinweis> hinweise = const [],
   Rueckfragekaestchen? kaestchen,
+  Rueckfragekaestchen? zweitesKaestchen,
 }) =>
     rueckfrage(
       context,
@@ -153,6 +170,7 @@ Future<bool> loeschenBestaetigen(
       hinweisTyp: hinweisTyp,
       hinweise: hinweise,
       kaestchen: kaestchen,
+      zweitesKaestchen: zweitesKaestchen,
     );
 
 /// Fragt nach, ob trotz der [gruende] gespeichert werden soll – eine

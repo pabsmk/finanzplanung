@@ -5,6 +5,8 @@ import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'test_app.dart' show tooltipMit;
+
 const _zeilen = [
   Personenzeile(
     'Einkommensteuer lt. Tarif',
@@ -123,7 +125,7 @@ void main() {
       ),
     );
     // In normaler wie in betonter Schrift, und jede Zeile bleibt 40 hoch.
-    expect(find.byTooltip(lang), findsNWidgets(2));
+    expect(tooltipMit(lang), findsNWidgets(2));
     expect(find.byType(Tooltip), findsNWidgets(2));
     double mitte(String wert) => tester.getCenter(find.text(wert)).dy;
     expect(mitte('1,00 €') - mitte('8.052,67 €'), moreOrLessEquals(40, epsilon: 0.5));

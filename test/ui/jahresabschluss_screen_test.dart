@@ -74,6 +74,19 @@ Finder _inTabelle(String text) =>
 Finder _inJahren(String text) =>
     find.descendant(of: find.byType(Datentabelle).first, matching: find.text(text));
 
+/// Prüft, dass [ziel] ganz im sichtbaren Teil des Dialogs steht.
+void _erwarteImBild(WidgetTester tester, Finder ziel) {
+  final sichtbar = _sichtbar(tester);
+  final stelle = tester.getRect(ziel);
+  expect(stelle.top, greaterThanOrEqualTo(sichtbar.top));
+  expect(stelle.bottom, lessThanOrEqualTo(sichtbar.bottom));
+}
+
+/// Der Ausschnitt, in dem der Inhalt des Dialogs rollt.
+Rect _sichtbar(WidgetTester tester) => tester.getRect(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(SingleChildScrollView)).first,
+    );
+
 JahreCompanion _jahr(int jahr) => JahreCompanion.insert(
       jahr: Value(jahr),
       einnahmen: 60000,
@@ -388,6 +401,118 @@ void main() {
     expect(find.text('1 archiviertes Jahr und das laufende Planjahr'), findsOneWidget);
     expect(_inTabelle(euroGanz(50000)), findsNothing);
     await beendeApp(tester);
+  });
+
+  group('Jahr bearbeiten im niedrigen Fenster', () {
+    /// Öffnet das Jahr 2024 neben 2025 und rollt zu „Speichern“ hinunter.
+    Future<AppDatenbank> oeffne(WidgetTester tester, Map<String, String> eingaben) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.into(db.jahre).insert(_jahr(2024));
+        await db.into(db.jahre).insert(_jahr(2025));
+      });
+      await _oeffne(tester, 'Mehrjahresübersicht');
+      await _tippe(tester, _inJahren('2024'));
+      await _tippe(tester, find.text('Bearbeiten …'));
+      for (final MapEntry(key: feld, value: text) in eingaben.entries) {
+        await tester.enterText(_feld(feld), text);
+      }
+      tester.view.physicalSize = const Size(1100, 460);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      return db;
+    }
+
+    Future<List<int>> jahre(WidgetTester tester, AppDatenbank db) async => [
+          for (final z in (await tester.runAsync(() => db.select(db.jahre).get()))!) z.jahr,
+        ];
+
+    testWidgets('mit vergebenem Jahr rollt der Dialog zum Feld „Jahr“', (tester) async {
+      final db = await oeffne(tester, {'Jahr': '2025'});
+      expect(tester.getRect(_feld('Jahr')).bottom, lessThan(_sichtbar(tester).top));
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      _erwarteImBild(tester, _feld('Jahr'));
+      final fehler = find.text('Für 2025 gibt es schon eine Zeile');
+      _erwarteImBild(tester, fehler);
+      expect(tester.renderObject<RenderParagraph>(fehler).didExceedMaxLines, isFalse);
+      expect(await jahre(tester, db), [2024, 2025]);
+
+      await tester.enterText(_feld('Jahr'), '2023');
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(await jahre(tester, db), unorderedEquals([2023, 2025]));
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit leeren Pflichtfeldern rollt der Dialog zum obersten', (tester) async {
+      await oeffne(tester, {'Schulden': '', 'Einnahmen': ''});
+      expect(tester.getRect(_feld('Einnahmen')).top, lessThan(_sichtbar(tester).top));
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bitte eine Zahl angeben'), findsNWidgets(2));
+      _erwarteImBild(tester, _feld('Einnahmen'));
+      _erwarteImBild(tester, find.text('Bitte eine Zahl angeben').first);
+      await beendeApp(tester);
+    });
+
+    testWidgets('der längste Hilfetext unter einem Betrag ist ganz zu lesen', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) => db.into(db.jahre).insert(_jahr(2024).copyWith(
+              steuerErgebnis: const Value(820),
+              steuerVorlaeufig: const Value(true),
+              nebenkostenErgebnis: const Value(10),
+              nebenkostenVorlaeufig: const Value(true),
+            )),
+      );
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffne(tester, 'Mehrjahresübersicht');
+      await _tippe(tester, _inJahren('2024'));
+      await _tippe(tester, find.text('Bearbeiten …'));
+      for (final text in [
+        'Nachzahlung mit Minus · vorläufig – den Bescheid trägst du im Jahresblatt ein',
+        'Nachzahlung mit Minus · vorläufig – die Abrechnung trägst du im Jahresblatt ein',
+      ]) {
+        final hilfe = find.descendant(of: find.byType(Dialog), matching: find.text(text));
+        expect(tester.renderObject<RenderParagraph>(hilfe).didExceedMaxLines, isFalse);
+        expect(tester.widget<Text>(hilfe).maxLines, 4);
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein negativer Betrag nennt seinen Fehler ungekürzt', (tester) async {
+      await oeffne(tester, {'Einnahmen': '-5'});
+      await tester.tap(find.text('Speichern'));
+      await tester.pumpAndSettle();
+      final fehler = find.text('Der Wert darf nicht negativ sein');
+      _erwarteImBild(tester, _feld('Einnahmen'));
+      _erwarteImBild(tester, fehler);
+      expect(tester.renderObject<RenderParagraph>(fehler).didExceedMaxLines, isFalse);
+      await beendeApp(tester);
+    });
+
+    testWidgets('der nächste Versuch nimmt die alte Meldung weg, auch mit leerem Feld',
+        (tester) async {
+      final db = await oeffne(tester, {});
+      await tester.runAsync(() => db.customStatement(
+            'CREATE TRIGGER sperre BEFORE UPDATE ON jahre '
+            "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END",
+          ));
+      await _tippe(tester, find.text('Speichern'));
+      final meldung = find.textContaining('Das Jahr konnte nicht gespeichert werden. (');
+      expect(meldung, findsOneWidget);
+      await tester.enterText(_feld('Einnahmen'), '');
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
+      expect(meldung, findsNothing);
+      await beendeApp(tester);
+    });
   });
 
   testWidgets('die Checkliste lässt sich abhaken, zurücksetzen und führt in die Module',
@@ -1073,6 +1198,9 @@ void main() {
         find.text('1 von 2 Bescheiden eingetragen – den zweiten trägst du im Jahresblatt ein'),
         findsOneWidget,
       );
+      final hilfe = find.textContaining('1 von 2 Bescheiden eingetragen – den zweiten');
+      expect(tester.renderObject<RenderParagraph>(hilfe).didExceedMaxLines, isFalse);
+      expect(tester.widget<Text>(hilfe).maxLines, 4);
       // Der Hinweis zum Abschluss geht vor.
       expect(find.text('Ein abgeschlossenes Jahr behält seine Jahreszahl'), findsOneWidget);
       expect(find.text('Für dieses Jahr ist ein Steuerbescheid eingetragen'), findsNothing);

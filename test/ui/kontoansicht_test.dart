@@ -477,4 +477,81 @@ void main() {
     expect(find.text('Anfangsstand, Kontostand und Abgleich deiner Konten'), findsOneWidget);
     await beendeApp(tester);
   });
+
+  testWidgets('aus der Kontoansicht hat die Buchung denselben Weg zum Steuerbeleg',
+      (tester) async {
+    final (db, _) = await starteBeispielhaushalt(tester);
+    Future<int> ausgabe(int tag, String text, double betrag) => _db(
+          tester,
+          () => db.into(db.buchungen).insert(BuchungenCompanion.insert(
+                datum: DateTime.utc(2026, 11, tag),
+                beschreibung: text,
+                kategorie: 'Wohnen',
+                typ: buchungstypAusgabe,
+                betrag: betrag,
+                kontoId: const Value(1),
+              )),
+        );
+    // Einzeln, damit die Anzeige zwischen den Schritten nachkommt.
+    await ausgabe(13, 'Fensterputzer', 60);
+    final maler = await ausgabe(12, 'Malerarbeiten Flur', 480);
+    await _db(
+      tester,
+      () => db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+            datum: DateTime.utc(2026, 11, 12),
+            beschreibung: 'Maler',
+            steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+            betrag: 480,
+            buchungId: Value(maler),
+          )),
+    );
+    await _oeffneKonto(tester, 'Giro Alltag');
+    await _tippe(tester, find.text('Malerarbeiten Flur'));
+    expect(find.widgetWithText(TextButton, 'Steuerbeleg öffnen'), findsOneWidget);
+    expect(_band('Dazu gibt es einen Steuerbeleg vom 12.11.2026 über ${euro(480)}.'),
+        findsOneWidget);
+    await _escape(tester);
+    await _tippe(tester, find.text('Fensterputzer'));
+    expect(find.widgetWithText(TextButton, 'Als Steuerbeleg …'), findsOneWidget);
+    await _escape(tester);
+    await beendeApp(tester);
+  });
+
+  for (final mit in [false, true]) {
+    testWidgets('Löschen aus der Kontoansicht, der Steuerbeleg ${mit ? 'geht mit' : 'bleibt'}',
+        (tester) async {
+      final (db, _) = await starteBeispielhaushalt(tester);
+      final maler = await _db(
+        tester,
+        () => db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 11, 12),
+              beschreibung: 'Malerarbeiten Flur',
+              kategorie: 'Wohnen',
+              typ: buchungstypAusgabe,
+              betrag: 480,
+              kontoId: const Value(1),
+            )),
+      );
+      await _db(
+        tester,
+        () => db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2026, 11, 12),
+              beschreibung: 'Maler',
+              steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+              betrag: 480,
+              buchungId: Value(maler),
+            )),
+      );
+      await _oeffneKonto(tester, 'Giro Alltag');
+      await _tippe(tester, find.text('Malerarbeiten Flur'));
+      await _tippe(tester, find.text('Löschen'));
+      if (mit) await _tippe(tester, find.byType(CheckboxListTile));
+      await _tippe(tester, find.text('Löschen').last);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Malerarbeiten Flur'), findsNothing);
+      final belege = await _db(tester, () => db.select(db.steuerbelege).get());
+      expect([for (final b in belege) (b.betrag, b.buchungId)], mit ? isEmpty : [(480.0, null)]);
+      await beendeApp(tester);
+    });
+  }
 }

@@ -1,14 +1,27 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:finanzplanung/app/anbieter.dart';
+import 'package:finanzplanung/app/benachrichtigungsdienst.dart' show uhrProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/posten_repository.dart';
+import 'package:finanzplanung/data/seed/parameter_seed.dart';
+import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
+import 'package:finanzplanung/data/zuschuesse_repository.dart';
 import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
+import 'package:finanzplanung/domain/zuschuesse/bewilligung.dart';
 import 'package:finanzplanung/domain/zuschuesse/wohngeld.dart';
+import 'package:finanzplanung/domain/zuschuesse/wohngeldregeln.dart';
 import 'package:finanzplanung/domain/zuschuesse/zuschuesse.dart';
+import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
+import 'package:finanzplanung/ui/posten/posten_anbieter.dart' show postenuebersichtProvider;
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
+import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlkarte.dart';
@@ -17,16 +30,48 @@ import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
 import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_dialoge.dart' show nichtGespeichert;
+import 'package:finanzplanung/ui/zuschuesse/bewilligung_dialog.dart';
+import 'package:finanzplanung/ui/zuschuesse/bewilligungen_anbieter.dart';
+import 'package:finanzplanung/ui/zuschuesse/bewilligungskarte.dart';
+import 'package:finanzplanung/ui/zuschuesse/zuschuesse_anbieter.dart';
 import 'package:finanzplanung/ui/zuschuesse/zuschuesse_screen.dart';
-import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
-import 'package:finanzplanung/data/seed/wohngeldtabellen.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fixtures/finanzmappe.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
+
+/// Eine Ablage, die auf [warten] wartet und mit [fehler] scheitert.
+class _Ablage extends ZuschuesseRepository {
+  _Ablage(super.db);
+
+  Object? fehler;
+  Completer<void>? warten;
+  int aufrufe = 0;
+
+  Future<void> _vorher() async {
+    aufrufe++;
+    await warten?.future;
+    if (fehler case final fehler?) throw fehler;
+  }
+
+  @override
+  Future<void> speichereAngaben(ZuschussangabenCompanion daten, {int? geprueftAb}) async {
+    await _vorher();
+    await super.speichereAngaben(daten, geprueftAb: geprueftAb);
+  }
+
+  @override
+  Future<void> bestaetigeWohngeldangaben(int jahr) async {
+    await _vorher();
+    await super.bestaetigeWohngeldangaben(jahr);
+  }
+}
 
 const _checkTitel = 'Zuschüsse & Leistungen – Check';
 const _wohngeldTitel = 'Wohngeld nach § 19 WoGG';
@@ -58,7 +103,9 @@ List<(String, String, String)> _kennzahlen(WidgetTester tester) => [
         (k.bezeichnung, k.wert, k.zusatz),
     ];
 
-Hinweisband _hinweis(WidgetTester tester) => tester.widget<Hinweisband>(find.byType(Hinweisband));
+/// Der Hinweis unter den Kennzahlen; weitere Bänder stehen darunter.
+Hinweisband _hinweis(WidgetTester tester) =>
+    tester.widgetList<Hinweisband>(find.byType(Hinweisband)).first;
 
 /// Eine Zeile der Check-Liste, wie die Tabelle sie zeigt.
 typedef _Checkzeile = ({
@@ -186,9 +233,10 @@ void main() {
       '– zusammen ${euro(zusaetzlich)} im Monat. Dazu Arbeitnehmersparzulage (VL): höchstens '
       '${euro(123)} im Jahr, meist erst nach der Sperrfrist ausgezahlt.',
     );
-    expect(hinweis.zusatz, 'Parameter Stand 2026 · Wohngeld 2025/2026');
+    expect(hinweis.zusatz, 'Parameter Stand 2026 · Wohngeld 2025 bis 2027');
 
-    expect(_zusammenfassung(tester, _checkTitel), '14 Leistungen · 2 zusätzlich möglich');
+    expect(_zusammenfassung(tester, _checkTitel),
+        '14 Leistungen · 2 zusätzlich möglich, 1 nur als Jahresbetrag');
     final liste = _check(tester);
     expect(liste, hasLength(check.length + 1));
     for (final (i, zeile) in check.indexed) {
@@ -198,7 +246,10 @@ void main() {
       expect(ist, isNotNull, reason: leistung.bezeichnung);
 
       // Die Mappe beginnt den Status mit einem Zeichen, die Oberfläche zeigt eine Farbe.
-      final status = zeile['status'] as String;
+      // Beim Kindergeld nennt die App nur ihre Einträge, nicht den Bescheid.
+      final status = leistung == Leistung.kindergeld
+          ? '✔ in den Einnahmen erfasst'
+          : zeile['status'] as String;
       final entfaellt = status == '–';
       expect(
         (ist!.typ, ist.status),
@@ -245,7 +296,12 @@ void main() {
     );
     expect(
       liste['Wohngeld / Lastenzuschuss']!.voraussetzung,
-      'Wohngeldstelle der Gemeinde; nicht zusammen mit Grundsicherung oder Bürgergeld',
+      'Wohngeldstelle der Gemeinde; in der Regel nicht neben Grundsicherung oder '
+      'Grundsicherungsgeld',
+    );
+    expect(
+      liste['Kinderzuschlag (KiZ)']!.voraussetzung,
+      'Familienkasse; Antrag für 6 Monate, grundsätzlich keine Rückwirkung',
     );
     expect(find.textContaining('verbindlich entscheidet die zuständige Stelle'), findsOneWidget);
     await beendeApp(tester);
@@ -287,19 +343,21 @@ void main() {
           }
         };
 
-    for (final (fall, brutto, text, zusatz) in [
+    for (final (fall, brutto, text, zusatz, nurImJahr) in [
       (
         'nur die Sparzulage ist möglich',
         38500.0,
         'Zusätzlich möglich: Arbeitnehmersparzulage (VL), höchstens ${euro(123)} im Jahr, '
             'meist erst nach der Sperrfrist ausgezahlt.',
         'Sparzulage nur als Jahresbetrag',
+        ', 1 nur als Jahresbetrag',
       ),
       (
         'gar nichts ist möglich',
         45000.0,
         'Derzeit ist keine weitere Leistung möglich.',
         'derzeit keine weitere Leistung',
+        '',
       ),
     ]) {
       testWidgets('Hinweis: $fall', (tester) async {
@@ -312,7 +370,8 @@ void main() {
         expect(_kennzahlen(tester)[0], ('Zusätzlich möglich im Monat', euro(0), zusatz));
         final zeile = _check(tester)['Arbeitnehmersparzulage (VL)']!;
         expect((zeile.monat, zeile.zusaetzlich), ('–', '–'));
-        expect(_zusammenfassung(tester, _checkTitel), '14 Leistungen · 0 zusätzlich möglich');
+        expect(_zusammenfassung(tester, _checkTitel),
+            '14 Leistungen · 0 zusätzlich möglich$nurImJahr');
         await beendeApp(tester);
       });
     }
@@ -740,7 +799,7 @@ void main() {
     final kindergeld = _check(tester)['Kindergeld']!;
     expect(
       (kindergeld.typ, kindergeld.status, kindergeld.monat, kindergeld.zusaetzlich),
-      (StatusTyp.info, 'beantragen', euro(259), euro(259)),
+      (StatusTyp.info, 'nicht erfasst – bitte prüfen', euro(259), euro(259)),
     );
 
     // Zählte jede Zeile, stünden hier 10.180,19 € – mit dem Nebenjob und beiden Gehältern.
@@ -779,6 +838,7 @@ void main() {
       miete: zahl(eingaben['belastung']),
       einkommen: 1200,
       parameter: parameter,
+      regeln: Wohngeldregeln.fuer(parameter),
     );
     expect(erwartet.betrag, greaterThan(0));
     var tabelle = _werte(tester, _wohngeldTitel);
@@ -943,6 +1003,7 @@ void main() {
       miete: 600,
       einkommen: y,
       parameter: parameter,
+      regeln: Wohngeldregeln.fuer(parameter),
     );
     expect(erwartet.status, Wohngeldstatus.anspruch);
     expect(
@@ -989,31 +1050,43 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('für ein Jahr außerhalb der Wohngeldtabellen erscheint der Hinweis zum Wohngeld',
-      (tester) async {
-    final jahr = neuestesParameterjahr;
+  testWidgets('2027 gelten die Wohngeldtabellen: kein Hinweis zu ihrem Stand', (tester) async {
     // Über alle Lieferungen: Eine spätere darf vorläufige Werte bestätigen.
     final vorlaeufig = [
       for (final k in parameterkatalog.keys)
-        if (gelieferterWert(k, jahr, parameterlieferungen)?.vorlaeufig ?? false) k,
+        if (gelieferterWert(k, 2027, parameterlieferungen)?.vorlaeufig ?? false) k,
     ].length;
     await starteApp(
       tester,
-      vorbereiten: (db) => db.setzeEinstellung(Einstellung.planjahr, '$jahr'),
+      vorbereiten: (db) => db.setzeEinstellung(Einstellung.planjahr, '2027'),
     );
     await _oeffne(tester);
 
-    final band = 'Die Wohngeldtabellen der App haben den Stand $wohngeldtabellenStand. Für $jahr '
+    expect(
+      tester.widget<Hinweisband>(find.byType(Hinweisband)).zusatz,
+      vorlaeufig == 0
+          ? 'Parameter Stand 2027 · Wohngeld 2025 bis 2027'
+          : 'Parameter Stand 2027, $vorlaeufig vorläufig · Wohngeld 2025 bis 2027',
+    );
+    await _tippe(tester, _chip('Wohngeld'));
+    expect(find.byType(Hinweisband), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('2028, außerhalb der Wohngeldtabellen, erscheint der Hinweis zum Wohngeld',
+      (tester) async {
+    await starteApp(
+      tester,
+      vorbereiten: (db) => db.setzeEinstellung(Einstellung.planjahr, '2028'),
+    );
+    await _oeffne(tester);
+
+    const band = 'Die Wohngeldtabellen der App haben den Stand 2025 bis 2027. Für 2028 '
         'rechnet sie damit weiter – das Wohngeld ist hier nur eine grobe Orientierung. Genau '
         'rechnet der Wohngeldrechner des Bundesbauministeriums.';
     final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
     expect(baender, hasLength(2));
-    expect(
-      baender.first.zusatz,
-      vorlaeufig == 0
-          ? 'Parameter Stand $jahr · Wohngeld $wohngeldtabellenStand'
-          : 'Parameter Stand $jahr, $vorlaeufig vorläufig · Wohngeld $wohngeldtabellenStand',
-    );
+    expect(baender.first.zusatz, 'Parameter Stand 2027 – für 2028 prüfen');
     expect((baender.last.typ, baender.last.text, baender.last.zusatz, baender.last.aktion),
         (StatusTyp.info, band, null, null));
 
@@ -1022,6 +1095,1653 @@ void main() {
     await _tippe(tester, _chip('Einkommen'));
     expect(find.text(band), findsNothing);
     await beendeApp(tester);
+  });
+
+  group('Zahlen und Texte der neuen Regeln', () {
+    // Eigene Lieferungen, damit eine spätere Bestätigung der Werte nichts ändert.
+    final lieferungen = [
+      parameterlieferungen.first,
+      const Parameterlieferung(nummer: 2, jahre: {
+        2027: [GelieferterWert('P_ANPausch', 1430, 'Entwurf', vorlaeufig: true)],
+      }),
+    ];
+
+    /// Eine Person mit 550 € Miete in Stufe IV im Planjahr [jahr]. Mit [lohn2]
+    /// oder [rente2] sind es zwei mit je eigener Erklärung. [pauschbetrag] ist
+    /// der gespeicherte Arbeitnehmer-Pauschbetrag 2027, [gehalt] das Nettogehalt
+    /// im Jahresplan.
+    Future<void> Function(AppDatenbank) haushalt({
+      int jahr = 2027,
+      double lohn = 18000,
+      double lohn2 = 0,
+      double rente = 0,
+      double rente2 = 0,
+      double entfernung = 0,
+      double pauschbetrag = 1430,
+      double miete = 550,
+      bool eigenheim = false,
+      int kinder = 0,
+      bool kindergeld = false,
+      double gehalt = 0,
+      int schwerbehinderte = 0,
+      DateTime? riester,
+      List<BewilligungenCompanion> bewilligungen = const [],
+    }) =>
+        (db) async {
+          await db.setzeEinstellung(Einstellung.planjahr, '$jahr');
+          await db.setzeEinstellung(Einstellung.zusammenveranlagung, 'nein');
+          final zuZweit = lohn2 > 0 || rente2 > 0;
+          await db.setzeEinstellung(
+            Einstellung.haushaltsform,
+            zuZweit ? 'unverheiratet' : 'allein',
+          );
+          await db.setzeEinstellung(Einstellung.anzahlKinder, '$kinder');
+          await db.customStatement('UPDATE parameterwerte SET wert = $pauschbetrag '
+              "WHERE schluessel = 'P_ANPausch' AND gueltig_ab_jahr = 2027");
+          await db.into(db.zuschussangaben).insert(ZuschussangabenCompanion(
+                id: const Value(1),
+                mietenstufe: const Value('IV'),
+                erwachsene: Value(zuZweit ? 2 : 1),
+                bruttokaltmiete: Value(eigenheim ? 0 : miete),
+                wohnform: Value(eigenheim ? wohnformEigenheim : wohnformMiete),
+                zinsen: Value(eigenheim ? miete : 0),
+                schwerbehinderte: Value(schwerbehinderte),
+              ));
+          for (final (person, betrag) in [('Person 1', lohn), ('Person 2', lohn2)]) {
+            if (betrag == 0) continue;
+            await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                  steuerjahr: jahr,
+                  person: person,
+                  bruttolohn: Value(betrag),
+                  lohnsteuer: const Value(500),
+                  rvArbeitnehmer: const Value(1674),
+                  entfernungKm: Value(entfernung),
+                  arbeitstage: const Value(220),
+                ));
+          }
+          for (final (person, betrag) in [('Person 1', rente), ('Person 2', rente2)]) {
+            if (betrag == 0) continue;
+            await (db.update(db.personen)..where((p) => p.person.equals(person))).write(
+                PersonenCompanion(
+                  status: const Value('Rentner'),
+                  geburtsdatum: Value(DateTime.utc(1950, 7, 14)),
+                ));
+            await db.into(db.rentenangaben).insert(RentenangabenCompanion.insert(
+                  person: person,
+                  gesetzlicheRente: Value(betrag),
+                ));
+          }
+          if (kindergeld) {
+            await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+                  bezeichnung: 'Kindergeld',
+                  kategorie: kategorieKindergeld,
+                  betrag: 259,
+                  intervall: 'monatlich',
+                ));
+          }
+          if (gehalt > 0) {
+            await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+                  bezeichnung: 'Gehalt',
+                  kategorie: 'Gehalt',
+                  betrag: gehalt,
+                  intervall: 'monatlich',
+                ));
+          }
+          if (riester != null) {
+            await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+                  datum: riester,
+                  beschreibung: 'Vertrag',
+                  steuerkategorie: kategorieRiester,
+                  betrag: 60,
+                ));
+          }
+          for (final b in bewilligungen) {
+            await db.into(db.bewilligungen).insert(b);
+          }
+        };
+
+    BewilligungenCompanion bescheid(
+      String art,
+      DateTime von,
+      DateTime bis,
+      double? betrag, {
+      DateTime? vom,
+    }) =>
+        BewilligungenCompanion.insert(
+          art: art,
+          von: Value(von),
+          bis: Value(bis),
+          betragMonat: Value(betrag),
+          bescheidVom: Value(vom),
+        );
+
+    /// Öffnet das Modul. [weitere] kommen als vorläufige Werte 2027 dazu,
+    /// [danach] sind spätere Lieferungen.
+    Future<AppDatenbank> starte(
+      WidgetTester tester,
+      Future<void> Function(AppDatenbank) vorbereiten, {
+      List<GelieferterWert> weitere = const [],
+      List<Parameterlieferung> danach = const [],
+      List<Override> ueberschreiben = const [],
+    }) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: vorbereiten,
+        ueberschreiben: [
+          parameterlieferungenProvider.overrideWithValue([
+            ...lieferungen,
+            if (weitere.isNotEmpty) Parameterlieferung(nummer: 3, jahre: {2027: weitere}),
+            ...danach,
+          ]),
+          ...ueberschreiben,
+        ],
+      );
+      await _oeffne(tester);
+      return db;
+    }
+
+    testWidgets('2027: Wohngeld mit dem geltenden Pauschbetrag, Riester nur im Jahr',
+        (tester) async {
+      await starte(tester, haushalt());
+      final kennzahlen = _kennzahlen(tester);
+      expect(kennzahlen[1], ('Wohngeld im Monat', euro(301), 'Anspruch wahrscheinlich'));
+      expect(kennzahlen[2].$2, euro(978.25));
+      expect(
+        _hinweis(tester).text,
+        'Zusätzlich möglich: Wohngeld / Lastenzuschuss und Wohnungsbauprämie – zusammen '
+        '${euro(301 + 70 / 12)} im Monat. Dazu Riester-Zulagen: höchstens ${euro(540)} im Jahr, '
+        'abhängig vom Eigenbeitrag; Arbeitnehmersparzulage (VL): höchstens ${euro(123)} im Jahr, '
+        'meist erst nach der Sperrfrist ausgezahlt.',
+      );
+      expect(_zusammenfassung(tester, _checkTitel),
+          '14 Leistungen · 2 zusätzlich möglich, 2 nur als Jahresbetrag');
+      final riester = _check(tester)['Riester-Zulagen']!;
+      expect((riester.status, riester.monat, riester.jahr, riester.zusaetzlich),
+          ('möglich – Vertrag nötig', '–', euro(540), '–'));
+      expect(
+        riester.voraussetzung,
+        'Bis zu ${euroGanz(540)} und ${euroGanz(300)} je Kind, abhängig vom Eigenbeitrag; '
+        'ab 120 € Eigenbeitrag im Jahr',
+      );
+
+      await _tippe(tester, _chip('Wohngeld'));
+      final tabelle = _werte(tester, _wohngeldTitel);
+      expect(tabelle['+ Klimakomponente']!.$2, 'Anlage 1 zu § 12 Abs. 1 WoGG');
+      expect(tabelle['Wohngeld pro Monat']!.$1.first, euro(301));
+      expect(tabelle['Wohngeld pro Monat']!.$2,
+          '1,15 × (M − (a + b·M + c·Y) · Y), ab ${euroGanz(15)}, '
+          'höchstens Miete plus Entlastungen');
+
+      await _tippe(tester, _chip('Einkommen'));
+      expect(_einkommen(tester)['– Werbungskosten']!.$1, euro(-1230));
+      expect(find.text('je Person höchstens der geltende Pauschbetrag von ${euroGanz(1230)}'),
+          findsOneWidget);
+      // „Vorläufig“ steht nur bei den Parametern, nie beim Wohngeld.
+      expect(find.textContaining('vorläufig'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('2028 gelten die Regeln von 2027 weiter', (tester) async {
+      await starte(tester, haushalt(jahr: 2028));
+      await _tippe(tester, _chip('Wohngeld'));
+      final tabelle = _werte(tester, _wohngeldTitel);
+      expect(tabelle['+ Klimakomponente']!.$2, 'Anlage 1 zu § 12 Abs. 1 WoGG');
+      expect(tabelle['Wohngeld pro Monat']!.$2,
+          '1,15 × (M − (a + b·M + c·Y) · Y), ab ${euroGanz(15)}, '
+          'höchstens Miete plus Entlastungen');
+      await beendeApp(tester);
+    });
+
+    testWidgets('2026 bleiben die Fundstelle und der Satz zu den Werbungskosten',
+        (tester) async {
+      await starte(tester, haushalt(jahr: 2026));
+      await _tippe(tester, _chip('Wohngeld'));
+      final tabelle = _werte(tester, _wohngeldTitel);
+      expect(tabelle['+ Klimakomponente']!.$2, '§ 12 Abs. 7 WoGG');
+      expect(tabelle['Wohngeld pro Monat']!.$2,
+          '1,15 × (M − (a + b·M + c·Y) · Y), ab ${euroGanz(10)}');
+      await _tippe(tester, _chip('Einkommen'));
+      expect(find.text('mindestens der Arbeitnehmer-Pauschbetrag'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    for (final (fall, lohn, hinweis, zusatz) in [
+      (
+        'nur Riester',
+        98500.0,
+        'Zusätzlich möglich: Riester-Zulagen, höchstens ${euro(540)} im Jahr, abhängig vom '
+            'Eigenbeitrag.',
+        'Riester nur als Jahresbetrag',
+      ),
+      (
+        'Riester und Sparzulage',
+        38500.0,
+        'Zusätzlich möglich: Riester-Zulagen, höchstens ${euro(540)} im Jahr, abhängig vom '
+            'Eigenbeitrag; Arbeitnehmersparzulage (VL), höchstens ${euro(123)} im Jahr, meist '
+            'erst nach der Sperrfrist ausgezahlt.',
+        'Riester und Sparzulage nur als Jahresbetrag',
+      ),
+    ]) {
+      testWidgets('2027 im Monat nichts, im Jahr $fall', (tester) async {
+        await starte(tester, haushalt(lohn: lohn));
+        expect((_hinweis(tester).typ, _hinweis(tester).text), (StatusTyp.info, hinweis));
+        expect(_kennzahlen(tester).first, ('Zusätzlich möglich im Monat', euro(0), zusatz));
+        await beendeApp(tester);
+      });
+    }
+
+    for (final (fall, datum, monat, jahr, voraussetzung) in [
+      (
+        'von vor 2027',
+        DateTime.utc(2026, 3, 1),
+        euro(175 / 12),
+        euro(175),
+        'Höchstens ${euroGanz(175)}, je Kind ${euroGanz(300)} (geboren vor 2008: 185 €); voll ab '
+            '4 % Eigenbeitrag abzüglich Zulagen',
+      ),
+      (
+        'ab 2027',
+        DateTime.utc(2027, 1, 4),
+        '–',
+        '–',
+        'Höchstens ${euroGanz(175)} (Vertrag von vor 2027) oder ${euroGanz(540)} (Vertrag ab '
+            '2027), je Kind höchstens ${euroGanz(300)}',
+      ),
+    ]) {
+      testWidgets('2027 mit einem Riester-Beleg $fall', (tester) async {
+        await starte(tester, haushalt(riester: datum));
+        final z = _check(tester)['Riester-Zulagen']!;
+        expect((z.typ, z.status, z.monat, z.jahr, z.zusaetzlich),
+            (StatusTyp.positiv, 'genutzt', monat, jahr, '–'));
+        expect(z.voraussetzung, voraussetzung);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ein laufender Bescheid zählt nicht als zusätzlich möglich', (tester) async {
+      await starte(
+        tester,
+        haushalt(jahr: 2026, bewilligungen: [
+          bescheid('wohngeld', DateTime.utc(2026, 1, 1), DateTime.utc(2026, 12, 31), 180),
+        ]),
+      );
+      final z = _check(tester)['Wohngeld / Lastenzuschuss']!;
+      expect((z.typ, z.status, z.monat, z.jahr, z.zusaetzlich),
+          (StatusTyp.positiv, 'bewilligt bis 31.12.2026', euro(180), '–', '–'));
+      // Die Kennzahl zeigt weiter die Schätzung.
+      expect(_kennzahlen(tester)[1].$2, isNot(euro(180)));
+      await beendeApp(tester);
+    });
+
+    testWidgets('Wohngeld und Grundsicherung im Alter: Die Summe enthält nur eine',
+        (tester) async {
+      await starte(tester, haushalt(jahr: 2026, lohn: 0, rente: 1000));
+      final liste = _check(tester);
+      final (w, g) =
+          (liste['Wohngeld / Lastenzuschuss']!, liste['Grundsicherung im Alter']!);
+      expect((w.typ, w.status), (StatusTyp.positiv, 'entweder – oder mit Grundsicherung'));
+      expect((g.typ, g.status, g.zusaetzlich),
+          (StatusTyp.info, 'entweder – oder mit Wohngeld', '–'));
+      expect(g.monat, euro(563 + 550 - 870.5));
+      expect(g.voraussetzung,
+          'In der Regel nur eine der beiden Leistungen; gezählt ist die andere, weil sie höher '
+          'ist.');
+      expect(w.zusaetzlich, w.monat);
+      expect(_zusammenfassung(tester, _checkTitel), '14 Leistungen · 2 zusätzlich möglich');
+      await beendeApp(tester);
+    });
+
+    for (final jahr in [2026, 2027]) {
+      testWidgets('Voraussetzungen $jahr ohne Bescheid, wörtlich', (tester) async {
+        await starte(tester, haushalt(jahr: jahr));
+        final liste = _check(tester);
+        expect({
+          for (final leistung in Leistung.values)
+            leistung: liste[leistungText(leistung)]!.voraussetzung.replaceAll('\u00A0', ' '),
+        }, {
+          Leistung.wohngeld: 'Wohngeldstelle der Gemeinde; in der Regel nicht neben '
+              'Grundsicherung oder Grundsicherungsgeld',
+          Leistung.kindergeld: 'Familienkasse; bis 18 Jahre, in Ausbildung bis 25 Jahre',
+          Leistung.kinderzuschlag:
+              'Familienkasse; Antrag für 6 Monate, grundsätzlich keine Rückwirkung',
+          Leistung.bildungTeilhabe: 'Schulbedarf, Mittagessen, Ausflüge, Nachhilfe, '
+              'Kita-Gebühren – Kommune oder Jobcenter',
+          Leistung.riester: jahr == 2026
+              ? '175 € je Förderberechtigtem und 300 € je Kind; Eigenbeitrag 4 % vom '
+                  'Vorjahresbrutto'
+              : 'Bis zu 540 € und 300 € je Kind, abhängig vom Eigenbeitrag; ab 120 € '
+                  'Eigenbeitrag im Jahr',
+          Leistung.sparzulage: 'VL über den Arbeitgeber: Fonds 20 % von 400 €, Bausparen 9 % '
+              'von 470 €; Antrag beim Finanzamt',
+          Leistung.wohnungsbaupraemie: '10 % auf bis zu 700 € eigene Bauspareinzahlung je '
+              'Person; Antrag über die Bausparkasse',
+          Leistung.entlastungsbetrag:
+              'Freibetrag, kein Zuschuss – mindert das zu versteuernde Einkommen',
+          Leistung.grundsicherung:
+              'Sozialamt; in der Regel nicht neben Wohngeld, Vermögen wird angerechnet',
+          Leistung.grundrentenzuschlag:
+              'prüft die Rentenversicherung von sich aus (ab 33 Beitragsjahren)',
+          Leistung.rundfunkbeitrag:
+              'Beitragsservice; nicht bei reinem Wohngeld (dort gegebenenfalls Härtefall)',
+          Leistung.heizungstausch:
+              'Förderprogramme für Eigentümer; Konditionen ändern sich häufig',
+          Leistung.sanierung: '20 % der Kosten über 3 Jahre, höchstens 40.000 €; nicht '
+              'zusammen mit KfW-Förderung',
+          Leistung.sozialtarife:
+              'Sozialticket, Stromspar-Check, Kultur – oft mit Wohngeld- oder KiZ-Bescheid',
+        });
+        await beendeApp(tester);
+      });
+    }
+
+    for (final (fall, vorbereiten) in [
+      ('ohne Riester-Beleg', haushalt(lohn: 0, rente: 1000)),
+      ('Riester vor 2027', haushalt(riester: DateTime.utc(2026, 3, 1))),
+      ('Riester ab 2027', haushalt(riester: DateTime.utc(2027, 1, 4))),
+      (
+        'Bescheide',
+        haushalt(bewilligungen: [
+          for (var i = 0; i < 2; i++)
+            bescheid('wohngeld', DateTime.utc(2026, 12, 1), DateTime.utc(2027, 11, 30), 90),
+        ]),
+      ),
+      (
+        'ausgeschlossen',
+        haushalt(bewilligungen: [
+          bescheid('grundsicherungsgeld', DateTime.utc(2026, 12, 1), DateTime.utc(2027, 5, 31),
+              900),
+        ]),
+      ),
+    ]) {
+      testWidgets('1100 × 700, 2027: nichts in der Check-Liste ist gekürzt, $fall',
+          (tester) async {
+        await starte(tester, vorbereiten);
+        tester.view.physicalSize = const Size(1100, 700);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        for (final MapEntry(key: name, value: zeile) in _check(tester).entries) {
+          for (final text in [zeile.voraussetzung, if (zeile.typ != null) zeile.status]) {
+            if (text.isEmpty) continue;
+            for (final absatz in tester.renderObjectList<RenderParagraph>(
+              find.descendant(of: find.byType(Datentabelle), matching: find.text(text)),
+            )) {
+              expect(absatz.didExceedMaxLines, isFalse, reason: '$name: $text');
+            }
+          }
+        }
+        await beendeApp(tester);
+      });
+    }
+
+    group('Hinweis, Kennzahlen und Voraussetzungen', () {
+      DateTime tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
+      String mit(String satz) => satz.replaceAll(' €', '\u00A0€');
+
+      final wohngeld = bescheid('wohngeld', tag(2026, 12, 1), tag(2027, 11, 30), 180);
+      final kinderzuschlag =
+          bescheid('kinderzuschlag', tag(2026, 12, 1), tag(2027, 5, 31), 250);
+      final grundsicherungsgeld =
+          bescheid('grundsicherungsgeld', tag(2026, 12, 1), tag(2027, 5, 31), 650);
+      final grundsicherung =
+          bescheid('grundsicherung_alter', tag(2026, 12, 1), tag(2027, 11, 30), 210);
+      BewilligungenCompanion antrag(String art) =>
+          BewilligungenCompanion.insert(art: art, beantragtAm: Value(tag(2026, 11, 5)));
+
+      BewilligungenCompanion ohneZeitraum(String art) =>
+          BewilligungenCompanion.insert(art: art, bescheidVom: Value(tag(2026, 11, 12)));
+
+      const imJahr = ' Dazu Riester-Zulagen: höchstens 540,00 € im Jahr, abhängig vom '
+          'Eigenbeitrag; Arbeitnehmersparzulage (VL): höchstens 123,00 € im Jahr, meist erst '
+          'nach der Sperrfrist ausgezahlt.';
+      const imJahrMitKind = ' Dazu Riester-Zulagen: höchstens 840,00 € im Jahr, abhängig vom '
+          'Eigenbeitrag; Arbeitnehmersparzulage (VL): höchstens 123,00 € im Jahr, meist erst '
+          'nach der Sperrfrist ausgezahlt.';
+      const nurEine = ' Wohngeld und Grundsicherung schließen sich in der Regel aus; gezählt '
+          'ist nur eine der beiden.';
+      const praemie = 'Zusätzlich möglich: Wohnungsbauprämie – zusammen 5,83 € im Monat.$imJahr';
+      const beides = 'Zusätzlich möglich: Wohngeld / Lastenzuschuss und Wohnungsbauprämie – '
+          'zusammen 306,83 € im Monat.$imJahr';
+      const geschaetzt = 'Anspruch wahrscheinlich';
+      const ohneKind = 'kein Kind mit Kindergeld';
+      const neben = 'in der Regel nicht neben Grundsicherung';
+
+      for (final (fall, daten, zusatzWohngeld, zusatzKinderzuschlag, typ, text) in [
+        ('ohne Bescheid', haushalt(), geschaetzt, ohneKind, StatusTyp.positiv, beides),
+        (
+          'Wohngeld läuft',
+          haushalt(bewilligungen: [wohngeld]),
+          'Schätzung; bewilligt sind 180,00 €',
+          ohneKind,
+          StatusTyp.positiv,
+          'Bewilligt: Wohngeld, 180,00 € im Monat. $praemie',
+        ),
+        (
+          'Lastenzuschuss läuft',
+          haushalt(eigenheim: true, bewilligungen: [wohngeld]),
+          'Schätzung; bewilligt sind 180,00 €',
+          ohneKind,
+          StatusTyp.positiv,
+          'Bewilligt: Lastenzuschuss, 180,00 € im Monat. $praemie',
+        ),
+        (
+          'Wohngeld läuft ohne Betrag',
+          haushalt(bewilligungen: [
+            bescheid('wohngeld', tag(2026, 12, 1), tag(2027, 11, 30), null),
+          ]),
+          'Schätzung; bewilligt bis 30.11.2027',
+          ohneKind,
+          StatusTyp.positiv,
+          'Bewilligt: Wohngeld. $praemie',
+        ),
+        (
+          'Wohngeld beginnt erst',
+          haushalt(bewilligungen: [
+            bescheid('wohngeld', tag(2027, 2, 1), tag(2028, 1, 31), 180),
+          ]),
+          'Schätzung; bewilligt ab 01.02.2027',
+          ohneKind,
+          StatusTyp.info,
+          praemie,
+        ),
+        (
+          'Wohngeld beantragt',
+          haushalt(bewilligungen: [antrag('wohngeld')]),
+          'Anspruch wahrscheinlich · beantragt',
+          ohneKind,
+          StatusTyp.positiv,
+          beides,
+        ),
+        (
+          'Wohngeld knapp darüber und beantragt',
+          haushalt(lohn: 27500, bewilligungen: [antrag('wohngeld')]),
+          'knapp darüber – Antrag prüfen · beantragt',
+          ohneKind,
+          StatusTyp.info,
+          praemie,
+        ),
+        (
+          'im Monat etwas, im Jahr nur Riester',
+          haushalt(lohn: 98500, kinder: 1),
+          'Einkommen zu hoch',
+          'möglich – KiZ-Lotse prüfen',
+          StatusTyp.info,
+          'Zusätzlich möglich: Kindergeld und Kinderzuschlag (KiZ) – zusammen 564,00 € im '
+              'Monat. Dazu Riester-Zulagen: höchstens 840,00 € im Jahr, abhängig vom '
+              'Eigenbeitrag.',
+        ),
+        (
+          'Kinderzuschlag beantragt',
+          haushalt(kinder: 1, kindergeld: true, bewilligungen: [antrag('kinderzuschlag')]),
+          geschaetzt,
+          'möglich – KiZ-Lotse prüfen · beantragt',
+          StatusTyp.positiv,
+          'Zusätzlich möglich: Wohngeld / Lastenzuschuss, Kinderzuschlag (KiZ) und '
+              'Wohnungsbauprämie – zusammen 753,83 € im Monat.$imJahrMitKind',
+        ),
+        (
+          'Wohngeld und Kinderzuschlag laufen, langer Hinweis',
+          haushalt(kinder: 1, bewilligungen: [wohngeld, kinderzuschlag]),
+          'Schätzung; bewilligt sind 180,00 €',
+          'Schätzung; bewilligt sind 250,00 €',
+          StatusTyp.positiv,
+          'Bewilligt: Wohngeld und Kinderzuschlag, zusammen 430,00 € im Monat. Zusätzlich '
+              'möglich: Kindergeld und Wohnungsbauprämie – zusammen 272,83 € im '
+              'Monat.$imJahrMitKind',
+        ),
+        (
+          'beide laufen, ein Betrag fehlt',
+          haushalt(kinder: 1, bewilligungen: [
+            wohngeld,
+            bescheid('kinderzuschlag', tag(2026, 12, 1), tag(2027, 5, 31), null),
+          ]),
+          'Schätzung; bewilligt sind 180,00 €',
+          'Schätzung; bewilligt bis 31.05.2027',
+          StatusTyp.positiv,
+          'Bewilligt: Wohngeld und Kinderzuschlag. Zusätzlich möglich: Kindergeld und '
+              'Wohnungsbauprämie – zusammen 272,83 € im Monat.$imJahrMitKind',
+        ),
+        (
+          'Grundsicherungsgeld läuft',
+          haushalt(kinder: 1, kindergeld: true, bewilligungen: [grundsicherungsgeld]),
+          neben,
+          neben,
+          StatusTyp.positiv,
+          'Bewilligt: Grundsicherungsgeld, 650,00 € im Monat. Zusätzlich möglich: '
+              'Wohnungsbauprämie – zusammen 5,83 € im Monat.$imJahrMitKind',
+        ),
+        (
+          'Grundsicherung im Alter läuft',
+          haushalt(lohn: 0, rente: 1000, bewilligungen: [grundsicherung]),
+          neben,
+          ohneKind,
+          StatusTyp.positiv,
+          'Bewilligt: Grundsicherung, 210,00 € im Monat. Zusätzlich möglich: '
+              'Wohnungsbauprämie – zusammen 5,83 € im Monat.',
+        ),
+        (
+          'ausgeschlossen und beantragt',
+          haushalt(bewilligungen: [grundsicherungsgeld, antrag('wohngeld')]),
+          neben,
+          ohneKind,
+          StatusTyp.positiv,
+          'Bewilligt: Grundsicherungsgeld, 650,00 € im Monat. $praemie',
+        ),
+        (
+          'entweder – oder',
+          haushalt(lohn: 0, rente: 1000),
+          'entweder – oder mit Grundsicherung',
+          ohneKind,
+          StatusTyp.positiv,
+          'Zusätzlich möglich: Wohngeld / Lastenzuschuss und Wohnungsbauprämie – zusammen '
+              '348,83 € im Monat.$nurEine',
+        ),
+        (
+          'Kinderzuschlag läuft, entweder – oder, langer Hinweis',
+          haushalt(
+            lohn: 12000,
+            rente2: 900,
+            kinder: 1,
+            kindergeld: true,
+            bewilligungen: [kinderzuschlag],
+          ),
+          'entweder – oder mit Grundsicherung',
+          'Schätzung; bewilligt sind 250,00 €',
+          StatusTyp.positiv,
+          'Bewilligt: Kinderzuschlag, 250,00 € im Monat. Zusätzlich möglich: '
+              'Wohnungsbauprämie und Grundsicherung im Alter – zusammen 784,82 € im '
+              'Monat.$imJahrMitKind$nurEine',
+        ),
+        (
+          'ohne Einkommen',
+          haushalt(lohn: 0),
+          geschaetzt,
+          ohneKind,
+          StatusTyp.warnung,
+          'Noch kein Einkommen erfasst – Lohn und Renten im Modul Steuer eintragen.',
+        ),
+        (
+          'ohne Einkommen, nur Grundsicherungsgeld läuft',
+          haushalt(lohn: 0, bewilligungen: [grundsicherungsgeld]),
+          neben,
+          ohneKind,
+          StatusTyp.info,
+          'Bewilligt: Grundsicherungsgeld, 650,00 € im Monat. Für die Schätzung fehlt das '
+              'Einkommen – Lohn und Renten im Modul Steuer eintragen.',
+        ),
+        (
+          'ohne Wohnkosten',
+          haushalt(miete: 0),
+          'Wohnkosten fehlen',
+          ohneKind,
+          StatusTyp.info,
+          'Für das Wohngeld fehlen die Wohnkosten – im Bereich Wohngeld unter „Wohnung '
+              'ändern“ eintragen.',
+        ),
+        (
+          'ohne Wohnkosten, Wohngeld läuft',
+          haushalt(miete: 0, bewilligungen: [wohngeld]),
+          'Schätzung; bewilligt sind 180,00 €',
+          ohneKind,
+          StatusTyp.info,
+          'Bewilligt: Wohngeld, 180,00 € im Monat. Für das Wohngeld fehlen die Wohnkosten – im '
+              'Bereich Wohngeld unter „Wohnung ändern“ eintragen.',
+        ),
+        (
+          'nichts mehr möglich, Wohngeld läuft',
+          haushalt(lohn: 45000, riester: tag(2026, 3, 1), bewilligungen: [wohngeld]),
+          'Schätzung; bewilligt sind 180,00 €',
+          ohneKind,
+          StatusTyp.positiv,
+          'Bewilligt: Wohngeld, 180,00 € im Monat. Derzeit ist keine weitere Leistung möglich.',
+        ),
+      ]) {
+        testWidgets('Hinweis und Kennzahlen: $fall', (tester) async {
+          await starte(tester, daten);
+          expect((_hinweis(tester).typ, _hinweis(tester).text), (typ, mit(text)));
+          final kennzahlen = _kennzahlen(tester);
+          expect(kennzahlen[1].$3, mit(zusatzWohngeld));
+          expect(kennzahlen[3].$3, mit(zusatzKinderzuschlag));
+          tester.view.physicalSize = const Size(1100, 700);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          for (final satz in [mit(text), mit(zusatzWohngeld), mit(zusatzKinderzuschlag)]) {
+            for (final absatz in tester.renderObjectList<RenderParagraph>(find.text(satz))) {
+              expect(absatz.didExceedMaxLines, isFalse, reason: satz);
+            }
+          }
+          await beendeApp(tester);
+        });
+      }
+
+      testWidgets('nicht lesbare Bewilligungen: Die Schätzung bleibt, der Hinweis sagt es',
+          (tester) async {
+        await starte(
+          tester,
+          haushalt(lohn: 12000, rente2: 900, kinder: 1, kindergeld: true),
+          ueberschreiben: [
+            bewilligungenProvider.overrideWith((_) => Stream.error(StateError('gesperrt'))),
+          ],
+        );
+        expect(
+          (_hinweis(tester).typ, _hinweis(tester).text),
+          (
+            StatusTyp.warnung,
+            mit('Die Bewilligungen ließen sich nicht lesen; gezeigt ist nur die Schätzung. '
+                'Zusätzlich möglich: Kinderzuschlag (KiZ), Wohnungsbauprämie und Grundsicherung '
+                'im Alter – zusammen 1.081,82 € im Monat.$imJahrMitKind$nurEine'),
+          ),
+        );
+        expect(_check(tester), hasLength(15));
+        expect(find.byType(Bewilligungskarte), findsOneWidget);
+        await beendeApp(tester);
+      });
+
+      testWidgets('nicht lesbare Bewilligungen ohne Einkommen', (tester) async {
+        await starte(tester, haushalt(lohn: 0), ueberschreiben: [
+          bewilligungenProvider.overrideWith((_) => Stream.error(StateError('gesperrt'))),
+        ]);
+        expect(
+          (_hinweis(tester).typ, _hinweis(tester).text),
+          (
+            StatusTyp.warnung,
+            'Die Bewilligungen ließen sich nicht lesen; gezeigt ist nur die Schätzung. Noch kein '
+                'Einkommen erfasst – Lohn und Renten im Modul Steuer eintragen.',
+          ),
+        );
+        await beendeApp(tester);
+      });
+
+      const w = 'Wohngeld / Lastenzuschuss';
+      const k = 'Kinderzuschlag (KiZ)';
+      const g = 'Grundsicherung im Alter';
+      const nichtBeides = 'Beides zusammen gibt es in der Regel nicht.';
+      const altesRecht = 'Ein Bescheid von vor 2027 gilt grundsätzlich weiter.';
+      BewilligungenCompanion alt({double? betrag}) => bescheid(
+            'wohngeld',
+            tag(2026, 12, 1),
+            tag(2027, 11, 30),
+            betrag,
+            vom: tag(2026, 11, 20),
+          );
+      BewilligungenCompanion kuenftig(String art) =>
+          bescheid(art, tag(2027, 6, 1), tag(2028, 5, 31), 180);
+      BewilligungenCompanion abgelaufen(String art) =>
+          bescheid(art, tag(2025, 12, 1), tag(2026, 11, 30), 180);
+
+      for (final (fall, daten, texte) in [
+        (
+          'läuft',
+          haushalt(kinder: 1, bewilligungen: [wohngeld, kinderzuschlag]),
+          {
+            w: 'Betrag laut Bescheid; die App schätzt 451,00 € im Monat.',
+            k: 'Betrag laut Bescheid; die App schätzt 297,00 € im Monat.',
+          },
+        ),
+        (
+          'läuft, aber ohne Schätzbetrag',
+          haushalt(lohn: 45000, bewilligungen: [wohngeld, kinderzuschlag]),
+          {
+            w: 'Betrag laut Bescheid; die App schätzt derzeit keinen Betrag.',
+            k: 'Betrag laut Bescheid; die App schätzt derzeit keinen Betrag.',
+          },
+        ),
+        (
+          'läuft ohne Betrag',
+          haushalt(bewilligungen: [
+            bescheid('wohngeld', tag(2026, 12, 1), tag(2027, 11, 30), null),
+            bescheid('kinderzuschlag', tag(2026, 12, 1), tag(2027, 5, 31), null),
+          ]),
+          {
+            w: 'Kein Betrag eingetragen; die App schätzt 301,00 € im Monat.',
+            k: 'Kein Betrag eingetragen; die App schätzt derzeit auch keinen.',
+          },
+        ),
+        (
+          'Bescheid von vor 2027',
+          haushalt(bewilligungen: [alt(betrag: 180)]),
+          {w: 'Betrag laut Bescheid, geschätzt 301,00 €. $altesRecht'},
+        ),
+        (
+          'Bescheid von vor 2027, ohne Schätzbetrag',
+          haushalt(lohn: 45000, bewilligungen: [alt(betrag: 180)]),
+          {w: 'Betrag laut Bescheid. $altesRecht'},
+        ),
+        (
+          'Bescheid von vor 2027, ohne Betrag',
+          haushalt(bewilligungen: [alt()]),
+          {w: 'Kein Betrag eingetragen. $altesRecht'},
+        ),
+        (
+          'derselbe Bescheid im Planjahr 2026',
+          haushalt(jahr: 2026, lohn: 45000, bewilligungen: [alt(betrag: 180)]),
+          {w: 'Betrag laut Bescheid; die App schätzt derzeit keinen Betrag.'},
+        ),
+        (
+          'beginnt erst',
+          haushalt(bewilligungen: [kuenftig('wohngeld')]),
+          {w: 'Betrag laut Bescheid; die App schätzt 301,00 € im Monat.'},
+        ),
+        (
+          'Grundsicherungsgeld läuft',
+          haushalt(kinder: 1, bewilligungen: [grundsicherungsgeld]),
+          {
+            w: 'Grundsicherungsgeld ist bewilligt. $nichtBeides',
+            k: 'Grundsicherungsgeld ist bewilligt. $nichtBeides',
+          },
+        ),
+        (
+          'Grundsicherungsgeld beginnt erst',
+          haushalt(kinder: 1, bewilligungen: [kuenftig('grundsicherungsgeld')]),
+          {
+            w: 'Grundsicherungsgeld ist ab 01.06.2027 bewilligt. $nichtBeides',
+            k: 'Grundsicherungsgeld ist ab 01.06.2027 bewilligt. $nichtBeides',
+          },
+        ),
+        (
+          'Grundsicherung im Alter läuft',
+          haushalt(lohn: 0, rente: 1000, bewilligungen: [grundsicherung]),
+          {
+            w: 'Grundsicherung ist bewilligt. $nichtBeides',
+            g: 'Betrag laut Bescheid; die App schätzt 245,50 € im Monat.',
+          },
+        ),
+        (
+          'Grundsicherung im Alter beginnt erst',
+          haushalt(lohn: 0, rente: 1000, bewilligungen: [kuenftig('grundsicherung_alter')]),
+          {w: 'Grundsicherung ist ab 01.06.2027 bewilligt. $nichtBeides'},
+        ),
+        (
+          'Wohngeld schließt Grundsicherung aus',
+          haushalt(lohn: 0, rente: 1000, bewilligungen: [wohngeld]),
+          {g: 'Wohngeld ist bewilligt. $nichtBeides'},
+        ),
+        (
+          'Wohngeld beginnt erst, Grundsicherung im Alter möglich',
+          haushalt(lohn: 0, rente: 1000, bewilligungen: [kuenftig('wohngeld')]),
+          {g: 'Wohngeld ist ab 01.06.2027 bewilligt. $nichtBeides'},
+        ),
+        (
+          'ausgeschlossen geht dem eigenen Antrag vor',
+          haushalt(bewilligungen: [grundsicherungsgeld, antrag('wohngeld')]),
+          {w: 'Grundsicherungsgeld ist bewilligt. $nichtBeides'},
+        ),
+        (
+          'entweder – oder, Wohngeld ist höher',
+          haushalt(lohn: 0, rente: 1000, bewilligungen: [antrag('wohngeld')]),
+          {
+            w: 'In der Regel nur eine der beiden Leistungen; gezählt ist diese, weil sie höher '
+                'ist.',
+            g: 'In der Regel nur eine der beiden Leistungen; gezählt ist die andere, weil sie '
+                'höher ist.',
+          },
+        ),
+        (
+          'entweder – oder, beide gleich hoch',
+          haushalt(lohn: 0, rente: 778.09),
+          {
+            for (final leistung in [w, g])
+              leistung: 'In der Regel nur eine der beiden Leistungen; beide sind gleich hoch, '
+                  'gezählt ist eine davon.',
+          },
+        ),
+        (
+          'beantragt',
+          haushalt(kinder: 1, bewilligungen: [antrag('wohngeld'), antrag('kinderzuschlag')]),
+          {
+            w: 'Schätzung der App: Anspruch wahrscheinlich. Wohngeldstelle der Gemeinde',
+            k: 'Schätzung der App: möglich. Familienkasse',
+          },
+        ),
+        (
+          'beantragt, Schätzung ohne Anspruch',
+          haushalt(
+            lohn: 0,
+            rente: 3000,
+            kinder: 1,
+            bewilligungen: [
+              for (final art in ['wohngeld', 'kinderzuschlag', 'grundsicherung_alter']) antrag(art),
+            ],
+          ),
+          {
+            w: 'Schätzung der App: Einkommen zu hoch. Wohngeldstelle der Gemeinde',
+            k: 'Schätzung der App: Mindesteinkommen nicht erreicht. Familienkasse',
+            g: 'Schätzung der App: Bedarf gedeckt. Sozialamt',
+          },
+        ),
+        (
+          'beantragt, Wohngeld knapp darüber',
+          haushalt(lohn: 27500, bewilligungen: [antrag('wohngeld')]),
+          {
+            w: 'Schätzung der App: knapp darüber – Antrag prüfen. Wohngeldstelle der Gemeinde',
+          },
+        ),
+        (
+          'beantragt, Einkommen zu hoch für den Kinderzuschlag',
+          haushalt(
+            lohn: 45000,
+            gehalt: 4000,
+            kinder: 1,
+            bewilligungen: [antrag('kinderzuschlag')],
+          ),
+          {k: 'Schätzung der App: Einkommen zu hoch. Familienkasse'},
+        ),
+        (
+          'nur ein Bescheid ohne Zeitraum, Grundsicherung möglich',
+          haushalt(lohn: 0, rente: 600, miete: 0, bewilligungen: [
+            ohneZeitraum('grundsicherung_alter'),
+          ]),
+          {g: 'Schätzung der App: möglich. Sozialamt'},
+        ),
+        (
+          'nur ein Bescheid ohne Zeitraum, Wohngeld wahrscheinlich',
+          haushalt(bewilligungen: [ohneZeitraum('wohngeld')]),
+          {w: 'Schätzung der App: Anspruch wahrscheinlich. Wohngeldstelle der Gemeinde'},
+        ),
+        (
+          'abgelaufen, Wohnkosten, Kind und Rente fehlen',
+          haushalt(miete: 0, bewilligungen: [
+            for (final art in ['wohngeld', 'kinderzuschlag', 'grundsicherung_alter'])
+              abgelaufen(art),
+          ]),
+          {
+            w: 'Für die Schätzung fehlen die Wohnkosten. Wohngeldstelle der Gemeinde',
+            k: 'Die App schätzt dafür keinen Betrag. Familienkasse',
+            g: 'Die App schätzt dafür keinen Betrag. Sozialamt',
+          },
+        ),
+        (
+          'Zeitraum fehlt',
+          haushalt(lohn: 5000, rente2: 700, bewilligungen: [
+            for (final art in ['wohngeld', 'grundsicherung_alter']) ohneZeitraum(art),
+          ]),
+          {
+            // Beide sind möglich: Dann zählt, was sie füreinander bedeuten.
+            g: 'In der Regel nur eine der beiden Leistungen; gezählt ist diese, weil sie höher '
+                'ist.',
+          },
+        ),
+        (
+          'endet vor dem Planjahr',
+          haushalt(bewilligungen: [
+            bescheid('wohngeld', tag(2026, 1, 1), tag(2026, 12, 31), 180),
+          ]),
+          {w: 'Für 2027 ist kein Bescheid eingetragen; gezeigt ist die Schätzung.'},
+        ),
+      ]) {
+        testWidgets('Voraussetzung, $fall', (tester) async {
+          await starte(tester, daten);
+          tester.view.physicalSize = const Size(1100, 700);
+          await tester.pumpAndSettle();
+          final liste = _check(tester);
+          for (final MapEntry(key: leistung, value: text) in texte.entries) {
+            expect(liste[leistung]!.voraussetzung, mit(text), reason: leistung);
+            for (final absatz in tester.renderObjectList<RenderParagraph>(
+              find.descendant(of: find.byType(Datentabelle), matching: find.text(mit(text))),
+            )) {
+              expect(absatz.didExceedMaxLines, isFalse, reason: text);
+            }
+          }
+          await beendeApp(tester);
+        });
+      }
+
+      for (final (erfasst, vorlaeufig, text) in [
+        (true, false, 'Familienkasse; bis 18 Jahre, in Ausbildung bis 25 Jahre'),
+        (
+          true,
+          true,
+          'Familienkasse; gerechnet mit geplanten 267 €, beschlossen sind 259 €',
+        ),
+        (
+          false,
+          false,
+          'Familienkasse; erkannt am Wort „Kindergeld“ in der Bezeichnung der Einnahme',
+        ),
+        (
+          false,
+          true,
+          'Familienkasse; gesucht ist „Kindergeld“ in der Einnahme; 267 € geplant, 259 € '
+              'beschlossen',
+        ),
+      ]) {
+        testWidgets(
+            'Kindergeld ${erfasst ? '' : 'nicht '}erfasst, '
+            'Betrag ${vorlaeufig ? 'noch nicht ' : ''}beschlossen', (tester) async {
+          await starte(
+            tester,
+            haushalt(kinder: 1, kindergeld: erfasst),
+            weitere: [
+              if (vorlaeufig) const GelieferterWert('P_KiG', 267, 'Entwurf', vorlaeufig: true),
+            ],
+          );
+          tester.view.physicalSize = const Size(1100, 700);
+          await tester.pumpAndSettle();
+          expect(_check(tester)['Kindergeld']!.voraussetzung, mit(text));
+          final absatz = tester.renderObject<RenderParagraph>(find.text(mit(text)));
+          expect(absatz.didExceedMaxLines, isFalse);
+          await beendeApp(tester);
+        });
+      }
+
+      testWidgets('ohne Kind nennt das Kindergeld keinen geplanten Betrag', (tester) async {
+        await starte(tester, haushalt(), weitere: const [
+          GelieferterWert('P_KiG', 267, 'Entwurf', vorlaeufig: true),
+        ]);
+        expect(_check(tester)['Kindergeld']!.voraussetzung,
+            'Familienkasse; bis 18 Jahre, in Ausbildung bis 25 Jahre');
+        await beendeApp(tester);
+      });
+
+      const rechner = 'Offizielle Rechner: Wohngeldrechner des Bundesbauministeriums, KiZ-Lotse '
+          'der Familienkasse.';
+      const ausschluss = 'verbindlich entscheidet die zuständige Stelle. Wohngeld und '
+          'Grundsicherung schließen sich in der Regel aus, Wohngeld und Kinderzuschlag nicht. '
+          'Vermögen prüft die App nicht';
+      const familie = 'Der Kinderzuschlag setzt grundsätzlich voraus, dass die Familie damit und '
+          'mit Wohngeld ohne Grundsicherungsgeld auskommt; das prüft die App nicht. ';
+      for (final (jahr, kinder) in [(2026, 0), (2026, 1), (2027, 0), (2027, 1), (2028, 0)]) {
+        testWidgets('Fußnote der Check-Liste $jahr mit $kinder Kindern', (tester) async {
+          await starte(tester, haushalt(jahr: jahr, kinder: kinder));
+          final anfang = jahr == 2026
+              ? 'Orientierung – $ausschluss. '
+              : 'Orientierung – beim Wohngeld nach den Regeln ab 2027; $ausschluss; bei mehr als '
+                  '60.000 € (erste Person, 30.000 € je weitere) entfällt Wohngeld meist. ';
+          expect(find.text(mit('$anfang${kinder == 0 ? '' : familie}$rechner')), findsOneWidget);
+          await _tippe(tester, _chip('Wohngeld'));
+          expect(find.textContaining('Orientierung – '), findsNothing);
+          await beendeApp(tester);
+        });
+      }
+
+      for (final (fall, bewilligung) in [
+        ('der Kinderzuschlag läuft', kinderzuschlag),
+        ('Grundsicherungsgeld läuft', grundsicherungsgeld),
+      ]) {
+        testWidgets('Fußnote mit Kind ohne den Satz zum Kinderzuschlag: $fall', (tester) async {
+          await starte(tester, haushalt(kinder: 1, bewilligungen: [bewilligung]));
+          expect(_check(tester)[k]!.zusaetzlich, '–');
+          expect(find.textContaining('Orientierung – '), findsOneWidget);
+          expect(find.textContaining('Der Kinderzuschlag setzt'), findsNothing);
+          await beendeApp(tester);
+        });
+      }
+    });
+
+    group('Wohngeld mit dem geplanten Pauschbetrag', () {
+      final anfang = 'Die App rechnet mit dem geltenden Pauschbetrag für Werbungskosten, '
+          '${euroGanz(1230)}. Mit den geplanten ${euroGanz(1430)} läge die Schätzung unter '
+          '„Aktuell“ bei rund ';
+      final satz = find.textContaining('Die App rechnet mit dem geltenden Pauschbetrag');
+      String ganz(double geplant, double heute) => '$anfang${euroGanz(geplant)} statt '
+          '${euroGanz(heute)} im Monat – vorläufig, das Gesetz ist noch nicht beschlossen.';
+      final laufend = DateTime.utc(2026, 12, 1);
+      final ende = DateTime.utc(2027, 11, 30);
+
+      for (final (fall, daten, geplant, heute, inDerListe) in [
+        ('2027', haushalt(), 307.0, 301.0, 301.0),
+        ('2028', haushalt(jahr: 2028), 307.0, 301.0, 301.0),
+        ('im Eigenheim', haushalt(eigenheim: true), 307.0, 301.0, 301.0),
+        (
+          'zwei Personen mit Lohn',
+          haushalt(lohn: 18000, lohn2: 12000, miete: 700),
+          251.0,
+          240.0,
+          240.0,
+        ),
+        ('nur mit dem geplanten Betrag Wohngeld', haushalt(lohn: 27500), 21.0, 0.0, 0.0),
+        (
+          'mit laufendem Bescheid',
+          haushalt(bewilligungen: [bescheid('wohngeld', laufend, ende, 180)]),
+          307.0,
+          301.0,
+          180.0,
+        ),
+        (
+          'neben Grundsicherungsgeld',
+          haushalt(bewilligungen: [bescheid('grundsicherungsgeld', laufend, ende, 650)]),
+          307.0,
+          301.0,
+          301.0,
+        ),
+      ]) {
+        testWidgets('Satz unter der Tabelle: $fall', (tester) async {
+          await starte(tester, daten);
+          // Kennzahl, Hinweis und Check-Liste kennen nur das geltende Ergebnis.
+          expect(satz, findsNothing);
+          expect(_kennzahlen(tester)[1].$2, euro(heute));
+          expect(_check(tester)['Wohngeld / Lastenzuschuss']!.monat, euro(inDerListe));
+          expect(find.textContaining('${geplant.round()},00'), findsNothing);
+          await _tippe(tester, _chip('Wohngeld'));
+          expect(satz, findsOneWidget);
+          expect(tester.widget<Text>(satz).data, ganz(geplant, heute));
+          expect(_werte(tester, _wohngeldTitel)['Wohngeld pro Monat']!.$1.first, euro(heute));
+          final tabelle = find.byType(Wertetabelle);
+          expect(tester.getTopLeft(satz).dy - tester.getBottomLeft(tabelle).dy, 16);
+          await _tippe(tester, _chip('Einkommen'));
+          expect(satz, findsNothing);
+          await beendeApp(tester);
+        });
+      }
+
+      testWidgets('mit eigenem Szenario meint der Satz weiter „Aktuell“', (tester) async {
+        await starte(tester, (db) async {
+          await haushalt()(db);
+          await db.update(db.zuschussangaben).write(const ZuschussangabenCompanion(
+                szenarioMitglieder: Value(1),
+                szenarioEinkommen: Value(1200),
+              ));
+        });
+        await _tippe(tester, _chip('Wohngeld'));
+        final werte = _werte(tester, _wohngeldTitel)['Wohngeld pro Monat']!.$1;
+        expect(werte, [euro(301), euro(190)]);
+        expect(tester.widget<Text>(satz).data, ganz(307, 301));
+        await beendeApp(tester);
+      });
+
+      for (final (fall, daten) in [
+        ('2026', haushalt(jahr: 2026)),
+        ('ohne Lohn', haushalt(lohn: 0, rente: 1000)),
+        ('bei gleichem Ergebnis', haushalt(lohn: 45000)),
+        ('bei eigenem Pauschbetrag', haushalt(pauschbetrag: 1300)),
+      ]) {
+        testWidgets('kein Satz $fall', (tester) async {
+          await starte(tester, daten);
+          await _tippe(tester, _chip('Wohngeld'));
+          expect(satz, findsNothing);
+          expect(find.textContaining('noch nicht beschlossen'), findsNothing);
+          await beendeApp(tester);
+        });
+      }
+
+      testWidgets('ist der Betrag beschlossen, rechnet die App damit', (tester) async {
+        await starte(tester, haushalt(), danach: [
+          const Parameterlieferung(nummer: 3, jahre: {
+            2027: [GelieferterWert('P_ANPausch', 1430, '§ 9a EStG')],
+          }),
+        ]);
+        expect(_kennzahlen(tester)[1].$2, euro(307));
+        await _tippe(tester, _chip('Wohngeld'));
+        expect(satz, findsNothing);
+        await _tippe(tester, _chip('Einkommen'));
+        expect(find.text('je Person höchstens der Pauschbetrag von ${euroGanz(1430)}'),
+            findsOneWidget);
+        await beendeApp(tester);
+      });
+    });
+
+    group('Fußzeilen im Bereich „Einkommen“', () {
+      const nurPauschbetrag = 'Beim Wohngeld zählt ab 2027 nur noch der Pauschbetrag, auch wenn '
+          'deine Werbungskosten höher sind.';
+      final mitSteuer = '$nurPauschbetrag Die Steuerschätzung rechnet schon mit dem geplanten '
+          'Pauschbetrag von ${euroGanz(1430)} oder mit deinen höheren Werbungskosten.';
+      final geltend = 'je Person höchstens der geltende Pauschbetrag von ${euroGanz(1230)}';
+
+      for (final (fall, daten, text, abzug, hinweis) in [
+        ('zwei Löhne', haushalt(lohn: 15000, lohn2: 9000), mitSteuer, 2460.0, geltend),
+        ('auch 2028', haushalt(jahr: 2028), mitSteuer, 1230.0, geltend),
+        ('höhere Werbungskosten', haushalt(entfernung: 60), mitSteuer, 1230.0, geltend),
+        ('ohne Lohn', haushalt(lohn: 0, rente: 1000), nurPauschbetrag, 0.0, geltend),
+        ('Lohn unter dem Pauschbetrag', haushalt(lohn: 1000), nurPauschbetrag, 1000.0, geltend),
+        (
+          'eigener Pauschbetrag',
+          haushalt(pauschbetrag: 1300),
+          nurPauschbetrag,
+          1300.0,
+          'je Person höchstens der Pauschbetrag von ${euroGanz(1300)}',
+        ),
+      ]) {
+        testWidgets('Werbungskosten ab 2027: $fall', (tester) async {
+          await starte(tester, daten);
+          await _tippe(tester, _chip('Einkommen'));
+          tester.view.physicalSize = const Size(1100, 700);
+          await tester.pumpAndSettle();
+          expect(_einkommen(tester)['– Werbungskosten']!.$3, euro(abzug == 0 ? 0 : -abzug));
+          final absatz = tester.renderObject<RenderParagraph>(find.text(hinweis));
+          expect(absatz.didExceedMaxLines, isFalse);
+          expect(find.text(text), findsOneWidget);
+          expect(
+            tester.getTopLeft(find.text(text)).dy -
+                tester.getBottomLeft(find.byType(Personentabelle)).dy,
+            16,
+          );
+          await beendeApp(tester);
+        });
+      }
+
+      testWidgets('2026 stehen dort keine Fußzeilen', (tester) async {
+        await starte(tester, haushalt(jahr: 2026, kinder: 1));
+        await _tippe(tester, _chip('Einkommen'));
+        expect(find.textContaining('Beim Wohngeld zählt'), findsNothing);
+        expect(find.textContaining('Der Höchstbetrag 2027'), findsNothing);
+        await beendeApp(tester);
+      });
+
+      const offen = [GelieferterWert('P_KiZMax', 297, 'Entwurf', vorlaeufig: true)];
+      for (final (fall, daten, weitere, steht) in [
+        ('mit Kind', haushalt(kinder: 1), offen, true),
+        ('ohne Kind', haushalt(), offen, false),
+        ('mit beschlossenem Betrag', haushalt(kinder: 1), const <GelieferterWert>[], false),
+        ('2028', haushalt(jahr: 2028, kinder: 1), offen, false),
+      ]) {
+        testWidgets('Höchstbetrag beim Kinderzuschlag: $fall', (tester) async {
+          await starte(tester, daten, weitere: weitere);
+          await _tippe(tester, _chip('Einkommen'));
+          expect(
+            find.text('Der Höchstbetrag 2027 beim Kinderzuschlag ist noch nicht bekannt gegeben. '
+                'Die App rechnet mit ${euroGanz(297)}, weniger wird es nach geltendem Recht '
+                'nicht.'),
+            steht ? findsOneWidget : findsNothing,
+          );
+          await beendeApp(tester);
+        });
+      }
+    });
+
+    group('Prüfung der Mietenstufe', () {
+      const stufe = 'Die Mietenstufen wurden zum 01.01.2027 neu festgelegt. Eingetragen ist Stufe '
+          'IV. Bitte prüfe die Stufe deiner Gemeinde. Ändern kannst du sie im Bereich '
+          '„Wohngeld“.';
+      const mitFreibetrag = 'Die Mietenstufen wurden zum 01.01.2027 neu festgelegt. Eingetragen '
+          'ist Stufe IV. Der Freibetrag für schwerbehinderte Haushaltsmitglieder gilt jetzt bei '
+          'einem Grad der Behinderung von 100 oder ab Pflegegrad 3. Bitte prüfe beide Angaben. '
+          'Ändern kannst du sie im Bereich „Wohngeld“.';
+      final band = find.widgetWithText(Hinweisband, 'Stimmt so');
+      final knopf = find.widgetWithText(TextButton, 'Stimmt so');
+
+      Future<String> geprueft(WidgetTester tester, AppDatenbank db) async =>
+          (await tester.runAsync(() => db.einstellung(Einstellung.wohngeldGeprueftAb)))!;
+
+      for (final (schwerbehinderte, text) in [(0, stufe), (1, mitFreibetrag)]) {
+        testWidgets('2027 mit $schwerbehinderte Freibeträgen: Band und „Stimmt so“',
+            (tester) async {
+          final db = await starte(tester, haushalt(schwerbehinderte: schwerbehinderte));
+          for (final (bereich, steht) in [
+            ('Wohngeld', true),
+            ('Einkommen', false),
+            ('Check', true),
+          ]) {
+            await _tippe(tester, _chip(bereich));
+            expect(band, steht ? findsOneWidget : findsNothing, reason: bereich);
+          }
+          expect(
+            (tester.widget<Hinweisband>(band).typ, tester.widget<Hinweisband>(band).text),
+            (StatusTyp.info, text),
+          );
+          tester.view.physicalSize = const Size(1100, 700);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          await _tippe(tester, knopf);
+          expect(band, findsNothing);
+          expect(find.byType(SnackBar), findsNothing);
+          expect(await geprueft(tester, db), '2027');
+          await beendeApp(tester);
+        });
+      }
+
+      for (final (fall, daten) in [
+        ('2026', haushalt(jahr: 2026)),
+        ('2027 ohne Wohnkosten', haushalt(miete: 0)),
+      ]) {
+        testWidgets('kein Band $fall', (tester) async {
+          await starte(tester, daten);
+          expect(band, findsNothing);
+          await beendeApp(tester);
+        });
+      }
+
+      testWidgets('2028 steht es unter dem Band zu den Tabellen', (tester) async {
+        final db = await starte(tester, haushalt(jahr: 2028));
+        final texte = [
+          for (final b in tester.widgetList<Hinweisband>(find.byType(Hinweisband))) b.text,
+        ];
+        expect(texte, hasLength(3));
+        expect(texte[1], startsWith('Die Wohngeldtabellen der App haben den Stand 2025 bis 2027.'));
+        expect(texte[2], stufe);
+        await _tippe(tester, knopf);
+        expect(await geprueft(tester, db), '2028');
+        await beendeApp(tester);
+      });
+
+      testWidgets('einmal bestätigt bleibt es 2027, 2028 und 2026 weg', (tester) async {
+        final db = await starte(tester, haushalt());
+        await _tippe(tester, knopf);
+        for (final jahr in ['2028', '2026', '2027']) {
+          await tester.runAsync(() => db.setzeEinstellung(Einstellung.planjahr, jahr));
+          await tester.pumpAndSettle();
+          expect(band, findsNothing, reason: jahr);
+        }
+        await beendeApp(tester);
+      });
+
+      testWidgets('währenddessen gesperrt, ein Doppelklick schreibt einmal; nach einem Fehler '
+          'geht es noch einmal', (tester) async {
+        late _Ablage ablage;
+        final db = await starte(tester, haushalt(), ueberschreiben: [
+          zuschuesseRepositoryProvider
+              .overrideWith((ref) => ablage = _Ablage(ref.watch(datenbankProvider))),
+        ]);
+        ablage.fehler = StateError('gesperrt');
+        ablage.warten = Completer<void>();
+        await tester.tap(knopf);
+        await tester.tap(knopf);
+        await tester.pump();
+        expect(tester.widget<TextButton>(knopf).onPressed, isNull);
+        await tester.tap(knopf);
+        ablage.warten!.complete();
+        await tester.pumpAndSettle();
+        expect(ablage.aufrufe, 1);
+        expect(
+          find.descendant(
+            of: find.byType(SnackBar),
+            matching: find.text(nichtGespeichert(StateError('gesperrt'))),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.widget<TextButton>(knopf).onPressed, isNotNull);
+        expect(await geprueft(tester, db), '');
+
+        ablage.fehler = null;
+        await _tippe(tester, knopf);
+        expect(band, findsNothing);
+        expect(ablage.aufrufe, 2);
+        expect(await geprueft(tester, db), '2027');
+        await beendeApp(tester);
+      });
+
+      testWidgets('hat sich die Stufe inzwischen geändert, bestätigt der Klick sie nicht',
+          (tester) async {
+        final db = await starte(tester, haushalt());
+        final druecken = tester.widget<TextButton>(knopf).onPressed!;
+        await tester.runAsync(() => db
+            .update(db.zuschussangaben)
+            .write(const ZuschussangabenCompanion(mietenstufe: Value('V'))));
+        druecken();
+        await tester.pumpAndSettle();
+        expect(await geprueft(tester, db), '');
+        expect(
+          tester.widget<Hinweisband>(band).text,
+          stufe.replaceFirst('Stufe IV', 'Stufe V'),
+        );
+        await beendeApp(tester);
+      });
+
+      /// Was sich ändert, während das Band oder der Dialog schon offen ist.
+      final inzwischen = <(String, Future<void> Function(AppDatenbank))>[
+        (
+          'ein Freibetrag eingetragen',
+          (db) => db
+              .update(db.zuschussangaben)
+              .write(const ZuschussangabenCompanion(schwerbehinderte: Value(1))),
+        ),
+        ('das Planjahr 2026 gewählt', (db) => db.setzeEinstellung(Einstellung.planjahr, '2026')),
+      ];
+      for (final (fall, aendern) in inzwischen) {
+        testWidgets('ist inzwischen $fall, bestätigt „Stimmt so“ nichts', (tester) async {
+          final db = await starte(tester, haushalt());
+          final druecken = tester.widget<TextButton>(knopf).onPressed!;
+          await tester.runAsync(() => aendern(db));
+          druecken();
+          await tester.pumpAndSettle();
+          expect(await geprueft(tester, db), '');
+          expect(find.byType(SnackBar), findsNothing);
+          await beendeApp(tester);
+        });
+
+        testWidgets('ist inzwischen $fall, speichert „Wohnung“ ohne zu bestätigen',
+            (tester) async {
+          final db = await starte(tester, haushalt());
+          await _tippe(tester, _chip('Wohngeld'));
+          await _tippe(tester, find.text('Wohnung ändern'));
+          await tester.enterText(_feld('Kalte Nebenkosten im Monat'), '45');
+          await tester.runAsync(() => aendern(db));
+          await _tippe(tester, find.text('Speichern'));
+          expect(find.byType(Dialograhmen), findsNothing);
+          final angaben =
+              (await tester.runAsync(() => db.select(db.zuschussangaben).getSingle()))!;
+          expect(angaben.kalteNebenkosten, 45);
+          expect(await geprueft(tester, db), '');
+          await beendeApp(tester);
+        });
+      }
+
+      testWidgets('eine unbekannte Stufe zählt als I und lässt sich bestätigen', (tester) async {
+        final db = await starte(tester, (db) async {
+          await haushalt()(db);
+          await db
+              .update(db.zuschussangaben)
+              .write(const ZuschussangabenCompanion(mietenstufe: Value('VIII')));
+        });
+        expect(
+          tester.widget<Hinweisband>(band).text,
+          stufe.replaceFirst('Stufe IV', 'Stufe I'),
+        );
+        await _tippe(tester, knopf);
+        expect(band, findsNothing);
+        expect(await geprueft(tester, db), '2027');
+        await beendeApp(tester);
+      });
+
+      for (final (fall, daten, titel, erwartet) in [
+        ('„Wohnung“ bestätigt sie', haushalt(), 'Wohnung ändern', '2027'),
+        (
+          '„Wohnung“ bestätigt sie nicht, solange auch der Freibetrag zu prüfen ist',
+          haushalt(schwerbehinderte: 1),
+          'Wohnung ändern',
+          '',
+        ),
+        ('„Haushalt“ bestätigt sie nicht', haushalt(), 'Haushalt ändern', ''),
+        ('„Szenario“ bestätigt sie nicht', haushalt(), 'Szenario ändern', ''),
+        ('„Wohnung“ 2026', haushalt(jahr: 2026), 'Wohnung ändern', ''),
+      ]) {
+        testWidgets('Speichern in $fall', (tester) async {
+          final db = await starte(tester, daten);
+          await _tippe(tester, _chip('Wohngeld'));
+          await _tippe(tester, find.text(titel));
+          await _tippe(tester, find.text('Speichern'));
+          expect(find.byType(Dialograhmen), findsNothing);
+          expect(await geprueft(tester, db), erwartet);
+          await beendeApp(tester);
+        });
+      }
+    });
+
+    group('Dialoge', () {
+      for (final (jahr, freibetrag, kapital, stufe) in [
+        (
+          2026,
+          'GdB 100, oder schwerbehindert und zugleich pflegebedürftig mit häuslicher, '
+              'teilstationärer oder Kurzzeitpflege',
+          'Zinsen und Dividenden zählen, soweit sie ${euroGanz(100)} im Jahr übersteigen.',
+          'I bis VII, je Gemeinde',
+        ),
+        (
+          2027,
+          'GdB 100 oder mindestens Pflegegrad 3',
+          'Zinsen und Dividenden zählen ab 2027 erst oberhalb des Sparer-Pauschbetrags. Der neue '
+              'Mütterrenten-Zuschlag zählt 2027 nicht; die App kann ihn nicht aus der Rente '
+              'herausrechnen.',
+          'I bis VII, je Gemeinde; ab 2027 neu festgelegt – bitte prüfen',
+        ),
+        (
+          2028,
+          'GdB 100 oder mindestens Pflegegrad 3',
+          'Zinsen und Dividenden zählen erst oberhalb des Sparer-Pauschbetrags.',
+          'I bis VII, je Gemeinde; ab 2027 neu festgelegt – bitte prüfen',
+        ),
+      ]) {
+        testWidgets('Hilfstexte im Planjahr $jahr, ungekürzt', (tester) async {
+          await starte(tester, haushalt(jahr: jahr));
+          tester.view.physicalSize = const Size(1100, 700);
+          await tester.pumpAndSettle();
+          await _tippe(tester, _chip('Wohngeld'));
+          for (final (titel, texte) in [
+            ('Haushalt ändern', [freibetrag, kapital]),
+            ('Wohnung ändern', [stufe]),
+          ]) {
+            await _tippe(tester, find.text(titel));
+            for (final text in texte) {
+              final absatz = tester.renderObject<RenderParagraph>(find.text(text));
+              expect(absatz.didExceedMaxLines, isFalse, reason: text);
+            }
+            await _tippe(tester, find.text('Abbrechen'));
+          }
+          await beendeApp(tester);
+        });
+      }
+
+      final faelle = <(String, String, String, ZuschussangabenZeile Function(ZuschussangabenZeile),
+          String)>[
+        (
+          'Haushalt ändern',
+          'Gezahlter Unterhalt im Jahr',
+          '1.234',
+          (z) => z.copyWith(unterhalt: 1234),
+          '',
+        ),
+        (
+          'Wohnung ändern',
+          'Kalte Nebenkosten im Monat',
+          '45',
+          (z) => z.copyWith(kalteNebenkosten: 45),
+          '2027',
+        ),
+        (
+          'Szenario ändern',
+          'Monatliches Gesamteinkommen',
+          '1.300',
+          (z) => z.copyWith(szenarioEinkommen: const Value(1300)),
+          '',
+        ),
+      ];
+
+      /// Die gespeicherten Angaben und ab wann das Wohngeld geprüft ist.
+      Future<(ZuschussangabenZeile, String)> stand(WidgetTester tester, AppDatenbank db) async =>
+          (await tester.runAsync(() async => (
+                await db.select(db.zuschussangaben).getSingle(),
+                await db.einstellung(Einstellung.wohngeldGeprueftAb),
+              )))!;
+
+      for (final (titel, feld, eingabe, geaendert, geprueft) in faelle) {
+        testWidgets('„$titel“: Abbrechen schreibt nichts', (tester) async {
+          final db = await starte(tester, haushalt());
+          final vorher = await stand(tester, db);
+          await _tippe(tester, _chip('Wohngeld'));
+          await _tippe(tester, find.text(titel));
+          await tester.enterText(_feld(feld), eingabe);
+          await _tippe(tester, find.text('Abbrechen'));
+          expect(find.byType(Dialograhmen), findsNothing);
+          expect(await stand(tester, db), vorher);
+          await beendeApp(tester);
+        });
+
+        testWidgets('1100 × 700, „$titel“: Fehler beim Speichern, dann noch einmal',
+            (tester) async {
+          late _Ablage ablage;
+          final db = await starte(tester, haushalt(), ueberschreiben: [
+            zuschuesseRepositoryProvider
+                .overrideWith((ref) => ablage = _Ablage(ref.watch(datenbankProvider))),
+          ]);
+          tester.view.physicalSize = const Size(1100, 700);
+          await tester.pumpAndSettle();
+          await _tippe(tester, _chip('Wohngeld'));
+          await _tippe(tester, find.text(titel));
+          await tester.enterText(_feld(feld), eingabe);
+          await tester.pumpAndSettle();
+          ablage.fehler = StateError('gesperrt');
+
+          // Gespeichert wird von oben aus, wie mit der Eingabetaste im ersten Feld.
+          await tester.drag(find.byType(Dialograhmen), const Offset(0, 900));
+          await tester.pumpAndSettle();
+          final knopf = find.widgetWithText(FilledButton, 'Speichern');
+          tester.widget<FilledButton>(knopf).onPressed!();
+          await tester.pumpAndSettle();
+          final band = find.widgetWithText(Hinweisband, nichtGespeichert(StateError('gesperrt')));
+          expect(tester.widget<Hinweisband>(band).typ, StatusTyp.kritisch);
+          final lage = tester.getRect(band);
+          final dialog = tester.getRect(find.descendant(
+            of: find.byType(Dialograhmen),
+            matching: find.byType(SingleChildScrollView),
+          ));
+          expect(lage.top, greaterThanOrEqualTo(dialog.top));
+          expect(lage.bottom, lessThanOrEqualTo(dialog.bottom));
+          expect(tester.getTopLeft(knopf).dy - lage.bottom, 24);
+          // Auch die Knöpfe darunter sind ganz zu sehen.
+          expect(dialog.bottom - tester.getBottomLeft(knopf).dy, 24);
+          expect(tester.widget<TextFormField>(_feld(feld)).controller!.text, eingabe);
+          expect(tester.widget<FilledButton>(knopf).onPressed, isNotNull);
+          final vorher = await stand(tester, db);
+          expect(vorher.$2, '');
+
+          // Ein Doppelklick speichert einmal, und der alte Fehler verschwindet.
+          ablage
+            ..fehler = null
+            ..warten = Completer<void>()
+            ..aufrufe = 0;
+          await tester.ensureVisible(knopf);
+          await tester.pumpAndSettle();
+          await tester.tap(knopf);
+          await tester.tap(knopf);
+          await tester.pump();
+          expect(band, findsNothing);
+          expect(tester.widget<FilledButton>(knopf).onPressed, isNull);
+          ablage.warten!.complete();
+          await tester.pumpAndSettle();
+          expect(ablage.aufrufe, 1);
+          expect(find.byType(Dialograhmen), findsNothing);
+          expect(await stand(tester, db), (geaendert(vorher.$1), geprueft));
+          await beendeApp(tester);
+        });
+      }
+    });
+
+    group('Karte der bewilligten Leistungen', () {
+      final karte = find.byType(Bewilligungskarte);
+
+      testWidgets('steht nur im Bereich „Check“, über der Tabelle', (tester) async {
+        await starte(tester, haushalt());
+        final tabelle = find.widgetWithText(Datentabelle, _checkTitel);
+        expect(tester.getTopLeft(tabelle).dy - tester.getBottomLeft(karte).dy, 24);
+        for (final bereich in ['Wohngeld', 'Einkommen']) {
+          await _tippe(tester, _chip(bereich));
+          expect(karte, findsNothing, reason: bereich);
+        }
+        await beendeApp(tester);
+      });
+
+      testWidgets('steht auch unter der gescheiterten Prüfung und lässt eintragen',
+          (tester) async {
+        final db = await starte(tester, (db) async {
+          await haushalt()(db);
+          await (db.delete(db.parameterwerte)
+                ..where((p) => p.schluessel.equals('P_WoGBewirt')))
+              .go();
+        });
+        final fehler = find.textContaining('Die Zuschüsse konnten nicht geprüft werden: ');
+        expect(fehler, findsOneWidget);
+        expect(tester.getTopLeft(karte).dy - tester.getBottomLeft(fehler).dy, 24);
+        await _tippe(tester, find.text('Bewilligung eintragen …'));
+        expect(find.byType(BewilligungDialog), findsOneWidget);
+        await _tippe(tester, find.descendant(
+          of: find.byType(BewilligungDialog),
+          matching: find.byType(DropdownButtonFormField<Bewilligungsart>),
+        ));
+        await _tippe(tester, find.text('Wohngeld / Lastenzuschuss').last);
+        await tester.enterText(_feld('Beantragt am'), '05.11.2026');
+        await _tippe(tester, find.text('Speichern'));
+        expect(find.byType(BewilligungDialog), findsNothing);
+        expect(
+          (await tester.runAsync(() => db.select(db.bewilligungen).get()))!.single.art,
+          'wohngeld',
+        );
+        expect(find.descendant(of: karte, matching: find.text('Wohngeld / Lastenzuschuss')),
+            findsOneWidget);
+        await beendeApp(tester);
+      });
+
+      testWidgets('sagt bei nicht lesbaren Einnahmen, dass der Vergleich fehlt; die Seite rollt',
+          (tester) async {
+        await starte(
+          tester,
+          haushalt(bewilligungen: [
+            bescheid('wohngeld', DateTime.utc(2026, 12, 1), DateTime.utc(2027, 11, 30), 180),
+          ]),
+          ueberschreiben: [
+            postenuebersichtProvider(Postenart.einnahme)
+                .overrideWithValue(AsyncError(StateError('gesperrt'), StackTrace.empty)),
+          ],
+        );
+        expect(find.textContaining('Die Zuschüsse konnten nicht geprüft werden: '), findsOneWidget);
+        expect(
+          find.text('Die Einnahmen ließen sich nicht lesen. Der Vergleich mit dem Jahresplan '
+              'fehlt deshalb.'),
+          findsOneWidget,
+        );
+        tester.view.physicalSize = const Size(1100, 300);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(find.textContaining('Maßgeblich sind dein Bescheid'));
+        await beendeApp(tester);
+      });
+
+      /// Nur der Bildschirm, ohne die App darum; am Ende steht `abbauen`.
+      Future<void> nurBildschirm(
+        WidgetTester tester,
+        Size fenster,
+        Future<void> Function(AppDatenbank) vorbereiten, {
+        required bool zurKarte,
+      }) async {
+        tester.view.physicalSize = fenster;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final db = AppDatenbank(NativeDatabase.memory(), uhr: () => testUhrzeit);
+        addTearDown(db.close);
+        await tester.runAsync(() => vorbereiten(db));
+        await tester.pumpWidget(ProviderScope(
+          overrides: [
+            datenbankProvider.overrideWithValue(db),
+            stichtagProvider.overrideWithValue(testStichtag),
+            uhrProvider.overrideWithValue(() => testUhrzeit),
+            parameterlieferungenProvider.overrideWithValue(lieferungen),
+          ],
+          child: MaterialApp(home: Scaffold(body: ZuschuesseScreen(zurKarte: zurKarte))),
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> abbauen(WidgetTester tester) async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      for (final (fall, kaputt) in <(String, Future<void> Function(AppDatenbank))>[
+        ('nicht lesbarem Planjahr', (db) => db.setzeEinstellung(Einstellung.planjahr, '20x6')),
+        (
+          'gescheiterter Prüfung',
+          (db) => (db.delete(db.parameterwerte)
+                ..where((p) => p.schluessel.equals('P_WoGBewirt')))
+              .go(),
+        ),
+      ]) {
+        testWidgets('niedriges Fenster: Auch bei $fall rollt der Bildschirm zur Karte',
+            (tester) async {
+          await nurBildschirm(
+            tester,
+            const Size(1100, 200),
+            (db) async {
+              await haushalt(bewilligungen: [
+                bescheid('wohngeld', DateTime.utc(2026, 12, 1), DateTime.utc(2027, 11, 30), 180),
+              ])(db);
+              await kaputt(db);
+            },
+            zurKarte: true,
+          );
+          expect(tester.takeException(), isNull);
+          expect(tester.getTopLeft(karte).dy, 0);
+          await abbauen(tester);
+        });
+      }
+
+      for (final zurKarte in [true, false]) {
+        testWidgets('1100 × 700: ${zurKarte ? 'Aus einem Termin' : 'Sonst'} rollt der Bildschirm '
+            '${zurKarte ? '' : 'nicht '}zur Karte', (tester) async {
+          await nurBildschirm(
+            tester,
+            const Size(1100, 700),
+            haushalt(),
+            zurKarte: zurKarte,
+          );
+          final oben = tester.getTopLeft(karte).dy;
+          expect(oben, zurKarte ? 0 : greaterThan(300));
+          // Danach rollt nur noch, wer selbst rollt.
+          if (zurKarte) {
+            await _tippe(tester, _chip('Einkommen'));
+            await _tippe(tester, _chip('Check'));
+            expect(tester.getTopLeft(karte).dy, greaterThan(0));
+          }
+          await abbauen(tester);
+        });
+      }
+    });
   });
 
   testWidgets('ohne Stand für das Jahr warnt die Zusatzzeile, ohne Stand der Wohngeldtabellen',

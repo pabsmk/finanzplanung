@@ -65,8 +65,8 @@ class Personentabelle extends StatelessWidget {
         aktionen: aktionen,
         kopfUmbrechend: kopfUmbrechend,
         spalten: [
-          Wertespalte(namen.$1, breite: 116),
-          if (!ohnePerson2) Wertespalte(namen.$2, breite: 116),
+          Wertespalte(namen.$1, breite: 116, titelhinweis: true),
+          if (!ohnePerson2) Wertespalte(namen.$2, breite: 116, titelhinweis: true),
           Wertespalte(summentitel, breite: 124, betont: true),
         ],
         zeilen: [

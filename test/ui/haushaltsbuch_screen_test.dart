@@ -1,11 +1,23 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/domain/konten/konten.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/haushaltsbuch/buchung_dialog.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/kontotexte.dart';
+import 'package:finanzplanung/ui/steuer/beleg_aus_zahlung.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/widgets/datentabelle.dart';
+import 'package:finanzplanung/ui/widgets/kontofilter.dart';
+import 'package:finanzplanung/ui/widgets/listenausgabe.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +26,11 @@ import 'test_app.dart';
 
 Future<void> _oeffneHaushaltsbuch(WidgetTester tester) async {
   await tester.tap(find.text('Haushaltsbuch'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tippe(WidgetTester tester, Finder ziel) async {
+  await tester.tap(ziel);
   await tester.pumpAndSettle();
 }
 
@@ -568,7 +585,344 @@ void main() {
     expect(konten, findsOneWidget);
     await beendeApp(tester);
   });
+
+  group('Als CSV speichern und Kopieren', () {
+    late List<({String name, String text, String titel})> dateien;
+    late List<String> kopiert;
+
+    /// Startet mit einem Speicherdialog und einer Zwischenablage, die sich
+    /// merken, was sie bekommen, und öffnet das Haushaltsbuch im November.
+    Future<void> starte(WidgetTester tester, Future<void> Function(AppDatenbank db) daten) async {
+      dateien = [];
+      kopiert = [];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform,
+          (aufruf) async {
+        if (aufruf.method == 'Clipboard.setData') {
+          kopiert.add((aufruf.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      await starteApp(tester, vorbereiten: daten, ueberschreiben: [
+        ausgabeordnerProvider.overrideWithValue(() async => null),
+        speicherdialogProvider.overrideWithValue(({
+          required dateiname,
+          required inhalt,
+          required titel,
+          startordner,
+        }) async {
+          // Drei Bytes Kennung am Anfang, an der Excel UTF-8 erkennt.
+          dateien.add((name: dateiname, text: utf8.decode(inhalt.sublist(3)), titel: titel));
+          return null;
+        }),
+      ]);
+      await _oeffneHaushaltsbuch(tester);
+      await _tippe(tester, find.byTooltip('Zurück'));
+    }
+
+    /// Speichert und liefert Dateiname und Zeilen ohne den Kopf.
+    Future<(String, List<String>)> speichere(WidgetTester tester) async {
+      dateien.clear();
+      await _tippe(tester, find.widgetWithText(OutlinedButton, 'Als CSV speichern'));
+      expect(dateien.single.titel, 'Buchungen speichern');
+      return (
+        dateien.single.name,
+        const LineSplitter().convert(dateien.single.text).skip(1).toList(),
+      );
+    }
+
+    /// Die Beschreibungen der Liste von oben nach unten, wie sie dasteht.
+    List<String> gezeigt(WidgetTester tester) {
+      final tabelle = tester.widget<Datentabelle>(find.byType(Datentabelle));
+      final kontext = tester.element(find.byType(Datentabelle));
+      return [
+        for (var i = 0; i < tabelle.zeilen; i++)
+          switch (tabelle.zellen(kontext, i)[1]) {
+            final Text t => t.data!,
+            final Column c => (c.children.first as Text).data!,
+            _ => throw StateError('unerwartete Zelle'),
+          },
+      ];
+    }
+
+    testWidgets('die Datei enthält genau die gezeigten Buchungen in ihrer Reihenfolge',
+        (tester) async {
+      await starte(tester, _alleTypen);
+      Future<void> pruefe(String name, int anzahl) async {
+        final (datei, zeilen) = await speichere(tester);
+        expect(datei, name);
+        expect([for (final z in zeilen) z.split(';')[1].replaceAll('"', '')], gezeigt(tester));
+        expect(zeilen, hasLength(anzahl));
+      }
+
+      await pruefe('Haushaltsbuch 2026-11.csv', 10);
+      expect(const LineSplitter().convert(dateien.single.text).first,
+          'Datum;Beschreibung;Kategorie;Typ;Betrag');
+      // Eine Erstattung steht mit Minus wie in der Liste, eine Umbuchung ohne.
+      expect(dateien.single.text, contains('Erstattung;-59,95'));
+      expect(dateien.single.text, contains('Umbuchung (Abgang);500,00'));
+
+      await _tippe(tester, find.text('Ausgaben'));
+      await pruefe('Haushaltsbuch 2026-11 Auswahl.csv', 6);
+      await _tippe(tester, find.text('Alle'));
+      await tester.enterText(find.byType(TextField).first, 'sporthaus');
+      await tester.pumpAndSettle();
+      await pruefe('Haushaltsbuch 2026-11 Auswahl.csv', 2);
+      // Leerzeichen allein sind keine Suche.
+      await tester.enterText(find.byType(TextField).first, '  ');
+      await tester.pumpAndSettle();
+      await pruefe('Haushaltsbuch 2026-11.csv', 10);
+      await _tippe(tester, find.text('Ganzes Jahr'));
+      await pruefe('Haushaltsbuch 2026.csv', 11);
+
+      await _tippe(tester, find.widgetWithText(OutlinedButton, 'Kopieren'));
+      expect(const LineSplitter().convert(kopiert.single), hasLength(12));
+      expect(find.text('11 Buchungen kopiert. Füge sie zum Beispiel in Excel ein.'),
+          findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ab zwei Konten mit Konto und Gegenkonto, der Kontofilter gilt', (tester) async {
+      await starte(tester, (db) async {
+        final tagesgeld = await db.into(db.konten).insert(
+              KontenCompanion.insert(name: 'Tagesgeld', art: kontoartTagesgeld),
+            );
+        await _alleTypen(db);
+        await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 11, 2),
+              beschreibung: 'Zinsen',
+              kategorie: 'Kapitalerträge',
+              typ: buchungstypEinnahme,
+              betrag: 7,
+              kontoId: Value(tagesgeld),
+              gegenkontoId: const Value(1),
+            ));
+      });
+      var (name, zeilen) = await speichere(tester);
+      expect((name, zeilen.length), ('Haushaltsbuch 2026-11.csv', 11));
+      expect(const LineSplitter().convert(dateien.single.text).first,
+          'Datum;Beschreibung;Konto;Gegenkonto;Kategorie;Typ;Betrag');
+      // Eine Buchung ohne Konto steht auf dem aus der Umstellung.
+      expect(zeilen.first, contains(';Girokonto;;'));
+
+      await _tippe(tester, find.byType(Kontofilter));
+      await _tippe(tester, find.widgetWithText(MenuItemButton, 'Tagesgeld'));
+      (name, zeilen) = await speichere(tester);
+      expect(name, 'Haushaltsbuch 2026-11 Auswahl.csv');
+      expect(zeilen, ['02.11.2026;Zinsen;Tagesgeld;Girokonto;Kapitalerträge;Einnahme;7,00']);
+      await beendeApp(tester);
+    });
+
+    testWidgets('die Tooltips nennen Anzahl und Lücke, ohne Treffer sind beide gesperrt',
+        (tester) async {
+      await starte(tester, _alleTypen);
+      const ohne = 'Zahlungen auf Verträge und Kredite sind nicht dabei.';
+      Listenausgabe ausgabe() => tester.widget<Listenausgabe>(find.byType(Listenausgabe));
+      expect(ausgabe().csvTooltip,
+          'Die 10 angezeigten Buchungen. $ohne Die Datei ist nicht verschlüsselt.');
+      expect(ausgabe().kopierenTooltip,
+          'Die 10 angezeigten Buchungen in die Zwischenablage. $ohne');
+      await tester.enterText(find.byType(TextField).first, 'Kindergeld');
+      await tester.pumpAndSettle();
+      expect(ausgabe().csvTooltip,
+          'Die eine angezeigte Buchung. $ohne Die Datei ist nicht verschlüsselt.');
+      expect(ausgabe().kopierenTooltip,
+          'Die eine angezeigte Buchung in die Zwischenablage. $ohne');
+      await tester.enterText(find.byType(TextField).first, 'Fensterputzer');
+      await tester.pumpAndSettle();
+      const keine = 'Keine Buchung zum Speichern oder Kopieren.';
+      expect((ausgabe().csvTooltip, ausgabe().kopierenTooltip), (keine, keine));
+      for (final knopf in ['Als CSV speichern', 'Kopieren']) {
+        expect(
+          tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, knopf)).onPressed,
+          isNull,
+        );
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('viele Buchungen stehen mit Tausenderpunkt da', (tester) async {
+      await starte(
+        tester,
+        (db) => db.batch((b) => b.insertAll(db.buchungen, [
+              for (var i = 0; i < 1204; i++)
+                BuchungenCompanion.insert(
+                  datum: DateTime.utc(2026, 11, 1 + i % 30),
+                  beschreibung: 'Einkauf $i',
+                  kategorie: 'Lebensmittel',
+                  typ: buchungstypAusgabe,
+                  betrag: 1,
+                ),
+            ])),
+      );
+      expect(tester.widget<Listenausgabe>(find.byType(Listenausgabe)).csvTooltip,
+          startsWith('Die 1.204 angezeigten Buchungen. '));
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Buchungen keine Knöpfe', (tester) async {
+      await starteApp(tester);
+      await _oeffneHaushaltsbuch(tester);
+      expect(find.byType(Listenausgabe), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im kleinsten Fenster stehen die Knöpfe ganz da', (tester) async {
+      await starte(tester, _alleTypen);
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final csv = tester.getRect(find.widgetWithText(OutlinedButton, 'Als CSV speichern'));
+      final kopieren = tester.getRect(find.widgetWithText(OutlinedButton, 'Kopieren'));
+      expect(csv.top, kopieren.top);
+      expect(kopieren.left - csv.right, 8);
+      expect(kopieren.right, lessThanOrEqualTo(1100 - 24));
+      await beendeApp(tester);
+    });
+  });
+
+  group('Kennzeichen „Steuerbeleg“', () {
+    Finder zeile(String text) =>
+        find.ancestor(of: find.text(text), matching: find.byType(InkWell)).first;
+    Finder kennzeichen(String text) =>
+        find.descendant(of: zeile(text), matching: find.byType(Belegkennzeichen));
+
+    /// Eine Ausgabe mit Beleg und eine ohne, beide am Stichtag.
+    Future<void> daten(AppDatenbank db) async {
+      final id = await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: DateTime.utc(2026, 12, 2),
+            beschreibung: 'Malerarbeiten Flur',
+            kategorie: 'Wohnen',
+            typ: buchungstypAusgabe,
+            betrag: 480,
+          ));
+      await _eintragen(db, 1, 'Frischmarkt', 'Lebensmittel', buchungstypAusgabe, 64.20,
+          monat: 12);
+      await _beleg(db, id);
+    }
+
+    testWidgets('steht unter der Beschreibung, die Zeile bleibt gleich hoch', (tester) async {
+      await starteApp(tester, vorbereiten: daten);
+      await _oeffneHaushaltsbuch(tester);
+      expect(kennzeichen('Malerarbeiten Flur'), findsOneWidget);
+      expect(kennzeichen('Frischmarkt'), findsNothing);
+      expect(tester.getSize(zeile('Malerarbeiten Flur')).height,
+          tester.getSize(zeile('Frischmarkt')).height);
+      final oben = tester.getRect(find.text('Malerarbeiten Flur'));
+      final unten = tester.getRect(find.text('Steuerbeleg'));
+      expect((unten.left, unten.top), (oben.left, oben.bottom));
+      expect(find.byTooltip('Dazu gibt es einen Steuerbeleg vom 02.12.2026 über ${euro(480)}.'),
+          findsOneWidget);
+      // Kein eigener Klick: Es öffnet sich die Buchung.
+      await _tippe(tester, find.text('Steuerbeleg'));
+      expect(find.byType(BuchungDialog), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Steuerbeleg öffnen'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine lange Beschreibung endet mit „…“, das Kennzeichen steht ganz da',
+        (tester) async {
+      final lang = 'Malerarbeiten in Flur und Treppenhaus ' * 8;
+      await starteApp(tester, vorbereiten: (db) async {
+        await daten(db);
+        await (db.update(db.buchungen)
+              ..where((b) => b.beschreibung.equals('Malerarbeiten Flur')))
+            .write(BuchungenCompanion(beschreibung: Value(lang)));
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await _oeffneHaushaltsbuch(tester);
+      expect(tester.takeException(), isNull);
+      expect(tester.renderObject<RenderParagraph>(find.text(lang)).didExceedMaxLines, isTrue);
+      expect(kennzeichen(lang), findsOneWidget);
+      expect(tester.renderObject<RenderParagraph>(find.text('Steuerbeleg')).didExceedMaxLines,
+          isFalse);
+      expect(tester.getTopLeft(find.text('Steuerbeleg')),
+          tester.getBottomLeft(find.text(lang)));
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Umbuchung, die ein Beleg noch nennt, trägt keines', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await daten(db);
+        final id = await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 12, 2),
+              beschreibung: 'Auf Tagesgeld',
+              kategorie: buchungskategorieUmbuchung,
+              typ: buchungstypUmbuchungAbgang,
+              betrag: 480,
+            ));
+        await _beleg(db, id);
+      });
+      await _oeffneHaushaltsbuch(tester);
+      expect(find.text('Auf Tagesgeld'), findsOneWidget);
+      expect(kennzeichen('Auf Tagesgeld'), findsNothing);
+      expect(kennzeichen('Malerarbeiten Flur'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('steht neben „Gegenbuchung fehlt“', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await (db.update(db.konten)..where((k) => k.id.equals(1))).write(KontenCompanion(
+          anfangsstand: const Value(1000),
+          anfangsstandAm: Value(DateTime.utc(2026)),
+        ));
+        final tagesgeld = await db.into(db.konten).insert(KontenCompanion.insert(
+              name: 'Tagesgeld',
+              art: kontoartTagesgeld,
+              anfangsstand: const Value(0),
+              anfangsstandAm: Value(DateTime.utc(2026)),
+            ));
+        final id = await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2026, 11, 2),
+              beschreibung: 'Altersvorsorge Beitrag',
+              kategorie: 'Sparen & Vorsorge',
+              typ: buchungstypAusgabe,
+              betrag: 150,
+              kontoId: const Value(1),
+              gegenkontoId: Value(tagesgeld),
+            ));
+        await _beleg(db, id);
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await _oeffneHaushaltsbuch(tester);
+      await _tippe(tester, find.byTooltip('Zurück'));
+      expect(kennzeichen('Altersvorsorge Beitrag'), findsOneWidget);
+      expect(
+        find.descendant(
+            of: zeile('Altersvorsorge Beitrag'), matching: find.text('Gegenbuchung fehlt')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await beendeApp(tester);
+    });
+
+    for (final (fall, wert) in [
+      ('laden', () => const AsyncLoading<Never>()),
+      ('nicht lesbar', () => AsyncError<Never>(StateError('kaputt'), StackTrace.empty)),
+    ]) {
+      testWidgets('Belege $fall: Die Liste steht ohne Kennzeichen da', (tester) async {
+        await starteApp(tester, vorbereiten: daten, ueberschreiben: [
+          belegquellenProvider.overrideWith((ref) => wert()),
+        ]);
+        await _oeffneHaushaltsbuch(tester);
+        expect(find.text('Malerarbeiten Flur'), findsOneWidget);
+        expect(find.byType(Belegkennzeichen), findsNothing);
+        await beendeApp(tester);
+      });
+    }
+  });
 }
+
+/// Ein Steuerbeleg zur Buchung [buchung].
+Future<void> _beleg(AppDatenbank db, int buchung) =>
+    db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+          datum: DateTime.utc(2026, 12, 2),
+          beschreibung: 'Maler',
+          steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+          betrag: 480,
+          buchungId: Value(buchung),
+        ));
 
 String _datumImDialog(WidgetTester tester) =>
     tester.widget<TextFormField>(_feld('Datum')).controller!.text;

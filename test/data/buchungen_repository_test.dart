@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
@@ -235,6 +236,176 @@ void main() {
 
       await repo.loeschen(einkauf.id, gegenbuchungId: gegen.id);
       expect(await alle(), isEmpty);
+    });
+  });
+
+  group('Steuerbeleg zur Buchung', () {
+    /// Legt einen Beleg mit diesem Verweis an und liefert seine Nummer.
+    Future<int> beleg({String? herkunft, int? buchung, int? zahlung}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2027, 3, 12),
+              beschreibung: 'Malerarbeiten',
+              steuerkategorie: 'Handwerkerleistungen',
+              betrag: 480,
+              herkunft: Value(herkunft),
+              buchungId: Value(buchung),
+              zahlungId: Value(zahlung),
+            ));
+
+    /// Alle Belege nach Nummer.
+    Future<Map<int, SteuerbelegZeile>> belege() async =>
+        {for (final b in await db.select(db.steuerbelege).get()) b.id: b};
+
+    /// Der Beleg [b], wie er ohne Verbindung aussieht: sonst Feld für Feld gleich.
+    SteuerbelegZeile geloest(SteuerbelegZeile b) => b.copyWith(
+          herkunft: const Value(null),
+          buchungId: const Value(null),
+          zahlungId: const Value(null),
+        );
+
+    Future<int> ausgabe(String text, {String typ = buchungstypAusgabe, int? gegenkonto}) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: DateTime.utc(2027, 3, 12),
+              beschreibung: text,
+              kategorie: 'Wohnen',
+              typ: typ,
+              betrag: 480,
+              gegenkontoId: Value(gegenkonto),
+            ));
+
+    Future<List<int>> buchungen() async =>
+        [for (final b in await db.select(db.buchungen).get()) b.id];
+
+    Future<void> stoere(String vorgang, int buchung) => db.customStatement(
+        'CREATE TRIGGER stoerung BEFORE $vorgang ON buchungen WHEN OLD.id = $buchung '
+        "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+    test('Löschen ohne mitBeleg löst ihn, mit mitBeleg geht er mit; andere bleiben verbunden',
+        () async {
+      final maler = await ausgabe('Maler');
+      final dach = await ausgabe('Dachdecker');
+      final garten = await ausgabe('Garten');
+      final malerbeleg = await beleg(herkunft: belegherkunftBuchung, buchung: maler);
+      await beleg(herkunft: belegherkunftBuchung, buchung: dach);
+      final gartenbeleg = await beleg(herkunft: belegherkunftBuchung, buchung: garten);
+      // Die Nummer einer Zahlung ist nicht die einer Buchung.
+      final zahlungsbeleg = await beleg(herkunft: belegherkunftZahlung, zahlung: maler);
+      final vorher = await belege();
+
+      await repo.loeschen(maler);
+      expect(await buchungen(), [dach, garten]);
+      expect(await belege(), {...vorher, malerbeleg: geloest(vorher[malerbeleg]!)});
+
+      await repo.loeschen(dach, mitBeleg: true);
+      expect(await buchungen(), [garten]);
+      expect(await belege(), {
+        malerbeleg: geloest(vorher[malerbeleg]!),
+        gartenbeleg: vorher[gartenbeleg]!,
+        zahlungsbeleg: vorher[zahlungsbeleg]!,
+      });
+    });
+
+    test('der Beleg der Gegenbuchung bleibt immer und wird nur gelöst', () async {
+      for (final mitBeleg in [false, true]) {
+        final haupt = await ausgabe('Haupt');
+        final gegen = await ausgabe('Gegen');
+        final hauptbeleg = await beleg(herkunft: belegherkunftBuchung, buchung: haupt);
+        final gegenbeleg = await beleg(herkunft: belegherkunftBuchung, buchung: gegen);
+        final vorher = await belege();
+
+        await repo.loeschen(haupt, gegenbuchungId: gegen, mitBeleg: mitBeleg);
+
+        final nachher = await belege();
+        expect(await buchungen(), isEmpty);
+        expect(nachher[gegenbeleg], geloest(vorher[gegenbeleg]!), reason: 'mitBeleg: $mitBeleg');
+        expect(nachher[hauptbeleg], mitBeleg ? null : geloest(vorher[hauptbeleg]!));
+      }
+    });
+
+    test('ein Beleg aus der Nebenkostenabrechnung geht auch mit mitBeleg nicht mit', () async {
+      final maler = await ausgabe('Maler');
+      final id = await beleg(herkunft: 'nebenkosten', buchung: maler);
+      final vorher = await belege();
+
+      await repo.loeschen(maler, mitBeleg: true);
+
+      expect(await belege(), {id: vorher[id]!.copyWith(buchungId: const Value(null))});
+    });
+
+    test('scheitert das Löschen, bleiben Buchungen und Belege, wie sie sind', () async {
+      final haupt = await ausgabe('Haupt');
+      final gegen = await ausgabe('Gegen');
+      await beleg(herkunft: belegherkunftBuchung, buchung: haupt);
+      await beleg(herkunft: belegherkunftBuchung, buchung: gegen);
+      final vorher = await belege();
+      await stoere('DELETE', gegen);
+
+      for (final mitBeleg in [false, true]) {
+        await expectLater(
+          repo.loeschen(haupt, gegenbuchungId: gegen, mitBeleg: mitBeleg),
+          throwsA(anything),
+        );
+        expect(await buchungen(), [haupt, gegen]);
+        expect(await belege(), vorher);
+      }
+    });
+
+    test('Speichern löst ihn, sobald die Buchung eine Umbuchung ist, sonst nicht', () async {
+      for (final (typ, loest) in [
+        (buchungstypAusgabe, false),
+        (buchungstypEinnahme, false),
+        (buchungstypErstattung, false),
+        ('Sonderbuchung', false),
+        (buchungstypUmbuchungAbgang, true),
+        (buchungstypUmbuchungZugang, true),
+      ]) {
+        final maler = await ausgabe('Maler');
+        final id = await beleg(herkunft: belegherkunftBuchung, buchung: maler);
+        final vorher = (await belege())[id]!;
+
+        await repo.speichern(BuchungenCompanion(typ: Value(typ)), id: maler);
+
+        expect((await belege())[id], loest ? geloest(vorher) : vorher, reason: typ);
+      }
+    });
+
+    test('Speichern ohne Typ lässt den Beleg einer Ausgabe; andere Felder stören ihn nicht',
+        () async {
+      final maler = await ausgabe('Maler');
+      await beleg(herkunft: belegherkunftBuchung, buchung: maler);
+      final vorher = await belege();
+
+      await repo.speichern(
+          BuchungenCompanion(datum: Value(DateTime.utc(2028)), betrag: const Value(12)),
+          id: maler);
+
+      expect(await belege(), vorher);
+    });
+
+    test('scheitert das Speichern als Umbuchung, bleibt der Beleg verbunden', () async {
+      final tagesgeld = await db.into(db.konten).insert(KontenCompanion.insert(
+            name: 'Tagesgeld Muster',
+            art: kontoartTagesgeld,
+            position: const Value(2),
+          ));
+      final maler = await ausgabe('Maler');
+      await beleg(herkunft: belegherkunftBuchung, buchung: maler);
+      final vorher = await belege();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE INSERT ON buchungen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.speichern(
+          BuchungenCompanion(
+              typ: const Value(buchungstypUmbuchungAbgang), gegenkontoId: Value(tagesgeld)),
+          id: maler,
+          gegenbuchungAnlegen: true,
+        ),
+        throwsA(anything),
+      );
+
+      expect((await db.select(db.buchungen).getSingle()).typ, buchungstypAusgabe);
+      expect(await belege(), vorher);
     });
   });
 }

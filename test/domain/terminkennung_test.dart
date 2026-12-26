@@ -121,6 +121,18 @@ final jeArt = <Terminart, Termineintrag>{
     zahltag: tag(2027, 6, 14),
     betrag: 450,
   ),
+  Terminart.steuervorauszahlung: Termineintrag.steuervorauszahlung(
+    vorauszahlungId: 12,
+    steuerjahr: 2027,
+    bezeichnung: 'Steuervorauszahlung 2027 (275,00 €)',
+    tag: tag(2027, 3, 10),
+  ),
+  Terminart.weiterantrag: Termineintrag.weiterantrag(
+    bewilligungId: 3,
+    bezeichnung: 'Weiterantrag Wohngeld – bewilligt bis 31.05.2027',
+    tag: tag(2027, 4, 1),
+    bewilligtBis: tag(2027, 5, 31),
+  ),
 };
 
 void main() {
@@ -152,6 +164,8 @@ void main() {
         'ausgabeEndet',
         'bescheidPruefen',
         'steuernachzahlung',
+        'steuervorauszahlung',
+        'weiterantrag',
       ]);
     });
 
@@ -171,6 +185,8 @@ void main() {
           Terminart.eigener,
           Terminart.bescheidPruefen,
           Terminart.steuernachzahlung,
+          Terminart.steuervorauszahlung,
+          Terminart.weiterantrag,
         },
       );
     });
@@ -183,8 +199,11 @@ void main() {
       }
     });
 
-    test('die neue Quelle „Einnahmen & Ausgaben“ steht hinten', () {
-      expect(Terminquelle.values.last, Terminquelle.posten);
+    test('die Quellen „Einnahmen & Ausgaben“ und „Zuschüsse“ stehen in dieser Reihenfolge hinten',
+        () {
+      expect(Terminquelle.values.last, Terminquelle.zuschuesse);
+      expect(Terminquelle.zuschuesse.index, 11);
+      expect(Terminquelle.zuschuesse.bereich, 'Zuschüsse');
       expect(Terminquelle.posten.index, 10);
       expect(Terminquelle.posten.bereich, 'Einnahmen & Ausgaben');
     });
@@ -278,7 +297,61 @@ void main() {
           kennung: '2026/2',
           anlass: '2027-05-05',
         ),
+        Terminart.steuervorauszahlung: (
+          art: Terminart.steuervorauszahlung,
+          kennung: '12',
+          anlass: '',
+        ),
+        Terminart.weiterantrag: (
+          art: Terminart.weiterantrag,
+          kennung: '3',
+          anlass: '2027-05-31',
+        ),
       });
+    });
+
+    test('Vorauszahlung: fertiger Text, Steuerjahr am Eintrag, Bereich „Steuer“', () {
+      final e = Termineintrag.steuervorauszahlung(
+        vorauszahlungId: 2030,
+        steuerjahr: 2027,
+        bezeichnung: 'Steuervorauszahlung 2027 – Petra (275,00 €)',
+        tag: tag(2028, 4, 18),
+      );
+
+      expect(e.bezeichnung, 'Steuervorauszahlung 2027 – Petra (275,00 €)');
+      expect(e.steuerjahr, 2027);
+      expect(e.kennung, '2030');
+      expect(e.anlasstag, isNull);
+      expect(e.datum, tag(2028, 4, 18));
+      expect(e.bereich, 'Steuer');
+      expect(e.hinweis, isNull);
+      expect(e.toleranzTage, 0);
+    });
+
+    test('Weiterantrag: fertiger Text, Hinweis am Eintrag, Bereich „Zuschüsse“', () {
+      final e = Termineintrag.weiterantrag(
+        bewilligungId: 3,
+        bezeichnung: 'Grundsicherung beim Sozialamt klären – bewilligt bis 31.12.2027',
+        tag: tag(2027, 11, 1),
+        bewilligtBis: tag(2027, 12, 31),
+        hinweis: 'Im Zweifel gilt der Bescheid.',
+      );
+
+      expect(e.bezeichnung, 'Grundsicherung beim Sozialamt klären – bewilligt bis 31.12.2027');
+      expect(e.hinweis, 'Im Zweifel gilt der Bescheid.');
+      expect(e.steuerjahr, isNull);
+      expect(e.datum, tag(2027, 11, 1));
+      expect(e.anlasstag, tag(2027, 12, 31));
+      expect(e.bereich, 'Zuschüsse');
+      expect(jeArt[Terminart.weiterantrag]!.hinweis, isNull);
+    });
+
+    test('Steuerjahr und Hinweis trägt sonst kein Eintrag', () {
+      for (final MapEntry(key: art, value: e) in jeArt.entries) {
+        expect(e.steuerjahr, art == Terminart.steuervorauszahlung ? 2027 : isNull,
+            reason: art.name);
+        expect(e.hinweis, isNull, reason: art.name);
+      }
     });
 
     test('ohne Nummer ist die Kennung leer, der Eintrag sonst wie bisher', () {
@@ -495,6 +568,35 @@ void main() {
       expect(zahlung.schluessel, isNot(pruefung.schluessel));
     });
 
+    test('Vorauszahlung: Tag und Text ändern nichts, jede Rate ist ein eigener Termin', () {
+      Termineintrag rate(int id, DateTime datum, String text) => Termineintrag.steuervorauszahlung(
+          vorauszahlungId: id, steuerjahr: 2027, bezeichnung: text, tag: datum);
+
+      final alt = rate(12, tag(2027, 3, 10), 'Steuervorauszahlung 2027 (275,00 €)');
+
+      expect(
+        rate(12, tag(2027, 6, 10), 'Steuervorauszahlung 2027 (300,00 €)').schluessel,
+        alt.schluessel,
+      );
+      expect(
+        rate(13, tag(2027, 3, 10), 'Steuervorauszahlung 2027 (275,00 €)').schluessel,
+        isNot(alt.schluessel),
+      );
+    });
+
+    test('Weiterantrag: derselbe Schlüssel an jedem Tag, ein anderes Ende ist neu', () {
+      Termineintrag antrag(DateTime datum, DateTime bis) => Termineintrag.weiterantrag(
+          bewilligungId: 3, bezeichnung: 'Weiterantrag Wohngeld', tag: datum, bewilligtBis: bis);
+
+      for (final datum in [tag(2027, 5, 1), tag(2027, 6, 30), tag(2027, 7, 31)]) {
+        expect(
+          antrag(datum, tag(2027, 6, 30)).schluessel,
+          (art: Terminart.weiterantrag, kennung: '3', anlass: '2027-06-30'),
+        );
+      }
+      expect(antrag(tag(2027, 5, 1), tag(2027, 7, 31)).anlass, '2027-07-31');
+    });
+
     test('eigener Termin: anderer Text und Bereich gleich, anderes Datum neu', () {
       Termineintrag eigener(DateTime datum, String termin, String bereich) =>
           Termineintrag.eigener(id: 13, datum: datum, termin: termin, bereich: bereich);
@@ -601,6 +703,8 @@ void main() {
         Terminart.ausgabeEndet: '–',
         Terminart.bescheidPruefen: 'Steuerjahr 2026',
         Terminart.steuernachzahlung: 'Steuerjahr 2026',
+        Terminart.steuervorauszahlung: '–',
+        Terminart.weiterantrag: 'bewilligt bis 31.05.2027',
       });
     });
 
@@ -653,6 +757,8 @@ void main() {
       expect(zumTermin(jeArt[Terminart.bescheidPruefen]!.schluessel!), 'Steuerjahr 2026');
       expect(zumTermin(jeArt[Terminart.steuernachzahlung]!.schluessel!), 'Steuerjahr 2026');
       expect(zumTermin(jeArt[Terminart.eigener]!.schluessel!), '31.12.2026');
+      expect(zumTermin(jeArt[Terminart.steuervorauszahlung]!.schluessel!), '–');
+      expect(zumTermin(jeArt[Terminart.weiterantrag]!.schluessel!), 'bewilligt bis 31.05.2027');
       expect(zumTermin(jeArt[Terminart.letzteRate]!.schluessel!), '–');
     });
   });

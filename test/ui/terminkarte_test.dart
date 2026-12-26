@@ -55,6 +55,9 @@ List<Override> _mit(AsyncValue<Terminliste> termine, {int? vorschau = 24}) => [
 /// Tests. Gibt die Ziele der Klicks zurück: den Namen des Moduls bzw.
 /// „ausgaben“ für den Reiter „Ausgaben“ und „steuer“ mit dem Steuerjahr.
 ///
+/// Mit [zurKarte] kennt die Karte auch den Weg zu den bewilligten Leistungen
+/// („bewilligungen“); ohne öffnet sie dafür das Modul.
+///
 /// [stichtag] ersetzt den festen Stichtag durch einen, der sich ändern lässt;
 /// [schrift] vergrößert die Schrift wie die Textgröße des Systems.
 Future<List<String>> _zeige(
@@ -65,6 +68,7 @@ Future<List<String>> _zeige(
   Size fenster = const Size(1440, 960),
   DateTime Function()? stichtag,
   double schrift = 1,
+  bool zurKarte = false,
 }) async {
   tester.view.physicalSize = fenster;
   tester.view.devicePixelRatio = 1;
@@ -109,6 +113,7 @@ Future<List<String>> _zeige(
                 onModulOeffnen: (m) => ziele.add(m.name),
                 onAusgabenOeffnen: () => ziele.add('ausgaben'),
                 onSteuerOeffnen: (jahr) => ziele.add('steuer $jahr'),
+                onBewilligungenOeffnen: zurKarte ? () => ziele.add('bewilligungen') : null,
               ),
             ),
           ),
@@ -458,6 +463,74 @@ void main() {
       }
     });
 
+    _karteTest('eine Vorauszahlung öffnet das Steuerjahr, für das sie gezahlt wird, ein '
+        'Weiterantrag die Zuschüsse', (tester) async {
+      final rate = 'Steuervorauszahlung 2026 – Petra (${euro(275)})';
+      final spaeter = 'Steuervorauszahlung 2025 (${euro(90)})';
+      const antrag = 'Weiterantrag Wohngeld – bewilligt bis 31.01.2027';
+      final ziele = await _zeige(tester, ueberschreiben: _mit(AsyncData(_liste([
+        // Die Nummer der Rate sieht aus wie ein Steuerjahr und ist keines.
+        Termineintrag.steuervorauszahlung(
+            vorauszahlungId: 2030, steuerjahr: 2026, bezeichnung: rate, tag: _am(-5)),
+        Termineintrag.steuervorauszahlung(
+            vorauszahlungId: 12, steuerjahr: 2025, bezeichnung: spaeter, tag: _am(5)),
+        Termineintrag.weiterantrag(
+            bewilligungId: 3,
+            bezeichnung: antrag,
+            tag: _am(40),
+            bewilligtBis: DateTime.utc(2027, 1, 31),
+            hinweis: 'Nur im Dialog'),
+      ]))));
+
+      expect(_chip(tester, rate), ('Überfällig', StatusTyp.kritisch, 'vor 5 Tagen'));
+      expect(_chip(tester, spaeter), ('in 5 Tagen', StatusTyp.warnung, 'Dringend'));
+      expect(_chip(tester, antrag), ('in 40 Tagen', StatusTyp.info, 'Bald'));
+      expect(find.text('28.11.2026 · Steuer'), findsOneWidget);
+      expect(find.text('12.01.2027 · Zuschüsse'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      for (final (bezeichnung, ziel) in [
+        (rate, 'steuer 2026'),
+        (spaeter, 'steuer 2025'),
+        (antrag, 'zuschuesse'),
+      ]) {
+        ziele.clear();
+        await _tippe(tester, find.text(bezeichnung));
+        expect(ziele, [ziel], reason: bezeichnung);
+      }
+      expect(find.byType(Dialog), findsNothing);
+    });
+
+    _karteTest('mit dem Weg zu den bewilligten Leistungen nimmt ihn nur der Weiterantrag',
+        (tester) async {
+      const antrag = 'Weiterantrag Wohngeld – bewilligt bis 31.01.2027';
+      final ziele = await _zeige(tester, zurKarte: true, ueberschreiben: _mit(AsyncData(_liste([
+        Termineintrag.weiterantrag(
+            bewilligungId: 3,
+            bezeichnung: antrag,
+            tag: _am(1),
+            bewilligtBis: DateTime.utc(2027, 1, 31)),
+        Termineintrag(
+            quelle: Terminquelle.zuschuesse, datum: _am(2), bezeichnung: 'Angaben prüfen'),
+        Termineintrag.postenFaellig(
+            ausgabe: true, postenId: 1, bezeichnung: 'Hausgeld', betrag: 300, datum: _am(3)),
+        Termineintrag.steuererklaerung(
+            steuerjahr: 2025, kennung: '2025', frist: _am(4), zusatz: 'freiwillig'),
+        Termineintrag.zaehlerablesung(zaehler: 'Strom', naechste: _am(5), zaehlerId: 1),
+      ]))));
+
+      for (final (bezeichnung, ziel) in [
+        (antrag, 'bewilligungen'),
+        ('Angaben prüfen', 'zuschuesse'),
+        ('Ausgabe fällig: Hausgeld (${euro(300)})', 'ausgaben'),
+        ('Steuererklärung 2025 (freiwillig)', 'steuer 2025'),
+        ('Zählerablesung: Strom', 'zaehler'),
+      ]) {
+        ziele.clear();
+        await _tippe(tester, find.text(bezeichnung));
+        expect(ziele, [ziel], reason: bezeichnung);
+      }
+    });
+
     _karteTest('ein eigener Termin hat keinen Pfeil und öffnet „Termin bearbeiten“',
         (tester) async {
       final ziele = await _zeige(tester, vorbereiten: _tuevAuto);
@@ -690,7 +763,27 @@ void main() {
       );
       expect(tooltip.message, lang);
       expect(tooltip.constraints?.maxWidth, 420);
-      expect(find.byTooltip('TÜV'), findsNothing);
+      expect(tooltipMit('TÜV'), findsNothing);
+    });
+
+    _karteTest('die lange Bezeichnung zur Grundsicherung im Alter steht ganz im Tooltip',
+        (tester) async {
+      const name = 'Grundsicherung beim Sozialamt klären – bewilligt bis 31.12.2027';
+      await _zeige(
+        tester,
+        breite: 402,
+        ueberschreiben: _mit(AsyncData(_liste([
+          Termineintrag.weiterantrag(
+              bewilligungId: 1,
+              bezeichnung: name,
+              tag: DateTime.utc(2027, 11, 1),
+              bewilligtBis: DateTime.utc(2027, 12, 31)),
+        ]))),
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.renderObject<RenderParagraph>(find.text(name)).didExceedMaxLines, isTrue);
+      expect(tooltipMit(name), findsOneWidget);
+      expect(find.text('01.11.2027 · Zuschüsse'), findsOneWidget);
     });
 
     _karteTest('über die Grenze hinweg: Tooltip genau dann, wenn die Bezeichnung gekürzt ist',
@@ -716,7 +809,7 @@ void main() {
         for (final b in namen) {
           final abgeschnitten =
               tester.renderObject<RenderParagraph>(find.text(b)).didExceedMaxLines;
-          expect(find.byTooltip(b).evaluate().isNotEmpty, abgeschnitten, reason: '„$b“');
+          expect(tooltipMit(b).evaluate().isNotEmpty, abgeschnitten, reason: '„$b“');
           abgeschnitten ? gekuerzt++ : ganz++;
         }
       }

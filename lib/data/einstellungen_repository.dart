@@ -88,7 +88,8 @@ class EinstellungenRepository {
   /// Ändert eine Person. Status und Kirchensteuer wirken auf alle Steuerjahre
   /// ohne festgehaltene Angaben; die Jahre in [festhalten] behalten zuvor im
   /// selben Zug ihre dort genannten Angaben, mit [am] als Tag. Fehlt er dann,
-  /// gibt es einen [ArgumentError].
+  /// gibt es einen [ArgumentError]. Name, Geburtsdatum und die Angabe zu
+  /// Kindern gelten für alle Jahre und werden nie festgehalten.
   Future<void> speicherePerson(
     int id,
     PersonenCompanion daten, {

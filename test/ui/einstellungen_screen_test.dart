@@ -408,8 +408,8 @@ void main() {
 
       await _tippe(tester, find.text('Markus'));
       expect(
-        find.text('Für 2025 sind Status und Kirchensteuer festgehalten. Eine Änderung hier gilt '
-            'dort nicht. Ändern kannst du sie im Modul „Steuer“ unter „Haushalt“.'),
+        find.text('Für 2025 sind Status und Kirchensteuer festgehalten. Eine Änderung an diesen '
+            'beiden gilt dort nicht. Ändern kannst du sie im Modul „Steuer“ unter „Haushalt“.'),
         findsOneWidget,
       );
       await beendeApp(tester);
@@ -628,6 +628,322 @@ void main() {
       frei.complete();
       await tester.pumpAndSettle();
       expect(find.text(mehrere), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Angabe zu Kindern', () {
+    const hinweis = '„Hat oder hatte Kinder“ zählt nur für den Pflegebeitrag auf die gesetzliche '
+        'Rente und gilt für alle Jahre. Auch erwachsene oder verstorbene Kinder zählen. Bei '
+        'Adoptiv- und Stiefkindern gibt es Ausnahmen, wenn das Kind bei Adoption oder Heirat '
+        'schon erwachsen war. Mit zwei oder mehr Kindern unter 25 Jahren ist der Beitrag etwas '
+        'niedriger; diesen Abschlag rechnet die App nicht.';
+    const lesefehler = 'Die Steuerjahre ließen sich nicht lesen. Gespeichert wurde nichts. Bitte '
+        'noch einmal speichern.';
+    const markus = 'Person 1 · geboren 20.08.1972 · Arbeitnehmer · Kirchensteuer: Ja';
+
+    final feld = find.widgetWithText(DropdownButtonFormField<bool?>, 'Hat oder hatte Kinder');
+
+    /// Was das zugeklappte Feld zeigt.
+    void erwarteWert(WidgetTester tester, String wert) => expect(
+          find.descendant(of: feld, matching: find.text(wert)).hitTestable(),
+          findsOneWidget,
+        );
+
+    Future<void> waehle(WidgetTester tester, String wert) async {
+      await _tippe(tester, feld);
+      await _tippe(tester, find.text(wert).last);
+    }
+
+    Future<PersonZeile> person(WidgetTester tester, AppDatenbank db, String rolle) async =>
+        (await tester.runAsync(
+          () => (db.select(db.personen)..where((p) => p.person.equals(rolle))).getSingle(),
+        ))!;
+
+    Future<void> setze(AppDatenbank db, String rolle, bool? wert) =>
+        (db.update(db.personen)..where((p) => p.person.equals(rolle)))
+            .write(PersonenCompanion(elterneigenschaft: Value(wert)));
+
+    /// Die Beispieldaten mit einem früheren Steuerjahr, nach dem eine Änderung
+    /// von Status oder Kirchensteuer fragen würde.
+    Future<AppDatenbank> starte(
+      WidgetTester tester, {
+      List<Override> dazu = const [],
+      Future<void> Function(AppDatenbank db)? zusatz,
+    }) async {
+      final db = await starteApp(
+        tester,
+        uhr: () => DateTime(2026, 12, 3, 8),
+        ueberschreiben: dazu,
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          for (final rolle in ['Person 1', 'Person 2']) {
+            await db.into(db.steuerangaben).insert(SteuerangabenCompanion.insert(
+                  steuerjahr: 2025,
+                  person: rolle,
+                  bruttolohn: const Value(45000),
+                  lohnsteuer: const Value(6000),
+                ));
+          }
+          await zusatz?.call(db);
+        },
+      );
+      await _oeffne(tester, 'Personen');
+      return db;
+    }
+
+    testWidgets('das Feld bietet drei Werte und zeigt den gespeicherten', (tester) async {
+      final db = await starte(tester);
+      expect(find.text(markus), findsOneWidget);
+      await _tippe(tester, find.text('Markus'));
+      expect(find.text(hinweis), findsOneWidget);
+      erwarteWert(tester, 'Nicht angegeben');
+      expect(
+        [
+          for (final wert in tester
+              .widget<DropdownButton<bool?>>(
+                  find.descendant(of: feld, matching: find.byType(DropdownButton<bool?>)))
+              .items!)
+            (wert.value, (wert.child as Text).data),
+        ],
+        [(null, 'Nicht angegeben'), (true, 'Ja'), (false, 'Nein')],
+      );
+
+      await waehle(tester, 'Ja');
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('$markus · Kinder: Ja'), findsOneWidget);
+      expect((await person(tester, db, 'Person 1')).elterneigenschaft, isTrue);
+
+      await _tippe(tester, find.text('Markus'));
+      erwarteWert(tester, 'Ja');
+      await waehle(tester, 'Nein');
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text('$markus · Kinder: Nein'), findsOneWidget);
+      expect((await person(tester, db, 'Person 1')).elterneigenschaft, isFalse);
+
+      // Zurück auf „Nicht angegeben“ leert die Angabe.
+      await _tippe(tester, find.text('Markus'));
+      erwarteWert(tester, 'Nein');
+      await waehle(tester, 'Nicht angegeben');
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text(markus), findsOneWidget);
+      expect(find.textContaining('Kinder: '), findsNothing);
+      expect((await person(tester, db, 'Person 1')).elterneigenschaft, isNull);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine Änderung an anderer Stelle behält die Angabe', (tester) async {
+      final db = await starte(tester, zusatz: (db) => setze(db, 'Person 1', false));
+      await _tippe(tester, find.text('Markus'));
+      await _speichere(tester, 'Name', 'Markus W.');
+      final p = await person(tester, db, 'Person 1');
+      expect((p.name, p.elterneigenschaft), ('Markus W.', false));
+      await beendeApp(tester);
+    });
+
+    testWidgets('sie wird auch auf dem Weg über die Rückfrage gespeichert', (tester) async {
+      final db = await starte(tester, zusatz: (db) => setze(db, 'Person 1', true));
+      await _tippe(tester, find.text('Markus'));
+      await waehle(tester, 'Nicht angegeben');
+      await _tippe(tester, find.widgetWithText(DropdownButtonFormField<bool>, 'Kirchensteuer'));
+      await _tippe(tester, find.text('Nein').last);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text('Sollen frühere Jahre die bisherigen Angaben behalten?'), findsOneWidget);
+      expect((await person(tester, db, 'Person 1')).elterneigenschaft, isTrue);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Speichern').last);
+      final p = await person(tester, db, 'Person 1');
+      expect((p.kirchensteuer, p.elterneigenschaft), (false, null));
+      await beendeApp(tester);
+    });
+
+    for (final (rolle, name) in const [('Person 1', 'Markus'), ('Person 2', 'Petra')]) {
+      testWidgets('bei $rolle fragt sie nicht nach früheren Jahren', (tester) async {
+        final db = await starte(tester);
+        final vorher = await person(tester, db, rolle);
+        await _tippe(tester, find.text(name));
+        await waehle(tester, 'Ja');
+        await _tippe(tester, find.text('Speichern'));
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(
+          await person(tester, db, rolle),
+          vorher.copyWith(elterneigenschaft: const Value(true)),
+        );
+        expect(await tester.runAsync(() => db.select(db.steuerhaushalte).get()), isEmpty);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('bei Person 2 braucht sie die Steuerjahre nicht, ihr Name und ihr Geburtsdatum '
+        'schon', (tester) async {
+      var kaputt = false;
+      final db = await starte(tester, dazu: [
+        personenProvider.overrideWith((ref) {
+          final db = ref.watch(datenbankProvider);
+          return kaputt ? Stream.error(StateError('kaputt')) : db.select(db.personen).watch();
+        }),
+      ]);
+      final vorher = await person(tester, db, 'Person 2');
+      kaputt = true;
+      await _tippe(tester, find.text('Petra'));
+      await waehle(tester, 'Ja');
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      final mitKindern = vorher.copyWith(elterneigenschaft: const Value(true));
+      expect(await person(tester, db, 'Person 2'), mitKindern);
+
+      for (final (bezeichnung, wert) in const [
+        ('Name', 'Petra W.'),
+        ('Geburtsdatum', '16.03.1959'),
+      ]) {
+        await _tippe(tester, find.text('Petra'));
+        await _speichere(tester, bezeichnung, wert);
+        expect(find.text(lesefehler), findsOneWidget, reason: bezeichnung);
+        expect(await person(tester, db, 'Person 2'), mitKindern, reason: bezeichnung);
+        // Für die nächste Runde ist die Liste wieder lesbar.
+        kaputt = false;
+        ProviderScope.containerOf(tester.element(find.byType(FinanzplanungApp)))
+            .invalidate(personenProvider);
+        await _tippe(tester, find.text('Abbrechen'));
+        kaputt = true;
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('„Nein“ mit Kind im Haushalt speichert ohne Frage und lässt die Kinderzahl',
+        (tester) async {
+      final db = await starte(tester);
+      expect(await tester.runAsync(() => db.einstellung(Einstellung.anzahlKinder)), '1');
+      await _tippe(tester, find.text('Petra'));
+      await waehle(tester, 'Nein');
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      expect((await person(tester, db, 'Person 2')).elterneigenschaft, isFalse);
+      expect(await tester.runAsync(() => db.einstellung(Einstellung.anzahlKinder)), '1');
+      await beendeApp(tester);
+    });
+
+    testWidgets('nach einem Fehler rollt der Dialog zum obersten Feld damit', (tester) async {
+      await starte(tester);
+      await _tippe(tester, find.text('Markus'));
+      tester.view.physicalSize = const Size(1100, 420);
+      await tester.pumpAndSettle();
+      await tester.enterText(_feld('Name'), '');
+      await tester.enterText(_feld('Geburtsdatum'), '20.08.2030');
+      // „Speichern“ steht unten; der Name liegt dann über dem Rand.
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.text('Pflichtfeld').hitTestable(), findsOneWidget);
+      final sichtbar = tester.getRect(_imDialog(find.byType(SingleChildScrollView)).first);
+      expect(tester.getRect(_feld('Name')).top, greaterThanOrEqualTo(sichtbar.top));
+      await beendeApp(tester);
+    });
+
+    for (final lesbar in [true, false]) {
+      testWidgets(
+          'im niedrigen Fenster rollt die Meldung ins Bild, wenn '
+          '${lesbar ? 'das Schreiben scheitert' : 'die Steuerjahre nicht lesbar sind'}',
+          (tester) async {
+        var kaputt = false;
+        final db = await starte(tester, dazu: [
+          personenProvider.overrideWith((ref) {
+            final db = ref.watch(datenbankProvider);
+            return kaputt ? Stream.error(StateError('kaputt')) : db.select(db.personen).watch();
+          }),
+        ]);
+        await _tippe(tester, find.text('Petra'));
+        if (lesbar) {
+          await waehle(tester, 'Ja');
+          await tester.runAsync(
+            () => db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON personen '
+                "BEGIN SELECT RAISE(ABORT, 'gestört'); END"),
+          );
+        } else {
+          kaputt = true;
+          await tester.enterText(_feld('Name'), 'Petra W.');
+        }
+        tester.view.physicalSize = const Size(1100, 380);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(_feld('Name'));
+        await tester.showKeyboard(_feld('Name'));
+        await tester.pumpAndSettle();
+        final sichtbar = tester.getRect(_imDialog(find.byType(SingleChildScrollView)).first);
+        // Über den Knöpfen steht die Meldung; sie liegen vorher unter dem Rand.
+        expect(tester.getRect(find.text('Speichern')).top, greaterThan(sichtbar.bottom));
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        final band = _imDialog(find.byType(Hinweisband));
+        expect(
+          tester.widget<Hinweisband>(band).text,
+          lesbar ? startsWith('Das ließ sich nicht speichern. (') : lesefehler,
+        );
+        expect(tester.getRect(band).top, greaterThanOrEqualTo(sichtbar.top));
+        expect(tester.getRect(band).bottom, lessThanOrEqualTo(sichtbar.bottom));
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('bei 1100 × 700 passen Liste und Dialog mit langem Namen ganz ins Bild',
+        (tester) async {
+      const beschreibung = 'Person 1 · geboren 20.08.1972 · Nicht erwerbstätig · '
+          'Kirchensteuer: Nein · Kinder: Nein';
+      await starte(tester, zusatz: (db) async {
+        await (db.update(db.personen)..where((p) => p.person.equals('Person 1')))
+            .write(const PersonenCompanion(
+          name: Value('Markus mit einem besonders langen Anzeigenamen'),
+          status: Value('Nicht erwerbstätig'),
+          kirchensteuer: Value(false),
+          elterneigenschaft: Value(false),
+        ));
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      final zeile = find.text(beschreibung);
+      expect(tester.renderObject<RenderParagraph>(zeile).didExceedMaxLines, isFalse);
+      await _tippe(tester, zeile);
+      for (final ziel in [
+        find.text('Hat oder hatte Kinder'),
+        find.text(hinweis),
+        find.text('Abbrechen'),
+        find.text('Speichern'),
+      ]) {
+        expect(ziel.hitTestable(), findsOneWidget, reason: '$ziel');
+        expect(tester.renderObject<RenderParagraph>(ziel).didExceedMaxLines, isFalse);
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('mit Tab folgt sie auf die Kirchensteuer', (tester) async {
+      await starte(tester);
+      await _tippe(tester, find.text('Markus'));
+      await tester.tap(_feld('Name'));
+      bool imFeld(Finder f) => find
+          .descendant(
+            of: f,
+            matching: find.byElementPredicate(
+              (e) => e == FocusManager.instance.primaryFocus?.context,
+            ),
+            matchRoot: true,
+          )
+          .evaluate()
+          .isNotEmpty;
+      final reihe = <String>[];
+      final felder = {
+        'Status': find.widgetWithText(DropdownButtonFormField<String>, 'Status'),
+        'Kirchensteuer': find.widgetWithText(DropdownButtonFormField<bool>, 'Kirchensteuer'),
+        'Kinder': feld,
+        'Speichern': find.widgetWithText(FilledButton, 'Speichern'),
+      };
+      for (var i = 0; i < 8; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        for (final MapEntry(key: name, value: ort) in felder.entries) {
+          if (imFeld(ort) && !reihe.contains(name)) reihe.add(name);
+        }
+      }
+      expect(reihe, ['Status', 'Kirchensteuer', 'Kinder', 'Speichern']);
       await beendeApp(tester);
     });
   });

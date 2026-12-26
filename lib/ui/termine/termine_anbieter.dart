@@ -8,8 +8,9 @@ import '../../data/posten_repository.dart';
 import '../../data/termine_repository.dart';
 import '../../domain/jahresplan/einmalige_posten.dart' show Postenzustand;
 import '../../domain/kredite/kreditrechner.dart';
-import '../../domain/posten/monatswert.dart';
+import '../../domain/posten/monatswert.dart' show postenketten;
 import '../../domain/steuer/abgabe.dart' show abgabezusatz;
+import '../../domain/steuer/vorauszahlungen.dart' show Vorauszahlungslage, gedeckteZahltage;
 import '../../domain/termine/termine.dart';
 import '../../domain/termine/wiederholung.dart';
 import '../../domain/termine/zahltermine.dart';
@@ -20,10 +21,12 @@ import '../jahresplan/jahresplan_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
 import '../posten/posten_anbieter.dart';
 import '../steuer/erklaerungen_anbieter.dart';
+import '../steuer/vorauszahlungen_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import '../zaehler/nebenkosten_anbieter.dart';
 import '../zaehler/zaehler_anbieter.dart';
+import '../zuschuesse/bewilligungen_anbieter.dart';
 
 final termineRepositoryProvider =
     Provider<TermineRepository>((ref) => TermineRepository(ref.watch(datenbankProvider)));
@@ -57,8 +60,15 @@ final erledigteTermineProvider = StreamProvider<List<ErledigterTerminZeile>>(
 /// Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten, letzte
 /// Kreditraten, Sparziele, einmalige Posten, die Einwendungsfrist, fällige und
 /// endende Einnahmen und Ausgaben, Zinsbindung, die offenen Steuererklärungen
-/// aller Jahre, Steuerbescheide und eigene Termine. Jeder Eintrag trägt Art,
-/// Nummer der Quelle und Anlass, damit ein Haken ihn wiederfindet.
+/// aller Jahre, Steuerbescheide, offene Vorauszahlungen ans Finanzamt, das Ende
+/// bewilligter Leistungen und eigene Termine. Jeder Eintrag trägt Art, Nummer
+/// der Quelle und Anlass, damit ein Haken ihn wiederfindet.
+///
+/// Trotzdem rechnet diese Liste nach jedem Haken neu, gleich an welchem Termin:
+/// Welche Bewilligung ein Folgebescheid meint, hängt an den abgehakten
+/// Weiteranträgen, und deren Anbieter meldet dann auch einen gleichen Inhalt
+/// als neu. Das ist hingenommen – die Listen darüber rechnen nach einem Haken
+/// ohnehin neu.
 ///
 /// Gelesen wird diese Liste nur von [erinnerungstermineProvider]; alles
 /// andere liest die Schichten darüber.
@@ -82,6 +92,13 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   // lässt, hält sie nicht auf: Dann fehlen bloß seine Abgabefristen.
   final erklaerungen = ref.watch(offeneErklaerungenProvider);
   final bescheide = ref.watch(bescheidlagenProvider);
+  // Auch Vorauszahlungen und Bewilligungen halten die Liste nicht auf, wenn sie
+  // sich nicht lesen lassen: Dann fehlen hier nur ihre Termine, siehe
+  // [fehlendeTerminartenProvider]. Ohne lesbare Raten rechnet allerdings auch
+  // kein Steuerjahr, dessen Abgabefrist dann ebenso fehlt.
+  final raten = ref.watch(vorauszahlungslagenProvider);
+  final weiterantraege = ref.watch(weiterantraegeProvider);
+  final verdeckteEnden = ref.watch(verdeckteEinnahmeEndenProvider);
 
   for (final quelle in <AsyncValue<Object?>>[
     vertraege, kredite, abrechnungen, zustaende, eigene, sparziele, zaehler, nebenkosten,
@@ -90,12 +107,16 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
+  for (final quelle in <AsyncValue<Object?>>[raten, weiterantraege, verdeckteEnden]) {
+    if (!quelle.hasError && !quelle.hasValue) return const AsyncLoading();
+  }
   if (vorschau == null) return const AsyncLoading();
   final bau = baufinanzierung.requireValue;
   final zustand = zustaende.requireValue;
   final stichtag = ref.watch(stichtagProvider);
-  final einnahmeglieder = _glieder(einnahmen.requireValue);
-  final ausgabeglieder = _glieder(ausgaben.requireValue);
+  final einnahmeglieder = postenglieder(einnahmen.requireValue);
+  final ausgabeglieder = postenglieder(ausgaben.requireValue);
+  final ratenlagen = raten.hasError ? const <Vorauszahlungslage>[] : raten.requireValue;
 
   return AsyncData(berechneTermine(
     stichtag: stichtag,
@@ -214,8 +235,26 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
       // Erst die fälligen, dann die endenden Posten, jeweils Einnahmen vor
       // Ausgaben: Am selben Tag bleibt diese Reihenfolge stehen.
       ..._faellig(einnahmeglieder, ausgabe: false, stichtag: stichtag),
-      ..._faellig(ausgabeglieder, ausgabe: true, stichtag: stichtag),
-      ..._endet(einnahmeglieder, ausgabe: false, stichtag: stichtag),
+      ..._faellig(
+        ausgabeglieder,
+        ausgabe: true,
+        stichtag: stichtag,
+        gedeckt: _gedeckt(
+          ausgabeglieder,
+          ratenlagen,
+          stichtag: stichtag,
+          horizontMonate: vorschau,
+        ),
+      ),
+      ..._endet(
+        einnahmeglieder,
+        ausgabe: false,
+        stichtag: stichtag,
+        // Ohne den Weiterantrag muss das Ende der Einnahme selbst dastehen.
+        ersetzt: weiterantraege.hasError || verdeckteEnden.hasError
+            ? const {}
+            : verdeckteEnden.requireValue,
+      ),
       ..._endet(ausgabeglieder, ausgabe: true, stichtag: stichtag),
       for (final e in erklaerungen.requireValue.offen)
         Termineintrag.steuererklaerung(
@@ -245,6 +284,23 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
             zahltag: zahltag,
             betrag: b.ergebnis,
           ),
+      for (final r in ratenlagen)
+        if (r.hatTermin)
+          Termineintrag.steuervorauszahlung(
+            vorauszahlungId: r.rate.id,
+            steuerjahr: r.rate.steuerjahr,
+            bezeichnung: r.bezeichnung,
+            tag: r.rate.zahltag,
+          ),
+      if (!weiterantraege.hasError)
+        for (final w in weiterantraege.requireValue)
+          Termineintrag.weiterantrag(
+            bewilligungId: w.bewilligungId,
+            bezeichnung: w.titel,
+            tag: w.tag,
+            bewilligtBis: w.bis,
+            hinweis: w.hinweis,
+          ),
       if (bau != null) ...[
         Termineintrag.endeZinsbindung(aktiv: bau.darlehen.aktiv, ende: bau.endeZinsbindung),
         Termineintrag.forwardDarlehen(
@@ -267,70 +323,118 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   ));
 });
 
-/// Ein Abschnitt im Betragsverlauf eines Postens als Glied einer Kette.
-typedef _Glied = ({Posten posten, Zahlungsposten glied});
+/// Welche Termine fehlen, weil sich ihre Quelle nicht lesen lässt.
+///
+/// Abgabefristen nennt dies nicht: Sind die Vorauszahlungen nicht lesbar, lässt
+/// sich kein Steuerjahr rechnen, und in [rohtermineProvider] fehlen auch dessen
+/// Fristen. Hat nur eine Rate einen beschädigten Betrag, trifft das allein die
+/// Jahre, in deren Schätzung sie eingeht; dann ist diese Menge leer. Welche
+/// Jahre sich nicht rechnen lassen, steht in [offeneErklaerungenProvider].
+final fehlendeTerminartenProvider = Provider<Set<Terminart>>((ref) => {
+      if (ref.watch(vorauszahlungslagenProvider.select((q) => q.hasError)))
+        Terminart.steuervorauszahlung,
+      if (ref.watch(weiterantraegeProvider.select((q) => q.hasError))) Terminart.weiterantrag,
+    });
 
-/// Je Posten je Abschnitt seines Betragsverlaufs ein Glied, in der
-/// Reihenfolge der Posten: Die Abschnitte eines Postens bilden so eine Kette,
-/// ebenso früher geteilte Einträge. Posten ohne Nummer bleiben außen vor.
-List<_Glied> _glieder(List<PostenMitStand> posten) => [
-      for (final p in posten)
-        if (p.posten.id != null)
-          for (final a in p.abschnitte)
-            (
-              posten: p.posten,
-              glied: (
-                bezeichnung: p.posten.bezeichnung,
-                intervall: p.posten.intervall,
-                zahlungenProJahr: p.verlauf.zahlungenProJahr,
-                betrag: a.betrag,
-                beginn: a.beginn,
-                ende: a.ende,
-              ),
-            ),
-    ];
+/// So weit vor der frühesten und nach der spätesten Rate werden Zahltage
+/// gerechnet. Eine Rate deckt nur einen Zahltag, der höchstens 45 Tage entfernt
+/// ist; mehr Tage ändern das Ergebnis nicht.
+const _deckungszeitraumTage = 60;
 
-/// Der nächste Zahltag jeder Kette mit dem Betrag des Glieds, das dann zahlt.
+/// Die Zahltage der Ausgaben, die eine zugeordnete Vorauszahlung deckt
+/// ([gedeckteZahltage]), je mit dem Index des Glieds, das dann zahlt.
+///
+/// Es zählen nur Raten, die bezahlt sind oder selbst in der Liste stehen: Eine
+/// offene Rate, die nirgends zu sehen ist, verbirgt keinen Zahltag – sonst
+/// stünde für diese Zahlung gar nichts da.
+Set<(int, DateTime)> _gedeckt(
+  List<Postenglied> glieder,
+  List<Vorauszahlungslage> raten, {
+  required DateTime stichtag,
+  required int horizontMonate,
+}) {
+  final zaehlende = [
+    for (final r in raten)
+      if (r.rate.ausgabeId != null &&
+          (r.rate.bezahltAm != null ||
+              r.hatTermin &&
+                  inVorschau(r.rate.zahltag, stichtag: stichtag, horizontMonate: horizontMonate)))
+        r.rate,
+  ];
+  if (zaehlende.isEmpty) return const {};
+  final tage = [for (final r in zaehlende) nurDatum(r.faelligAm)]..sort();
+  final ketten = ausgabenketten(
+    glieder,
+    von: plusTage(tage.first, -_deckungszeitraumTage),
+    bis: plusTage(tage.last, _deckungszeitraumTage),
+  );
+  return {
+    for (final d in gedeckteZahltage(zaehlende, ketten))
+      for (final z in ketten[d.kette].zahltage)
+        if (nurDatum(z.tag) == d.tag) (z.glied, d.tag),
+  };
+}
+
+/// Der nächste Zahltag jeder Kette mit dem Betrag des Glieds, das dann zahlt –
+/// ohne die Tage in [gedeckt]. Für einen gedeckten rückt kein späterer nach; der
+/// nächste kommt wie sonst am Tag danach.
 List<Termineintrag> _faellig(
-  List<_Glied> glieder, {
+  List<Postenglied> glieder, {
   required bool ausgabe,
   required DateTime stichtag,
+  Set<(int, DateTime)> gedeckt = const {},
 }) =>
     [
       for (final z in postenZahltermine([for (final g in glieder) g.glied], stichtag: stichtag))
-        Termineintrag.postenFaellig(
-          ausgabe: ausgabe,
-          postenId: glieder[z.glied].posten.id!,
-          bezeichnung: glieder[z.glied].posten.bezeichnung,
-          betrag: glieder[z.glied].glied.betrag,
-          datum: z.datum,
-        ),
+        if (!gedeckt.contains((z.glied, nurDatum(z.datum))))
+          Termineintrag.postenFaellig(
+            ausgabe: ausgabe,
+            postenId: glieder[z.glied].posten.id!,
+            bezeichnung: glieder[z.glied].posten.bezeichnung,
+            betrag: glieder[z.glied].glied.betrag,
+            datum: z.datum,
+          ),
     ];
 
 /// Das Ende jedes Glieds, auf das nichts folgt, bis einschließlich des
 /// Endtags.
+///
+/// Es entfällt, wenn zu irgendeinem Glied seiner Kette genau dieses Ende in
+/// [ersetzt] steht: Eine Bewilligung kann auf den ersten Eintrag einer
+/// geteilten Einnahme zeigen, das Ende trägt der letzte.
 List<Termineintrag> _endet(
-  List<_Glied> glieder, {
+  List<Postenglied> glieder, {
   required bool ausgabe,
   required DateTime stichtag,
-}) =>
-    [
-      for (final i in postenOhneNachfolger([for (final g in glieder) g.glied]))
-        if (vertragsendetag(endetAm: glieder[i].glied.ende, stichtag: stichtag) case final ende?)
-          Termineintrag.postenEndet(
-            ausgabe: ausgabe,
-            postenId: glieder[i].posten.id!,
-            bezeichnung: glieder[i].posten.bezeichnung,
-            datum: ende,
-          ),
-    ];
+  Set<({int einnahmeId, DateTime ende})> ersetzt = const {},
+}) {
+  final posten = [for (final g in glieder) g.glied];
+  final ketten = ersetzt.isEmpty ? const <List<int>>[] : postenketten(posten);
+  bool entfaellt(int i, DateTime ende) => ketten.any((kette) =>
+      kette.contains(i) &&
+      kette.any((g) => ersetzt.contains((einnahmeId: glieder[g].posten.id!, ende: ende))));
+
+  return [
+    for (final i in postenOhneNachfolger(posten))
+      if (vertragsendetag(endetAm: glieder[i].glied.ende, stichtag: stichtag) case final ende?
+          when !entfaellt(i, nurDatum(ende)))
+        Termineintrag.postenEndet(
+          ausgabe: ausgabe,
+          postenId: glieder[i].posten.id!,
+          bezeichnung: glieder[i].posten.bezeichnung,
+          datum: ende,
+        ),
+  ];
+}
 
 /// Die Termine ohne die abgehakten; Reihen behalten jedes offene Vorkommen im
 /// Fenster.
 ///
 /// Ob eine Steuererklärung noch offen ist, sagt allein ihr Stand; ein früherer
 /// Haken am Termin wirkt nur, solange er dort mitzählt. Hier bleibt er außer
-/// Acht, sonst verbärge er eine Erklärung, die wieder offen ist.
+/// Acht, sonst verbärge er eine Erklärung, die wieder offen ist. Ebenso sagt
+/// allein die Rate, ob eine Vorauszahlung bezahlt ist: Die App schreibt für sie
+/// keinen Haken, und ein fremder verbirgt sie nicht.
 ///
 /// Solange der Verlauf lädt oder nicht zu lesen ist, gibt es keine Liste –
 /// sonst stünde Erledigtes für einen Augenblick wieder als offen da. Ein Haken
@@ -344,7 +448,8 @@ final erinnerungstermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   }
   return AsyncData(ohneErledigte(roh.requireValue, {
     for (final e in erledigt.requireValue)
-      if (e.art != Terminart.steuererklaerung.name)
+      if (e.art != Terminart.steuererklaerung.name &&
+          e.art != Terminart.steuervorauszahlung.name)
         ?schluesselAus(art: e.art, kennung: e.kennung, anlass: e.anlass),
   }));
 });

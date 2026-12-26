@@ -832,10 +832,9 @@ class _ImportbuchungDialogState extends ConsumerState<ImportbuchungDialog> {
       stichwortFehlt = _merken.text.trimLeft();
     }
     // Die Ansicht meldet, wohin gebucht wurde.
-    if (mounted) {
-      Navigator.of(context).pop<Importdialogergebnis>(
-          (ziel: ziel, stichwortFehlt: stichwortFehlt, erledigt: false));
-    }
+    final Importdialogergebnis ergebnis =
+        (ziel: ziel, stichwortFehlt: stichwortFehlt, erledigt: false);
+    if (mounted) schliesseDialog(context, ergebnis);
   }
 
   /// Die Importzeile [id] – die geöffnete oder eine andere offene Zeile der
@@ -971,7 +970,7 @@ class _ImportbuchungDialogState extends ConsumerState<ImportbuchungDialog> {
       return;
     }
     // Nach „Kein Übertrag“ und dem Umhängen meldet die Ansicht nichts.
-    if (mounted) Navigator.of(context).pop<Importdialogergebnis>(ergebnis);
+    if (mounted) schliesseDialog(context, ergebnis);
   }
 
   /// Schließt den Dialog mit der Meldung, dass die Zeile nicht mehr in der
@@ -1051,10 +1050,8 @@ class _ImportbuchungDialogState extends ConsumerState<ImportbuchungDialog> {
       });
       return;
     }
-    if (mounted) {
-      Navigator.of(context).pop<Importdialogergebnis>(
-          (ziel: null, stichwortFehlt: null, erledigt: true));
-    }
+    const Importdialogergebnis ergebnis = (ziel: null, stichwortFehlt: null, erledigt: true);
+    if (mounted) schliesseDialog(context, ergebnis);
   }
 
   /// Das Band über den Feldern, wenn die Kategorie oder die gemerkte

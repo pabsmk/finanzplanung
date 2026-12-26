@@ -49,10 +49,16 @@ class AusgewaehltesModul extends Notifier<Modul> {
   bool get kontenZuerst => _kontenZuerst && !_kontoimportZuerst;
   bool _kontenZuerst = false;
 
+  /// „Zuschüsse“ öffnet sich beim nächsten Wechsel an der Karte „Bewilligte
+  /// Leistungen“.
+  bool get bewilligungenZuerst => _bewilligungenZuerst;
+  bool _bewilligungenZuerst = false;
+
   void waehle(Modul modul) {
     _kontoimportZuerst = false;
     _ausgabenZuerst = false;
     _kontenZuerst = false;
+    _bewilligungenZuerst = false;
     state = modul;
   }
 
@@ -60,6 +66,7 @@ class AusgewaehltesModul extends Notifier<Modul> {
   void oeffneKontoimport() {
     _kontoimportZuerst = true;
     _ausgabenZuerst = false;
+    _bewilligungenZuerst = false;
     ref.read(kontoimportFilterProvider.notifier).zuruecksetzen();
     state = Modul.haushaltsbuch;
   }
@@ -69,6 +76,7 @@ class AusgewaehltesModul extends Notifier<Modul> {
     _ausgabenZuerst = true;
     _kontoimportZuerst = false;
     _kontenZuerst = false;
+    _bewilligungenZuerst = false;
     state = Modul.posten;
   }
 
@@ -77,7 +85,17 @@ class AusgewaehltesModul extends Notifier<Modul> {
     _kontenZuerst = true;
     _kontoimportZuerst = false;
     _ausgabenZuerst = false;
+    _bewilligungenZuerst = false;
     state = Modul.haushaltsbuch;
+  }
+
+  /// Öffnet „Zuschüsse“ an der Karte „Bewilligte Leistungen“.
+  void oeffneBewilligungen() {
+    _bewilligungenZuerst = true;
+    _kontoimportZuerst = false;
+    _ausgabenZuerst = false;
+    _kontenZuerst = false;
+    state = Modul.zuschuesse;
   }
 }
 
@@ -168,12 +186,14 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onKontoimportOeffnen: auswahl.oeffneKontoimport,
                   onAusgabenOeffnen: auswahl.oeffneAusgaben,
                   onSteuerOeffnen: _oeffneSteuer,
+                  onBewilligungenOeffnen: auswahl.oeffneBewilligungen,
                 ),
               Modul.jahresplan => const JahresplanScreen(),
               Modul.termine => TermineScreen(
                   onModulOeffnen: waehle,
                   onAusgabenOeffnen: auswahl.oeffneAusgaben,
                   onSteuerOeffnen: _oeffneSteuer,
+                  onBewilligungenOeffnen: auswahl.oeffneBewilligungen,
                 ),
               Modul.posten => PostenScreen(mitAusgaben: auswahl.ausgabenZuerst),
               Modul.vertraege => const VertraegeScreen(),
@@ -189,7 +209,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               Modul.jahresabschluss => JahresabschlussScreen(onModulOeffnen: waehle),
               Modul.steuer => const SteuerScreen(),
               Modul.rente => const RenteScreen(),
-              Modul.zuschuesse => const ZuschuesseScreen(),
+              Modul.zuschuesse => ZuschuesseScreen(zurKarte: auswahl.bewilligungenZuerst),
               Modul.szenarien => const SzenarienScreen(),
               Modul.versicherungscheck => const VersicherungscheckScreen(),
               Modul.einstellungen => const EinstellungenScreen(),

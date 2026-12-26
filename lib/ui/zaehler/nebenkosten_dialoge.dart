@@ -12,10 +12,12 @@ import '../../domain/nebenkosten/nebenkosten.dart';
 import '../../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../design/tokens.dart';
 import '../einstellungen/einstellungen_anbieter.dart' show parameterzeilenProvider;
+import '../jahresplan/posten_bezahlt_dialog.dart' show postenfehlerInsBild;
 import '../steuer/erklaerungen_anbieter.dart' show abgegebeneErklaerungenProvider;
 import '../widgets/betragsfeld.dart';
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
+import '../widgets/formularpruefung.dart';
 import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
@@ -63,7 +65,7 @@ String nichtGespeichert(Object fehler) =>
 
 /// Der Fehler des letzten Versuchs als Band über den Knöpfen eines Dialogs.
 class _Fehlerband extends StatelessWidget {
-  const _Fehlerband(this.text);
+  const _Fehlerband(this.text, {super.key});
 
   final String text;
 
@@ -608,35 +610,42 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
   Future<void> _speichern() async {
     if (_fehler != null) setState(() => _fehler = null);
     if (!_formular.currentState!.validate()) return;
+    final ({String? meldung})? geschrieben;
     try {
-      await _pruefenUndSchreiben();
+      geschrieben = await _pruefenUndSchreiben();
     } catch (fehler) {
       if (mounted) setState(() => _fehler = nichtGespeichert(fehler));
+      return;
     }
+    if (geschrieben == null || !mounted) return;
+    final melder = ScaffoldMessenger.of(context);
+    schliesseDialog(context);
+    if (geschrieben.meldung case final meldung?) _melde(melder, meldung);
   }
 
-  Future<void> _pruefenUndSchreiben() async {
+  /// Schreibt die Eckdaten und gibt zurück, was danach zu melden ist; `null`,
+  /// wenn nichts geschrieben wurde und der Dialog offen bleibt.
+  Future<({String? meldung})?> _pruefenUndSchreiben() async {
     final neu = _eckdaten();
     final repo = ref.read(nebenkostenRepositoryProvider);
     // Ohne geänderten Tag ist es dieselbe Abrechnung, gleich was sie enthält.
     if (!_fraglich(neu, festgehalten: true, hatBetraege: true)) {
       await repo.speichereEckdaten(neu);
-      if (mounted) Navigator.of(context).pop();
-      return;
+      return (meldung: null);
     }
 
     final Paragraf35aStand stand;
     try {
       stand = await _standLesen();
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(
         () => _fehler = 'Die bisherige Abrechnung ließ sich nicht lesen. Gespeichert wurde '
             'nichts. Bitte noch einmal speichern.',
       );
-      return;
+      return null;
     }
-    if (!mounted) return;
+    if (!mounted) return null;
     final bisher = ref.read(nebenkostenProvider).requireValue;
     String? meldung;
     if (_fraglich(
@@ -650,7 +659,7 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
         bisher: bisher.ergebnis.eckdaten,
         stichtagjahr: ref.read(stichtagProvider).year,
       );
-      if (wahl == null || !mounted) return;
+      if (wahl == null || !mounted) return null;
       if (wahl.neu) {
         final steuerjahr = wahl.steuerjahr;
         final belege = await repo.beginneAbrechnung(
@@ -677,10 +686,7 @@ class _EckdatenDialogState extends ConsumerState<EckdatenDialog> {
       }
     }
     if (meldung == null) await repo.speichereEckdaten(neu);
-    if (!mounted) return;
-    final melder = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
-    if (meldung != null) _melde(melder, meldung);
+    return (meldung: meldung);
   }
 
   @override
@@ -792,6 +798,8 @@ class _KostenpositionDialogState extends ConsumerState<KostenpositionDialog> {
       Umlageschluessel.von(widget.bisher?.schluessel ?? '') ?? Umlageschluessel.wohnflaeche;
   late Paragraf35a _art35a = Paragraf35a.von(widget.bisher?.art35a ?? '');
   bool _speichert = false;
+  final _fehlerstelle = GlobalKey();
+  String? _fehler;
 
   @override
   void dispose() {
@@ -801,24 +809,41 @@ class _KostenpositionDialogState extends ConsumerState<KostenpositionDialog> {
     super.dispose();
   }
 
+  /// Der Dialog bleibt mit allen Eingaben offen, nennt den Fehler und gibt die
+  /// Knöpfe frei.
+  void _gescheitert(String fehler) {
+    if (!mounted) return;
+    setState(() {
+      _speichert = false;
+      _fehler = fehler;
+    });
+    postenfehlerInsBild(_fehlerstelle);
+  }
+
   Future<void> _speichern() async {
-    if (!_formular.currentState!.validate()) return;
+    if (_fehler != null) setState(() => _fehler = null);
+    if (!formularGueltig(_formular)) return;
     setState(() => _speichert = true);
-    await ref.read(nebenkostenRepositoryProvider).speicherePosition(
-          NebenkostenpositionenCompanion(
-            kostenart: Value(_kostenart.text.trim()),
-            betrkv: Value(_betrkv.text.trim()),
-            umlagefaehig: Value(_umlagefaehig),
-            schluessel: Value(_schluessel.bezeichnung),
-            kostenHaus: Value(zahlAusText(_kosten.text)!),
-            vorjahrAnteil: Value(zahlAusText(_vorjahr.text)),
-            art35a: Value(_art35a.bezeichnung),
-            anteil35a: Value(
-              _art35a == Paragraf35a.keine ? 0 : (zahlAusText(_anteil35a.text) ?? 100) / 100,
+    try {
+      await ref.read(nebenkostenRepositoryProvider).speicherePosition(
+            NebenkostenpositionenCompanion(
+              kostenart: Value(_kostenart.text.trim()),
+              betrkv: Value(_betrkv.text.trim()),
+              umlagefaehig: Value(_umlagefaehig),
+              schluessel: Value(_schluessel.bezeichnung),
+              kostenHaus: Value(zahlAusText(_kosten.text)!),
+              vorjahrAnteil: Value(zahlAusText(_vorjahr.text)),
+              art35a: Value(_art35a.bezeichnung),
+              anteil35a: Value(
+                _art35a == Paragraf35a.keine ? 0 : (zahlAusText(_anteil35a.text) ?? 100) / 100,
+              ),
             ),
-          ),
-          id: widget.bisher?.id,
-        );
+            id: widget.bisher?.id,
+          );
+    } catch (fehler) {
+      _gescheitert(nichtGespeichert(fehler));
+      return;
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -829,8 +854,17 @@ class _KostenpositionDialogState extends ConsumerState<KostenpositionDialog> {
       'Kostenposition löschen?',
       '„${p.kostenart}“ über ${euro(p.kostenHaus)} wird gelöscht.',
     );
-    if (!bestaetigt) return;
-    await ref.read(nebenkostenRepositoryProvider).loeschePosition(p.id);
+    if (!bestaetigt || !mounted) return;
+    setState(() {
+      _speichert = true;
+      _fehler = null;
+    });
+    try {
+      await ref.read(nebenkostenRepositoryProvider).loeschePosition(p.id);
+    } catch (fehler) {
+      _gescheitert('Das ließ sich nicht löschen. (${fehlerKurz(fehler)})');
+      return;
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -885,7 +919,12 @@ class _KostenpositionDialogState extends ConsumerState<KostenpositionDialog> {
           TextFormField(
             controller: _kosten,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Kosten Haus', suffixText: '€'),
+            decoration: const InputDecoration(
+              labelText: 'Kosten Haus',
+              suffixText: '€',
+              // „Der Wert darf nicht negativ sein“ braucht im schmalen Feld zwei Zeilen.
+              errorMaxLines: 2,
+            ),
             validator: _zahlPruefen,
           ),
         ]),
@@ -893,8 +932,11 @@ class _KostenpositionDialogState extends ConsumerState<KostenpositionDialog> {
           TextFormField(
             controller: _vorjahr,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration:
-                const InputDecoration(labelText: 'Mein Anteil im Vorjahr', suffixText: '€'),
+            decoration: const InputDecoration(
+              labelText: 'Mein Anteil im Vorjahr',
+              suffixText: '€',
+              errorMaxLines: 2,
+            ),
             validator: (t) => _zahlPruefen(t, pflicht: false),
           ),
           DropdownButtonFormField<Paragraf35a>(
@@ -915,11 +957,16 @@ class _KostenpositionDialogState extends ConsumerState<KostenpositionDialog> {
             TextFormField(
               controller: _anteil35a,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: '§ 35a-Anteil', suffixText: '%'),
+              decoration: const InputDecoration(
+                labelText: '§ 35a-Anteil',
+                suffixText: '%',
+                errorMaxLines: 2,
+              ),
               validator: (t) => _zahlPruefen(t, max: 100),
             ),
             const SizedBox.shrink(),
           ]),
+        if (_fehler case final fehler?) _Fehlerband(fehler, key: _fehlerstelle),
       ],
     );
   }

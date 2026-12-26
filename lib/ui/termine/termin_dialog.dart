@@ -157,13 +157,16 @@ class _TerminDialogState extends ConsumerState<TerminDialog> {
       return;
     }
     if (!mounted) return;
-    Navigator.of(context).pop(uebersichtsdatum(
-      erstes: datum,
-      monate: monate,
-      wiederholenBis: bis,
-      stichtag: stichtag,
-      erledigt: erledigt,
-    ));
+    schliesseDialog(
+      context,
+      uebersichtsdatum(
+        erstes: datum,
+        monate: monate,
+        wiederholenBis: bis,
+        stichtag: stichtag,
+        erledigt: erledigt,
+      ),
+    );
   }
 
   Future<void> _loeschen() async {

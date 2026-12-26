@@ -97,6 +97,7 @@ class _ErledigtDialogState extends ConsumerState<ErledigtDialog> {
       Terminart.steuernachzahlung => '$hinweisZahlungstag $hinweisZahlungTrotzEinspruch',
       Terminart.kuendigungsfrist => 'Am Vertrag steht danach „Frist geprüft“. Ist der Vertrag '
           'gekündigt, trag stattdessen „Endet am“ ein.',
+      Terminart.weiterantrag => _eintrag.hinweis,
       _ => null,
     };
   }
@@ -107,8 +108,8 @@ class _ErledigtDialogState extends ConsumerState<ErledigtDialog> {
     final notiz = _notiz.text.trim();
     final repo = ref.read(erledigteTermineRepositoryProvider);
     setState(() => _fehler = null);
+    final int id;
     try {
-      final int id;
       if (_eintrag.art == Terminart.kuendigungsfrist) {
         id = await repo.fristGeprueftAbhaken(
           vertragId: int.parse(_eintrag.kennung ?? ''),
@@ -127,11 +128,12 @@ class _ErledigtDialogState extends ConsumerState<ErledigtDialog> {
           bereich: _eintrag.bereich,
         );
       }
-      if (mounted) Navigator.of(context).pop(id);
     } catch (fehler) {
       if (!mounted) return;
       setState(() => _fehler = 'Der Haken ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+      return;
     }
+    if (mounted) schliesseDialog(context, id);
   }
 
   @override
@@ -193,11 +195,12 @@ class _ErledigtBearbeitenDialogState extends ConsumerState<ErledigtBearbeitenDia
             erledigtAm: _datum.datum(ref)!,
             notiz: _notiz.text.trim(),
           );
-      if (mounted) Navigator.of(context).pop(true);
     } catch (fehler) {
       if (!mounted) return;
       setState(() => _fehler = 'Der Haken ließ sich nicht speichern. (${fehlerKurz(fehler)})');
+      return;
     }
+    if (mounted) schliesseDialog(context, true);
   }
 
   Future<void> _zuruecknehmen() async {
@@ -206,11 +209,12 @@ class _ErledigtBearbeitenDialogState extends ConsumerState<ErledigtBearbeitenDia
     setState(() => _fehler = null);
     try {
       await ref.read(erledigteTermineRepositoryProvider).zuruecknehmen(e.id);
-      if (mounted) Navigator.of(context).pop(false);
     } catch (fehler) {
       if (!mounted) return;
       setState(() => _fehler = 'Der Haken ließ sich nicht zurücknehmen. (${fehlerKurz(fehler)})');
+      return;
     }
+    if (mounted) schliesseDialog(context, false);
   }
 
   @override

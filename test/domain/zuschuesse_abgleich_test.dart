@@ -5,6 +5,7 @@ import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/steuer/steuerschaetzung.dart';
 import 'package:finanzplanung/domain/zuschuesse/wohngeld.dart';
+import 'package:finanzplanung/domain/zuschuesse/wohngeldregeln.dart';
 import 'package:finanzplanung/domain/zuschuesse/zuschuesse.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -115,7 +116,14 @@ void main() {
         final erwartet = zeilen[i];
         final name = erwartet['leistung'] as String;
         expect(z.leistung.bezeichnung, name);
-        expect(z.statustext, erwartet['status'], reason: name);
+        // Gewollt anders als die Mappe: Die App kennt nur ihre Einträge, nicht den Bescheid
+        // der Familienkasse.
+        if (z.leistung == Leistung.kindergeld) {
+          expect(erwartet['status'], '✔ wird bezogen');
+          expect(z.statustext, '✔ in den Einnahmen erfasst');
+        } else {
+          expect(z.statustext, erwartet['status'], reason: name);
+        }
         // Gewollt anders als die Mappe. Sie rechnet 29 % von 470 € und zeigt den Betrag je
         // Monat. Fonds sind aber nur bis 400 € gefördert, gerundet wird je Vertrag auf volle
         // Euro, und ausgezahlt wird meist erst nach der Sperrfrist.
@@ -169,6 +177,7 @@ void main() {
           miete: miete,
           einkommen: einkommen,
           parameter: parameter,
+          regeln: Wohngeldregeln.fuer(parameter),
         );
 
     test('unter der Einkommensgrenze gibt es Wohngeld, auf ganze Euro gerundet', () {
@@ -255,8 +264,8 @@ void main() {
       double zuVersteuerndesEinkommen = 15000,
       int arbeitnehmer = 1,
       List<Einkommensgruppe>? erklaerungen,
-      bool kindergeldBezogen = false,
-      bool riesterGenutzt = false,
+      bool kindergeldErfasst = false,
+      Set<int> riesterjahre = const {},
       double nettoeinkommen = 1700,
       Kapitaldienst? kapitaldienst,
       double rentenBrutto = 0,
@@ -274,8 +283,8 @@ void main() {
                   arbeitnehmer: arbeitnehmer,
                 ),
               ],
-          kindergeldBezogen: kindergeldBezogen,
-          riesterGenutzt: riesterGenutzt,
+          kindergeldErfasst: kindergeldErfasst,
+          riesterjahre: riesterjahre,
           nettoeinkommen: nettoeinkommen,
           kapitaldienst: kapitaldienst,
           rentenBrutto: rentenBrutto,
@@ -301,7 +310,7 @@ void main() {
       expect(p.elternbedarf, closeTo(1487, 1e-9));
       expect(p.kinderzuschlag, closeTo(2 * 297 - 0.45 * 213, 1e-9));
       expect(p.zeile(Leistung.kinderzuschlag).statustext, '● möglich – KiZ-Lotse prüfen');
-      expect(p.zeile(Leistung.kindergeld).statustext, '● beantragen');
+      expect(p.zeile(Leistung.kindergeld).statustext, '● nicht erfasst – bitte prüfen');
       expect(p.zeile(Leistung.kindergeld).zusaetzlich, 2 * 259);
       expect(p.zeile(Leistung.bildungTeilhabe).statustext, '● möglich');
       expect(p.zeile(Leistung.sozialtarife).statustext, '● vor Ort prüfen');
@@ -323,8 +332,8 @@ void main() {
     });
 
     test('was schon bezogen oder genutzt wird, zählt nicht als zusätzlich', () {
-      final p = pruefe(miete, grundlagen(kindergeldBezogen: true, riesterGenutzt: true));
-      expect(p.zeile(Leistung.kindergeld).statustext, '✔ wird bezogen');
+      final p = pruefe(miete, grundlagen(kindergeldErfasst: true, riesterjahre: {2026}));
+      expect(p.zeile(Leistung.kindergeld).statustext, '✔ in den Einnahmen erfasst');
       expect(p.zeile(Leistung.kindergeld).zusaetzlich, 0);
       expect(p.zeile(Leistung.riester).statustext, '✔ genutzt');
       expect(p.zeile(Leistung.riester).zusaetzlich, 0);
@@ -480,7 +489,7 @@ void main() {
             rente: rentenplanungAus(mappe),
             personenstatus: personenstatus,
             einnahmen: const [],
-            belegkategorien: const [],
+            riesterjahre: const {},
             kredite: const [],
           );
       const beide = (statusArbeitnehmer, statusArbeitnehmer);
@@ -598,19 +607,19 @@ void main() {
       final mappeGrundlagen = pruefung.grundlagen;
       expect(mappeGrundlagen.kapitaldienst, isNull);
       expect(mappeGrundlagen.arbeitnehmer, 1);
-      expect(mappeGrundlagen.kindergeldBezogen, isTrue);
-      expect(mappeGrundlagen.riesterGenutzt, isFalse);
+      expect(mappeGrundlagen.kindergeldErfasst, isTrue);
+      expect(mappeGrundlagen.riesterjahre, isEmpty);
 
       final g = Zuschussgrundlagen.aus(
         steuer: steuerschaetzungAus(mappe),
         rente: rentenplanungAus(mappe),
         personenstatus: const ('Rentner', 'Rentner mit Job'),
         einnahmen: const [
-          (kategorie: 'Gehalt', monatlich: 2000),
-          (kategorie: 'Sonstiges', monatlich: 500),
-          (kategorie: 'Rente', monatlich: 900),
+          (kategorie: 'Gehalt', bezeichnung: 'Gehalt', monatlich: 2000),
+          (kategorie: 'Sonstiges', bezeichnung: 'Kindergeld', monatlich: 500),
+          (kategorie: 'Rente', bezeichnung: 'Rente', monatlich: 900),
         ],
-        belegkategorien: const ['Spenden & Mitgliedsbeiträge', kategorieRiester],
+        riesterjahre: const {2025},
         kredite: const [
           (verwendung: 'Baufinanzierung', laeuft: true, zinsen: 400, tilgung: 350),
           (verwendung: 'Modernisierung', laeuft: true, zinsen: 30, tilgung: 120),
@@ -620,8 +629,8 @@ void main() {
       );
       expect(g.kapitaldienst, (zinsen: 430.0, tilgung: 470.0));
       expect(g.arbeitnehmer, 0);
-      expect(g.kindergeldBezogen, isFalse);
-      expect(g.riesterGenutzt, isTrue);
+      expect(g.kindergeldErfasst, isFalse);
+      expect(g.riesterjahre, {2025});
       expect(g.nettoeinkommen, 2900);
     });
 
@@ -640,7 +649,17 @@ void main() {
       // Bedarf: 2 × 506 + 800 + 150 = 1.962.
       final knapp = mit(1070);
       expect(knapp.bedarfGrundsicherung, 1962);
-      expect(knapp.zeile(Leistung.grundsicherung).statustext, '● prüfen – Sozialamt');
+      // Daneben wäre Wohngeld möglich; gezählt ist nur die höhere der beiden.
+      expect(knapp.zeile(Leistung.wohngeld).zusaetzlich, 0);
+      expect(
+        knapp.zeile(Leistung.grundsicherung).statustext,
+        '● entweder – oder mit Wohngeld',
+      );
+      expect(
+        knapp.zeile(Leistung.grundsicherung).schaetzung!.statustext,
+        '● prüfen – Sozialamt',
+      );
+      expect(knapp.zeile(Leistung.grundsicherung).zusaetzlich, 892);
       expect(knapp.zeile(Leistung.grundsicherung).monat, 892);
       expect(knapp.zeile(Leistung.grundrentenzuschlag).statustext, 'automatisch');
       expect(knapp.zeile(Leistung.rundfunkbeitrag).statustext, '● bei Grundsicherung möglich');

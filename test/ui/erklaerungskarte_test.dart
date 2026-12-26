@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 import 'bescheid_daten.dart' show bescheidAusfuellen;
 import 'steuermodul.dart';
 import 'steuerumgebung.dart';
+import 'test_app.dart' show tooltipMit, vorgeleseneTooltips;
 
 typedef Daten = Future<void> Function(Steuerumgebung u);
 
@@ -484,6 +485,184 @@ void main() {
         'Schätzung beim Jahresabschluss ${euroMitVorzeichen(812.4)} · Bescheid '
         '${euroMitVorzeichen(790)} · Abweichung ${euroMitVorzeichen(-22.4)}',
       );
+    });
+  });
+
+  group('Vorauszahlungen', () {
+    /// Petra hat keinen eigenen Lohn, gemeinsam ist [gemeinsame] bezahlt.
+    Daten ohnePetra(
+      Steuerform form, {
+      double gemeinsame = 6000,
+      int offene = 0,
+      bool freiwillig = false,
+    }) =>
+        _mitLohn(form, dazu: (u) async {
+          if (gemeinsame > 0) {
+            await u.rate(
+              tag(2026, 3, 10),
+              wer: gemeinsam,
+              einkommensteuer: gemeinsame,
+              soli: 0,
+              kirchensteuer: 0,
+              bezahltAm: tag(2026, 3, 10),
+            );
+          }
+          for (var i = 0; i < offene; i++) {
+            await u.rate(tag(2026, 6 + 3 * i, 10), wer: p2);
+          }
+          if (freiwillig) {
+            await u.erklaerung(
+              2026,
+              p2,
+              const SteuererklaerungenCompanion(abgabepflicht: Value('freiwillig')),
+            );
+          }
+        });
+
+    test('der Teil der gemeinsamen, der wegfällt', () async {
+      final j = await _jahr(ohnePetra(Steuerform.einzeln));
+      final petra = j.lagen.last;
+      // Markus fehlen nach dem Lohnabzug noch 811,00 € bis zu seiner Steuer; vom
+      // Rest der 6.000,00 € käme Petra die Hälfte zu.
+      expect(
+        ratenverfallzeile(petra),
+        'Dieser Teil der gemeinsamen Vorauszahlungen fällt weg: ${euro(2594.5)}',
+      );
+      // Ohne gemeinsame Belege fehlt deren Zeile; Markus zählt mit.
+      expect(verfallzeile(petra), isNull);
+      expect(ratenverfallzeile(j.lagen.first), isNull);
+
+      final ohne = await _jahr(ohnePetra(Steuerform.einzeln, gemeinsame: 0));
+      expect(ratenverfallzeile(ohne.lagen.last), isNull);
+    });
+
+    test('nach der Abgabe fällt nichts mehr weg', () async {
+      final j = await _jahr((u) async {
+        await ohnePetra(Steuerform.einzeln)(u);
+        await u.erklaerung(2026, p2, _abgabe());
+      });
+      expect(ratenverfallzeile(j.lagen.last), isNull);
+    });
+
+    test('warum Petra nicht zählt, wenn eigene Raten noch offen sind', () async {
+      for (final (offene, anfang) in [
+        (1, 'Für Petra zählt noch nichts Eigenes: Eine eigene Rate ist nicht als bezahlt '
+            'eingetragen.'),
+        (2, 'Für Petra zählt noch nichts Eigenes: 2 eigene Raten sind nicht als bezahlt '
+            'eingetragen.'),
+      ]) {
+        final pflicht = (await _jahr(ohnePetra(Steuerform.einzeln, offene: offene))).lagen.last;
+        expect(erklaerungschip(pflicht, _offen), (StatusTyp.warnung, 'Offen'));
+        expect(ergebniszeile(pflicht), (
+          text: '$anfang In der Schätzung zählt diese Erklärung nicht mit.',
+          betont: false,
+        ));
+        final frei = (await _jahr(
+          ohnePetra(Steuerform.einzeln, offene: offene, freiwillig: true),
+        ))
+            .lagen
+            .last;
+        expect(erklaerungschip(frei, _offen), (StatusTyp.neutral, 'Ohne eigene Angaben'));
+        expect(
+          standzeile(frei, _offen),
+          '$anfang Diese Erklärung zählt in der Schätzung nicht mit.',
+        );
+        expect(ergebniszeile(frei), isNull);
+      }
+    });
+
+    test('nur gemeinsame Raten ändern an den Sätzen nichts', () async {
+      final petra = (await _jahr(ohnePetra(Steuerform.einzeln))).lagen.last;
+      expect(
+        ergebniszeile(petra)!.text,
+        'Für Petra ist nichts Eigenes eingetragen, in der Schätzung zählt diese Erklärung '
+        'nicht mit.',
+      );
+    });
+
+    test('die festgehaltene gezahlte Steuer weicht von der heutigen ab', () async {
+      // Festgehalten sind 6.000,00 €, so viel wie die Lohnsteuer.
+      Future<String?> zeile({
+        bool rate = true,
+        double steuer = 6000,
+        bool bescheid = true,
+        double? schaetzung = -200,
+      }) async {
+        final abgabe = _abgabe(schaetzung: schaetzung);
+        return ratenabweichungszeile(await _lage(
+          (u) async {
+            await u.einstellungForm(Steuerform.allein);
+            await u.lohn(2026, p1, steuer: steuer);
+            if (rate) await u.rate(tag(2026, 12, 10), bezahltAm: tag(2026, 12, 10));
+            await u.archivjahr(2026, steuer: -200, vorlaeufig: false, schaetzung: -200);
+            await u.erklaerung(
+              2026,
+              gemeinsam,
+              bescheid ? _mitBescheid(-200, abgabe: abgabe) : abgabe,
+            );
+          },
+          stichtag: tag(2027, 5, 20),
+        ));
+      }
+
+      expect(
+        await zeile(),
+        'Die festgehaltene Schätzung enthält ${euro(6000)} bereits gezahlte Steuer, nach '
+        'heutigem Stand sind es ${euro(6275)}.',
+      );
+      expect(await zeile(steuer: 5725), isNull, reason: 'gleich viel');
+      expect(await zeile(steuer: 5724.99), endsWith('sind es ${euro(5999.99)}.'));
+      expect(await zeile(steuer: 5725.01), endsWith('sind es ${euro(6000.01)}.'));
+      expect(await zeile(rate: false, steuer: 7000), isNull, reason: 'ohne Rate');
+      expect(await zeile(bescheid: false), isNull, reason: 'ohne Bescheid');
+      expect(await zeile(schaetzung: null), isNull, reason: 'nichts festgehalten');
+    });
+
+    testWidgets('beide Zeilen stehen klein in der Karte', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2027, 5, 20),
+        fenster: kleinesFenster,
+        daten: (u) async {
+          await ohnePetra(Steuerform.einzeln, offene: 1)(u);
+          await u.beleg(tag(2026, 4, 1), 1200);
+          await u.erklaerung(2026, p1, _mitBescheid(-200, abgabe: _abgabe(schaetzung: -750)));
+        },
+      );
+      expect(tester.takeException(), isNull);
+      final [markus, petra] =
+          m.u.container.read(erklaerungsjahrProvider(2026)).requireValue.lagen;
+      final texte = m.karte();
+      final vergleich = texte.indexOf(vergleichszeile(markus)!);
+      expect(
+        texte[vergleich + 1],
+        'Die festgehaltene Schätzung enthält ${euro(6000)} bereits gezahlte Steuer, nach '
+        'heutigem Stand sind es ${euro(9345.5)}.',
+      );
+      final belege = texte.indexOf(verfallzeile(petra)!);
+      expect(texte[belege - 1], ergebniszeile(petra)!.text);
+      expect(
+        texte[belege + 1],
+        'Dieser Teil der gemeinsamen Vorauszahlungen fällt weg: ${euro(2654.5)}',
+      );
+      for (final satz in [texte[vergleich + 1], texte[belege + 1]]) {
+        expect(tester.widget<Text>(find.text(satz)).style!.fontSize, 12);
+      }
+      expect(m.gekuerzt(find.byType(Erklaerungskarte)), isEmpty);
+    });
+
+    testWidgets('eine offene Rate mit beschädigtem Betrag lässt nichts abstürzen',
+        (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2027, 5, 20),
+        daten: _mitLohn(
+          Steuerform.allein,
+          dazu: (u) => u.rate(tag(2026, 12, 10), einkommensteuer: double.infinity),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(m.karte(), contains('Geschätzt: Nachzahlung ${euro(811)}'));
     });
   });
 
@@ -1094,7 +1273,7 @@ void main() {
     });
 
     testWidgets('im kleinsten Fenster wird nur ein sehr langer Name gekürzt', (tester) async {
-      const lang = 'Petra Theodora Wilhelmine von und zu Hohenlohe-Langenburg-Weikersheim';
+      const lang = 'Petra Theodora Wilhelmine von und zu Musterhausen-Beispielstadt-Neudorf';
       final m = Steuermodul(tester);
       await m.starte(
         stichtag: tag(2027, 9, 1),
@@ -1112,7 +1291,9 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byType(Erklaerungskarte)).width, 788);
       expect(m.gekuerzt(find.byType(Erklaerungskarte)), [lang]);
-      expect(m.inKarte(find.byTooltip(lang)), findsOneWidget);
+      expect(m.inKarte(tooltipMit(lang)), findsOneWidget);
+      // Vorgelesen wird er schon ganz, nicht noch einmal als Tooltip.
+      expect(vorgeleseneTooltips(tester), isNot(contains(contains(lang))));
       expect(m.chips(), [
         (StatusTyp.positiv, 'Bescheid da'),
         (StatusTyp.kritisch, 'Frist abgelaufen'),

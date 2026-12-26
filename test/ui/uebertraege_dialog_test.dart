@@ -25,6 +25,8 @@ import 'package:finanzplanung/ui/haushaltsbuch/uebertragslage_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/uebertragstexte.dart';
 import 'package:finanzplanung/ui/kredite/kredite_anbieter.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart'
+    show Belegquellen, belegquellenProvider;
 import 'package:finanzplanung/ui/vertraege/vertraege_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
@@ -405,7 +407,8 @@ Future<_App> _start(WidgetTester tester,
     {Future<void> Function(AppDatenbank db) vorbereiten = _daten,
     int? fehlerBeim,
     bool ladefehlerNachSchreiben = false,
-    Future<void>? haltNachErstem}) async {
+    Future<void>? haltNachErstem,
+    AsyncValue<Belegquellen> Function()? belege}) async {
   final protokoll = <Object>[];
   final lauf = _Lauf(protokoll);
   final db = await starteApp(tester, vorbereiten: vorbereiten, ueberschreiben: [
@@ -415,6 +418,7 @@ Future<_App> _start(WidgetTester tester,
         fehlerBeim: fehlerBeim,
         ladefehlerNachSchreiben: ladefehlerNachSchreiben,
         haltNachErstem: haltNachErstem)),
+    if (belege != null) belegquellenProvider.overrideWith((ref) => belege()),
   ]);
   await _tippe(
     tester,
@@ -1918,4 +1922,81 @@ void main() {
     expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });
+
+  testWidgets('Steuerbeleg zur Ausgabe: der Satz steht beim Umschichten vor dem Hinweis zur '
+      'Vorwahl, ohne ihn nirgends', (tester) async {
+    const satz = 'Der Steuerbeleg zu dieser Buchung bleibt und zählt weiter, ist aber nicht mehr '
+        'mit ihr verbunden.';
+    late int buchung;
+    final app = await _start(tester, vorbereiten: (db) async {
+      await _vierGruppen(db);
+      buchung = (await (db.select(db.buchungen)
+                ..where((b) => b.beschreibung.equals('VISA Abrechnung 09')))
+              .getSingle())
+          .id;
+      await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+            datum: _tag(2026, 9, 2),
+            beschreibung: 'Rechnung',
+            steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+            betrag: 540,
+            buchungId: Value(buchung),
+          ));
+    });
+    await _oeffne(tester);
+    final september = await _zeile(tester, app.db, 'Ausgleich Kartenkonto', 9);
+    final oktober = await _zeile(tester, app.db, 'Ausgleich Kartenkonto', 10);
+    expect(_gewaehlt(tester, september), Uebertragsziel.umschichten);
+    expect(_imEintrag(september, find.text(satz)), findsOneWidget);
+    expect(_imEintrag(oktober, find.text(satz)), findsNothing);
+    expect(_imDialog(find.text(satz)), findsOneWidget);
+    final klein = tester.widget<Text>(_imEintrag(september, find.text(satz))).style;
+    expect((klein?.fontSize, klein?.color), (12, AppFarben.textSekundaer));
+    final wirkung = _imEintrag(september, find.textContaining('nicht mehr als Ausgabe ('));
+    expect(
+      tester.getTopLeft(_imEintrag(september, find.text(satz))).dy -
+          tester.getBottomLeft(wirkung).dy,
+      4,
+    );
+
+    await _ziel(tester, september, Uebertragsziel.keinUebertrag);
+    expect(_imDialog(find.text(satz)), findsNothing);
+    await _ziel(tester, september, Uebertragsziel.umschichten);
+    expect(_imEintrag(september, find.text(satz)), findsOneWidget);
+    await _uebernimm(tester);
+    final beleg =
+        (await tester.runAsync(() => app.db.select(app.db.steuerbelege).get()))!.single;
+    expect((beleg.betrag, beleg.buchungId), (540.0, null));
+    await beendeApp(tester);
+  });
+
+  for (final (fall, wert) in [
+    ('laden', () => const AsyncLoading<Belegquellen>()),
+    ('nicht lesbar', () => AsyncError<Belegquellen>(StateError('kaputt'), StackTrace.empty)),
+  ]) {
+    testWidgets('Steuerbelege $fall: kein Satz dazu, übernehmen geht trotzdem', (tester) async {
+      final app = await _start(tester, belege: wert, vorbereiten: (db) async {
+        await _vierGruppen(db);
+        final buchung = await (db.select(db.buchungen)
+              ..where((b) => b.beschreibung.equals('VISA Abrechnung 09')))
+            .getSingle();
+        await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: _tag(2026, 9, 2),
+              beschreibung: 'Rechnung',
+              steuerkategorie: 'Handwerkerleistungen (Arbeitskosten)',
+              betrag: 540,
+              buchungId: Value(buchung.id),
+            ));
+      });
+      await _oeffne(tester);
+      final september = await _zeile(tester, app.db, 'Ausgleich Kartenkonto', 9);
+      expect(_gewaehlt(tester, september), Uebertragsziel.umschichten);
+      expect(_imDialog(find.textContaining('Steuerbeleg')), findsNothing);
+      expect(_hauptknopf(tester).onPressed, isNotNull);
+      await _uebernimm(tester);
+      final beleg =
+          (await tester.runAsync(() => app.db.select(app.db.steuerbelege).get()))!.single;
+      expect((beleg.betrag, beleg.buchungId), (540.0, null));
+      await beendeApp(tester);
+    });
+  }
 }

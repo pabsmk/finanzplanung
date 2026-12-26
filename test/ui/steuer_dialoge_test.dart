@@ -27,6 +27,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'steuerumgebung.dart';
+import 'test_app.dart' show druecke, legeStoerendeSeiteDarueber;
 
 /// Beträge tragen ein geschütztes Leerzeichen; hier steht ein gewöhnliches.
 String glatt(String? text) => (text ?? '').replaceAll('\u00a0', ' ');
@@ -84,6 +85,35 @@ class LangsamesRepository extends SteuerRepository {
       kapitalJePerson: kapitalJePerson,
       formGesperrt: formGesperrt,
       bisherigeForm: bisherigeForm,
+      am: am,
+    );
+  }
+}
+
+/// Hält jedes Speichern des Haushalts „ab jetzt“ an, bis [frei] fertig ist.
+class LangsamAbJetzt extends LangsamesRepository {
+  LangsamAbJetzt(super.db);
+
+  @override
+  Future<void> speichereHaushaltAbJetzt({
+    required int steuerjahr,
+    required Steuerform? form,
+    required int kinder,
+    required double? kapitalertraege,
+    required double kapitalertragsteuer,
+    Map<String, Kapitalbetraege>? kapitalJePerson,
+    Map<int, Festhalteauftrag> festhalten = const {},
+    required DateTime am,
+  }) async {
+    await frei.future;
+    await super.speichereHaushaltAbJetzt(
+      steuerjahr: steuerjahr,
+      form: form,
+      kinder: kinder,
+      kapitalertraege: kapitalertraege,
+      kapitalertragsteuer: kapitalertragsteuer,
+      kapitalJePerson: kapitalJePerson,
+      festhalten: festhalten,
       am: am,
     );
   }
@@ -1697,6 +1727,89 @@ void main() {
       expect(await a.haushalte(), isEmpty);
     });
 
+    testWidgets('eine beim Lösen geöffnete Auswahl hält „Haushalt“ nicht offen', (tester) async {
+      final a = Steueransicht(tester);
+      final repo = LangsamesRepository(a.db);
+      await a.starte(
+        stichtag: mai,
+        daten: festgehalten,
+        dazu: [steuerRepositoryProvider.overrideWithValue(repo)],
+      );
+      await a.oeffneHaushalt();
+      await a.textknopf(loesenKnopf);
+      await a.knopf('Lösen');
+      await a.tippe(a.auswahl<Steuerform>('Art der Erklärung'));
+      expect(ModalRoute.of(tester.element(find.byType(HaushaltDialog)))!.isCurrent, isFalse);
+
+      repo.frei.complete();
+      await tester.pumpAndSettle();
+      // Offen hielte „Speichern“ das gerade gelöste Jahr wieder fest.
+      expect(tester.takeException(), isNull);
+      expect(a.dialogOffen, isFalse);
+      expect(find.byType(DropdownMenuItem<Steuerform>), findsNothing);
+      expect(find.byType(SteuerScreen), findsOneWidget);
+      expect(find.text('2026 rechnet wieder wie in den Einstellungen.'), findsOneWidget);
+      expect(await a.haushalte(), isEmpty);
+    });
+
+    for (final nurFuer in [false, true]) {
+      testWidgets(
+          'eine beim Speichern geöffnete Auswahl hält „Haushalt“ nicht offen: '
+          '${nurFuer ? 'nur für 2026' : 'ab jetzt'}', (tester) async {
+        final a = Steueransicht(tester);
+        final repo = LangsamAbJetzt(a.db);
+        await a.starte(
+          stichtag: dezember,
+          daten: mitForm(Steuerform.zusammen),
+          dazu: [steuerRepositoryProvider.overrideWithValue(repo)],
+        );
+        await a.oeffneHaushalt();
+        await a.form(einzelnText);
+        if (nurFuer) await a.gilt('Nur für 2026');
+        await a.knopf('Speichern');
+        await a.tippe(a.auswahl<Steuerform>('Art der Erklärung'));
+        expect(ModalRoute.of(tester.element(find.byType(HaushaltDialog)))!.isCurrent, isFalse);
+
+        repo.frei.complete();
+        await tester.pumpAndSettle();
+        // Offen gälte eine zurückgestellte Form als unverändert und bliebe
+        // ungeschrieben.
+        expect(tester.takeException(), isNull);
+        expect(a.dialogOffen, isFalse);
+        expect(find.byType(DropdownMenuItem<Steuerform>), findsNothing);
+        expect(find.byType(SteuerScreen), findsOneWidget);
+        expect(await a.einstellungen(), nurFuer ? ('ja', '', '0') : ('nein', 'einzeln', '0'));
+        expect([for (final h in await a.haushalte()) h.form], nurFuer ? ['einzeln'] : isEmpty);
+      });
+    }
+
+    for (final nurFuer in [false, true]) {
+      testWidgets(
+          'scheitert erst das Schließen, meldet „Haushalt“ kein gescheitertes Speichern: '
+          '${nurFuer ? 'nur für 2026' : 'ab jetzt'}', (tester) async {
+        final a = Steueransicht(tester);
+        final repo = LangsamAbJetzt(a.db);
+        await a.starte(
+          stichtag: dezember,
+          daten: mitForm(Steuerform.zusammen),
+          dazu: [steuerRepositoryProvider.overrideWithValue(repo)],
+        );
+        await a.oeffneHaushalt();
+        await a.form(einzelnText);
+        if (nurFuer) await a.gilt('Nur für 2026');
+        final fehler = druecke(tester, 'Speichern');
+        await tester.pumpAndSettle();
+        await legeStoerendeSeiteDarueber(tester);
+        repo.frei.complete();
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Die Angaben ließen sich nicht speichern.'), findsNothing);
+        expect(fehler, hasLength(1));
+        expect(await a.einstellungen(), nurFuer ? ('ja', '', '0') : ('nein', 'einzeln', '0'));
+        expect([for (final h in await a.haushalte()) h.form], nurFuer ? ['einzeln'] : isEmpty);
+      });
+    }
+
     testWidgets('während des Speicherns lässt sich nicht lösen', (tester) async {
       final a = Steueransicht(tester);
       final repo = LangsamesRepository(a.db);
@@ -1932,6 +2045,9 @@ void main() {
   });
 
   group('Beleg', () {
+    /// Womit der Beleg-Dialog zuletzt geschlossen hat.
+    Object? schluss;
+
     /// Ein von Hand erfasster Beleg über 120 €.
     Future<void> reparatur(Steuerumgebung u, {Belegperson wer = gemeinsam}) =>
         u.db.into(u.db.steuerbelege).insert(SteuerbelegeCompanion.insert(
@@ -2169,6 +2285,150 @@ void main() {
       await a.oeffneBeleg('Treppenreinigung');
       await a.pruefeKleinesFenster(['Löschen', 'Abbrechen', 'Speichern']);
     });
+
+    const nurArbeitskosten = 'Trage nur Arbeits-, Maschinen- und Fahrtkosten ein, nicht das '
+        'Material. Bar bezahlte Rechnungen zählen nicht. Hebe Rechnung und Kontoauszug auf.';
+
+    testWidgets('auch von Hand erfasst steht der Hinweis zur Kategorie da', (tester) async {
+      final a = Steueransicht(tester);
+      await a.starte(stichtag: dezember, fenster: const Size(1440, 1400));
+      await a.tippe(find.widgetWithText(FilledButton, 'Beleg erfassen'));
+      expect(a.fokus(), 'Beschreibung');
+      expect(a.baender(), isEmpty);
+      expect(a.hilfe('Betrag'), isNull);
+      await a.waehle<String>('Steuerkategorie', 'Handwerkerleistungen (Arbeitskosten)');
+      expect(a.baender(), [(StatusTyp.info, nurArbeitskosten)]);
+      await a.trageEin('Datum', '22.12.2026');
+      expect(a.baender().single.$2, startsWith('$nurArbeitskosten Es zählt der Tag der Zahlung.'));
+      await a.trageEin('Datum', '21.12.2026');
+      expect(a.baender(), [(StatusTyp.info, nurArbeitskosten)]);
+      await a.waehle<String>('Steuerkategorie', 'Arbeitsmittel');
+      expect(a.baender(), isEmpty);
+    });
+
+    testWidgets('bei einem Beleg aus der Abrechnung entfällt der zu § 35a', (tester) async {
+      final a = Steueransicht(tester);
+      await a.starte(stichtag: dezember, jahr: 2025, daten: festgehalten(nr: 2));
+      await a.oeffneBeleg('Treppenreinigung');
+      expect(a.baender(), isEmpty);
+    });
+
+    /// Der gespeicherte Beleg „Dachreparatur“, geöffnet mit [quelle].
+    Future<Steueransicht> mitQuelle(WidgetTester tester, Belegquelle? quelle) async {
+      final a = Steueransicht(tester);
+      await a.starte(
+        stichtag: dezember,
+        daten: (u) async {
+          await reparatur(u);
+          await u.db.update(u.db.steuerbelege).write(SteuerbelegeCompanion(
+                herkunft: Value(quelle is Zahlungsquelle ? 'zahlung' : 'buchung'),
+                buchungId: Value(quelle is Zahlungsquelle ? null : 7),
+                zahlungId: Value(quelle is Zahlungsquelle ? 7 : null),
+              ));
+        },
+      );
+      final zeile = await a.lies(() => a.db.select(a.db.steuerbelege).getSingle());
+      schluss = null;
+      unawaited(showDialog<Object?>(
+        context: tester.element(find.byType(SteuerScreen)),
+        builder: (_) => BelegDialog(
+          bisher: Steuerbeleg(
+            id: zeile.id,
+            datum: zeile.datum,
+            beschreibung: zeile.beschreibung,
+            kategorie: zeile.steuerkategorie,
+            person: gemeinsam,
+            betrag: zeile.betrag,
+            herkunft: zeile.herkunft,
+          ),
+          quelle: quelle,
+          vorgabeDatum: zeile.datum,
+          namen: const ('Markus', 'Petra'),
+        ),
+      ).then((wert) => schluss = wert));
+      await tester.pumpAndSettle();
+      return a;
+    }
+
+    final buchung = Buchungsquelle(BuchungZeile(
+      id: 7,
+      datum: tag(2026, 4, 12),
+      beschreibung: 'Dachdecker',
+      kategorie: 'Wohnen',
+      typ: 'Ausgabe',
+      betrag: 480,
+    ));
+    final zahlung = Zahlungsquelle(ZahlungZeile(
+      id: 7,
+      datum: tag(2026, 4, 12),
+      zahlungsart: 'Vertragszahlung',
+      zuordnung: 'Hausreinigung',
+      betrag: 85,
+      notiz: '',
+      gezahltVon: 'Gemeinsam',
+    ));
+    const geloescht = '„Dachreparatur“ vom 14.04.2026 über 120,00 € wird gelöscht.';
+
+    for (final (was, quelle, herkunft, bleibt) in [
+      (
+        'Buchung',
+        buchung,
+        'Aus der Buchung vom 12.04.2026 über 480,00 € übernommen. Änderungen hier ändern die '
+            'Buchung nicht.',
+        ' Die Buchung bleibt.',
+      ),
+      (
+        'Zahlung',
+        zahlung,
+        'Aus der Zahlung für „Hausreinigung“ vom 12.04.2026 über 85,00 € übernommen. Änderungen '
+            'hier ändern die Zahlung nicht.',
+        ' Die Zahlung bleibt.',
+      ),
+      ('nicht mehr vorhanden', null, null, ''),
+    ]) {
+      testWidgets('nennt beim Bearbeiten und Löschen seine Quelle: $was', (tester) async {
+        final a = await mitQuelle(tester, quelle);
+        if (herkunft == null) {
+          expect(find.textContaining('übernommen'), findsNothing);
+        } else {
+          expect(satz(herkunft), findsOneWidget);
+        }
+        expect(a.hilfe('Betrag'), isNull);
+        expect(a.baender(), [(StatusTyp.info, nurArbeitskosten)]);
+        await a.textknopf('Löschen');
+        expect(satz('$geloescht$bleibt'), findsOneWidget);
+        await a.textknopf('Löschen');
+        expect(a.dialogOffen, isFalse);
+        expect(await a.lies(() => a.db.select(a.db.steuerbelege).get()), isEmpty);
+      });
+    }
+
+    testWidgets('Bearbeiten lässt die Verbindung stehen und schließt mit dem Jahr',
+        (tester) async {
+      final a = await mitQuelle(tester, zahlung);
+      await a.trageEin('Datum', '30.12.2025');
+      await a.trageEin('Betrag', '500');
+      expect(a.baender(), hasLength(1));
+      await a.knopf('Speichern');
+      expect(schluss, 2025);
+      final z = await a.lies(() => a.db.select(a.db.steuerbelege).getSingle());
+      expect((z.betrag, z.herkunft, z.buchungId, z.zahlungId), (500, 'zahlung', null, 7));
+    });
+
+    testWidgets('der Fehler unter „Erstattung“ steht ganz da', (tester) async {
+      final a = Steueransicht(tester);
+      await a.starte(stichtag: dezember, daten: reparatur);
+      await a.oeffneBeleg('Dachreparatur');
+      await a.trageEin('Erstattung', '-5');
+      await a.knopf('Speichern');
+      final fehler = find.text('Der Wert darf nicht negativ sein');
+      final absatz = tester.renderObject<RenderParagraph>(
+        find.descendant(of: fehler, matching: find.byType(RichText)),
+      );
+      expect(absatz.didExceedMaxLines, isFalse);
+      // Zwei Zeilen der kleinen Schrift.
+      expect(absatz.size.height, 32);
+    });
   });
 
   group('Renten', () {
@@ -2304,6 +2564,73 @@ void main() {
       await a.knopf('Speichern');
       expect(a.dialogOffen, isTrue);
       a.pruefeFehlerImBild('Gültig ab', 'Bitte ein Datum angeben');
+      expect(await a.lies(() => a.db.select(a.db.rentenanpassungen).get()), isEmpty);
+    });
+
+    testWidgets('scheitert das Speichern, bleiben die Renten mit ihren Eingaben offen',
+        (tester) async {
+      final a = await offen(tester, renten());
+      await a.trageEin('Gesetzliche Rente im Monat', '1.240');
+      await a.sperre('rentenangaben');
+      await a.knopf('Speichern');
+      final zeile = find.textContaining('Das ließ sich nicht speichern. (');
+      expect(zeile.hitTestable(), findsOneWidget);
+      expect(tester.widget<Text>(zeile).data, contains('Platte voll'));
+      expect(a.inhalt('Gesetzliche Rente im Monat'), '1.240');
+      await a.freigeben();
+      await a.knopf('Speichern');
+      expect(a.dialogOffen, isFalse);
+      final z = await a.lies(() => a.db.select(a.db.rentenangaben).getSingle());
+      expect(z.gesetzlicheRente, 1240);
+    });
+
+    testWidgets('ebenso die Rentenanpassung, auch beim Löschen', (tester) async {
+      final a = await offen(
+        tester,
+        RentenanpassungDialog(
+          person: steuerPerson1,
+          name: 'Markus',
+          verlauf: Rentenverlauf(
+            ausgangswerte: const Rentenbetraege(gesetzlich: 1000, betrieb: 0, privat: 0),
+            anpassungen: const [],
+          ),
+          kalenderStart: dezember,
+          bisher: RentenanpassungZeile(
+            person: steuerPerson1,
+            gueltigAb: tag(2026, 7, 1),
+            gesetzlicheRente: 1100,
+            betriebsrente: 0,
+            privateRente: 0,
+          ),
+        ),
+      );
+      await a.lies(() => a.db.into(a.db.rentenanpassungen).insert(
+            RentenanpassungenCompanion.insert(
+              person: steuerPerson1,
+              gueltigAb: tag(2026, 7, 1),
+              gesetzlicheRente: const Value(1100),
+            ),
+          ));
+      await tester.pumpAndSettle();
+      await a.sperre('rentenanpassungen');
+      await a.trageEin('Gesetzliche Rente im Monat', '1.286,38');
+      await a.knopf('Speichern');
+      expect(find.textContaining('Das ließ sich nicht speichern. (').hitTestable(), findsOneWidget);
+      expect(a.inhalt('Gesetzliche Rente im Monat'), '1.286,38');
+
+      // Ein Nein lässt die Knöpfe frei und schreibt nichts.
+      await a.textknopf('Löschen');
+      await a.textknopf('Abbrechen');
+      expect(find.textContaining('Das ließ sich nicht'), findsNothing);
+      await a.textknopf('Löschen');
+      await a.textknopf('Löschen');
+      expect(find.textContaining('Das ließ sich nicht löschen. (').hitTestable(), findsOneWidget);
+      expect(await a.lies(() => a.db.select(a.db.rentenanpassungen).get()), hasLength(1));
+
+      await a.freigeben();
+      await a.textknopf('Löschen');
+      await a.textknopf('Löschen');
+      expect(a.dialogOffen, isFalse);
       expect(await a.lies(() => a.db.select(a.db.rentenanpassungen).get()), isEmpty);
     });
   });

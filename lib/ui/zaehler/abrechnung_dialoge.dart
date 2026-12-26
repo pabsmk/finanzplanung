@@ -62,7 +62,7 @@ class _LieferungDialogState extends ConsumerState<LieferungDialog> {
           bestandDanach: zahlAusText(_bestand.text),
           id: widget.bisher?.id,
         );
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   Future<void> _loeschen() async {
@@ -78,7 +78,7 @@ class _LieferungDialogState extends ConsumerState<LieferungDialog> {
     );
     if (!ja || !mounted) return;
     await ref.read(zaehlerRepositoryProvider).loescheLieferung(bisher.id);
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   @override

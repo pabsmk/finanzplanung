@@ -1,13 +1,20 @@
+import 'dart:io' show File;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/app/aktualisierungsdienst.dart';
 import 'package:finanzplanung/app/system.dart';
 import 'package:finanzplanung/app/updatepruefung.dart';
 import 'package:finanzplanung/app/version.dart';
 import 'package:finanzplanung/data/db/datenbank.dart' show AppDatenbank, KontenCompanion;
+import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
+import 'package:finanzplanung/data/seed/steuerparameter_2027.dart';
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/termine/termine.dart' show inVorschau, rueckschauTage;
+import 'package:finanzplanung/domain/zuschuesse/bewilligung.dart';
+import 'package:finanzplanung/domain/zuschuesse/wohngeldregeln.dart';
 import 'package:finanzplanung/ui/hilfe/hilfethemen.dart';
 import 'package:finanzplanung/ui/shell/app_shell.dart';
 import 'package:finanzplanung/ui/shell/modul.dart';
@@ -182,8 +189,9 @@ const _sicherungVorErklaerungen = 'Eine Sicherung aus einer Version vor 1.9.0 ke
     'und Bescheide deiner Steuererklärungen: Danach sind sie, die Fristen, die je Steuerjahr '
     'festgehaltenen Angaben zu Haushalt und Personen und das Festhalten der § 35a-Beträge nicht '
     'mehr da; ein Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als abgegeben. '
-    'Prüfe danach im Modul Steuer, ob die Angabe zu gemeinsamer oder eigener Erklärung noch '
-    'stimmt.';
+    'Auch Vorauszahlungen, bewilligte Leistungen, die Verknüpfung von Belegen mit Zahlungen und '
+    'Buchungen und die Angabe, ob jemand Kinder hat oder hatte, fehlen dann. Prüfe danach im Modul '
+    'Steuer, ob die Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
 
 const _verknuepfungen = 'Seit 1.7.1 meldet es auch ein Konto, das mit mehreren '
     'Vermögenspositionen verknüpft ist; „Verknüpfung entfernen“ lässt es an der ersten. Auch '
@@ -193,14 +201,17 @@ const _verknuepfungen = 'Seit 1.7.1 meldet es auch ein Konto, das mit mehreren '
 // eine Kopie vor dem Update, und nur die dieses Updates passt.
 const _wegZurueck = 'Zurück zu einer älteren Version: Hat das Update die Datenbank nicht '
     'umgestellt – so von 1.7.0 auf 1.7.1 –, öffnet die ältere Version deine Daten, wie sie sind; '
-    'an der Datei ist nichts zu tun. Führ in 1.7.0 dann unter „Daten prüfen“ keine geteilten '
+    'an der Datei ist nichts zu tun. Was die ältere Version noch nicht kennt, zeigt sie nicht und '
+    'rechnet auch nicht damit. Kennt sie schon Steuererklärungen, aber keine Vorauszahlungen, und '
+    'trägst du dort eine Abgabe ein, hält sie die Schätzung ohne Vorauszahlungen fest; das ändert '
+    'sich später nicht von selbst. Führ in 1.7.0 dann unter „Daten prüfen“ keine geteilten '
     'Ausgaben zusammen: Es beachtet ihre Zielkonten nicht, sie gingen verloren. Hat das Update '
     'umgestellt – so von 1.8.0 oder 1.8.1 auf 1.9.0 –, öffnet die ältere Version die Datei nicht, '
     'sondern meldet, dass die Datenbank aus einer neueren Version stammt. Zurück geht es dann nur '
-    'von Hand: Schließ die App, benenne finanzplanung.sqlite im '
-    'Datenordner um und gib der Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…) den '
-    'Namen finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. Eine ältere '
-    'Kopie gehört zu einem früheren Update und enthält dessen Stand.';
+    'von Hand: Schließ die App, benenne finanzplanung.sqlite im Datenordner um und gib der Kopie '
+    'vom Stand vor diesem Update (finanzplanung-vor-update-…) den Namen finanzplanung.sqlite. Was '
+    'du seit dem Update eingegeben hast, fehlt dann. Eine ältere Kopie gehört zu einem früheren '
+    'Update und enthält dessen Stand.';
 
 const _neueMeldungen = 'Seit 1.6.0 meldet es auch Buchungen mit unbekanntem Typ, eine Kategorie '
     '„Umbuchung“ in deinen Listen und Stichwörter, deren gemerkter Vertrag oder Kredit fehlt, und '
@@ -308,13 +319,14 @@ const _erklaerungHaelfte = 'Bei zwei Erklärungen rechnet die App jede Person f�
     'ebenso Kapitalerträge und einbehaltene Steuer, solange du sie nicht je Person einträgst. Das '
     'ist eine Annahme: Beim Finanzamt zählt, wer die Kosten schuldet und getragen hat. Willst du '
     'es genauer, ordne den Beleg einer Person zu. Ist für eine Person selbst nichts eingetragen, '
-    'zählt ihre Erklärung nicht; die App nennt dann, welcher Teil gemeinsamer Belege und '
-    'Kapitalerträge nicht eingerechnet ist. Lebst du allein, zählen gemeinsam erfasste Belege '
-    'ganz.';
+    'zählt ihre Erklärung nicht; die App nennt dann, welcher Teil gemeinsamer Belege, '
+    'Kapitalerträge und Vorauszahlungen nicht eingerechnet ist. Lebst du allein, zählen gemeinsam '
+    'erfasste Belege ganz.';
 
 const _erklaerungAbgabe = 'Mit „Abgabe eintragen“ hält die App die Schätzung dieses Tages fest. '
-    'Trägst du später den Bescheid ein, vergleicht sie beides. Gibst du für ein Jahr nichts ab, '
-    'wähl „Keine Erklärung“.';
+    'Raten, die dann nicht als bezahlt eingetragen sind, fehlen darin; trägst du sie später ein, '
+    'bleibt die festgehaltene Schätzung, wie sie war. Trägst du später den Bescheid ein, '
+    'vergleicht sie beides. Gibst du für ein Jahr nichts ab, wähl „Keine Erklärung“.';
 
 const _erklaerungBescheid = 'Vom Bescheid brauchst du nur Datum und Ergebnis, alles andere kannst '
     'du weglassen. Das Ende der Einspruchsfrist schätzt die App aus dem Datum. Maßgeblich ist die '
@@ -375,12 +387,32 @@ const _erklaerungNebenkosten = 'Die § 35a-Beträge der Nebenkostenabrechnung er
     'Anteil als Vorjahr – außer die neuen Kosten stehen schon da. Sonst fragt sie nicht, und die '
     'bisherigen Kosten bleiben stehen.';
 
+const _belegAnlegen = 'Aus einer Ausgabe im Haushaltsbuch oder einer Zahlung auf einen Vertrag '
+    'machst du mit „Als Steuerbeleg …“ einen Beleg: Öffne die Buchung oder Zahlung und wähle die '
+    'Steuerkategorie. Datum, Betrag und Beschreibung sind schon eingetragen; die Person kommt vom '
+    'Inhaber des Kontos. Zählt nur ein Teil, trag nur den Teil ein. Je Buchung oder Zahlung gibt '
+    'es einen Beleg. Danach heißt der Knopf „Steuerbeleg öffnen“. Nebenkosten an den Vermieter '
+    'erfasst du nicht als Beleg: Ihre § 35a-Beträge kommen aus der Nebenkostenabrechnung.';
+
+const _belegKopie = 'Der Beleg ist eine eigene Kopie: Änderst du die Buchung oder Zahlung, bleibt '
+    'er, wie er ist. Löschst du sie, bleibt er ebenfalls und zählt weiter, außer du setzt den '
+    'Haken bei „mit löschen“. Ein neuer Beleg bekommt das Datum der Zahlung und zählt für dessen '
+    'Jahr. Verbindest du stattdessen einen vorhandenen Beleg, behält er sein Datum und sein '
+    'Steuerjahr; passt das nicht zur Zahlung, sagt es die App.';
+
+const _belegListe = 'Unter „Belege“ speicherst du mit „Als CSV speichern“ alle Belege des '
+    'Steuerjahres als Datei, zum Beispiel für Excel; „Kopieren“ legt dieselbe Liste in die '
+    'Zwischenablage. Ein Filter ändert daran nichts, und gemeinsame Belege stehen mit dem ganzen '
+    'Betrag da. Die Datei ist nicht verschlüsselt. Beginnt ein Text mit einem Zeichen wie „=“, '
+    'setzt die App einen Apostroph davor, damit das Tabellenprogramm ihn nicht als Formel liest.';
+
 const _erklaerungHaushalt = 'Abgabe, Bescheid oder „Keine Erklärung“ halten die Angaben des Jahres '
     'fest: Art der Erklärung, Kinderzahl, Status und Kirchensteuer. Änderst du sie später in den '
     'Einstellungen oder unter „Haushalt ändern“ mit „Ab jetzt“, bleibt dieses Jahr, wie es war – '
     'auch wenn du die Abgabe zurücknimmst. Ob es eine oder zwei Erklärungen sind, änderst du für '
     'dieses Jahr erst wieder, wenn du den Eintrag in der Karte zurückgenommen hast. Für andere '
-    'frühere Jahre fragt die App, welche die bisherigen Angaben behalten sollen. Rente und '
+    'frühere Jahre fragt die App, welche die bisherigen Angaben behalten sollen. Ob jemand Kinder '
+    'hat oder hatte, hält die App nicht je Jahr fest; diese Angabe gilt für alle Jahre. Rente und '
     'Versicherungscheck rechnen immer mit den Angaben von heute.';
 
 const _erklaerungTermine = 'Offene Erklärungen stehen ab dem Steuerjahr 2026 mit ihrer Frist '
@@ -427,8 +459,178 @@ const _erklaerung = [
   _erklaerungLohn,
   _erklaerungHoechstbetraege,
   _erklaerungNebenkosten,
+  _belegAnlegen,
+  _belegKopie,
+  _belegListe,
   _erklaerungHaushalt,
   _erklaerungTermine,
+];
+
+// Die Themen zu Vorauszahlungen und Zuschüssen, Absatz für Absatz, und was die übrigen
+// Themen dazu sagen.
+
+const _belegInZahlung = 'Bei einer Vertragszahlung legst du dort mit „Als Steuerbeleg …“ auch '
+    'einen Beleg für die Steuer an.';
+
+const _buchungenAlsListe = '„Als CSV speichern“ und „Kopieren“ nehmen genau die Buchungen, die du '
+    'gerade siehst – mit Zeitraum, Typ, Konto und Suche. Zahlungen auf Verträge und Kredite sind '
+    'nicht dabei. Die Datei ist zum Ansehen und Rechnen gedacht, nicht zum Einlesen über den '
+    'Kontoimport: Dort können Buchungen doppelt entstehen. „Steuerbeleg“ unter einer Buchung '
+    'heißt, dass es dazu einen Beleg im Modul Steuer gibt.';
+
+const _termineVorauszahlungen = 'Offene Vorauszahlungen ans Finanzamt stehen als '
+    '„Steuervorauszahlung …“ in der Liste, auch für frühere Steuerjahre. Ihr Häkchen trägt den Tag '
+    'der Zahlung an der Rate im Modul „Steuer“ ein; unter „Erledigt“ findest du bezahlte Raten '
+    'wieder. Ist der Rate eine Ausgabe zugeordnet, ersetzt sie den nächstgelegenen Termin „Ausgabe '
+    'fällig“ – auch wenn er an einem anderen Tag liegt. Zahltage ohne passende Rate bleiben '
+    'stehen. Ohne Haken verschwindet die Rate 30 Tage nach ihrem Datum aus dieser Liste; im Modul '
+    '„Steuer“ bleibt sie offen.';
+
+const _termineBewilligungen = 'Vor dem Ende einer bewilligten Leistung steht hier „Weiterantrag '
+    '…“: beim Wohngeld und beim Grundsicherungsgeld für den Ersten des Monats vor dem Ablaufmonat, '
+    'beim Kinderzuschlag für den Ersten des Ablaufmonats. Danach rückt der Termin auf das Ende der '
+    'Bewilligung und zuletzt auf den spätesten Tag für einen Anschluss ohne Lücke, den letzten Tag '
+    'des Folgemonats. Er kann dadurch für einige Wochen weniger dringend wirken. Windows erinnert '
+    'immer nur an den Tag, der gerade in der Liste steht; den nächsten merkt die App erst vor, '
+    'wenn sie danach wieder läuft. Ein Haken gilt für alle diese Tage. Änderst du später '
+    '„Bewilligt bis“, steht der Termin wieder offen da. Bei der Grundsicherung im Alter oder bei '
+    'Erwerbsminderung nennt der Termin keinen Antrag, sondern das Klären mit dem Sozialamt, und '
+    'hat keinen spätesten Tag. Beim Wohngeld rät das Bundesbauministerium zu etwa zwei Monaten '
+    'Vorlauf, bei den übrigen Leistungen ist er ein Vorschlag der App; maßgeblich sind Bescheid '
+    'und Behörde. Wurde eine andere Leistung abgelehnt, kann Wohngeld ausnahmsweise auch '
+    'rückwirkend möglich sein. Endet die verknüpfte Einnahme am selben Tag, entfällt „Einnahme '
+    'endet“. Ist ein Folgebescheid eingetragen, steht „Einnahme endet“ wieder da, damit du die '
+    'Einnahme anpassen kannst.';
+
+const _pflegebeitrag = 'Auf die gesetzliche Rente zahlst du einen Pflegebeitrag, ohne Kinder mit '
+    'einem Zuschlag. Unter „Einstellungen › Personen“ gibst du je Person mit „Hat oder hatte '
+    'Kinder“ an, ob der Zuschlag entfällt; die Angabe gilt für alle Jahre. Auch erwachsene oder '
+    'verstorbene Kinder zählen. Bei Adoptiv- und Stiefkindern gibt es Ausnahmen, wenn das Kind bei '
+    'Adoption oder Heirat schon erwachsen war. Ohne Angabe richtet sich die App nach den Kindern '
+    'im Haushalt: Ist eines eingetragen, rechnet sie ohne Zuschlag, sonst mit. Wer vor dem '
+    '01.01.1940 geboren ist, zahlt ihn nie. Der Zuschlag beginnt erst nach dem 23. Geburtstag, und '
+    'mit zwei oder mehr Kindern unter 25 Jahren ist der Beitrag etwas niedriger; beides rechnet '
+    'die App nicht. Der Pflegekasse muss bekannt sein, dass du Kinder hast oder hattest. Das alles '
+    'gilt nur für gesetzlich Pflegeversicherte. Hat die App bisher den Zuschlag gerechnet, sinkt '
+    'mit „Ja“ der Pflegebeitrag auf die Rente. Weil er abziehbar ist, kann die geschätzte Steuer '
+    'dadurch etwas steigen, auch für frühere Jahre. Eine mit der Abgabe festgehaltene Schätzung '
+    'bleibt, wie sie ist. Über die Nettorente wirkt die Angabe auch auf die Grundsicherung im '
+    'Alter in „Zuschüsse“.';
+
+const _vzEintragen = 'Hat das Finanzamt Vorauszahlungen festgesetzt, trägst du sie in der Karte '
+    '„Vorauszahlungen ans Finanzamt“ ein. Übernimm Beträge und Termine aus deinem Bescheid; üblich '
+    'sind der 10. März, Juni, September und Dezember. Für die Kirchensteuer gelten Landesregeln. '
+    'Fällt ein Termin auf ein Wochenende oder einen bundesweiten Feiertag, nennt die App den '
+    'nächsten Werktag. Bei einer Überweisung zählt der Tag, an dem das Geld beim Finanzamt '
+    'gutgeschrieben wird.';
+
+const _vzAnrechnung = 'Noch nicht gezahlte Raten sind bis zum Ende des Steuerjahres in der '
+    'Schätzung als geplant enthalten; danach zählen nur Raten, die du als bezahlt eingetragen '
+    'hast. Angerechnet wird am Ende nur, was du wirklich gezahlt hast. Die Kirchensteuer einer '
+    'Rate zählt als Sonderausgabe in dem Jahr, in dem du sie zahlst: Eine im Januar gezahlte Rate '
+    'vom Dezember zählt im neuen Jahr. Noch offene Kirchensteuer des laufenden Jahres rechnet die '
+    'App schon ein; das ist eine Annahme. Bekommst du Kirchensteuer zurück, mindert das den Abzug '
+    'in dem Jahr, in dem das Geld kommt; das rechnet die App nicht.';
+
+const _vzZweiErklaerungen = 'Gebt ihr zwei Erklärungen ab, zählt eine eigene Rate bei der Person, '
+    'für die sie eingetragen ist. Gemeinsame Raten teilt die App vereinfacht auf: zuerst bis zur '
+    'geschätzten Steuer, die für jede Person noch offen ist, den Rest je zur Hälfte. War dem '
+    'Finanzamt bei der Zahlung schon bekannt, dass ihr dauernd getrennt lebt, zählt die Zahlung '
+    'allein für die Person, die gezahlt hat. Hat eine Person nur eine eigene Rate, zählt ihre '
+    'Erklärung mit: Die App wartet dann auch auf ihren Bescheid.';
+
+const _vzJahresplan = 'Im Jahresplan zählt weiter nur die Ausgabe, mit der du die Vorauszahlungen '
+    'planst. Ordnest du sie den Raten zu, erinnert die App nicht doppelt. Ein einmaliger Posten '
+    'lässt sich nicht zuordnen. Löschst du die Ausgabe, bleiben die Raten stehen. Eine Buchung im '
+    'Haushaltsbuch hakt die Rate nicht ab.';
+
+const _vzAnpassen = 'Ändern sich deine Einkünfte, kannst du beim Finanzamt beantragen, die '
+    'Vorauszahlungen anzupassen; das geht bis zum Ablauf des 15. Monats nach dem Steuerjahr. Ob '
+    'und wie es sie ändert, entscheidet das Finanzamt.';
+
+const _vorauszahlungen = [
+  _vzEintragen,
+  _vzAnrechnung,
+  _vzZweiErklaerungen,
+  _vzJahresplan,
+  _vzAnpassen,
+];
+
+const _zuBescheid = 'Unter „Zuschüsse › Check“ trägst du in „Bewilligte Leistungen“ Anträge und '
+    'Bescheide zu Wohngeld, Kinderzuschlag, Grundsicherungsgeld und Grundsicherung im Alter oder '
+    'bei Erwerbsminderung ein. Übernimm Beginn, Ende und Betrag aus dem Bescheid; die App rechnet '
+    'ihn nicht nach und errechnet kein Ende. Ist nur der Antrag gestellt, reicht das Antragsdatum; '
+    'kommt der Bescheid, trägst du ihn mit „Bearbeiten“ in denselben Eintrag ein. Wurde abgelehnt, '
+    'lässt du den Zeitraum leer und schreibst es in die Notiz. Für wen ein Bescheid gilt, steht '
+    'ebenfalls in der Notiz.';
+
+const _zuFolgebescheid = 'Einen neuen Bescheid, der direkt anschließt, trägst du mit '
+    '„Folgebescheid eintragen“ ein; die Erinnerung zum vorigen entfällt dann. Ändert ein Bescheid '
+    'den Betrag mitten im Zeitraum, lass den alten Eintrag am Tag davor enden und trag den neuen '
+    'als Folgebescheid ein – sonst zählt die App beide Beträge zusammen. Gilt der neue Betrag für '
+    'den ganzen Zeitraum, änderst du den vorhandenen Eintrag. Verknüpfst du die Einnahme aus dem '
+    'Jahresplan, sagt die Karte, wenn Betrag oder Zeitraum nicht zum Bescheid passen; die Einnahme '
+    'änderst du selbst. Anträge, zu denen der Bescheid eingetragen ist oder die älter als zwölf '
+    'Monate sind, und länger abgelaufene Bewilligungen stehen hinter „Frühere anzeigen“.';
+
+const _zuWohngeld = 'Wohngeld rechnet die App ab dem Planjahr 2027 nach den neuen Regeln: Vom Lohn '
+    'geht nur noch der Pauschbetrag ab, auch wenn deine Werbungskosten höher sind, und das '
+    'Wohngeld ist nie höher als Miete und Entlastungen zusammen; die App begrenzt zuerst und '
+    'rundet dann. Gerechnet wird mit dem Pauschbetrag, der heute gilt. Für 2027 ist ein höherer '
+    'geplant, aber noch nicht beschlossen; ihn benutzt nur die Steuerschätzung, wenn deine '
+    'Werbungskosten nicht höher sind. Ändert er dein Wohngeld, steht im Bereich „Wohngeld“ '
+    'zusätzlich, wie viel es damit wäre – als „vorläufig“ gekennzeichnet. In Check-Liste, '
+    'Kennzahlen und Startseite zählt dieser Betrag nicht. Wird das Gesetz beschlossen, rechnet die '
+    'App nach einer Aktualisierung der Werte auch hier damit. Lohn aus einem Minijob zählt ohne '
+    'Abzug. Bei mehr als zwölf Personen im Haushalt weicht die Schätzung vom Gesetz ab. '
+    'Verbindlich rechnet nur die Wohngeldbehörde.';
+
+const _zuMietenstufe = 'Die Mietenstufen wurden zum 01.01.2027 neu festgelegt. Bitte prüfe die '
+    'Stufe deiner Gemeinde. „Stimmt so“ blendet den Hinweis für immer aus, ebenso das Speichern '
+    'unter „Wohnung ändern“, wenn kein Freibetrag für schwerbehinderte Haushaltsmitglieder '
+    'eingetragen ist. Die Stufe gilt in der App für alle Jahre – auch wenn du auf 2026 '
+    'zurückstellst.';
+
+const _zuCheckliste = 'Ist eine Leistung bewilligt, zeigt die Check-Liste den Betrag aus deinem '
+    'Bescheid statt der Schätzung und zählt ihn nicht als zusätzlich möglich. Ist der Bescheid '
+    'abgelaufen, endet er vor dem Planjahr oder fehlt der Zeitraum, gilt die Schätzung. Ein '
+    'Bescheid von vor 2027 gilt grundsätzlich weiter. Bei Änderungen im laufenden Zeitraum können '
+    'schon die neuen Regeln gelten.';
+
+const _zuAusschluss = 'Wohngeld und Grundsicherung schließen sich in der Regel aus. Läuft eine der '
+    'beiden, zählt die App die andere nicht; sind beide nur möglich, zählt sie den höheren Betrag. '
+    'Vermögen prüft sie nicht: Ab 2027 entfällt Wohngeld meist bei mehr als 60.000\u00A0€ für die '
+    'erste und 30.000\u00A0€ für jede weitere Person, höchstens 120.000\u00A0€. Wohngeld und '
+    'Kinderzuschlag gibt es nebeneinander. Voraussetzung für den Kinderzuschlag ist grundsätzlich, '
+    'dass die Familie damit und mit Wohngeld ohne Grundsicherungsgeld (früher Bürgergeld) '
+    'auskommt. Das prüft die App nicht; nutze den KiZ-Lotsen. Maßgeblich ist dein '
+    'Durchschnittseinkommen der sechs Monate vorher, die App rechnet mit dem aktuellen.';
+
+const _zuKindergeld = 'Kindergeld gilt als erfasst, wenn am Stichtag eine Einnahme der Kategorie '
+    '„Kindergeld & Zuschüsse“ läuft, in deren Bezeichnung „Kindergeld“ steht. Die App erkennt das '
+    'nur an deinen Einträgen, nicht am Bescheid der Familienkasse. Kindergeld wird höchstens sechs '
+    'Monate rückwirkend gezahlt. Bei Neugeborenen kann der Antrag ab 2027 entfallen; frage im '
+    'Zweifel bei der Familienkasse nach. Für 2027 rechnet die App mit den geplanten 267\u00A0€. '
+    'Beschlossen ist das nicht; zunächst werden 259\u00A0€ gezahlt.';
+
+const _zuRiester = 'Bei Riester zeigt die App Höchstbeträge. Bei Verträgen von vor 2027 gibt es '
+    'die volle Zulage nur mit 4\u00A0% Eigenbeitrag (abzüglich Zulagen); für Kinder, die vor 2008 '
+    'geboren sind, gibt es 185\u00A0€ statt 300\u00A0€. Bei Verträgen ab 2027 hängt die Höhe von '
+    'deinem Eigenbeitrag ab, mindestens 120\u00A0€ im Jahr. Für Ehegatten ohne eigenen Anspruch '
+    'und bei mehr als zwei neuen Verträgen gelten Sonderregeln. Ein neuer Vertrag ab 2027 stellt '
+    'auch bestehende Riester-Verträge auf die neue Förderung um. Die Erklärung zum Wechsel ist '
+    'unwiderruflich. Ob du einen älteren Vertrag hast, erkennt die App an deinen Steuerbelegen '
+    '„Riester-Beiträge“ aus den Jahren vor 2027.';
+
+const _zuschuesse = [
+  _zuBescheid,
+  _zuFolgebescheid,
+  _zuWohngeld,
+  _zuMietenstufe,
+  _zuCheckliste,
+  _zuAusschluss,
+  _zuKindergeld,
+  _zuRiester,
 ];
 
 /// Gibt dem einzigen Konto einer neuen Datenbank einen Anfangsstand.
@@ -784,11 +986,13 @@ void main() {
           hilfethemen.singleWhere((t) => t.titel == 'Termine und Benachrichtigungen');
       expect(termine.module, [Modul.termine]);
       final absaetze = termine.text.split('\n\n');
-      expect(absaetze, hasLength(4));
+      expect(absaetze, hasLength(6));
       // Die Sätze stehen in dieser Reihenfolge: was die Liste sammelt, die Glocke, die
       // Gruppen, das Abhaken, die Wiederholung, der Zahltag.
       final folge = [
         'fällige Beiträge („Beitrag fällig“), fällige und endende Einnahmen und Ausgaben,',
+        'Steuerfristen, Vorauszahlungen ans Finanzamt, das Ende bewilligter Leistungen und '
+            'eigene Termine in einer Liste;',
         'ein Klick auf einen Termin öffnet das Modul, aus dem er kommt.',
         'Windows erinnert dann am Tag selbst und – wählbar – bis 60 Tage vorher, auch wenn die '
             'App geschlossen ist.',
@@ -878,6 +1082,8 @@ void main() {
       expect(termine.text, isNot(contains('Sparziele und Abrechnungen verschwinden')));
       // Der Termin heißt bis zur Toleranz „Dringend“, nicht vom ersten Tag an „Überfällig“.
       expect(absaetze[3], endsWith('Zahlungscheck der Verträge.'));
+      expect(absaetze[4], _termineVorauszahlungen);
+      expect(absaetze[5], _termineBewilligungen);
     });
 
     test('Planen nennt den Zahltag aus dem Vertragsjahr und „Frist geprüft“ ohne Verlängerung',
@@ -1105,7 +1311,7 @@ void main() {
     test('Buchen nennt für alle Haushalte Gegenkonto, Gegenbuchung und Eingang aufs Konto', () {
       final buchen = hilfethemen[2].text;
       expect(buchen, contains(_umbuchungNeu));
-      expect(buchen, endsWith('\n\n$_abZweiKonten'));
+      expect(buchen, endsWith('\n\n$_abZweiKonten\n\n$_buchungenAlsListe'));
       expect(buchen, isNot(contains(_umbuchungAlt)));
       expect(buchen, isNot(contains('das andere Konto schreibst du in die Beschreibung')));
       expect(buchen, isNot(contains(hilfeUebertraege)));
@@ -1154,7 +1360,7 @@ void main() {
       Hilfethema thema(String titel) => hilfethemen.singleWhere((t) => t.titel == titel);
       expect(
         thema('Planen: Einnahmen, Ausgaben, Verträge und Kredite').text,
-        contains('oder löschst sie. $_gezahltVon Die Vertragsliste'),
+        contains('oder löschst sie. $_belegInZahlung $_gezahltVon Die Vertragsliste'),
       );
       final daten = thema('Daten, Sicherung und Updates').text;
       expect(daten, contains('liegen. $_sicherungVorKonten $_sicherungVorTerminen '
@@ -1241,17 +1447,112 @@ void main() {
       expect('1.8.0'.allMatches(alle), hasLength(2));
       expect(alle, contains('Sicherung aus einer Version vor 1.8.0 kennt'));
       expect('1.8.1'.allMatches(alle), hasLength(1));
+      expect(alle, isNot(contains('1.9.1')));
       expect('1.9.0'.allMatches(alle), hasLength(2));
       expect(alle, contains('Sicherung aus einer Version vor 1.9.0 kennt'));
       expect(alle, contains('so von 1.8.0 oder 1.8.1 auf 1.9.0 –,'));
     });
 
+    test('README: Zahl der Themen und die Sätze, die von der App abhängen', () {
+      final liesmich = File('README.md').readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
+      expect(liesmich, contains('eine Kurzanleitung in ${hilfethemen.length} Themen mit Sprung'));
+      // Ein Haken an einer Rate trägt nur den Tag der Zahlung ein.
+      expect(liesmich, contains('dieselbe Angabe wie „bezahlt am“ an der Rate, ohne Notiz.'));
+      // Was sich nach dem Eintragen von selbst ändert.
+      expect(
+        liesmich,
+        contains('ändert sich dadurch keine Zahl. Offene Raten zählen bis zum 31.12. des '
+            'Steuerjahres als geplant, danach nur bezahlte.'),
+      );
+      expect(
+        liesmich,
+        contains('sinkt mit „Ja“ der Pflegebeitrag; weil er abziehbar ist, kann die geschätzte '
+            'Steuer dadurch etwas steigen.'),
+      );
+      // Ohne den Zuschlag für Kinderlose ändert sich mehr als die Rente netto.
+      expect(
+        liesmich,
+        contains('Die Rente netto steigt dadurch, Versorgungslücke und Kapitalbedarf können '
+            'sinken, und das Szenario mit der Rente von Person 1 ändert sich mit;'),
+      );
+      expect(
+        liesmich,
+        contains('Alle anderen Beträge für 2026 bleiben gleich, abgesehen von den genannten '
+            'Änderungen in Zuschüssen, Rente, Szenarien und Steuer. Festgehaltene Schätzungen '
+            'und archivierte Jahre bleiben, wie sie sind.'),
+      );
+      // Das Kindergeld für 2027 ist nicht beschlossen.
+      expect(liesmich, contains('259 € je Kind und Monat (2027: vorläufig 267 €)'));
+      // Die Vorversion hält eine Schätzung mit der Abgabe und mit dem Jahresabschluss fest.
+      expect(
+        liesmich,
+        contains('Die Schätzung der Steuer kennt keine Vorauszahlungen; trägst du in 1.9.0 eine '
+            'Abgabe ein oder schließt du dort ein Jahr ab, hält es die Schätzung ohne sie fest, '
+            'und 1.9.1 ändert sie danach nicht.'),
+      );
+      // Auch ohne Löschen verliert ein Beleg in der Vorversion seine Quelle.
+      expect(
+        liesmich,
+        contains('ebenso ein Steuerbeleg, dessen Buchung du dort zur Umbuchung machst oder '
+            'dessen Zahlung du einem Kredit zuordnest.'),
+      );
+    });
+
     test('das Thema zur Steuererklärung steht hinter dem Jahreswechsel, mit seinen Modulen', () {
-      expect(hilfethemen, hasLength(12));
+      expect(hilfethemen, hasLength(14));
       expect(hilfethemen[8].titel, 'Jahreswechsel und Archiv');
       expect(hilfethemen[9].titel, 'Steuererklärung');
       expect(hilfethemen[9].module, [Modul.steuer, Modul.termine, Modul.zaehler]);
-      expect(hilfethemen[10].titel, 'Daten, Sicherung und Updates');
+      expect(hilfethemen[10].titel, 'Vorauszahlungen ans Finanzamt');
+      expect(hilfethemen[10].module, [Modul.steuer, Modul.termine, Modul.posten]);
+      expect(hilfethemen[11].titel, 'Zuschüsse und bewilligte Leistungen');
+      expect(hilfethemen[11].module, [Modul.zuschuesse, Modul.termine]);
+      expect(hilfethemen[12].titel, 'Daten, Sicherung und Updates');
+    });
+
+    test('Vorauszahlungen und Zuschüsse haben alle Absätze in ihrer Reihenfolge', () {
+      expect(hilfethemen[10].text.split('\n\n'), _vorauszahlungen);
+      expect(hilfethemen[11].text.split('\n\n'), _zuschuesse);
+    });
+
+    test('was die Hilfe zu Zuschüssen und bewilligten Leistungen sagt, tut die App auch', () {
+      final p2026 = {for (final p in steuerparameter2026) p.schluessel: p.wert};
+      final p2027 = {for (final p in steuerparameter2027) p.schluessel: p.wert};
+      String euro(double betrag) => '${betrag.round()}\u00A0€';
+
+      // Kindergeld: gerechnet wird mit dem geplanten Betrag, gezahlt zunächst der geltende.
+      expect(_zuKindergeld, contains('mit den geplanten ${euro(p2027['P_KiG']!)}.'));
+      expect(_zuKindergeld, contains('zunächst werden ${euro(p2026['P_KiG']!)} gezahlt'));
+      expect(_zuRiester, contains('statt ${euro(p2027['P_RiesterKind']!)}.'));
+
+      // Wohngeld: ab 2027 der geltende Pauschbetrag, der geplante nur daneben.
+      final regeln = Wohngeldregeln.fuer(Parametersatz(2027, p2027),
+          zuletztBeschlossenerPauschbetrag: p2026['P_ANPausch']);
+      expect(regeln.pauschbetrag, p2026['P_ANPausch']);
+      expect(regeln.vorlaeufigerPauschbetrag, p2027['P_ANPausch']!);
+      expect(regeln.vorlaeufigerPauschbetrag, greaterThan(p2026['P_ANPausch']!));
+      expect(_zuWohngeld, contains('ab dem Planjahr $wohngeldNeuregelungAb nach den neuen'));
+      expect(_zuWohngeld, contains('als „vorläufig“ gekennzeichnet'));
+
+      // Der Termin zum Ende einer Bewilligung: Erinnerung, Ende, spätester Tag.
+      final ende = DateTime.utc(2027, 6, 30);
+      for (final art in [Bewilligungsart.wohngeld, Bewilligungsart.grundsicherungsgeld]) {
+        expect(antragsfristen(art, ende).erinnerung, DateTime.utc(2027, 5), reason: art.name);
+        expect(antragsfristen(art, ende).spaetestens, DateTime.utc(2027, 7, 31),
+            reason: art.name);
+      }
+      expect(antragsfristen(Bewilligungsart.kinderzuschlag, ende).erinnerung,
+          DateTime.utc(2027, 6));
+      expect(antragsfristen(Bewilligungsart.grundsicherungAlter, ende).spaetestens, isNull);
+    });
+
+    test('kein Text der Hilfe enthält eine Lücke zum Ausfüllen', () {
+      for (final text in [...hilfethemen.map((t) => '${t.titel}\n${t.text}'), hilfeUebertraege,
+          hilfeKontenImPlan, hilfeKontenImAbschluss]) {
+        for (final rest in ['[', ']', 'Platzhalter', 'TODO', '  ']) {
+          expect(text, isNot(contains(rest)));
+        }
+      }
     });
 
     test('das Thema zur Steuererklärung hat alle Absätze in ihrer Reihenfolge', () {
@@ -1324,7 +1625,8 @@ void main() {
       for (final thema in hilfethemen) {
         final text = thema.text.toLowerCase();
         for (final falsch in ['keine pflicht', 'keine abgabepflicht', 'nicht abgeben musst',
-            'lohnt sich', 'empfehl', 'besser gemeinsam', 'besser getrennt']) {
+            'lohnt sich', 'empfehl', 'besser gemeinsam', 'besser getrennt', 'hast anspruch',
+            'senkt die schätzung']) {
           expect(text, isNot(contains(falsch)), reason: '${thema.titel}: $falsch');
         }
       }
@@ -1334,11 +1636,12 @@ void main() {
       Hilfethema thema(String titel) => hilfethemen.singleWhere((t) => t.titel == titel);
       final termine = thema('Termine und Benachrichtigungen').text;
       expect(termine, contains(' $_fristenDerErklaerung\n\nEigene Termine können sich'));
-      expect(termine.split('\n\n'), hasLength(4));
+      expect(termine.split('\n\n'), hasLength(6));
       expect(termine, isNot(contains('blättert')));
       expect(
         thema('Vermögen, Wohnen, Steuer und Vorsorge').text,
-        contains('der Betrag, der gespeichert wird. $_sparzulage\n\n„Stand festhalten“'),
+        contains('der Betrag, der gespeichert wird. $_sparzulage\n\n$_pflegebeitrag\n\n'
+            '„Stand festhalten“'),
       );
       final jahreswechsel = thema('Jahreswechsel und Archiv').text;
       expect(jahreswechsel, contains('Werten zum Jahresende. $_vorlaeufigBis Nach dem Abschluss'));
@@ -1361,6 +1664,22 @@ void main() {
       expect(_modul(tester), Modul.steuer);
       await beendeApp(tester);
     });
+
+    for (final (index, ziel) in [(10, Modul.steuer), (11, Modul.zuschuesse)]) {
+      testWidgets('„${hilfethemen[index].titel}“ passt in 1100 × 700 und führt ins Modul '
+          '${ziel.titel}', (tester) async {
+        await starteApp(tester);
+        tester.view.physicalSize = const Size(1100, 700);
+        await tester.pumpAndSettle();
+        await _oeffneHilfe(tester);
+        await _tippe(tester, find.text(hilfethemen[index].titel));
+        expect(tester.takeException(), isNull);
+        expect(find.text(hilfethemen[index].text), findsOneWidget);
+        await _tippe(tester, find.widgetWithText(TextButton, ziel.titel));
+        expect(_modul(tester), ziel);
+        await beendeApp(tester);
+      });
+    }
 
     test('mit Anfangsstand kommen zu Auswerten und Jahreswechsel je ein Absatz', () {
       final auswerten = hilfethemen[4];

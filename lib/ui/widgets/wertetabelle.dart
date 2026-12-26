@@ -7,13 +7,21 @@ import 'tabellenkopf.dart';
 
 /// Eine Wertspalte der [Wertetabelle].
 class Wertespalte {
-  const Wertespalte(this.titel, {required this.breite, this.betont = false});
+  const Wertespalte(
+    this.titel, {
+    required this.breite,
+    this.betont = false,
+    this.titelhinweis = false,
+  });
 
   final String titel;
   final double breite;
 
   /// Alle Werte der Spalte in betonter Schrift, z. B. die Summe des Haushalts.
   final bool betont;
+
+  /// Siehe [Tabellenspalte.titelhinweis].
+  final bool titelhinweis;
 }
 
 /// Eine Zeile der [Wertetabelle]: Position, je Wertspalte ein Wert, Hinweis.
@@ -114,7 +122,13 @@ class Wertetabelle extends StatelessWidget {
       ),
       spalten: [
         Tabellenspalte(positionTitel),
-        for (final s in spalten) Tabellenspalte(s.titel, breite: s.breite, rechts: true),
+        for (final s in spalten)
+          Tabellenspalte(
+            s.titel,
+            breite: s.breite,
+            rechts: true,
+            titelhinweis: s.titelhinweis,
+          ),
         Tabellenspalte('Hinweis', breite: hinweisbreite),
       ],
       zeilen: zeilen.length,

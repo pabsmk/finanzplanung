@@ -84,8 +84,9 @@ String sicherungsbeschreibung(Sicherung s) {
 /// erledigten Terminen sagt, dass Haken an Terminen, Wiederholungen, Notizen
 /// eigener Termine und die Erinnerungen je Gruppe danach fehlen. Eine Sicherung
 /// aus der Zeit vor den Steuererklärungen sagt, dass Abgaben, Fristen, Bescheide
-/// und die Angaben je Steuerjahr fehlen, und bittet, die Form der Erklärung zu
-/// prüfen.
+/// und die Angaben je Steuerjahr fehlen, ebenso Vorauszahlungen, bewilligte
+/// Leistungen, die Verknüpfungen der Belege und die Angabe zu Kindern, und
+/// bittet, die Form der Erklärung zu prüfen.
 @visibleForTesting
 String? umstellungsband(int stand, {int schema = AppDatenbank.schema}) {
   if (stand <= 0 || stand >= schema) return null;
@@ -117,8 +118,10 @@ const _vorTerminen = 'Die Sicherung stammt aus einer Version vor 1.8.0. Nach dem
 
 const _erklaerungenFehlen = 'Eingetragene Abgaben, Fristen und Bescheide deiner '
     'Steuererklärungen, die je Steuerjahr festgehaltenen Angaben zu Haushalt und Personen '
-    'und das Festhalten der § 35a-Beträge sind nicht mehr da. Prüfe danach im Modul Steuer, '
-    'ob die Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
+    'und das Festhalten der § 35a-Beträge sind nicht mehr da. Auch Vorauszahlungen, '
+    'bewilligte Leistungen, die Verknüpfung von Belegen mit Zahlungen und Buchungen und die '
+    'Angabe, ob jemand Kinder hat oder hatte, fehlen dann. Prüfe danach im Modul Steuer, ob '
+    'die Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
 
 /// Der Satz zum Haken steht nur hier: Noch ältere Sicherungen haben keine
 /// Haken an Terminen.

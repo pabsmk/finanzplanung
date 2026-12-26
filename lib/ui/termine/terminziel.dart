@@ -16,6 +16,7 @@ Modul? modulFuer(Terminquelle quelle) => switch (quelle) {
       Terminquelle.baufinanzierung => Modul.baufinanzierung,
       Terminquelle.rente => Modul.rente,
       Terminquelle.posten => Modul.posten,
+      Terminquelle.zuschuesse => Modul.zuschuesse,
     };
 
 /// Ob der Termin [e] eine Ausgabe betrifft. Solche Termine öffnen
@@ -23,13 +24,19 @@ Modul? modulFuer(Terminquelle quelle) => switch (quelle) {
 bool oeffnetAusgaben(Termineintrag e) =>
     e.art == Terminart.ausgabeFaellig || e.art == Terminart.ausgabeEndet;
 
-/// Das Steuerjahr eines Termins der Steuer aus seiner Kennung; `null` bei
-/// anderen Terminen und wenn die Kennung nicht zu lesen ist. Solche Termine
-/// öffnen das Modul „Steuer“ mit diesem Jahr.
+/// Ob der Termin [e] eine bewilligte Leistung betrifft. Solche Termine öffnen
+/// „Zuschüsse“ an der Karte „Bewilligte Leistungen“.
+bool oeffnetBewilligungen(Termineintrag e) => e.art == Terminart.weiterantrag;
+
+/// Das Steuerjahr eines Termins der Steuer aus seiner Kennung, bei einer
+/// Vorauszahlung aus dem Eintrag selbst; `null` bei anderen Terminen und wenn
+/// die Kennung nicht zu lesen ist. Solche Termine öffnen das Modul „Steuer“
+/// mit diesem Jahr.
 int? steuerjahrVon(Termineintrag eintrag) => switch (eintrag.art) {
       Terminart.steuererklaerung ||
       Terminart.bescheidPruefen ||
       Terminart.steuernachzahlung =>
         erklaerungAusKennung(eintrag.kennung ?? '')?.steuerjahr,
+      Terminart.steuervorauszahlung => eintrag.steuerjahr,
       _ => null,
     };

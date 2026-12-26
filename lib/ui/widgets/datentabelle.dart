@@ -3,11 +3,18 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../design/tokens.dart';
+import '../termine/titelhinweis.dart';
 
 /// Eine Spalte der [Datentabelle]. Ohne [breite] teilt sie sich den
 /// restlichen Platz mit den anderen Spalten ohne feste Breite.
 class Tabellenspalte {
-  const Tabellenspalte(this.titel, {this.untertitel, this.breite, this.rechts = false});
+  const Tabellenspalte(
+    this.titel, {
+    this.untertitel,
+    this.breite,
+    this.rechts = false,
+    this.titelhinweis = false,
+  });
 
   final String titel;
 
@@ -18,6 +25,10 @@ class Tabellenspalte {
 
   /// Rechtsbündig, für Beträge.
   final bool rechts;
+
+  /// Ein gekürzter [titel] steht ganz im Tooltip – für Spalten, über denen ein
+  /// Name steht.
+  final bool titelhinweis;
 }
 
 /// Tabelle im Stil der Figma-Tabellen: Karte mit abgesetzter Kopfzeile und
@@ -152,6 +163,19 @@ class _DatentabelleState extends State<Datentabelle> {
     return onTap == null ? inhalt : InkWell(onTap: () => onTap(i), child: inhalt);
   }
 
+  /// Der Titel einer Spalte ohne Untertitel.
+  Widget _kopftext(Tabellenspalte spalte, TextStyle? stil) {
+    final titel = Text(
+      spalte.titel,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: stil,
+    );
+    return spalte.titelhinweis
+        ? Titelhinweis(titel: spalte.titel, stil: stil, child: titel)
+        : titel;
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -201,12 +225,7 @@ class _DatentabelleState extends State<Datentabelle> {
                 child: _raster([
                   for (final s in widget.spalten)
                     if (s.untertitel == null)
-                      Text(
-                        s.titel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: kopfstil,
-                      )
+                      _kopftext(s, kopfstil)
                     else
                       Column(
                         mainAxisSize: MainAxisSize.min,

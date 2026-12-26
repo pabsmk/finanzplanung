@@ -8,15 +8,18 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/rente/rente.dart';
 import 'package:finanzplanung/domain/steuer/abgabe.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/steuer/jahresangaben.dart';
+import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/jahresplan/jahresplan_anbieter.dart';
 import 'package:finanzplanung/ui/posten/posten_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
+import 'package:finanzplanung/ui/steuer/vorauszahlungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
 import 'package:flutter/widgets.dart' show Placeholder;
@@ -464,6 +467,132 @@ void main() {
     });
   });
 
+  group('Pflegebeitrag und Angabe zu Kindern', () {
+    Future<void> rente(Belegperson wer, {double betrag = 1500, DateTime? ab}) =>
+        u.db.into(u.db.rentenangaben).insertOnConflictUpdate(RentenangabenCompanion.insert(
+              person: wer.bezeichnung,
+              rentenbeginn: Value(ab ?? tag(2020, 1, 1)),
+              gesetzlicheRente: Value(betrag),
+            ));
+    Future<void> angabe(Belegperson wer, bool? hatKinder) =>
+        u.person(wer, PersonenCompanion(elterneigenschaft: Value(hatKinder)));
+
+    test('Angabe und Geburtsdatum kommen in der Rechnung an', () async {
+      await u.einstellungForm(Steuerform.einzeln);
+      await u.person(
+        p1,
+        PersonenCompanion(
+          geburtsdatum: Value(tag(1939, 12, 31)),
+          elterneigenschaft: const Value(false),
+        ),
+      );
+      await angabe(p2, true);
+      final s = (await uebersicht()).schaetzung;
+      final (a, b) = (s.person1.angaben, s.person2.angaben);
+      expect((a.elterneigenschaft, a.geburtsdatum), (false, tag(1939, 12, 31)));
+      expect((b.elterneigenschaft, b.geburtsdatum), (true, null));
+      expect(
+        (s.person1.pflegebeitragsgrund, s.person2.pflegebeitragsgrund),
+        (Pflegebeitragsgrund.vor1940, Pflegebeitragsgrund.kinderAngegeben),
+      );
+    });
+
+    test('ohne Angabe entscheidet die Kinderzahl des Steuerjahres', () async {
+      await rente(p1);
+      await u.haushalt(2026, 'allein', kinder: 1);
+      Future<(Pflegebeitragsgrund, double)> person1(int jahr) async {
+        final p = (await uebersicht(jahr)).schaetzung.person1;
+        return (p.pflegebeitragsgrund, p.basisKvPv);
+      }
+
+      // Heute lebt kein Kind im Haushalt; 2026 ist mit einem festgehalten.
+      expect(await person1(2026), (Pflegebeitragsgrund.kinderImHaushalt, 2223));
+      expect((await person1(2027)).$1, Pflegebeitragsgrund.kinderlosAngenommen);
+      // Die eigene Angabe gilt in jedem Jahr, auch im festgehaltenen.
+      await angabe(p1, false);
+      expect(await person1(2026), (Pflegebeitragsgrund.kinderlosAngegeben, 2331));
+      await angabe(p1, true);
+      expect(await person1(2026), (Pflegebeitragsgrund.kinderAngegeben, 2223));
+      expect((await person1(2027)).$1, Pflegebeitragsgrund.kinderAngegeben);
+    });
+
+    test('die Angabe allein macht aus einer keine zwei Erklärungen', () async {
+      await u.lohn(2026, p1);
+      await angabe(p2, true);
+      final s = await uebersicht();
+      expect((s.schaetzung.form, s.person2Benutzt), (Steuerform.allein, false));
+    });
+
+    test('angenommen ist der Zuschlag nur mit gesetzlicher Rente und ohne Angabe', () async {
+      Future<bool> angenommen([int jahr = 2026]) async =>
+          (await uebersicht(jahr)).pflegebeitragAngenommen;
+      await u.einstellungForm(Steuerform.allein);
+      expect(await angenommen(), isFalse);
+      // Beginnt die Rente erst 2027, zählt sie 2026 noch nicht.
+      await rente(p1, ab: tag(2027, 1, 1));
+      expect((await angenommen(), await angenommen(2027)), (false, true));
+      await rente(p1);
+      expect(await angenommen(), isTrue);
+      for (final hatKinder in [true, false]) {
+        await angabe(p1, hatKinder);
+        expect(await angenommen(), isFalse, reason: '$hatKinder');
+      }
+      await angabe(p1, null);
+      await u.db.setzeEinstellung(Einstellung.anzahlKinder, '1');
+      expect(await angenommen(), isFalse);
+      await u.db.setzeEinstellung(Einstellung.anzahlKinder, '0');
+      await u.person(p1, PersonenCompanion(geburtsdatum: Value(tag(1939, 12, 31))));
+      expect(await angenommen(), isFalse);
+      await u.person(p1, PersonenCompanion(geburtsdatum: Value(tag(1940, 1, 1))));
+      expect(await angenommen(), isTrue);
+    });
+
+    test('Person 2 zählt nur, wenn ihre Spalte dasteht', () async {
+      await rente(p2);
+      for (final f in Steuerform.values) {
+        await u.einstellungForm(f);
+        final s = await uebersicht();
+        expect((s.ohnePerson2, s.pflegebeitragAngenommen),
+            (f == Steuerform.allein, f != Steuerform.allein), reason: f.name);
+      }
+      await angabe(p2, true);
+      await u.einstellungForm(Steuerform.zusammen);
+      expect((await uebersicht()).pflegebeitragAngenommen, isFalse);
+    });
+  });
+
+  group('Steuerklasse des Vorjahres', () {
+    test('kommt aus den gespeicherten Zeilen des Vorjahres', () async {
+      expect((await uebersicht()).steuerklassenVorjahr, (null, null));
+      Future<void> klasse(int jahr, Belegperson wer, String? klasse) =>
+          u.steuerperson(jahr, wer, SteuerpersonenCompanion(steuerklasse: Value(klasse)));
+      await klasse(2024, p1, 'I');
+      await klasse(2025, p1, 'III');
+      await klasse(2026, p1, 'IV');
+      expect((await uebersicht()).steuerklassenVorjahr, ('III', null));
+      await klasse(2025, p2, null);
+      expect((await uebersicht()).steuerklassenVorjahr, ('III', null));
+      await klasse(2026, p2, 'V');
+      expect((await uebersicht(2027)).steuerklassenVorjahr, ('IV', 'V'));
+    });
+
+    test('ein leerer Text ist kein Vorschlag', () async {
+      await u.steuerperson(2025, p1, const SteuerpersonenCompanion(steuerklasse: Value('')));
+      await u.steuerperson(2025, p2, const SteuerpersonenCompanion(steuerklasse: Value('V')));
+      expect((await uebersicht()).steuerklassenVorjahr, (null, 'V'));
+    });
+
+    test('kommt auch, wenn sich das Vorjahr nicht rechnen lässt', () async {
+      await u.lohn(2025, p1, brutto: double.infinity);
+      await u.steuerperson(
+          2025, p1, const SteuerpersonenCompanion(steuerklasse: Value('III')));
+      await u.steuerperson(2025, p2, const SteuerpersonenCompanion(steuerklasse: Value('V')));
+      final s = await uebersicht();
+      expect(await u.fehler(steueruebersichtFuerProvider(2025)), isA<UnsupportedError>());
+      expect(s.steuerklassenVorjahr, ('III', 'V'));
+    });
+  });
+
   group('Belege aus der Nebenkostenabrechnung', () {
     Future<double> summe35a(int jahr) async {
       final s = await uebersicht(jahr);
@@ -571,6 +700,32 @@ void main() {
       expect((await quellen()).jahreMitDaten, {2020, 2021, 2022, 2023, 2024, 2025});
     });
 
+    test('eine Rate zählt in ihrem Steuerjahr und im Jahr ihrer Kirchensteuer', () async {
+      Future<Set<int>> jahre({
+        required DateTime faelligAm,
+        int steuerjahr = 2027,
+        DateTime? bezahltAm,
+        double kirchensteuer = 20,
+      }) async {
+        await u.db.delete(u.db.steuervorauszahlungen).go();
+        await u.rate(faelligAm,
+            steuerjahr: steuerjahr, bezahltAm: bezahltAm, kirchensteuer: kirchensteuer);
+        return (await quellen()).jahreMitDaten;
+      }
+
+      final dezember = tag(2027, 12, 10);
+      final januar = tag(2028, 1, 5);
+      expect(await jahre(faelligAm: dezember, bezahltAm: januar), {2027, 2028});
+      expect(await jahre(faelligAm: dezember), {2027});
+      expect(await jahre(faelligAm: tag(2028, 4, 15)), {2027, 2028});
+      expect(await jahre(faelligAm: tag(2028, 4, 15), kirchensteuer: 0), {2027});
+      expect(await jahre(faelligAm: dezember, bezahltAm: januar, kirchensteuer: 0), {2027});
+      // Offen zählt der Zahltag: Silvester 2028 ist ein Sonntag.
+      final silvester = tag(2028, 12, 31);
+      expect(await jahre(faelligAm: silvester, steuerjahr: 2028), {2028, 2029});
+      expect(await jahre(faelligAm: silvester, steuerjahr: 2028, bezahltAm: silvester), {2028});
+    });
+
     test('ein Jahr mit offener Erklärung zählt mit, auch wenn es nur Renten hat', () async {
       await u.person(p1, const PersonenCompanion(status: Value('Rentner')));
       await u.db.into(u.db.rentenangaben).insert(RentenangabenCompanion.insert(
@@ -645,6 +800,8 @@ void main() {
             .overrideWithValue(GehaltenesNebenkostenRepository(u.db, name, frei)),
       'Erklärungen': (frei) => steuererklaerungenRepositoryProvider
           .overrideWithValue(GehaltenesErklaerungenRepository(u.db, frei)),
+      'Vorauszahlungen': (frei) => vorauszahlungenProvider.overrideWith(
+          (ref) => zurueckgehalten(u.db.select(u.db.steuervorauszahlungen).watch(), frei)),
       'erledigte Termine': (frei) => erledigteTermineProvider
           .overrideWith((ref) => zurueckgehalten(u.db.select(u.db.erledigteTermine).watch(), frei)),
       'Archivjahre': (frei) => archivjahreProvider
@@ -678,6 +835,8 @@ void main() {
           archivjahreProvider.overrideWith((ref) => Stream.error(StateError('nicht lesbar'))),
       'einmalige Posten': () =>
           abrechnungenProvider.overrideWith((ref) => Stream.error(StateError('nicht lesbar'))),
+      'Vorauszahlungen': () =>
+          vorauszahlungenProvider.overrideWith((ref) => Stream.error(StateError('nicht lesbar'))),
       'Intervalle': () =>
           intervalleProvider.overrideWith((ref) => Stream.error(StateError('nicht lesbar'))),
       'Einnahmen': () => postenzeilenProvider(Postenart.einnahme)
@@ -778,6 +937,8 @@ void main() {
             .overrideWithValue(_WechselndesNebenkostenRepository(u.db, name, frei)),
       'Erklärungen': (frei) => steuererklaerungenProvider.overrideWith(
           (ref) => zurueckgehalten(u.db.select(u.db.steuererklaerungen).watch(), frei())),
+      'Vorauszahlungen': (frei) => vorauszahlungenProvider.overrideWith(
+          (ref) => zurueckgehalten(u.db.select(u.db.steuervorauszahlungen).watch(), frei())),
       'Personen': (frei) => personenProvider
           .overrideWith((ref) => zurueckgehalten(u.db.select(u.db.personen).watch(), frei())),
       'Einstellungen': (frei) => einstellungenProvider
@@ -879,6 +1040,10 @@ void main() {
                 .overrideWithValue(GehaltenesNebenkostenRepository(u.db, name, frei)),
           ]));
     }
+    test('Vorauszahlungen', () => pruefe((frei) => [
+          vorauszahlungenProvider.overrideWith(
+              (ref) => zurueckgehalten(u.db.select(u.db.steuervorauszahlungen).watch(), frei)),
+        ]));
     test('Personen', () => pruefe((frei) => [
           personenProvider.overrideWith(
               (ref) => zurueckgehalten(u.db.select(u.db.personen).watch(), frei)),

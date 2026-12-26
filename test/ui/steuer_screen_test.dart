@@ -2,21 +2,29 @@ import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:finanzplanung/app/anbieter.dart' show einstellungenProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart' show buchungstypAusgabe;
 import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/data/steuer_repository.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart' show zahlungsartVertrag;
+import 'package:finanzplanung/domain/ausgabe/tabellenausgabe.dart';
 import 'package:finanzplanung/domain/steuer/abgabe.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart' show Steuerform, summeAufCent;
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
 import 'package:finanzplanung/domain/steuer/erklaerungsschaetzung.dart';
+import 'package:finanzplanung/domain/steuer/vorauszahlungen.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
+import 'package:finanzplanung/ui/steuer/belegausgabe.dart';
 import 'package:finanzplanung/ui/steuer/erklaerungskarte.dart';
 import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/steuer_dialoge.dart';
 import 'package:finanzplanung/ui/steuer/steuer_screen.dart';
+import 'package:finanzplanung/ui/steuer/vorauszahlungskarte.dart';
 import 'package:finanzplanung/ui/termine/titelhinweis.dart';
 import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
+import 'package:finanzplanung/ui/widgets/listenausgabe.dart';
 import 'package:finanzplanung/ui/widgets/personentabelle.dart';
 import 'package:finanzplanung/ui/widgets/planjahrfehler.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
@@ -24,10 +32,11 @@ import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
 import 'package:finanzplanung/ui/widgets/wertetabelle.dart';
 import 'package:finanzplanung/ui/widgets/zeitraumwahl.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, Uint8List;
 import 'package:finanzplanung/data/seed/parameter_seed.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/ui/einstellungen/einstellungen_anbieter.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -68,6 +77,9 @@ Hinweisband _hinweis(WidgetTester tester) =>
 
 Finder _inKarte(String text) =>
     find.descendant(of: find.byType(Erklaerungskarte), matching: find.text(text));
+
+/// Die Kategorie, an der ein Beleg über gezahlte Kirchensteuer zu erkennen ist.
+const _kirchensteuerbeleg = 'Kirchensteuer (zusätzlich gezahlt)';
 
 const _hauptband = 'Maßgeblich ist dein Steuerbescheid.';
 final _nebeneinkuenfte = 'Abgabe bis 02.08.2027 · Pflichtabgabe: '
@@ -1910,7 +1922,9 @@ void main() {
     const herkunft = 'aus der Nebenkostenabrechnung festgehalten · Hausmeister';
     expect(find.text(herkunft), findsOneWidget);
     // In der Spalte endet sie mit „…“; ganz steht sie unter dem Mauszeiger.
-    expect(find.byTooltip(herkunft), findsOneWidget);
+    expect(tooltipMit(herkunft), findsOneWidget);
+    // Vorgelesen wird sie schon ganz, nicht noch einmal als Tooltip.
+    expect(vorgeleseneTooltips(tester), isNot(contains(contains(herkunft))));
 
     await tester.enterText(find.byType(TextField), 'nebenkostenabrechnung');
     await tester.pumpAndSettle();
@@ -1946,6 +1960,976 @@ void main() {
       'aus der Nebenkostenabrechnung festgehalten',
       'aus der Nebenkostenabrechnung festgehalten · Hausmeister',
     ]));
+
+    // Neben einer anderen Herkunft sagt dieselbe Notiz etwas Eigenes.
+    await u.db.into(u.db.buchungen).insert(BuchungenCompanion.insert(
+          datum: tag(2026, 4, 1),
+          beschreibung: 'Hausverwaltung',
+          kategorie: 'Wohnen',
+          typ: buchungstypAusgabe,
+          betrag: 10,
+        ));
+    final quelle = Buchungsquelle(await u.db.select(u.db.buchungen).getSingle());
+    final vonHand = Steuerbeleg(
+      datum: tag(2026, 4, 1),
+      beschreibung: 'Beleg',
+      kategorie: 'Handwerkerleistungen (Arbeitskosten)',
+      person: p1,
+      betrag: 10,
+      notiz: 'aus der Nebenkostenabrechnung',
+    );
+    expect(
+      belegzeile(vonHand, quelle: quelle),
+      'aus dem Haushaltsbuch · aus der Nebenkostenabrechnung',
+    );
+  });
+
+  // ---- Vorauszahlungen ----
+
+  group('Vorauszahlungen', () {
+    /// Die Übersicht 2027 zu diesem Datenstand, ohne die Oberfläche.
+    Future<Steueruebersicht> lage(
+      Future<void> Function(Steuerumgebung u) daten, {
+      DateTime? stichtag,
+    }) async {
+      final u = Steuerumgebung();
+      addTearDown(u.schliesse);
+      await u.vorbereiten();
+      await u.namen();
+      await daten(u);
+      u.starte(stichtag: stichtag ?? tag(2027, 7, 1));
+      return u.wert(steueruebersichtFuerProvider(2027));
+    }
+
+    Future<List<Steuerhinweis>> baender(
+      Future<void> Function(Steuerumgebung u) daten, {
+      DateTime? stichtag,
+    }) async =>
+        steuerhinweise(await lage(daten, stichtag: stichtag));
+
+    /// Zwei bezahlte und zwei offene Raten zu je 275,00 €.
+    Future<void> vierRaten(Steuerumgebung u, {Belegperson wer = p1}) async {
+      for (final monat in [3, 6, 9, 12]) {
+        final faellig = tag(2027, monat, 10);
+        await u.rate(faellig, wer: wer, bezahltAm: monat < 7 ? faellig : null);
+      }
+    }
+
+    Future<void> allein(Steuerumgebung u) async {
+      await u.einstellungForm(Steuerform.allein);
+      await u.lohn(2027, p1);
+    }
+
+    const lohnabzug = 'Bereits gezahlt (Lohnsteuer, Soli, Kirchensteuer)';
+
+    testWidgets('Tabelle und Kennzahl nennen Gezahltes und Geplantes', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2027, 7, 1),
+        jahr: 2027,
+        daten: (u) async {
+          await allein(u);
+          await vierRaten(u);
+        },
+      );
+      final zeilen = m.tabelle('Steuerberechnung').$2;
+      expect(zeilen[lohnabzug]!.take(2), [euro(6000), euro(6000)]);
+      expect(
+        zeilen['Vorauszahlungen'],
+        [euro(1100), euro(1100), 'davon ${euro(550)} geplant'],
+      );
+      expect(zeilen['Gezahlt und geplant gesamt'], [euro(7100), euro(7100), '']);
+      expect(zeilen, isNot(contains('Bereits gezahlt gesamt')));
+      expect(m.kennzahl(2).zusatz, 'gezahlt ${euro(6550)}, geplant ${euro(550)}');
+      // Beide Zeilen stehen gleich unter dem Lohnabzug, die Summe hervorgehoben.
+      final positionen = zeilen.keys.toList();
+      expect(positionen.sublist(positionen.indexOf(lohnabzug)).take(4), [
+        lohnabzug,
+        'Vorauszahlungen',
+        'Gezahlt und geplant gesamt',
+        'Ergebnis Einkommensteuer',
+      ]);
+      final tabelle = tester
+          .widgetList<Personentabelle>(find.byType(Personentabelle))
+          .firstWhere((t) => t.zeilen.any((z) => z.position == 'Vorauszahlungen'));
+      expect(
+        [
+          for (final z in tabelle.zeilen)
+            if (z.summe) z.position,
+        ],
+        contains('Gezahlt und geplant gesamt'),
+      );
+
+      // Ist alles bezahlt, fällt „geplant“ überall weg.
+      await m.lies(() => m.db
+          .update(m.db.steuervorauszahlungen)
+          .write(SteuervorauszahlungenCompanion(bezahltAm: Value(tag(2027, 6, 30)))));
+      await tester.pumpAndSettle();
+      final danach = m.tabelle('Steuerberechnung').$2;
+      expect(danach['Vorauszahlungen']!.last, 'als bezahlt eingetragen');
+      expect(danach['Bereits gezahlt gesamt'], [euro(7100), euro(7100), '']);
+      expect(danach, isNot(contains('Gezahlt und geplant gesamt')));
+      expect(m.kennzahl(2).zusatz, 'bereits gezahlt ${euro(7100)}');
+    });
+
+    testWidgets('ohne Raten kommt keine Zeile und kein Band dazu', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(stichtag: tag(2027, 7, 1), jahr: 2027, daten: allein);
+      final zeilen = m.tabelle('Steuerberechnung').$2;
+      expect(zeilen, isNot(contains('Vorauszahlungen')));
+      expect(zeilen, isNot(contains('Bereits gezahlt gesamt')));
+      expect(m.kennzahl(2).zusatz, 'bereits gezahlt ${euro(6000)}');
+      expect(m.baender(), hasLength(1));
+      await m.bereich('Abzüge');
+      expect(m.tabelle('Weitere Sonderausgaben').$2['Gezahlte Kirchensteuer']!.last, '');
+    });
+
+    testWidgets('zwei Erklärungen: jede Spalte trägt ihren Anteil', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2027, 7, 1),
+        jahr: 2027,
+        daten: (u) async {
+          await u.einstellungForm(Steuerform.einzeln);
+          await u.lohn(2027, p1);
+          await u.lohn(2027, p2, brutto: 30000, steuer: 2000);
+          await vierRaten(u, wer: gemeinsam);
+          await u.rate(tag(2027, 6, 10), wer: p2, bezahltAm: tag(2027, 6, 8));
+        },
+      );
+      final s = uebersicht(m).schaetzung;
+      final [e1, e2] = s.erklaerungen;
+      final zeilen = m.tabelle('Steuerberechnung').$2;
+      expect(e2.vorauszahlungen.summe, greaterThanOrEqualTo(275));
+      expect(zeilen['Vorauszahlungen'], [
+        euro(e1.vorauszahlungen.summe),
+        euro(e2.vorauszahlungen.summe),
+        euro(1375),
+        'davon ${euro(550)} geplant',
+      ]);
+      expect(zeilen['Gezahlt und geplant gesamt'], [
+        euro(e1.bereitsGezahlt),
+        euro(e2.bereitsGezahlt),
+        euro(9375),
+        '',
+      ]);
+    });
+
+    testWidgets('eine nicht zählende Erklärung bekommt keine Vorauszahlungen', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2027, 7, 1),
+        jahr: 2027,
+        daten: (u) async {
+          await u.einstellungForm(Steuerform.einzeln);
+          await u.lohn(2027, p1);
+          await u.person(p2, const PersonenCompanion(status: Value('Rentner')));
+          await u.rate(tag(2027, 3, 10), wer: gemeinsam, bezahltAm: tag(2027, 3, 9));
+        },
+      );
+      final s = uebersicht(m).schaetzung;
+      final eigene = euro(s.zaehlende.single.vorauszahlungen.summe);
+      expect(
+        m.tabelle('Steuerberechnung').$2['Vorauszahlungen'],
+        [eigene, euro(0), eigene, 'als bezahlt eingetragen'],
+      );
+    });
+
+    testWidgets('Kirchensteuer aus Raten steht im Hinweis', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2027, 7, 1),
+        jahr: 2027,
+        daten: (u) async {
+          await allein(u);
+          await vierRaten(u);
+        },
+      );
+      String hinweis() =>
+          m.tabelle('Weitere Sonderausgaben').$2['Gezahlte Kirchensteuer']!.last;
+      await m.bereich('Abzüge');
+      expect(
+        hinweis(),
+        'davon ${euro(80)} aus Vorauszahlungen, ${euro(40)} noch nicht gezahlt – eine Annahme '
+        'der App',
+      );
+      await m.lies(() => (m.db.delete(m.db.steuervorauszahlungen)
+            ..where((r) => r.bezahltAm.isNull()))
+          .go());
+      await tester.pumpAndSettle();
+      expect(hinweis(), 'davon ${euro(40)} aus Vorauszahlungen');
+    });
+
+    test('offene Raten nach dem Jahresende', () async {
+      Future<Steuerhinweis> band(List<int> monate) async => (await baender(
+            (u) async {
+              await allein(u);
+              for (final monat in monate) {
+                await u.rate(tag(2027, monat, 10));
+              }
+            },
+            stichtag: tag(2028, 2, 15),
+          ))
+              .last;
+      expect(await band([9, 12]), (
+        typ: StatusTyp.warnung,
+        text: '2 Raten für 2027 (${euro(550)}) sind nicht als bezahlt eingetragen und zählen '
+            'nicht mit. Hast du sie gezahlt, trag den Tag ein.',
+        ziel: null,
+      ));
+      expect(await band([12]), (
+        typ: StatusTyp.warnung,
+        text: '1 Rate für 2027 (${euro(275)}) ist nicht als bezahlt eingetragen und zählt '
+            'nicht mit. Hast du sie gezahlt, trag den Tag ein.',
+        ziel: null,
+      ));
+    });
+
+    test('mit einem beschädigten Betrag nennt das Band keine Summe', () async {
+      final alle = await baender(
+        (u) async {
+          await allein(u);
+          await u.rate(tag(2027, 9, 10));
+          await u.rate(tag(2027, 12, 10), einkommensteuer: double.infinity);
+        },
+        stichtag: tag(2028, 2, 15),
+      );
+      expect(
+        alle.last.text,
+        '2 Raten für 2027 sind nicht als bezahlt eingetragen und zählen nicht mit. Hast du '
+        'sie gezahlt, trag den Tag ein.',
+      );
+    });
+
+    test('Raten, die nicht zum Haushalt passen', () async {
+      Future<List<Steuerhinweis>> alle(Steuerform form, Belegperson wer, int anzahl) =>
+          baender((u) async {
+            await u.einstellungForm(form);
+            await u.lohn(2027, p1);
+            if (form == Steuerform.unverheiratet) await u.lohn(2027, p2);
+            for (final monat in [3, 6, 9, 12].take(anzahl)) {
+              await u.rate(tag(2027, monat, 10), wer: wer);
+            }
+          });
+      for (final (form, wer, anzahl, text) in [
+        (
+          Steuerform.unverheiratet,
+          gemeinsam,
+          1,
+          'Für 2027 ist eine gemeinsame Vorauszahlung eingetragen, zu der die Angaben unter '
+              'Haushalt nicht passen. Sie zählt nicht mit.',
+        ),
+        (
+          Steuerform.unverheiratet,
+          gemeinsam,
+          4,
+          'Für 2027 sind 4 gemeinsame Vorauszahlungen eingetragen, zu denen die Angaben unter '
+              'Haushalt nicht passen. Sie zählen nicht mit.',
+        ),
+        (
+          Steuerform.allein,
+          p2,
+          1,
+          'Für 2027 ist eine Vorauszahlung von Petra eingetragen, zu der die Angaben unter '
+              'Haushalt nicht passen. Sie zählt nicht mit.',
+        ),
+        (
+          Steuerform.allein,
+          p2,
+          4,
+          'Für 2027 sind 4 Vorauszahlungen von Petra eingetragen, zu denen die Angaben unter '
+              'Haushalt nicht passen. Sie zählen nicht mit.',
+        ),
+      ]) {
+        // Nur dieses eine Band – nichts zusätzlich über Angaben von Petra, die
+        // nicht zählen, und nichts über geplante Raten.
+        expect(
+          (await alle(form, wer, anzahl)).skip(1),
+          [(typ: StatusTyp.warnung, text: text, ziel: Hinweisziel.haushalt)],
+          reason: '$form, $anzahl',
+        );
+      }
+    });
+
+    test('passt nicht, geplant und vielleicht doppelt, in dieser Reihenfolge', () async {
+      final alle = await baender((u) async {
+        await allein(u);
+        await vierRaten(u);
+        await u.rate(tag(2027, 3, 10), wer: p2);
+        await u.beleg(tag(2027, 4, 1), 60, wer: p1, kategorie: _kirchensteuerbeleg);
+      });
+      expect(alle.skip(1), [
+        (
+          typ: StatusTyp.warnung,
+          text: 'Für 2027 ist eine Vorauszahlung von Petra eingetragen, zu der die Angaben '
+              'unter Haushalt nicht passen. Sie zählt nicht mit.',
+          ziel: Hinweisziel.haushalt,
+        ),
+        (
+          typ: StatusTyp.neutral,
+          text: 'Noch nicht gezahlte Raten sind in der Schätzung als geplant enthalten '
+              '(${euro(550)}). Angerechnet wird am Ende nur, was du wirklich gezahlt hast.',
+          ziel: null,
+        ),
+        (
+          typ: StatusTyp.info,
+          text: 'Es gibt auch einen Beleg „Kirchensteuer (zusätzlich gezahlt)“. Prüf, ob er '
+              'dieselbe Zahlung meint.',
+          ziel: Hinweisziel.kirchensteuerbelege,
+        ),
+      ]);
+    });
+
+    test('nach dem Jahresende stehen offene Raten vor denen, die nicht passen', () async {
+      final alle = await baender(
+        (u) async {
+          await allein(u);
+          await u.rate(tag(2027, 6, 10), bezahltAm: tag(2027, 6, 9));
+          await u.rate(tag(2027, 9, 10));
+          await u.rate(tag(2027, 9, 10), wer: p2);
+          await u.beleg(tag(2027, 4, 1), 60, wer: p1, kategorie: _kirchensteuerbeleg);
+        },
+        stichtag: tag(2028, 2, 15),
+      );
+      expect(alle.skip(1), [
+        (
+          typ: StatusTyp.warnung,
+          text: '1 Rate für 2027 (${euro(275)}) ist nicht als bezahlt eingetragen und zählt '
+              'nicht mit. Hast du sie gezahlt, trag den Tag ein.',
+          ziel: null,
+        ),
+        (
+          typ: StatusTyp.warnung,
+          text: 'Für 2027 ist eine Vorauszahlung von Petra eingetragen, zu der die Angaben '
+              'unter Haushalt nicht passen. Sie zählt nicht mit.',
+          ziel: Hinweisziel.haushalt,
+        ),
+        (
+          typ: StatusTyp.info,
+          text: 'Es gibt auch einen Beleg „Kirchensteuer (zusätzlich gezahlt)“. Prüf, ob er '
+              'dieselbe Zahlung meint.',
+          ziel: Hinweisziel.kirchensteuerbelege,
+        ),
+      ]);
+    });
+
+    test('vielleicht doppelt ist es nur mit Kirchensteuer aus Beleg und Rate', () async {
+      Future<bool> doppelt({
+        double kirchensteuer = 20,
+        String kategorie = _kirchensteuerbeleg,
+        double erstattet = 0,
+      }) async =>
+          (await baender((u) async {
+            await allein(u);
+            await u.rate(
+              tag(2027, 3, 10),
+              kirchensteuer: kirchensteuer,
+              bezahltAm: tag(2027, 3, 9),
+            );
+            final id = await u.beleg(tag(2027, 4, 1), 60, wer: p1, kategorie: kategorie);
+            await (u.db.update(u.db.steuerbelege)..where((b) => b.id.equals(id)))
+                .write(SteuerbelegeCompanion(erstattung: Value(erstattet)));
+          }))
+              .any((h) => h.ziel == Hinweisziel.kirchensteuerbelege);
+      expect(await doppelt(), isTrue);
+      expect(await doppelt(kirchensteuer: 0), isFalse);
+      expect(await doppelt(kategorie: 'Krankheitskosten'), isFalse);
+      // Ganz erstattet, zählt der Beleg nicht mit.
+      expect(await doppelt(erstattet: 60), isFalse);
+    });
+
+    /// Markus mit Lohn, Petra ohne eigene Angaben, und was gemeinsam ist.
+    Future<Steueruebersicht> verfallend({
+      bool belege = false,
+      bool kapital = false,
+      bool raten = false,
+      int offeneEigene = 0,
+      bool lohnErwartet = false,
+    }) =>
+        lage(
+          (u) async {
+            await u.einstellungForm(Steuerform.einzeln);
+            await u.lohn(2027, p1);
+            if (lohnErwartet) {
+              await u.lohn(2026, p2);
+            } else {
+              await u.person(p2, const PersonenCompanion(status: Value('Rentner')));
+            }
+            if (belege) await u.beleg(tag(2027, 4, 1), 1200);
+            if (kapital) {
+              await u.db.into(u.db.steuerjahre).insert(SteuerjahreCompanion.insert(
+                    steuerjahr: const Value(2027),
+                    kapitalertraege: const Value(1500),
+                    kapitalertragsteuer: const Value(50),
+                  ));
+            }
+            if (raten) {
+              await u.rate(
+                tag(2027, 3, 10),
+                wer: gemeinsam,
+                einkommensteuer: 6000,
+                soli: 0,
+                kirchensteuer: 0,
+                bezahltAm: tag(2027, 3, 9),
+              );
+            }
+            for (final monat in [6, 9].take(offeneEigene)) {
+              await u.rate(tag(2027, monat, 10), wer: p2);
+            }
+          },
+          // Eigene offene Raten zählen erst ab dem 1. Januar nicht mehr mit.
+          stichtag: tag(2028, 1, 1),
+        );
+
+    Steuerhinweis verfallsband(Steueruebersicht u) =>
+        steuerhinweise(u).singleWhere((h) => h.text.startsWith('Für Petra'));
+
+    const nichts = 'Für Petra ist nichts Eigenes eingetragen.';
+    final belegsatz = 'Darum zählt die Hälfte der gemeinsamen Belege (${euro(600)}) nicht mit. '
+        'Hat Markus sie allein bezahlt, ordne die Belege Markus zu.';
+    final kapital = 'die Hälfte der Kapitalerträge (${euro(750)}, einbehalten ${euro(25)})';
+
+    /// Der Anteil an den Raten; er richtet sich nach dem, was jede Person schuldet.
+    String anteil(Steueruebersicht u) {
+      final betrag = u.schaetzung.verfallend!.vorauszahlungen;
+      expect(betrag, greaterThan(0));
+      return 'der Anteil an den gemeinsamen Vorauszahlungen (${euro(betrag)})';
+    }
+
+    test('es verfallen nur Belege', () async {
+      expect(verfallsband(await verfallend(belege: true)), (
+        typ: StatusTyp.warnung,
+        text: '$nichts $belegsatz',
+        ziel: Hinweisziel.belege,
+      ));
+    });
+
+    test('es verfallen nur Kapitalerträge', () async {
+      expect(verfallsband(await verfallend(kapital: true)), (
+        typ: StatusTyp.warnung,
+        text: '$nichts Darum zählt $kapital nicht mit.',
+        ziel: Hinweisziel.haushalt,
+      ));
+    });
+
+    test('es verfallen nur Vorauszahlungen', () async {
+      final u = await verfallend(raten: true);
+      expect(verfallsband(u), (
+        typ: StatusTyp.warnung,
+        text: '$nichts Darum zählt ${anteil(u)} nicht mit.',
+        ziel: Hinweisziel.haushalt,
+      ));
+    });
+
+    test('es verfallen Belege und Vorauszahlungen', () async {
+      final u = await verfallend(belege: true, raten: true);
+      expect(verfallsband(u), (
+        typ: StatusTyp.warnung,
+        text: '$nichts $belegsatz Auch ${anteil(u)} zählt nicht mit.',
+        ziel: Hinweisziel.belege,
+      ));
+    });
+
+    test('es verfallen Kapitalerträge und Vorauszahlungen', () async {
+      final u = await verfallend(kapital: true, raten: true);
+      expect(verfallsband(u), (
+        typ: StatusTyp.warnung,
+        text: '$nichts Darum zählt $kapital nicht mit. Auch ${anteil(u)} zählt nicht mit.',
+        ziel: Hinweisziel.haushalt,
+      ));
+    });
+
+    test('es verfallen Belege, Kapitalerträge und Vorauszahlungen', () async {
+      final u = await verfallend(belege: true, kapital: true, raten: true);
+      expect(verfallsband(u), (
+        typ: StatusTyp.warnung,
+        text: '$nichts $belegsatz Auch $kapital fehlt; eigene Beträge trägst du unter '
+            '„Haushalt ändern“ ein. Auch ${anteil(u)} zählt nicht mit.',
+        ziel: Hinweisziel.belege,
+      ));
+    });
+
+    test('eigene offene Raten sind der Grund, dass nichts Eigenes zählt', () async {
+      for (final (anzahl, grund) in [
+        (1, 'Eine eigene Rate ist nicht als bezahlt eingetragen.'),
+        (2, '2 eigene Raten sind nicht als bezahlt eingetragen.'),
+      ]) {
+        final u = await verfallend(raten: true, offeneEigene: anzahl);
+        expect(verfallsband(u), (
+          typ: StatusTyp.warnung,
+          text: 'Für Petra zählt noch nichts Eigenes: $grund Darum zählt ${anteil(u)} nicht '
+              'mit.',
+          ziel: null,
+        ));
+      }
+      // Eigene Kapitalerträge trägt man im Haushalt ein; der Knopf bleibt.
+      expect(verfallsband(await verfallend(kapital: true, offeneEigene: 1)), (
+        typ: StatusTyp.warnung,
+        text: 'Für Petra zählt noch nichts Eigenes: Eine eigene Rate ist nicht als bezahlt '
+            'eingetragen. Darum zählt $kapital nicht mit.',
+        ziel: Hinweisziel.haushalt,
+      ));
+      // Neben Belegen bleibt deren Knopf.
+      expect(
+        verfallsband(await verfallend(belege: true, raten: true, offeneEigene: 1)).ziel,
+        Hinweisziel.belege,
+      );
+    });
+
+    test('fehlt der Lohn, heißt es mit Raten „der Anteil“ statt „die Hälfte“', () async {
+      String text(String teil) => 'Für Petra fehlt der Arbeitslohn 2027. Bis dahin zählt $teil '
+          'von Petra an den gemeinsamen Beträgen nicht mit.';
+      expect(
+        verfallsband(await verfallend(belege: true, lohnErwartet: true)).text,
+        text('die Hälfte'),
+      );
+      expect(
+        verfallsband(await verfallend(belege: true, raten: true, lohnErwartet: true)),
+        (typ: StatusTyp.info, text: text('der Anteil'), ziel: Hinweisziel.lohnPerson2),
+      );
+    });
+
+    test('offene Raten anderer Jahre: Zahl, Betrag und das älteste Jahr', () {
+      var id = 0;
+      Vorauszahlungslage rate(
+        int jahr, {
+        double einkommensteuer = 275,
+        DateTime? bezahltAm,
+        Belegperson wer = p1,
+      }) =>
+          Vorauszahlungslage(
+            rate: Vorauszahlung(
+              id: ++id,
+              steuerjahr: jahr,
+              person: wer,
+              faelligAm: tag(jahr, 12, 10),
+              betraege: (einkommensteuer: einkommensteuer, soli: 0, kirchensteuer: 0),
+              bezahltAm: bezahltAm,
+            ),
+          );
+      ({int jahr, String text})? band(List<Vorauszahlungslage> lagen, {int angezeigt = 2028}) =>
+          offeneRatenAndererJahre(lagen, angezeigt: angezeigt, stichtag: tag(2028, 2, 15));
+
+      expect(band([]), isNull);
+      expect(band([rate(2027)]), (
+        jahr: 2027,
+        text: 'Für 2027 ist noch 1 Rate (${euro(275)}) nicht als bezahlt eingetragen. Sie zählt '
+            'dort nicht mit.',
+      ));
+      expect(band([rate(2027), rate(2027, wer: p2)]), (
+        jahr: 2027,
+        text: 'Für 2027 sind noch 2 Raten (${euro(550)}) nicht als bezahlt eingetragen. Sie '
+            'zählen dort nicht mit.',
+      ));
+      expect(band([rate(2027), rate(2027), rate(2026)]), (
+        jahr: 2026,
+        text: 'Für 2026 und 2027 sind noch 3 Raten (${euro(825)}) nicht als bezahlt '
+            'eingetragen. Sie zählen dort nicht mit.',
+      ));
+      // Bezahltes, Leeres, das laufende und das gewählte Jahr zählen nicht dazu.
+      expect(
+        band([
+          rate(2027, bezahltAm: tag(2027, 12, 9)),
+          rate(2027, einkommensteuer: 0),
+          rate(2028),
+          rate(2029),
+        ], angezeigt: 2025),
+        isNull,
+      );
+      expect(band([rate(2027)], angezeigt: 2027), isNull);
+      // Am 31.12. läuft das Steuerjahr noch.
+      expect(
+        offeneRatenAndererJahre([rate(2027)], angezeigt: 2028, stichtag: tag(2027, 12, 31)),
+        isNull,
+      );
+      expect(
+        band([rate(2027), rate(2027, einkommensteuer: double.nan)])!.text,
+        'Für 2027 sind noch 2 Raten nicht als bezahlt eingetragen. Sie zählen dort nicht mit.',
+      );
+    });
+
+    testWidgets('der Knopf am letzten Band wechselt ins älteste Jahr', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2028, 2, 15),
+        jahr: 2028,
+        daten: (u) async {
+          await u.einstellungForm(Steuerform.allein);
+          await u.lohn(2028, p1);
+          await u.rate(tag(2026, 12, 10));
+          await u.rate(tag(2027, 12, 10));
+          await u.rate(tag(2028, 3, 10));
+        },
+      );
+      expect(m.baender().last, (
+        StatusTyp.warnung,
+        'Für 2026 und 2027 sind noch 2 Raten (${euro(550)}) nicht als bezahlt eingetragen. Sie '
+            'zählen dort nicht mit.',
+        'Zu 2026',
+      ));
+      await m.tippe(find.text('Zu 2026'));
+      expect(find.text('Steuer 2026'), findsOneWidget);
+      // Dort meldet das eigene Band die Rate 2026, das letzte nur noch 2027.
+      expect(
+        [for (final (_, text, _) in m.baender()) text],
+        contains(startsWith('1 Rate für 2026 (${euro(275)}) ist nicht als bezahlt')),
+      );
+      expect(m.baender().last.$3, 'Zu 2027');
+      await m.tippe(find.text('Zu 2027'));
+      expect(find.text('Steuer 2027'), findsOneWidget);
+      expect(m.baender().last.$3, 'Zu 2026');
+    });
+
+    testWidgets('„Zu den Belegen“ zeigt den Kirchensteuerbeleg, wem er auch gehört',
+        (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2027, 7, 1),
+        jahr: 2027,
+        daten: (u) async {
+          await allein(u);
+          await u.rate(tag(2027, 3, 10), bezahltAm: tag(2027, 3, 9));
+          await u.beleg(tag(2027, 4, 1), 60, wer: p1, kategorie: _kirchensteuerbeleg);
+          await u.beleg(tag(2027, 4, 2), 70);
+        },
+      );
+      // Ein alter Filter verdeckte ihn sonst.
+      await m.bereich('Belege');
+      await m.tippe(m.chip('Gemeinsam'));
+      await m.tippe(m.chip('Ohne Nachweis'));
+      await m.bereich('Übersicht');
+      await m.tippe(find.descendant(
+        of: find.byType(Hinweisband),
+        matching: find.text('Zu den Belegen'),
+      ));
+      expect(tester.widget<AuswahlChip>(m.chip('Belege')).ausgewaehlt, isTrue);
+      expect(tester.widget<AuswahlChip>(m.chip('Alle')).ausgewaehlt, isTrue);
+      expect(tester.widget<AuswahlChip>(m.chip('Ohne Nachweis')).ausgewaehlt, isFalse);
+      expect(find.textContaining('1 von 2 Belegen'), findsOneWidget);
+      expect(find.text(_kirchensteuerbeleg), findsOneWidget);
+    });
+
+    testWidgets('die Karte steht zwischen „Steuererklärung“ und den Bändern', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(stichtag: tag(2027, 7, 1), jahr: 2027, daten: allein);
+      final karte = tester.widget<Vorauszahlungskarte>(find.byType(Vorauszahlungskarte));
+      expect((karte.steuerjahr, karte.namen), (2027, ('Markus', 'Petra')));
+      final oben = tester.getTopLeft(find.byType(Vorauszahlungskarte)).dy;
+      expect(oben, greaterThan(tester.getBottomLeft(find.byType(Erklaerungskarte)).dy));
+      expect(oben, lessThan(tester.getTopLeft(find.byType(Hinweisband).first).dy));
+    });
+  });
+
+  // ---- Herkunft und Ausgabe der Belege ----
+
+  group('Herkunft und Ausgabe', () {
+    /// Einer aus dem Haushaltsbuch, einer aus einer Vertragszahlung und einer
+    /// von Hand.
+    Future<void> dreiBelege(Steuerumgebung u) async {
+      await u.einstellungForm(Steuerform.zusammen);
+      await u.lohn(2026, p1);
+      final db = u.db;
+      final buchung = await db.into(db.buchungen).insert(BuchungenCompanion.insert(
+            datum: tag(2026, 3, 12),
+            beschreibung: 'Malerarbeiten Flur',
+            kategorie: 'Wohnen',
+            typ: buchungstypAusgabe,
+            betrag: 480,
+          ));
+      final zahlung = await db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+            datum: tag(2026, 4, 1),
+            zahlungsart: zahlungsartVertrag,
+            zuordnung: 'Hausreinigung',
+            betrag: 85,
+          ));
+      Future<void> setze(int id, SteuerbelegeCompanion daten) =>
+          (db.update(db.steuerbelege)..where((b) => b.id.equals(id))).write(daten);
+      await setze(
+        await u.beleg(tag(2026, 3, 12), 480),
+        SteuerbelegeCompanion(
+          beschreibung: const Value('Malerarbeiten Flur'),
+          herkunft: const Value(belegherkunftBuchung),
+          buchungId: Value(buchung),
+          notiz: const Value('Rechnung im Ordner'),
+        ),
+      );
+      await setze(
+        await u.beleg(tag(2026, 4, 1), 85),
+        SteuerbelegeCompanion(
+          beschreibung: const Value('Hausreinigung'),
+          herkunft: const Value(belegherkunftZahlung),
+          zahlungId: Value(zahlung),
+        ),
+      );
+      await u.beleg(tag(2026, 5, 1), 60, wer: p1);
+    }
+
+    const ausBuchung = 'aus dem Haushaltsbuch · Rechnung im Ordner';
+    const ausZahlung = 'aus einer Vertragszahlung';
+
+    Listenausgabe ausgabe(WidgetTester tester) =>
+        tester.widget<Listenausgabe>(find.byType(Listenausgabe));
+
+    testWidgets('die Herkunft steht in der Liste und lässt sich suchen', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(stichtag: tag(2026, 12, 3), daten: dreiBelege);
+      await m.bereich('Belege');
+      expect(find.text(ausBuchung), findsOneWidget);
+      expect(find.text(ausZahlung), findsOneWidget);
+      expect(tooltipMit(ausBuchung), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'vertragszahlung');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1 von 3 Belegen'), findsOneWidget);
+      expect(find.text(ausZahlung), findsOneWidget);
+
+      // Ohne die Buchung bleibt nur die Notiz.
+      await tester.enterText(find.byType(TextField), '');
+      await m.lies(() => m.db.delete(m.db.buchungen).go());
+      await tester.pumpAndSettle();
+      expect(find.text(ausBuchung), findsNothing);
+      expect(find.text('Rechnung im Ordner'), findsOneWidget);
+    });
+
+    testWidgets('der Dialog zum Bearbeiten kennt die Quelle', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(stichtag: tag(2026, 12, 3), daten: dreiBelege);
+      await m.bereich('Belege');
+      Future<Belegquelle?> quelle(Finder zeile) async {
+        await m.tippe(zeile);
+        final dialog = tester.widget<BelegDialog>(find.byType(BelegDialog));
+        await m.tippe(find.text('Abbrechen'));
+        return dialog.quelle;
+      }
+
+      expect(await quelle(find.text('Malerarbeiten Flur')), isA<Buchungsquelle>());
+      expect(await quelle(find.text('Hausreinigung')), isA<Zahlungsquelle>());
+      // Der erste „Beleg“ ist der Kopf der Spalte.
+      expect(await quelle(find.text('Beleg').last), isNull);
+    });
+
+    testWidgets('Tooltips, Name und Satz gelten allen Belegen, auch bei einem Filter',
+        (tester) async {
+      Uint8List? gespeichert;
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2026, 12, 3),
+        daten: dreiBelege,
+        dazu: [
+          ausgabeordnerProvider.overrideWithValue(() async => null),
+          speicherdialogProvider.overrideWithValue(({
+            required dateiname,
+            required inhalt,
+            required titel,
+            startordner,
+          }) async {
+            gespeichert = inhalt;
+            return Uri.parse('file:///$dateiname');
+          }),
+        ],
+      );
+      await m.bereich('Belege');
+      final a = ausgabe(tester);
+      expect((a.dateiname, a.dialogtitel, a.was), (
+        'Steuerbelege 2026.csv',
+        'Steuerbelege speichern',
+        (eine: 'Beleg', mehrere: 'Belege'),
+      ));
+      expect(
+        a.csvTooltip,
+        'Alle 3 Belege für 2026, auch wenn ein Filter gesetzt ist. Die Datei ist nicht '
+        'verschlüsselt.',
+      );
+      expect(
+        a.kopierenTooltip,
+        'Alle 3 Belege für 2026 in die Zwischenablage, auch wenn ein Filter gesetzt ist.',
+      );
+      const satz = '„Als CSV speichern“ und „Kopieren“ nehmen alle 3 Belege für 2026.';
+      expect(find.text(satz), findsNothing);
+      for (final name in ['Markus', 'Ohne Nachweis']) {
+        await m.tippe(m.chip(name));
+        expect(find.text(satz), findsOneWidget, reason: name);
+        await m.tippe(m.chip(name == 'Markus' ? 'Alle' : name));
+        expect(find.text(satz), findsNothing, reason: name);
+      }
+      // Auch ohne Treffer bleiben die Knöpfe frei.
+      await tester.enterText(find.byType(TextField), 'Fahrrad');
+      await tester.pumpAndSettle();
+      expect(find.text('Kein Beleg passt zu Filter und Suche.'), findsOneWidget);
+      expect(find.text(satz), findsOneWidget);
+      await m.tippe(find.text('Als CSV speichern'));
+      expect(find.text('3 Belege gespeichert: „Steuerbelege 2026.csv“.'), findsOneWidget);
+      final erwartet = belegtabelle(
+        uebersicht(m),
+        m.u.container.read(belegquellenProvider).requireValue,
+      );
+      expect(gespeichert, csvBytes(erwartet));
+    });
+
+    testWidgets('ein einziger Beleg hat eigene Texte', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(
+        stichtag: tag(2026, 12, 3),
+        daten: (u) => u.beleg(tag(2026, 4, 1), 10),
+      );
+      await m.bereich('Belege');
+      final a = ausgabe(tester);
+      expect(a.csvTooltip, 'Der eine Beleg für 2026. Die Datei ist nicht verschlüsselt.');
+      expect(a.kopierenTooltip, 'Der eine Beleg für 2026 in die Zwischenablage.');
+      await m.tippe(m.chip('Gemeinsam'));
+      expect(
+        find.text('„Als CSV speichern“ und „Kopieren“ nehmen den einen Beleg für 2026.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('ohne Belege sind die Knöpfe gesperrt, und es steht kein Satz da',
+        (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(stichtag: tag(2026, 12, 3), daten: (u) => u.lohn(2026, p1));
+      await m.bereich('Belege');
+      await tester.enterText(find.byType(TextField), 'x');
+      await tester.pumpAndSettle();
+      final a = ausgabe(tester);
+      expect(a.tabelle, isNull);
+      expect({a.csvTooltip, a.kopierenTooltip}, {'Für 2026 gibt es noch keine Belege.'});
+      expect(find.textContaining('nehmen'), findsNothing);
+    });
+
+    testWidgets('lädt die Verbindung, sind die Knöpfe gesperrt; ist sie unlesbar, nicht',
+        (tester) async {
+      for (final laedt in [true, false]) {
+        final m = Steuermodul(tester);
+        await m.starte(
+          stichtag: tag(2026, 12, 3),
+          daten: dreiBelege,
+          dazu: [
+            belegquellenProvider.overrideWithValue(
+              laedt ? const AsyncLoading() : AsyncError(StateError('kaputt'), StackTrace.empty),
+            ),
+          ],
+        );
+        await m.bereich('Belege');
+        // Die Liste steht so oder so da, nur ohne diese Herkunft.
+        expect(find.text('Malerarbeiten Flur'), findsOneWidget);
+        expect(find.text('Rechnung im Ordner'), findsOneWidget);
+        expect(find.text(ausZahlung), findsNothing);
+        final a = ausgabe(tester);
+        if (laedt) {
+          expect(a.tabelle, isNull);
+          expect({a.csvTooltip, a.kopierenTooltip}, {'Steuerbelege werden geladen …'});
+        } else {
+          expect(
+            csvBytes(a.tabelle!()),
+            csvBytes(belegtabelle(uebersicht(m), null)),
+          );
+          expect(a.csvTooltip, startsWith('Alle 3 Belege für 2026'));
+        }
+      }
+    });
+
+    testWidgets('die Ausgabe enthält alle Belege des Jahres trotz Filter', (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffne(tester, 'Belege');
+      await _tippe(tester, _chip('Gemeinsam'));
+      expect(find.textContaining('von 19 Belegen'), findsOneWidget);
+      expect(ausgabe(tester).tabelle!().zeilen, hasLength(19));
+      expect(
+        find.text('„Als CSV speichern“ und „Kopieren“ nehmen alle 19 Belege für 2026.'),
+        findsOneWidget,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('das Suchfeld ist hier schmaler als sonst', (tester) async {
+      final m = Steuermodul(tester);
+      await m.starte(stichtag: tag(2026, 12, 3), daten: dreiBelege);
+      await m.bereich('Belege');
+      expect(tester.getSize(find.byType(Suchfeld)).width, 280);
+      // In voller Breite stehen Filter, Suche und Knöpfe in einer Zeile.
+      expect(
+        tester.getCenter(find.byType(Listenausgabe)).dy,
+        moreOrLessEquals(tester.getCenter(find.byType(Suchfeld)).dy, epsilon: 1),
+      );
+
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: Suchfeld(controller: controller, hinweis: 'Suchen', onChanged: (_) {}),
+          ),
+        ),
+      ));
+      expect(tester.getSize(find.byType(Suchfeld)).width, 320);
+    });
+  });
+
+  // ---- Angaben zu den Personen ----
+
+  testWidgets('ein angenommener Pflegebeitrag steht an der Summe der Vorsorge', (tester) async {
+    const position = 'Kranken-, Pflege- und sonstige Vorsorge abziehbar';
+    final m = Steuermodul(tester);
+    await m.starte(
+      stichtag: tag(2026, 12, 3),
+      daten: (u) async {
+        await u.einstellungForm(Steuerform.allein);
+        await u.db.into(u.db.rentenangaben).insert(RentenangabenCompanion.insert(
+              person: p1.bezeichnung,
+              rentenbeginn: Value(tag(2020, 1, 1)),
+              gesetzlicheRente: const Value(1200),
+            ));
+      },
+    );
+    await m.bereich('Abzüge');
+    String hinweis() =>
+        m.tabelle('Sonderausgaben – Anlage Vorsorgeaufwand').$2[position]!.last;
+    expect(
+      hinweis(),
+      'Pflegebeitrag für Kinderlose angenommen – Angabe unter „Einstellungen › Personen“',
+    );
+    for (final angabe in [true, false]) {
+      await m.lies(() => m.u.person(p1, PersonenCompanion(elterneigenschaft: Value(angabe))));
+      await tester.pumpAndSettle();
+      expect(hinweis(), '', reason: '$angabe');
+    }
+    await m.lies(() => m.u.person(
+          p1,
+          const PersonenCompanion(elterneigenschaft: Value(null)),
+        ));
+    await tester.pumpAndSettle();
+    expect(hinweis(), isNotEmpty);
+    await m.lies(() => m.db
+        .update(m.db.rentenangaben)
+        .write(const RentenangabenCompanion(gesetzlicheRente: Value(0))));
+    await tester.pumpAndSettle();
+    expect(hinweis(), '');
+  });
+
+  testWidgets('die Steuerklasse des Vorjahres kommt auch, wenn es sich nicht rechnen lässt',
+      (tester) async {
+    final m = Steuermodul(tester);
+    await m.starte(
+      stichtag: tag(2026, 12, 3),
+      daten: (u) async {
+        await u.einstellungForm(Steuerform.zusammen);
+        await u.lohn(2025, p1, brutto: double.infinity);
+        await u.steuerperson(
+          2025,
+          p1,
+          const SteuerpersonenCompanion(steuerklasse: Value('III')),
+        );
+        await u.steuerperson(2025, p2, const SteuerpersonenCompanion(steuerklasse: Value('V')));
+      },
+    );
+    await m.bereich('Arbeitslohn');
+    for (final (name, klasse) in [('Markus', 'III'), ('Petra', 'V')]) {
+      await m.tippe(find.text('$name ändern'));
+      expect(
+        tester.widget<LohnDialog>(find.byType(LohnDialog)).steuerklasseVorjahr,
+        klasse,
+      );
+      await m.tippe(find.text('Abbrechen'));
+    }
   });
 
   // ---- Fehler und kleinstes Fenster ----
@@ -2043,6 +3027,43 @@ void main() {
     expect(find.text('je zur Hälfte').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('im kleinsten Fenster mit Vorauszahlungen, ihren Bändern und der Ausgabe',
+      (tester) async {
+    final m = Steuermodul(tester);
+    await m.starte(
+      stichtag: tag(2027, 7, 1),
+      jahr: 2027,
+      fenster: kleinesFenster,
+      daten: (u) async {
+        await u.einstellungForm(Steuerform.allein);
+        await u.lohn(2027, p1, brutto: 95000, steuer: 24000);
+        await u.rate(tag(2026, 12, 10));
+        await u.rate(tag(2027, 3, 10), einkommensteuer: 4000, bezahltAm: tag(2027, 3, 9));
+        await u.rate(tag(2027, 9, 10), einkommensteuer: 4000);
+        await u.rate(tag(2027, 9, 10), wer: p2);
+        await u.beleg(tag(2027, 4, 1), 60, wer: p1, kategorie: _kirchensteuerbeleg);
+      },
+    );
+    expect(m.baender(), hasLength(5));
+    expect(m.kennzahl(2).zusatz, startsWith('gezahlt '));
+    for (final bereich in ['Übersicht', 'Abzüge', 'Belege']) {
+      await m.bereich(bereich);
+      expect(tester.takeException(), isNull, reason: bereich);
+    }
+    expect(m.gekuerzt(find.byType(Hinweisband)), isEmpty);
+    expect(m.gekuerzt(find.byType(KpiKarte)), isEmpty);
+    // Mit Petra passen Suche und Knöpfe nicht mehr neben die Filter. Die Zeile
+    // bricht um, und die beiden Knöpfe bleiben nebeneinander.
+    await m.lies(() => m.u.einstellungForm(Steuerform.zusammen));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final speichern = tester.getRect(find.widgetWithText(OutlinedButton, 'Als CSV speichern'));
+    final kopieren = tester.getRect(find.widgetWithText(OutlinedButton, 'Kopieren'));
+    expect(speichern.top, greaterThan(tester.getRect(m.chip('Alle')).bottom));
+    expect(speichern.top, kopieren.top);
+    expect(kopieren.left, moreOrLessEquals(speichern.right + 8, epsilon: 0.5));
+  });
+
   testWidgets('im kleinsten Fenster sind siebenstellige Kennzahlen ganz zu lesen',
       (tester) async {
     final m = Steuermodul(tester);
@@ -2098,7 +3119,7 @@ void main() {
           final kurz = m.gekuerzt(position.first).isNotEmpty;
           if (kurz) gekuerzte++;
           expect(
-            find.descendant(of: find.byWidget(tabelle), matching: find.byTooltip(zeile.position)),
+            find.descendant(of: find.byWidget(tabelle), matching: tooltipMit(zeile.position)),
             kurz ? findsOneWidget : findsNothing,
             reason: '$bereich: ${zeile.position}',
           );
@@ -2108,7 +3129,7 @@ void main() {
     expect(gekuerzte, greaterThan(0));
     await m.bereich('Übersicht');
     expect(
-      find.byTooltip('Voraussichtliche Erstattung (+) / Nachzahlung (–)'),
+      tooltipMit('Voraussichtliche Erstattung (+) / Nachzahlung (–)'),
       findsOneWidget,
     );
   });
@@ -2153,7 +3174,7 @@ void main() {
         final gekuerzt = m.gekuerzt(inTabelle(find.text(hinweis)).first).isNotEmpty;
         (gekuerzt ? kurz : ganz).add(hinweis);
         expect(
-          inTabelle(find.byTooltip(hinweis)),
+          inTabelle(tooltipMit(hinweis)),
           gekuerzt ? findsWidgets : findsNothing,
           reason: hinweis,
         );

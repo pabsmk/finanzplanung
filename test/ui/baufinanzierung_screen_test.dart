@@ -1,4 +1,9 @@
+import 'dart:async';
+
+import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/data/baufinanzierung_repository.dart';
+import 'package:finanzplanung/ui/baufinanzierung/baufinanzierung_anbieter.dart';
 import 'package:finanzplanung/ui/baufinanzierung/verlauf_diagramm.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
@@ -39,6 +44,19 @@ int _chips(WidgetTester tester, String text) => tester
     .length;
 
 Hinweisband _hinweis(WidgetTester tester) => tester.widget(find.byType(Hinweisband));
+
+/// Hält das Löschen an, bis [frei] fertig ist.
+class _LangsamesLoeschen extends BaufinanzierungRepository {
+  _LangsamesLoeschen(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> loesche() async {
+    await frei.future;
+    await super.loesche();
+  }
+}
 
 /// Zinssatz, wie ihn die Oberfläche schreibt (mit geschütztem Leerzeichen).
 String _zins(double anteil) => prozent(anteil, nachkommastellen: 2);
@@ -215,6 +233,33 @@ void main() {
     expect(find.text('Baufinanzierung löschen?'), findsOneWidget);
     await _tippe(tester, find.text('Löschen').last);
     expect(find.text('Noch keine Baufinanzierung erfasst'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine beim Löschen geöffnete Auswahl hält „Baufinanzierung bearbeiten“ nicht offen',
+      (tester) async {
+    final frei = Completer<void>();
+    final db = await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+      baufinanzierungRepositoryProvider
+          .overrideWith((ref) => _LangsamesLoeschen(ref.watch(datenbankProvider), frei)),
+    ]);
+    await _oeffne(tester);
+    await _tippe(tester, find.text('Darlehen bearbeiten'));
+    await _tippe(tester, find.text('Löschen'));
+    await _tippe(tester, find.text('Löschen').last);
+    await _tippe(
+      tester,
+      find.widgetWithText(DropdownButtonFormField<bool>, 'In der Planung berücksichtigen'),
+    );
+    expect(ModalRoute.of(tester.element(find.byType(Dialog)))!.isCurrent, isFalse);
+
+    frei.complete();
+    await tester.pumpAndSettle();
+    // Offen legte „Speichern“ das gelöschte Darlehen wieder an.
+    expect(tester.takeException(), isNull);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Noch keine Baufinanzierung erfasst'), findsOneWidget);
+    expect(await tester.runAsync(() => db.select(db.baufinanzierungen).get()), isEmpty);
     await beendeApp(tester);
   });
 

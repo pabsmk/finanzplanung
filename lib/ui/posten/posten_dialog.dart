@@ -24,6 +24,20 @@ import '../widgets/verlaufstexte.dart';
 import '../widgets/zielkontofeld.dart';
 import 'posten_anbieter.dart';
 
+/// Der Satz der Rückfrage beim Löschen zu den [anzahl] Vorauszahlungen, denen
+/// die Ausgabe zugeordnet ist, bzw. den Bewilligungen, die mit der Einnahme
+/// verknüpft sind – mit Leerzeichen am Ende, ohne Verweis leer.
+@visibleForTesting
+String verweissatz({required bool ausgabe, required int anzahl}) => switch ((anzahl, ausgabe)) {
+      (< 1, _) => '',
+      (1, true) =>
+        'Eine zugeordnete Vorauszahlung ans Finanzamt bleibt, danach ohne Ausgabe. ',
+      (_, true) => '$anzahl zugeordnete Vorauszahlungen ans Finanzamt bleiben, danach ohne '
+          'Ausgabe. ',
+      (1, false) => 'Eine verknüpfte Bewilligung bleibt, danach ohne Einnahme. ',
+      (_, false) => '$anzahl verknüpfte Bewilligungen bleiben, danach ohne Einnahme. ',
+    };
+
 /// Dialog zum Anlegen und Bearbeiten einer wiederkehrenden Einnahme oder
 /// Ausgabe (Figma: „Dialog · Ausgabe bearbeiten“). Hat ein gespeicherter
 /// Posten Betragsänderungen, zeigt er sie als Betragsverlauf; neue, geänderte
@@ -60,6 +74,9 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
   late String? _kostenart = widget.bisher?.kostenart;
   final _betragFokus = FocusNode();
   bool _speichert = false;
+
+  /// „Löschen“ läuft schon, vom Zählen der Verweise bis nach der Rückfrage.
+  bool _loescht = false;
 
   /// Das eigene Konto, auf dem das Geld einer Ausgabe liegen bleibt;
   /// geschrieben wird es nur, wenn der letzte Aufbau das Feld „Zielkonto
@@ -286,24 +303,44 @@ class _PostenDialogState extends ConsumerState<PostenDialog> {
   }
 
   Future<void> _loeschen() async {
-    final posten = widget.bisher!;
-    // Gezählt wird jede gespeicherte Betragsänderung, auch eine, die nicht zählt.
-    final anzahl =
-        _gespeichert(ref.read(postenuebersichtProvider(widget.art)))?.staende.length ?? 0;
-    final mitgeloescht = switch (anzahl) {
-      0 => '',
-      1 => 'Die Betragsänderung wird mitgelöscht. ',
-      _ => 'Die $anzahl Betragsänderungen werden mitgelöscht. ',
-    };
-    final bestaetigt = await loeschenBestaetigen(
-      context,
-      _istAusgabe ? 'Ausgabe löschen?' : 'Einnahme löschen?',
-      '„${posten.bezeichnung}“ wird gelöscht und zählt dann in keinem Monat mehr. '
-          '${mitgeloescht}Soll der Posten nur enden, trage stattdessen ein Ende ein.',
-    );
-    if (!bestaetigt) return;
-    await ref.read(postenRepositoryProvider).loeschen(posten);
-    if (mounted) Navigator.of(context).pop();
+    if (_loescht) return;
+    _loescht = true;
+    try {
+      final posten = widget.bisher!;
+      final verweise = await _verweise(posten.id!);
+      if (!mounted) return;
+      // Gezählt wird jede gespeicherte Betragsänderung, auch eine, die nicht zählt.
+      final anzahl =
+          _gespeichert(ref.read(postenuebersichtProvider(widget.art)))?.staende.length ?? 0;
+      final mitgeloescht = switch (anzahl) {
+        0 => '',
+        1 => 'Die Betragsänderung wird mitgelöscht. ',
+        _ => 'Die $anzahl Betragsänderungen werden mitgelöscht. ',
+      };
+      final bestaetigt = await loeschenBestaetigen(
+        context,
+        _istAusgabe ? 'Ausgabe löschen?' : 'Einnahme löschen?',
+        '„${posten.bezeichnung}“ wird gelöscht und zählt dann in keinem Monat mehr. '
+            '$mitgeloescht${verweissatz(ausgabe: _istAusgabe, anzahl: verweise)}'
+            'Soll der Posten nur enden, trage stattdessen ein Ende ein.',
+      );
+      if (!bestaetigt) return;
+      await ref.read(postenRepositoryProvider).loeschen(posten);
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      _loescht = false;
+    }
+  }
+
+  /// Wie viele Vorauszahlungen bzw. Bewilligungen auf den Posten [id] zeigen.
+  /// Lassen sie sich nicht zählen, fehlt nur der Satz dazu; gelöscht werden
+  /// kann trotzdem.
+  Future<int> _verweise(int id) async {
+    try {
+      return await ref.read(postenRepositoryProvider).anzahlVerweise(widget.art, id);
+    } catch (_) {
+      return 0;
+    }
   }
 
   @override

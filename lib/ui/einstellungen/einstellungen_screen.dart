@@ -378,6 +378,7 @@ class _EinstellungenScreenState extends ConsumerState<EinstellungenScreen> {
             if (p.geburtsdatum != null) 'geboren ${datumText(p.geburtsdatum!)}',
             p.status,
             'Kirchensteuer: ${p.kirchensteuer ? 'Ja' : 'Nein'}',
+            if (p.elterneigenschaft case final eltern?) 'Kinder: ${eltern ? 'Ja' : 'Nein'}',
           ].join(' · '),
           letzte: i == personen.length - 1,
           onTap: () =>

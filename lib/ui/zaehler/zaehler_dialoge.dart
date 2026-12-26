@@ -95,8 +95,9 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
     final name = _name.text.trim();
     final einheit = _einheit.text.trim();
     final abgerechnetIn = _abrechnungseinheit.text.trim();
+    final int id;
     try {
-      final id = await ref.read(zaehlerRepositoryProvider).speichereZaehler(
+      id = await ref.read(zaehlerRepositoryProvider).speichereZaehler(
             ZaehlerCompanion(
               name: Value(name),
               medium: Value(_medium),
@@ -112,7 +113,6 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
             ),
             id: widget.bisher?.id,
           );
-      if (mounted) Navigator.of(context).pop(widget.bisher == null && !_istVorrat ? id : null);
     } on ZaehlernameVergeben {
       if (!mounted) return;
       setState(() {
@@ -120,7 +120,9 @@ class _ZaehlerDialogState extends ConsumerState<ZaehlerDialog> {
         _speichert = false;
       });
       _formular.currentState!.validate();
+      return;
     }
+    if (mounted) schliesseDialog(context, widget.bisher == null && !_istVorrat ? id : null);
   }
 
   Future<void> _loeschen() async {

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
@@ -2108,6 +2109,136 @@ void main() {
           unbekannt: (buchungstypEinnahme, null, 99),
         },
       );
+    });
+  });
+
+  group('Steuerbelege zu Zahlungen ohne Ziel', () {
+    /// Legt einen Beleg mit diesem Verweis an und liefert seine Nummer.
+    Future<int> beleg({String? herkunft, int? buchung, int? zahlung}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2027, 3, 12),
+              beschreibung: 'Malerarbeiten',
+              steuerkategorie: 'Handwerkerleistungen',
+              betrag: 480,
+              herkunft: Value(herkunft),
+              buchungId: Value(buchung),
+              zahlungId: Value(zahlung),
+            ));
+
+    /// Alle Belege nach Nummer.
+    Future<Map<int, SteuerbelegZeile>> belege() async =>
+        {for (final b in await db.select(db.steuerbelege).get()) b.id: b};
+
+    /// Der Beleg [b], wie er ohne Verbindung aussieht: sonst Feld für Feld gleich.
+    SteuerbelegZeile geloest(SteuerbelegZeile b) => b.copyWith(
+          herkunft: const Value(null),
+          buchungId: const Value(null),
+          zahlungId: const Value(null),
+        );
+
+    test('Löschen löst nur, was es löscht; eine Zahlung mit neuem Vertrag behält ihren Beleg',
+        () async {
+      final geht = await zahlung(zahlungsartVertrag, 'Strom alt', tag(1, 15), 49);
+      final bleibt = await zahlung(zahlungsartVertrag, 'Gas', tag(1, 16), 60);
+      final gehtbeleg = await beleg(herkunft: belegherkunftZahlung, zahlung: geht);
+      final bleibtbeleg = await beleg(herkunft: belegherkunftZahlung, zahlung: bleibt);
+      final vorher = await belege();
+      // Nach dem Befund ist der Vertrag wieder da.
+      await vertrag('Gas');
+
+      expect(await repo.zahlungenLoeschen([geht, bleibt]), 1);
+
+      expect((await zahlungen()).keys, [bleibt]);
+      expect(await belege(), {
+        gehtbeleg: geloest(vorher[gehtbeleg]!),
+        bleibtbeleg: vorher[bleibtbeleg]!,
+      });
+    });
+
+    test('scheitert das Löschen mittendrin, bleiben alle Zahlungen und Belege', () async {
+      final erste = await zahlung(zahlungsartVertrag, 'Strom alt', tag(1, 15), 49);
+      final zweite = await zahlung(zahlungsartVertrag, 'Strom alt', tag(2, 15), 49);
+      await beleg(herkunft: belegherkunftZahlung, zahlung: erste);
+      await beleg(herkunft: belegherkunftZahlung, zahlung: zweite);
+      final vorher = await belege();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE DELETE ON zahlungen '
+          'WHEN OLD.id = $zweite '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(repo.zahlungenLoeschen([erste, zweite]), throwsA(anything));
+
+      expect((await zahlungen()).keys, [erste, zweite]);
+      expect(await belege(), vorher);
+    });
+
+    test('Zuordnen auf einen Vertrag lässt den Beleg verbunden', () async {
+      await vertrag('Strom');
+      final id = await zahlung(zahlungsartVertrag, 'Strom alt', tag(1, 15), 49);
+      await beleg(herkunft: belegherkunftZahlung, zahlung: id);
+      final vorher = await belege();
+
+      expect(await repo.zahlungenZuordnen([id], kredit: false, name: 'Strom'), 1);
+
+      expect(await belege(), vorher);
+    });
+
+    test('Zuordnen auf einen Kredit löst nur die Belege der geänderten Zahlungen', () async {
+      await vertrag('Gas');
+      await kredit('Auto');
+      final geht = await zahlung(zahlungsartVertrag, 'Leasing', tag(1, 15), 200);
+      final tilgung = await zahlung(zahlungsartSondertilgung, 'Weg', tag(1, 16), 500);
+      final bleibt = await zahlung(zahlungsartVertrag, 'Gas', tag(1, 17), 60);
+      final gehtbeleg = await beleg(herkunft: belegherkunftZahlung, zahlung: geht);
+      final tilgungsbeleg = await beleg(herkunft: belegherkunftZahlung, zahlung: tilgung);
+      final bleibtbeleg = await beleg(herkunft: belegherkunftZahlung, zahlung: bleibt);
+      final vorher = await belege();
+
+      expect(await repo.zahlungenZuordnen([geht, tilgung, bleibt], kredit: true, name: 'Auto'), 2);
+
+      expect((await zahlungen())[bleibt], (zahlungsartVertrag, 'Gas', gezahltVonPerson1));
+      expect(await belege(), {
+        gehtbeleg: geloest(vorher[gehtbeleg]!),
+        tilgungsbeleg: geloest(vorher[tilgungsbeleg]!),
+        bleibtbeleg: vorher[bleibtbeleg]!,
+      });
+    });
+
+    test('ein unlesbares Datum hält weder das Löschen noch das Zuordnen auf', () async {
+      await kredit('Auto');
+      final geht = await zahlung(zahlungsartVertrag, 'Strom alt', tag(1, 15), 49);
+      final wechselt = await zahlung(zahlungsartVertrag, 'Leasing', tag(1, 16), 200);
+      final belegnummern = [
+        for (final id in [geht, wechselt]) await beleg(herkunft: belegherkunftZahlung, zahlung: id),
+      ];
+      final vorher = await belege();
+      await db.customStatement("UPDATE zahlungen SET datum = ''");
+
+      expect(await repo.zahlungenLoeschen([geht]), 1);
+      expect(await repo.zahlungenZuordnen([wechselt], kredit: true, name: 'Auto'), 1);
+
+      final uebrig = await db.customSelect('SELECT id, zuordnung FROM zahlungen').get();
+      expect(uebrig.map((z) => z.data), [
+        {'id': wechselt, 'zuordnung': 'Auto'},
+      ]);
+      expect(await belege(), {for (final id in belegnummern) id: geloest(vorher[id]!)});
+    });
+
+    test('fehlt der Kredit oder scheitert das Zuordnen, bleibt der Beleg verbunden', () async {
+      final id = await zahlung(zahlungsartVertrag, 'Leasing', tag(1, 15), 200);
+      await beleg(herkunft: belegherkunftZahlung, zahlung: id);
+      final vorher = await belege();
+
+      await expectLater(repo.zahlungenZuordnen([id], kredit: true, name: 'Auto'),
+          throwsA(isA<ZahlungszielFehlt>()));
+      expect(await belege(), vorher);
+
+      await kredit('Auto');
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON zahlungen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+      await expectLater(
+          repo.zahlungenZuordnen([id], kredit: true, name: 'Auto'), throwsA(anything));
+      expect((await zahlungen())[id], (zahlungsartVertrag, 'Leasing', gezahltVonPerson1));
+      expect(await belege(), vorher);
     });
   });
 }

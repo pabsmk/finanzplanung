@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart' show personenProvider;
+import 'package:finanzplanung/app/app.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/steuer_repository.dart';
@@ -11,6 +15,9 @@ import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
 import 'package:finanzplanung/ui/widgets/tabellenkopf.dart';
 import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -408,5 +415,480 @@ void main() {
     await _oeffne(tester);
     expect(_hinweis(tester).zusatz, 'Parameter Stand ${jahr - 1} – für $jahr prüfen');
     await beendeApp(tester);
+  });
+
+  group('Angabe zu Kindern', () {
+    const p1 = steuerPerson1;
+    const p2 = steuerPerson2;
+    const fehltPetra = 'Bitte angeben, ob Petra Kinder hat oder hatte. Bis dahin rechnet die App '
+        'mit dem höheren Beitrag für Kinderlose.';
+
+    Future<void> person(AppDatenbank db, String rolle, PersonenCompanion daten) =>
+        (db.update(db.personen)..where((p) => p.person.equals(rolle))).write(daten);
+
+    PersonenCompanion kinderangabe(bool? wert) =>
+        PersonenCompanion(elterneigenschaft: Value(wert));
+
+    /// Die Beispieldaten mit [kinder] im Haushalt; Markus hat 1.950 €, Petra
+    /// 1.240 € gesetzliche Rente.
+    Future<AppDatenbank> starte(
+      WidgetTester tester, {
+      required int kinder,
+      Future<void> Function(AppDatenbank db)? zusatz,
+      Stream<List<PersonZeile>>? personen,
+      String? bereich,
+    }) async {
+      final db = await starteApp(
+        tester,
+        ueberschreiben: [
+          if (personen != null) personenProvider.overrideWith((ref) => personen),
+        ],
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.setzeEinstellung(Einstellung.anzahlKinder, '$kinder');
+          await zusatz?.call(db);
+        },
+      );
+      await _oeffne(tester, bereich);
+      return db;
+    }
+
+    /// Das Band unter dem Hauptband; `null`, wenn es keines gibt.
+    Hinweisband? zweites(WidgetTester tester) {
+      final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
+      expect(baender.length, inInclusiveRange(1, 2));
+      expect(baender.first.zusatz, 'Parameter Stand 2026');
+      return baender.length == 1 ? null : baender.last;
+    }
+
+    void erwarte(WidgetTester tester, StatusTyp typ, String text, String? knopf) {
+      final band = zweites(tester)!;
+      expect((band.typ, band.text, band.aktion, band.zusatz), (typ, text, knopf, null));
+      expect(band.onAktion, knopf == null ? isNull : isNotNull);
+    }
+
+    String pflegesatz(WidgetTester tester) =>
+        _tabelle(tester, 'Rentenhöhe')['Pflegeversicherung']!.$4;
+
+    testWidgets('fehlt sie bei Petra, steht das Band in allen drei Bereichen', (tester) async {
+      await starte(tester, kinder: 0, zusatz: (db) => person(db, p1, kinderangabe(true)));
+      for (final bereich in ['Rentenbeginn', 'Rentenhöhe', 'Versorgungslücke']) {
+        await _tippe(tester, _chip(bereich));
+        erwarte(tester, StatusTyp.info, fehltPetra, 'Angabe ergänzen');
+      }
+      final baender = find.byType(Hinweisband);
+      expect(tester.getTopLeft(baender.last).dy - tester.getBottomLeft(baender.first).dy, 8);
+      await beendeApp(tester);
+    });
+
+    testWidgets('fehlt sie bei beiden, führt der Knopf erst zu Markus, dann zu Petra',
+        (tester) async {
+      final db = await starte(tester, kinder: 0, bereich: 'Rentenhöhe');
+      erwarte(
+        tester,
+        StatusTyp.info,
+        'Bitte angeben, ob Markus und Petra Kinder haben oder hatten. Bis dahin rechnet die App '
+        'mit dem höheren Beitrag für Kinderlose.',
+        'Angabe ergänzen',
+      );
+      expect(pflegesatz(tester), 'Rentner zahlen voll: 4,2\u00a0%');
+
+      await _tippe(tester, find.text('Angabe ergänzen'));
+      expect(find.text('Person 1 bearbeiten'), findsOneWidget);
+      await _tippe(tester, find.text('Nicht angegeben'));
+      await _tippe(tester, find.text('Ja').last);
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      erwarte(tester, StatusTyp.info, fehltPetra, 'Angabe ergänzen');
+      expect(pflegesatz(tester), 'Rentner zahlen voll: Markus 3,6\u00a0%, Petra 4,2\u00a0%');
+      expect(
+        _jePerson(_tabelle(tester, 'Rentenhöhe'), 'Pflegeversicherung'),
+        (euro(-70.2), euro(-52.08)),
+      );
+
+      // Ohne Antwort bleibt das Band stehen.
+      await _tippe(tester, find.text('Angabe ergänzen'));
+      expect(find.text('Person 2 bearbeiten'), findsOneWidget);
+      await _tippe(tester, find.text('Speichern'));
+      erwarte(tester, StatusTyp.info, fehltPetra, 'Angabe ergänzen');
+
+      await _tippe(tester, find.text('Angabe ergänzen'));
+      await _tippe(tester, find.text('Nicht angegeben'));
+      await _tippe(tester, find.text('Nein').last);
+      await _tippe(tester, find.text('Speichern'));
+      expect(zweites(tester), isNull);
+      final zeilen = (await tester.runAsync(() => db.select(db.personen).get()))!;
+      expect(
+        {for (final p in zeilen) p.person: p.elterneigenschaft},
+        {p1: true, p2: false},
+      );
+      await beendeApp(tester);
+    });
+
+    for (final (fall, kinder, zusatz) in <(String, int, Future<void> Function(AppDatenbank)?)>[
+      ('mit einem Kind im Haushalt', 1, null),
+      (
+        'bei vor 1940 Geborenen',
+        0,
+        (db) async {
+          for (final rolle in [p1, p2]) {
+            await person(
+                db, rolle, PersonenCompanion(geburtsdatum: Value(DateTime.utc(1939, 12, 31))));
+          }
+        },
+      ),
+      (
+        'ohne gesetzliche Rente',
+        0,
+        (db) => db
+            .update(db.rentenangaben)
+            .write(const RentenangabenCompanion(gesetzlicheRente: Value(0))),
+      ),
+    ]) {
+      testWidgets('$fall gibt es kein Band', (tester) async {
+        await starte(tester, kinder: kinder, zusatz: zusatz);
+        expect(zweites(tester), isNull);
+        await beendeApp(tester);
+      });
+    }
+
+    for (final (rollen, kinder, text) in const [
+      (
+        [p2],
+        1,
+        'Für Petra steht bei „Hat oder hatte Kinder“ „Nein“, im Haushalt ist aber 1 Kind '
+            'eingetragen. Bitte prüfen – stimmt beides, ist nichts zu tun.',
+      ),
+      (
+        [p2],
+        2,
+        'Für Petra steht bei „Hat oder hatte Kinder“ „Nein“, im Haushalt sind aber 2 Kinder '
+            'eingetragen. Bitte prüfen – stimmt beides, ist nichts zu tun.',
+      ),
+      (
+        [p1, p2],
+        1,
+        'Für Markus und Petra steht bei „Hat oder hatte Kinder“ „Nein“, im Haushalt ist aber '
+            '1 Kind eingetragen. Bitte prüfen – stimmt beides, ist nichts zu tun.',
+      ),
+    ]) {
+      testWidgets('„Nein“ bei ${rollen.length} und $kinder im Haushalt ist zu prüfen',
+          (tester) async {
+        await starte(tester, kinder: kinder, zusatz: (db) async {
+          for (final rolle in rollen) {
+            await person(db, rolle, kinderangabe(false));
+          }
+        });
+        erwarte(tester, StatusTyp.neutral, text, 'Angabe prüfen');
+        await _tippe(tester, find.text('Angabe prüfen'));
+        expect(find.text('${rollen.first} bearbeiten'), findsOneWidget);
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('fehlt die Zeile von Markus, führt der Knopf zu Petra', (tester) async {
+      await starte(
+        tester,
+        kinder: 0,
+        zusatz: (db) => (db.delete(db.personen)..where((p) => p.person.equals(p1))).go(),
+      );
+      expect(zweites(tester)!.text, startsWith('Bitte angeben, ob Person 1 und Petra Kinder '));
+      await _tippe(tester, find.text('Angabe ergänzen'));
+      expect(find.text('Person 2 bearbeiten'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Personenzeile steht das Band ohne Knopf', (tester) async {
+      await starte(tester, kinder: 0, zusatz: (db) => db.delete(db.personen).go());
+      erwarte(
+        tester,
+        StatusTyp.info,
+        'Bitte angeben, ob Person 1 und Person 2 Kinder haben oder hatten. Bis dahin rechnet die '
+        'App mit dem höheren Beitrag für Kinderlose.',
+        null,
+      );
+      expect(
+        find.descendant(of: find.byType(Hinweisband), matching: find.byType(TextButton)),
+        findsNothing,
+      );
+      await beendeApp(tester);
+    });
+
+    group('der Knopf öffnet den jetzigen Stand:', () {
+      late StreamController<List<PersonZeile>> strom;
+      setUp(() => strom = StreamController());
+      tearDown(() => unawaited(strom.close()));
+
+      final markus = PersonZeile(
+        id: 7,
+        person: p1,
+        name: 'Markus',
+        geburtsdatum: DateTime.utc(1972, 8, 20),
+        status: 'Arbeitnehmer',
+        kirchensteuer: true,
+      );
+
+      /// Startet mit [markus] und liefert die Aktion des Bands, wie es dann dasteht.
+      Future<VoidCallback> aktion(WidgetTester tester) async {
+        strom.add([markus]);
+        await starte(tester, kinder: 0, personen: strom.stream);
+        return zweites(tester)!.onAktion!;
+      }
+
+      testWidgets('eine inzwischen geänderte Angabe', (tester) async {
+        final oeffnen = await aktion(tester);
+        strom.add([markus.copyWith(elterneigenschaft: const Value(true))]);
+        // Die Zeile ist da, das Band aber noch das alte.
+        await tester.idle();
+        oeffnen();
+        await tester.pumpAndSettle();
+        final feld = find.widgetWithText(DropdownButtonFormField<bool?>, 'Hat oder hatte Kinder');
+        expect(tester.widget<DropdownButtonFormField<bool?>>(feld).initialValue, isTrue);
+        await beendeApp(tester);
+      });
+
+      testWidgets('nichts, wenn es die Zeile nicht mehr gibt', (tester) async {
+        final oeffnen = await aktion(tester);
+        // Dieselbe Rolle, aber eine andere Zeile.
+        strom.add([markus.copyWith(id: 8)]);
+        await tester.idle();
+        oeffnen();
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsNothing);
+        await beendeApp(tester);
+      });
+    });
+
+    testWidgets('solange die Personen neu laden, öffnet der Knopf nichts', (tester) async {
+      Completer<void>? frei;
+      await starteApp(
+        tester,
+        ueberschreiben: [
+          personenProvider.overrideWith((ref) async* {
+            await frei?.future;
+            yield [
+              const PersonZeile(
+                id: 7,
+                person: p1,
+                name: 'Markus',
+                status: 'Arbeitnehmer',
+                kirchensteuer: true,
+              ),
+            ];
+          }),
+        ],
+        vorbereiten: (db) async {
+          await ladeMappe(db);
+          await db.setzeEinstellung(Einstellung.anzahlKinder, '0');
+        },
+      );
+      await _oeffne(tester);
+      frei = Completer<void>();
+      ProviderScope.containerOf(tester.element(find.byType(FinanzplanungApp)))
+          .invalidate(personenProvider);
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Angabe ergänzen'));
+      expect(find.byType(Dialog), findsNothing);
+      frei.complete();
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Angabe ergänzen'));
+      expect(find.text('Person 1 bearbeiten'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('der Satz der Pflegeversicherung folgt dem Planjahr', (tester) async {
+      await starte(tester, kinder: 0, bereich: 'Rentenhöhe', zusatz: (db) async {
+        await db.setzeEinstellung(Einstellung.planjahr, '2027');
+        await person(db, p1, kinderangabe(true));
+        await person(db, p2, kinderangabe(false));
+      });
+      expect(pflegesatz(tester), 'Rentner zahlen voll: Markus 3,6\u00a0%, Petra 4,5\u00a0%');
+      await beendeApp(tester);
+    });
+
+    for (final (fall, ohneRente, satz) in const [
+      ('zählt nur Petra, wenn nur sie eine gesetzliche Rente hat', [p1], '4,2'),
+      ('zählt Markus, wenn keiner eine hat', [p1, p2], '3,6'),
+    ]) {
+      testWidgets('beim Satz $fall', (tester) async {
+        await starte(tester, kinder: 0, bereich: 'Rentenhöhe', zusatz: (db) async {
+          await person(db, p1, kinderangabe(true));
+          await person(db, p2, kinderangabe(false));
+          await (db.update(db.rentenangaben)..where((r) => r.person.isIn(ohneRente)))
+              .write(const RentenangabenCompanion(gesetzlicheRente: Value(0)));
+        });
+        expect(pflegesatz(tester), 'Rentner zahlen voll: $satz\u00a0%');
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('bei 1100 × 700 bleiben Band und Tabellenkopf auch mit langen Namen lesbar',
+        (tester) async {
+      const lang1 = 'Markus mit einem besonders langen Anzeigenamen';
+      const lang2 = 'Petra mit einem ebenso langen Anzeigenamen';
+      await starte(tester, kinder: 0, zusatz: (db) async {
+        await person(db, p1, const PersonenCompanion(name: Value(lang1)));
+        await person(db, p2, const PersonenCompanion(name: Value(lang2)));
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      final knopf = find.text('Angabe ergänzen');
+      expect(knopf.hitTestable(), findsOneWidget);
+      final satz = find.textContaining('$lang1 und $lang2 Kinder haben');
+      expect(tester.renderObject<RenderParagraph>(satz).didExceedMaxLines, isFalse);
+      expect(tester.getRect(knopf).left, greaterThan(tester.getRect(satz).right));
+
+      for (final titel in ['Rentenbeginn', 'Rentenhöhe', 'Versorgungslücke']) {
+        await _tippe(tester, _chip(titel));
+        final kopf = find.widgetWithText(Tabellenkopf, titel);
+        final knoepfe = [
+          for (final name in [lang1, lang2])
+            tester.getRect(find.widgetWithText(TextButton, '$name ändern')),
+        ];
+        final zusammenfassung = tester.getRect(find.descendant(
+          of: kopf,
+          matching: find.text(_zusammenfassung(tester, titel)),
+        ));
+        if (titel == 'Rentenbeginn') {
+          expect(knoepfe[0].top, greaterThanOrEqualTo(zusammenfassung.bottom));
+        }
+        for (final rect in knoepfe) {
+          expect(rect.overlaps(zusammenfassung), isFalse, reason: titel);
+          expect(rect.right, lessThanOrEqualTo(tester.getRect(kopf).right), reason: titel);
+        }
+        expect(knoepfe[1].top, greaterThanOrEqualTo(knoepfe[0].bottom), reason: titel);
+
+        // Beim waagerechten Verschieben bleibt der Kopf stehen.
+        final vorher = tester.getRect(kopf);
+        final tabelle = find.widgetWithText(Datentabelle, titel);
+        final spalte = find.descendant(of: tabelle, matching: find.text('Position')).first;
+        await tester.ensureVisible(spalte);
+        await tester.pumpAndSettle();
+        final links = tester.getTopLeft(spalte).dx;
+        await tester.drag(spalte, const Offset(-150, 0));
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(spalte).dx, lessThan(links), reason: titel);
+        expect(tester.getRect(kopf).left, vorher.left, reason: titel);
+        expect(tester.getRect(kopf).right, lessThanOrEqualTo(1100), reason: titel);
+      }
+      await beendeApp(tester);
+    });
+  });
+
+  group('Dialog der Versorgungslücke', () {
+    Finder band() =>
+        find.descendant(of: find.byType(Dialog), matching: find.byType(Hinweisband));
+
+    Rect sichtbar(WidgetTester tester) => tester.getRect(find
+        .descendant(of: find.byType(Dialog), matching: find.byType(SingleChildScrollView))
+        .first);
+
+    testWidgets('scheitert das Speichern, bleibt er mit den Eingaben offen; der zweite Versuch '
+        'gelingt', (tester) async {
+      final db = await starteApp(tester, vorbereiten: ladeMappe);
+      Future<RentenangabenZeile> gespeichert() async => (await tester.runAsync(
+            () => (db.select(db.rentenangaben)..where((r) => r.person.equals(steuerPerson1)))
+                .getSingle(),
+          ))!;
+      final vorher = await gespeichert();
+      await _oeffne(tester, 'Versorgungslücke');
+      await _tippe(tester, find.text('Markus ändern'));
+      const eingaben = {
+        'Wunscheinkommen im Alter': '2.600',
+        'Bereits angespart': '19.500',
+        'Rentendauer': '27',
+        'Rendite pro Jahr': '4',
+      };
+      for (final MapEntry(key: feld, value: text) in eingaben.entries) {
+        await tester.enterText(_feld(feld), text);
+      }
+      for (final vorgang in ['INSERT', 'UPDATE']) {
+        await tester.runAsync(
+          () => db.customStatement('CREATE TRIGGER stoerung_$vorgang BEFORE $vorgang ON '
+              "rentenangaben BEGIN SELECT RAISE(ABORT, 'gestört'); END"),
+        );
+      }
+      // Im niedrigen Fenster läge das Band sonst unter dem Rand.
+      tester.view.physicalSize = const Size(1100, 380);
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(_feld('Bereits angespart'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Versorgungslücke Markus'), findsOneWidget);
+      final gezeigt = tester.widget<Hinweisband>(band());
+      expect(gezeigt.typ, StatusTyp.kritisch);
+      expect(
+        gezeigt.text,
+        allOf(startsWith('Das ließ sich nicht speichern. ('), contains('gestört'), endsWith(')')),
+      );
+      final stelle = tester.getRect(band());
+      expect(stelle.top, greaterThanOrEqualTo(sichtbar(tester).top));
+      expect(stelle.bottom, lessThanOrEqualTo(sichtbar(tester).bottom));
+      expect(
+        {
+          for (final feld in eingaben.keys)
+            feld: tester.widget<TextFormField>(_feld(feld)).controller!.text,
+        },
+        eingaben,
+      );
+      for (final knopf in [
+        find.widgetWithText(FilledButton, 'Speichern'),
+        find.widgetWithText(TextButton, 'Abbrechen'),
+      ]) {
+        expect(tester.widget<ButtonStyleButton>(knopf).onPressed, isNotNull);
+      }
+      expect(await gespeichert(), vorher);
+
+      // Schon ein Versuch, der an der Prüfung hängen bleibt, nimmt die Meldung weg.
+      await tester.enterText(_feld('Bereits angespart'), '-1');
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Speichern'));
+      expect(band(), findsNothing);
+      expect(find.text('Der Wert darf nicht negativ sein'), findsOneWidget);
+      await tester.enterText(_feld('Bereits angespart'), '19.500');
+      await tester.pumpAndSettle();
+
+      for (final vorgang in ['INSERT', 'UPDATE']) {
+        await tester.runAsync(() => db.customStatement('DROP TRIGGER stoerung_$vorgang'));
+      }
+      await _tippe(tester, find.text('Speichern'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(
+        await gespeichert(),
+        vorher.copyWith(
+          wunscheinkommen: 2600,
+          angespart: 19500,
+          rentendauerJahre: 27,
+          rendite: 0.04,
+        ),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('nach einer gescheiterten Prüfung rollt er zum obersten Feld mit einem Fehler',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffne(tester, 'Versorgungslücke');
+      await _tippe(tester, find.text('Markus ändern'));
+      await tester.enterText(_feld('Wunscheinkommen im Alter'), '-1');
+      await tester.enterText(_feld('Rentendauer'), '');
+      // So niedrig, dass neben „Speichern“ kein Feld mehr ins Bild passt.
+      tester.view.physicalSize = const Size(1100, 230);
+      await tester.pumpAndSettle();
+      final speichern = find.text('Speichern');
+      await tester.ensureVisible(speichern);
+      await tester.pumpAndSettle();
+      final oben = sichtbar(tester).top;
+      expect(tester.getRect(_feld('Wunscheinkommen im Alter')).bottom, lessThan(oben));
+
+      await tester.tap(speichern);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      final feld = tester.getRect(_feld('Wunscheinkommen im Alter'));
+      expect(feld.top, greaterThanOrEqualTo(oben));
+      expect(feld.bottom, lessThanOrEqualTo(sichtbar(tester).bottom));
+      await beendeApp(tester);
+    });
   });
 }

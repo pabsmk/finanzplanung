@@ -3,6 +3,7 @@ import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart' show zahlungsartSondertilgung;
 import '../../domain/konten/konten.dart' show kontoVon;
+import '../../domain/konten/kontostand.dart' show centVon, istGueltigerBetrag;
 import '../widgets/archivhinweis.dart';
 import '../widgets/status_chip.dart' show StatusTyp;
 
@@ -36,13 +37,20 @@ String _standsatz(DateTime monat) => 'Festgehaltene Monatsstände ab dem ${datum
 bool _tagAnders(DateTime a, DateTime b) =>
     a.year != b.year || a.month != b.month || a.day != b.day;
 
-bool _centAnders(double a, double b) => (a * 100).round() != (b * 100).round();
+/// Ob [neu] aus dem Betragsfeld vom Betrag [gespeichert] abweicht. Verglichen
+/// wird in ganzen Cent: Mehr Stellen zeigt das Feld nicht. Unverändert ist auch,
+/// womit das Feld vorbelegt war – die Anzeige rundet einen halben Cent mitunter
+/// anders als [centVon]. Ein beschädigter Betrag weicht immer ab.
+bool betragAnders(double gespeichert, double neu) =>
+    !istGueltigerBetrag(gespeichert) ||
+    !istGueltigerBetrag(neu) ||
+    (centVon(neu) != centVon(gespeichert) && neu != zahlAusText(zahlText(gespeichert)));
 
 /// Ein anderer Kalendertag (die Uhrzeit zählt nicht) oder ein anderer
 /// Cent-Betrag: Ein erneut eingelesener Kontoauszug erkennt die Buchung dann
 /// nicht mehr als erfasst.
 bool importAnders(Zahlungswerte alt, Zahlungswerte neu) =>
-    _tagAnders(alt.datum, neu.datum) || _centAnders(alt.betrag, neu.betrag);
+    _tagAnders(alt.datum, neu.datum) || betragAnders(alt.betrag, neu.betrag);
 
 /// Zählt die Zahlung in der Restschuld des Kredits? Nie bei gelöschtem Kredit
 /// oder einem Datum nach [stichtag]. Ohne „Zahlungen erfasst ab“ zählen nur
@@ -68,7 +76,7 @@ bool wirktAufRestschuld(Zahlungswerte alt, Zahlungswerte neu, DateTime stichtag)
   return zaehltAlt &&
       (alt.kredit!.id != neu.kredit!.id ||
           _tagAnders(alt.datum, neu.datum) ||
-          _centAnders(alt.betrag, neu.betrag));
+          betragAnders(alt.betrag, neu.betrag));
 }
 
 /// Die Hinweisbänder für „Zahlung bearbeiten“, in dieser Reihenfolge: erneuter

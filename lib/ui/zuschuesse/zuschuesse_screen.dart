@@ -3,8 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/anbieter.dart';
 import '../../core/format.dart';
-import '../../data/seed/wohngeldtabellen.dart' show wohngeldtabellenStand;
+import '../../domain/zuschuesse/bewilligung.dart';
 import '../../domain/zuschuesse/wohngeld.dart';
+import '../../domain/zuschuesse/wohngeldregeln.dart';
 import '../../domain/zuschuesse/wohngeldstand.dart';
 import '../../domain/zuschuesse/zuschuesse.dart';
 import '../design/tokens.dart';
@@ -20,12 +21,11 @@ import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
 import '../widgets/wertetabelle.dart';
+import '../zaehler/nebenkosten_dialoge.dart' show nichtGespeichert;
+import 'bewilligungen_anbieter.dart';
+import 'bewilligungskarte.dart';
 import 'zuschuesse_anbieter.dart';
 import 'zuschuesse_dialoge.dart';
-
-const _fussnote = 'Orientierung – verbindlich entscheidet die zuständige Stelle. Wohngeld, '
-    'Kinderzuschlag und Grundsicherung schließen sich teils gegenseitig aus. Offizielle '
-    'Rechner: Wohngeldrechner des Bundesbauministeriums, KiZ-Lotse der Familienkasse.';
 
 enum _Bereich {
   check('Check'),
@@ -82,15 +82,120 @@ class _Zeilen {
 
   double _p(String schluessel) => p.parameter.wert(schluessel);
 
+  /// Was unter dem Namen der Leistung steht: zuerst, was zu ihr oder zu einer
+  /// anderen bewilligt ist, sonst wo es sie gibt und was für sie gilt.
+  String voraussetzung(Zuschusszeile zeile) =>
+      _ausBescheid(zeile) ??
+      _nebenAnderer(zeile) ??
+      _ausLage(zeile) ??
+      _leistungstext(zeile.leistung);
+
+  /// Zum laufenden oder künftigen Bescheid der Leistung selbst.
+  String? _ausBescheid(Zuschusszeile zeile) {
+    final bescheid = zeile.bescheid;
+    if (bescheid == null || !bescheid.bewilligt) return null;
+    final eingetragen = bescheid.monat != null;
+    final schaetzung = zeile.schaetzung;
+    final geschaetzt =
+        schaetzung == null || !schaetzung.status.zusaetzlich ? 0.0 : schaetzung.monat ?? 0;
+    if (zeile.leistung == Leistung.wohngeld &&
+        bescheid.stand == Bescheidstand.laeuft &&
+        bescheid.vor2027 &&
+        p.regeln.neu) {
+      final betrag = !eingetragen
+          ? 'Kein Betrag eingetragen'
+          : geschaetzt > 0
+              ? 'Betrag laut Bescheid, geschätzt ${euro(geschaetzt)}'
+              : 'Betrag laut Bescheid';
+      return '$betrag. Ein Bescheid von vor 2027 gilt grundsätzlich weiter.';
+    }
+    final betrag = eingetragen ? 'Betrag laut Bescheid' : 'Kein Betrag eingetragen';
+    if (geschaetzt > 0) return '$betrag; die App schätzt ${euro(geschaetzt)} im Monat.';
+    return '$betrag; die App schätzt derzeit ${eingetragen ? 'keinen Betrag' : 'auch keinen'}.';
+  }
+
+  /// Zu einer anderen Leistung, neben der es diese in der Regel nicht gibt.
+  static String? _nebenAnderer(Zuschusszeile zeile) {
+    String bewilligt(String name) {
+      final ab = zeile.hinweisAb;
+      return '$name ist ${ab == null ? '' : 'ab ${datumText(ab)} '}bewilligt. '
+          'Beides zusammen gibt es in der Regel nicht.';
+    }
+
+    const nurEine = 'In der Regel nur eine der beiden Leistungen; ';
+    return switch (zeile.hinweis) {
+      null => null,
+      Zeilenhinweis.grundsicherungsgeldLaeuft ||
+      Zeilenhinweis.grundsicherungsgeldKuenftig =>
+        bewilligt('Grundsicherungsgeld'),
+      Zeilenhinweis.grundsicherungLaeuft ||
+      Zeilenhinweis.grundsicherungKuenftig =>
+        bewilligt('Grundsicherung'),
+      Zeilenhinweis.wohngeldLaeuft || Zeilenhinweis.wohngeldKuenftig => bewilligt('Wohngeld'),
+      Zeilenhinweis.entwederOderGezaehlt => '${nurEine}gezählt ist diese, weil sie höher ist.',
+      Zeilenhinweis.entwederOderNichtGezaehlt =>
+        '${nurEine}gezählt ist die andere, weil sie höher ist.',
+      Zeilenhinweis.entwederOderGleich =>
+        '${nurEine}beide sind gleich hoch, gezählt ist eine davon.',
+    };
+  }
+
+  /// Zu einem Antrag oder Bescheid, nach dem im Planjahr noch nichts bewilligt
+  /// ist: was die App schätzt, denn der Status nennt nur den Antrag.
+  String? _ausLage(Zuschusszeile zeile) {
+    final bescheid = zeile.bescheid;
+    if (bescheid == null) return null;
+    if (bescheid.stand == Bescheidstand.endetVorher) {
+      return 'Für ${u.jahr} ist kein Bescheid eingetragen; gezeigt ist die Schätzung.';
+    }
+    final schaetzung = zeile.schaetzung ?? zeile;
+    final (stelle, ohneSchaetzung) = switch (zeile.leistung) {
+      Leistung.wohngeld => (
+          'Wohngeldstelle der Gemeinde',
+          'Für die Schätzung fehlen die Wohnkosten',
+        ),
+      Leistung.kinderzuschlag => ('Familienkasse', 'Die App schätzt dafür keinen Betrag'),
+      _ => ('Sozialamt', 'Die App schätzt dafür keinen Betrag'),
+    };
+    return switch (schaetzung.status) {
+      Zuschussstatus.entfaellt => '$ohneSchaetzung. $stelle',
+      Zuschussstatus.moeglich when zeile.leistung != Leistung.wohngeld =>
+        'Schätzung der App: möglich. $stelle',
+      _ => 'Schätzung der App: ${schaetzung.text}. $stelle',
+    };
+  }
+
+  /// Zum Kindergeld: woran die App es erkennt und, solange der Betrag des
+  /// Planjahres noch nicht beschlossen ist, beide Beträge.
+  String get _kindergeld {
+    final erfasst = p.kinder == 0 || p.grundlagen.kindergeldErfasst;
+    final geltend = p.kinder == 0 ? null : u.geltendesKindergeld;
+    if (geltend == null) {
+      return erfasst
+          ? 'Familienkasse; bis 18 Jahre, in Ausbildung bis 25 Jahre'
+          : 'Familienkasse; erkannt am Wort „Kindergeld“ in der Bezeichnung der Einnahme';
+    }
+    final geplant = euroGanz(_p('P_KiG'));
+    return erfasst
+        ? 'Familienkasse; gerechnet mit geplanten $geplant, beschlossen sind '
+            '${euroGanz(geltend)}'
+        : 'Familienkasse; gesucht ist „Kindergeld“ in der Einnahme; $geplant geplant, '
+            '${euroGanz(geltend)} beschlossen';
+  }
+
   /// Wo es die Leistung gibt und was für sie gilt.
-  String voraussetzung(Leistung leistung) => switch (leistung) {
+  String _leistungstext(Leistung leistung) => switch (leistung) {
         Leistung.wohngeld => p.eigenheim
             ? 'Lastenzuschuss für selbst genutztes Eigentum – Wohngeldstelle der Gemeinde'
-            : 'Wohngeldstelle der Gemeinde; nicht zusammen mit Grundsicherung oder Bürgergeld',
-        Leistung.kindergeld => 'Familienkasse; bis 18 Jahre, in Ausbildung bis 25 Jahre',
-        Leistung.kinderzuschlag => 'Familienkasse; Antrag für 6 Monate, keine Rückwirkung',
+            : 'Wohngeldstelle der Gemeinde; in der Regel nicht neben Grundsicherung oder '
+                'Grundsicherungsgeld',
+        Leistung.kindergeld => _kindergeld,
+        Leistung.kinderzuschlag =>
+          'Familienkasse; Antrag für 6 Monate, grundsätzlich keine Rückwirkung',
         Leistung.bildungTeilhabe => 'Schulbedarf, Mittagessen, Ausflüge, Nachhilfe, '
             'Kita-Gebühren – Kommune oder Jobcenter',
+        Leistung.riester when p.parameter.jahr >= riesterNeuAb && p.grundlagen.arbeitnehmer > 0 =>
+          _riesterAb2027,
         Leistung.riester => '${euroGanz(_p('P_RiesterGrund'))} je Förderberechtigtem und '
             '${euroGanz(_p('P_RiesterKind'))} je Kind; Eigenbeitrag 4 % vom Vorjahresbrutto',
         Leistung.sparzulage => 'VL über den Arbeitgeber: '
@@ -103,7 +208,7 @@ class _Zeilen {
         Leistung.entlastungsbetrag =>
           'Freibetrag, kein Zuschuss – mindert das zu versteuernde Einkommen',
         Leistung.grundsicherung =>
-          'Sozialamt; geht dem Wohngeld vor, Vermögen wird angerechnet',
+          'Sozialamt; in der Regel nicht neben Wohngeld, Vermögen wird angerechnet',
         Leistung.grundrentenzuschlag =>
           'prüft die Rentenversicherung von sich aus (ab 33 Beitragsjahren)',
         Leistung.rundfunkbeitrag =>
@@ -116,63 +221,197 @@ class _Zeilen {
           'Sozialticket, Stromspar-Check, Kultur – oft mit Wohngeld- oder KiZ-Bescheid',
       };
 
+  /// Ab 2027 hängt die Förderung am Alter des Vertrags, siehe
+  /// [Zuschussgrundlagen.riesterjahre].
+  String get _riesterAb2027 {
+    final grund = euroGanz(_p('P_RiesterGrund'));
+    final kind = euroGanz(_p('P_RiesterKind'));
+    final neu = euroGanz(riesterNeuGrundzulage);
+    final neuKind = euroGanz(riesterNeuKinderzulage);
+    final jahre = p.grundlagen.riesterjahre;
+    if (jahre.isEmpty) {
+      return 'Bis zu $neu und $neuKind je Kind, abhängig vom Eigenbeitrag; '
+          'ab 120 € Eigenbeitrag im Jahr';
+    }
+    return jahre.any((jahr) => jahr < riesterNeuAb)
+        ? 'Höchstens $grund, je Kind $kind (geboren vor 2008: 185 €); '
+            'voll ab 4 % Eigenbeitrag abzüglich Zulagen'
+        : 'Höchstens $grund (Vertrag von vor 2027) oder $neu (Vertrag ab 2027), '
+            'je Kind höchstens $neuKind';
+  }
+
   /// Leistungen, die im Monat zusätzlich möglich sind.
   List<Zuschusszeile> get zusaetzliche => [
         for (final z in p.zeilen)
           if (z.zusaetzlich > 0) z,
       ];
 
-  /// Betrag der Sparzulage im Jahr, wenn sie möglich ist, sonst `null`. Sie ist
-  /// keine laufende Einnahme und fehlt deshalb unter [zusaetzliche].
-  double? get sparzulageImJahr {
-    final zeile = p.zeile(Leistung.sparzulage);
-    return zeile.status == Zuschussstatus.moeglich ? zeile.jahr : null;
+  /// Was hinter dem Namen einer Leistung steht, die nur einen Betrag im Jahr
+  /// nennt. Sie ist keine laufende Einnahme und fehlt unter [zusaetzliche].
+  String _jahresbetrag(Zuschusszeile zeile) => 'höchstens ${euro(zeile.jahr!)} im Jahr, '
+      '${zeile.leistung == Leistung.riester ? 'abhängig vom Eigenbeitrag' : 'meist erst nach der '
+          'Sperrfrist ausgezahlt'}';
+
+  /// Der Zusatz zur Kennzahl, wenn im Monat nichts zusätzlich möglich ist.
+  String get ohneMonatsbetrag {
+    final namen = [
+      for (final z in p.jahresleistungen)
+        z.leistung == Leistung.riester ? 'Riester' : 'Sparzulage',
+    ];
+    return namen.isEmpty
+        ? 'derzeit keine weitere Leistung'
+        : '${_aufzaehlung(namen)} nur als Jahresbetrag';
   }
 
-  /// Status des Kinderzuschlags für die Kennzahl.
-  String get kinderzuschlagStatus {
-    final zeile = p.zeile(Leistung.kinderzuschlag);
-    return zeile.status == Zuschussstatus.entfaellt ? 'kein Kind mit Kindergeld' : zeile.text;
+  /// Der Zusatz zur Kennzahl von Wohngeld oder Kinderzuschlag. Die Zahl darüber
+  /// ist immer die Schätzung, auch wenn die Leistung schon bewilligt ist.
+  String kennzahlzusatz(Leistung leistung) {
+    final zeile = p.zeile(leistung);
+    final bescheid = zeile.bescheid;
+    if (bescheid != null && bescheid.bewilligt) {
+      final tag = datumText(bescheid.datum!);
+      return switch (bescheid) {
+        Zeilenbescheid(stand: Bescheidstand.kuenftig) => 'Schätzung; bewilligt ab $tag',
+        Zeilenbescheid(monat: final monat?) => 'Schätzung; bewilligt sind ${euro(monat)}',
+        _ => 'Schätzung; bewilligt bis $tag',
+      };
+    }
+    if (zeile.hinweis
+        case Zeilenhinweis.grundsicherungsgeldLaeuft || Zeilenhinweis.grundsicherungLaeuft) {
+      return 'in der Regel nicht neben Grundsicherung';
+    }
+    if (leistung == Leistung.wohngeld && p.entwederOder) {
+      return 'entweder – oder mit Grundsicherung';
+    }
+    final schaetzung = zeile.schaetzung ?? zeile;
+    final status = leistung == Leistung.kinderzuschlag &&
+            schaetzung.status == Zuschussstatus.entfaellt
+        ? 'kein Kind mit Kindergeld'
+        : schaetzung.text;
+    return bescheid?.stand == Bescheidstand.beantragt ? '$status · beantragt' : status;
   }
 
-  /// Der Hinweis unter den Kennzahlen: was fehlt oder was die Prüfung ergibt.
+  /// „Bewilligt: Wohngeld, 180,00 € im Monat. “ – leer, wenn kein Bescheid läuft.
+  /// Fehlt ein Betrag, steht keine Summe da.
+  String get _bewilligt {
+    final laufende = p.laufende;
+    if (laufende.isEmpty) return '';
+    final namen = _aufzaehlung([
+      for (final (art, _) in laufende)
+        art == Bewilligungsart.wohngeld && p.eigenheim ? 'Lastenzuschuss' : art.kurz,
+    ]);
+    final betraege = [for (final (_, bescheid) in laufende) ?bescheid.monat];
+    if (betraege.length < laufende.length) return 'Bewilligt: $namen. ';
+    final summe = euro(betraege.fold(0, (summe, betrag) => summe + betrag));
+    return 'Bewilligt: $namen, ${betraege.length > 1 ? 'zusammen ' : ''}$summe im Monat. ';
+  }
+
+  /// Der Hinweis unter den Kennzahlen: was bewilligt ist, was fehlt oder was die
+  /// Prüfung ergibt.
   (StatusTyp, String) get hinweis {
+    final laeuft = p.laufende.isNotEmpty;
+    final vorweg = u.bewilligungenUnlesbar
+        ? 'Die Bewilligungen ließen sich nicht lesen; gezeigt ist nur die Schätzung. '
+        : _bewilligt;
+    (StatusTyp, String) mit(StatusTyp typ, String text) =>
+        (u.bewilligungenUnlesbar ? StatusTyp.warnung : typ, '$vorweg$text');
+
     if (!p.hatEinkommen) {
-      return (
-        StatusTyp.warnung,
-        'Noch kein Einkommen erfasst – Lohn und Renten im Modul Steuer eintragen.',
-      );
+      return laeuft
+          ? mit(
+              StatusTyp.info,
+              'Für die Schätzung fehlt das Einkommen – Lohn und Renten im Modul Steuer eintragen.',
+            )
+          : mit(
+              StatusTyp.warnung,
+              'Noch kein Einkommen erfasst – Lohn und Renten im Modul Steuer eintragen.',
+            );
     }
     if (p.wohngeld.status == Wohngeldstatus.ohneWohnkosten) {
-      return (
+      return mit(
         StatusTyp.info,
         'Für das Wohngeld fehlen die Wohnkosten – im Bereich Wohngeld unter '
-            '„Wohnung ändern“ eintragen.',
+        '„Wohnung ändern“ eintragen.',
       );
     }
-    final moeglich = zusaetzliche;
-    final sparzulage = switch (sparzulageImJahr) {
-      final betrag? => (
-          name: leistungText(Leistung.sparzulage),
-          betrag: 'höchstens ${euro(betrag)} im Jahr, meist erst nach der Sperrfrist ausgezahlt.',
-        ),
-      null => null,
-    };
-    if (moeglich.isEmpty) {
-      return (
-        StatusTyp.info,
-        sparzulage == null
-            ? 'Derzeit ist keine weitere Leistung möglich.'
-            : 'Zusätzlich möglich: ${sparzulage.name}, ${sparzulage.betrag}',
-      );
-    }
-    return (
-      p.wohngeld.betrag > 0 ? StatusTyp.positiv : StatusTyp.info,
-      'Zusätzlich möglich: ${_aufzaehlung([for (final z in moeglich) leistungText(z.leistung)])}'
-          ' – zusammen ${euro(p.zusaetzlichMoeglich)} im Monat.'
-          '${sparzulage == null ? '' : ' Dazu ${sparzulage.name}: ${sparzulage.betrag}'}',
-    );
+    final positiv = laeuft || p.zeile(Leistung.wohngeld).zusaetzlich > 0;
+    return mit(positiv ? StatusTyp.positiv : StatusTyp.info, _ergebnis);
   }
+
+  /// Was zusätzlich möglich ist, im Monat und im Jahr.
+  String get _ergebnis {
+    final moeglich = zusaetzliche;
+    String imJahr(String trenner) => [
+          for (final z in p.jahresleistungen)
+            '${leistungText(z.leistung)}$trenner ${_jahresbetrag(z)}',
+        ].join('; ');
+    if (moeglich.isEmpty) {
+      return p.jahresleistungen.isEmpty
+          ? 'Derzeit ist keine weitere Leistung möglich.'
+          : 'Zusätzlich möglich: ${imJahr(',')}.';
+    }
+    final namen = _aufzaehlung([for (final z in moeglich) leistungText(z.leistung)]);
+    return 'Zusätzlich möglich: $namen – zusammen ${euro(p.zusaetzlichMoeglich)} im Monat.'
+        '${p.jahresleistungen.isEmpty ? '' : ' Dazu ${imJahr(':')}.'}'
+        '${p.entwederOder ? ' Wohngeld und Grundsicherung schließen sich in der Regel aus; '
+            'gezählt ist nur eine der beiden.' : ''}';
+  }
+
+  /// Was nach den neuen Regeln einmal zu prüfen ist.
+  static String pruefbandText(Wohngeldpruefung pruefung) =>
+      'Die Mietenstufen wurden zum 01.01.2027 neu festgelegt. Eingetragen ist Stufe '
+      '${pruefung.mietenstufe}. '
+      '${pruefung.freibetrag ? 'Der Freibetrag für schwerbehinderte Haushaltsmitglieder gilt '
+          'jetzt bei einem Grad der Behinderung von 100 oder ab Pflegegrad 3. Bitte prüfe beide '
+          'Angaben.' : 'Bitte prüfe die Stufe deiner Gemeinde.'} '
+      'Ändern kannst du sie im Bereich „Wohngeld“.';
+
+  /// Die Fußnote der Check-Liste.
+  String get fussnote {
+    final neu = p.regeln.neu;
+    return 'Orientierung – ${neu ? 'beim Wohngeld nach den Regeln ab 2027; ' : ''}verbindlich '
+        'entscheidet die zuständige Stelle. Wohngeld und Grundsicherung schließen sich in der '
+        'Regel aus, Wohngeld und Kinderzuschlag nicht. Vermögen prüft die App nicht'
+        '${neu ? '; bei mehr als ${euroGanz(60000)} (erste Person, ${euroGanz(30000)} je weitere) '
+            'entfällt Wohngeld meist' : ''}. '
+        '${p.zeile(Leistung.kinderzuschlag).zusaetzlich > 0 ? 'Der Kinderzuschlag setzt '
+            'grundsätzlich voraus, dass die Familie damit und mit Wohngeld ohne '
+            'Grundsicherungsgeld auskommt; das prüft die App nicht. ' : ''}'
+        'Offizielle Rechner: Wohngeldrechner des Bundesbauministeriums, KiZ-Lotse der '
+        'Familienkasse.';
+  }
+
+  /// Das Wohngeld mit dem geplanten Pauschbetrag, solange der nicht beschlossen
+  /// ist und etwas anderes ergibt. Es steht nur in diesem Satz: Gerechnet wird
+  /// überall mit dem geltenden.
+  String? get wohngeldVorlaeufigText {
+    final vorlaeufig = p.vorlaeufigesWohngeld;
+    if (vorlaeufig == null) return null;
+    return 'Die App rechnet mit dem geltenden Pauschbetrag für Werbungskosten, '
+        '${euroGanz(p.regeln.pauschbetrag)}. Mit den geplanten '
+        '${euroGanz(vorlaeufig.pauschbetrag)} läge die Schätzung unter „Aktuell“ bei rund '
+        '${euroGanz(vorlaeufig.betrag)} statt ${euroGanz(p.wohngeld.betrag)} im Monat – '
+        'vorläufig, das Gesetz ist noch nicht beschlossen.';
+  }
+
+  /// Unter der Einkommenstabelle: warum die Werbungskosten ab 2027 andere sind
+  /// als in der Steuerschätzung.
+  String? get werbungskostenText {
+    if (!p.regeln.neu) return null;
+    return 'Beim Wohngeld zählt ab 2027 nur noch der Pauschbetrag, auch wenn deine '
+        'Werbungskosten höher sind.'
+        '${p.pauschbetragWeichtAb ? ' Die Steuerschätzung rechnet schon mit dem geplanten '
+            'Pauschbetrag von ${euroGanz(p.regeln.vorlaeufigerPauschbetrag!)} oder mit deinen '
+            'höheren Werbungskosten.' : ''}';
+  }
+
+  /// Unter der Hilfsrechnung, solange der Höchstbetrag 2027 noch offen ist.
+  String? get kinderzuschlagText => u.jahr == 2027 &&
+          p.kinder > 0 &&
+          u.parameter.zuletztBeschlossen.containsKey('P_KiZMax')
+      ? 'Der Höchstbetrag 2027 beim Kinderzuschlag ist noch nicht bekannt gegeben. Die App '
+          'rechnet mit ${euroGanz(_p('P_KiZMax'))}, weniger wird es nach geltendem Recht nicht.'
+      : null;
 
   Wertezeile _beide(
     String position,
@@ -215,7 +454,7 @@ class _Zeilen {
         _beide(
           '+ Klimakomponente',
           (w) => euro(w.klimakomponente),
-          hinweis: '§ 12 Abs. 7 WoGG',
+          hinweis: p.regeln.neu ? 'Anlage 1 zu § 12 Abs. 1 WoGG' : '§ 12 Abs. 7 WoGG',
         ),
         _beide(
           '+ Entlastung Heizkosten',
@@ -236,7 +475,8 @@ class _Zeilen {
           'Wohngeld pro Monat',
           (w) => euro(w.betrag),
           hinweis: '${zahlKurz(_p('P_WoGFaktor'))} × (M − (a + b·M + c·Y) · Y), '
-              'ab ${euroGanz(_p('P_WoGMin'))}',
+              'ab ${euroGanz(_p('P_WoGMin'))}'
+              '${p.regeln.neu ? ', höchstens Miete plus Entlastungen' : ''}',
           summe: true,
         ),
         _beide(
@@ -318,7 +558,11 @@ class _Zeilen {
         _betraege(
           '– Werbungskosten',
           (e) => e.werbungskosten,
-          hinweis: 'mindestens der Arbeitnehmer-Pauschbetrag',
+          hinweis: p.regeln.neu
+              ? 'je Person höchstens der '
+                  '${p.regeln.vorlaeufigerPauschbetrag == null ? '' : 'geltende '}Pauschbetrag '
+                  'von ${euroGanz(p.regeln.pauschbetrag)}'
+              : 'mindestens der Arbeitnehmer-Pauschbetrag',
           abzug: true,
         ),
         _betraege(
@@ -419,7 +663,12 @@ class _Zeilen {
 /// Modul Zuschüsse nach den Figma-Screens „Zuschüsse · …“: Check-Liste der
 /// Leistungen, Wohngeld für heute und ein Szenario, Einkommen nach WoGG.
 class ZuschuesseScreen extends ConsumerStatefulWidget {
-  const ZuschuesseScreen({super.key});
+  const ZuschuesseScreen({super.key, this.zurKarte = false});
+
+  /// Rollt nach dem Öffnen einmal zur Karte „Bewilligte Leistungen“ – für den Weg
+  /// aus einem Termin. Mit allen Hinweisen läge sie in einem kleinen Fenster sonst
+  /// unter dem Rand.
+  final bool zurKarte;
 
   @override
   ConsumerState<ZuschuesseScreen> createState() => _ZuschuesseScreenState();
@@ -427,15 +676,26 @@ class ZuschuesseScreen extends ConsumerStatefulWidget {
 
 class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
   _Bereich _bereich = _Bereich.check;
+  final _karte = GlobalKey();
+
+  /// Ob noch zur Karte zu rollen ist.
+  late bool _hinrollen = widget.zurKarte;
+
+  /// „Stimmt so“ schreibt gerade.
+  bool _bestaetigt = false;
 
   void _haushaltBearbeiten(Zuschussuebersicht u) => showDialog<void>(
         context: context,
-        builder: (_) => ZuschussHaushaltDialog(eingaben: u.pruefung.eingaben, namen: u.namen),
+        builder: (_) => ZuschussHaushaltDialog(
+          jahr: u.jahr,
+          eingaben: u.pruefung.eingaben,
+          namen: u.namen,
+        ),
       );
 
   void _wohnungBearbeiten(Zuschussuebersicht u) => showDialog<void>(
         context: context,
-        builder: (_) => ZuschussWohnungDialog(eingaben: u.pruefung.eingaben),
+        builder: (_) => ZuschussWohnungDialog(jahr: u.jahr, eingaben: u.pruefung.eingaben),
       );
 
   void _szenarioBearbeiten(Zuschussuebersicht u) => showDialog<void>(
@@ -446,40 +706,90 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
         ),
       );
 
+  /// Merkt sich, dass die Angaben zum Wohngeld geprüft sind.
+  Future<void> _bestaetigen(Wohngeldpruefung gezeigt) async {
+    if (_bestaetigt) return;
+    setState(() => _bestaetigt = true);
+    final melder = ScaffoldMessenger.of(context);
+    try {
+      final repository = ref.read(zuschuesseRepositoryProvider);
+      final (:angaben, :planjahr) = await gespeicherterWohngeldstand(ref);
+      // Bestätigt ist nur, was im Band stand; haben sich die Angaben inzwischen
+      // geändert, nennt es gleich die neuen.
+      if (planjahr != null &&
+          planjahr >= wohngeldNeuregelungAb &&
+          angaben != null &&
+          geltendeMietenstufe(angaben.mietenstufe) == gezeigt.mietenstufe &&
+          angaben.schwerbehinderte > 0 == gezeigt.freibetrag) {
+        await repository.bestaetigeWohngeldangaben(planjahr);
+      }
+    } catch (fehler) {
+      melder
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(nichtGespeichert(fehler))));
+    } finally {
+      if (mounted) setState(() => _bestaetigt = false);
+    }
+  }
+
+  void _rolleZurKarte() {
+    if (!_hinrollen) return;
+    // Solange die Karte lädt, ist sie niedrig: Ohne Tabelle darunter käme sie nicht
+    // bis nach oben.
+    final inhalt = ref.watch(bewilligungsuebersichtProvider);
+    if (!inhalt.hasValue && !inhalt.hasError) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ziel = _karte.currentContext;
+      if (ziel == null || !_hinrollen) return;
+      _hinrollen = false;
+      Scrollable.ensureVisible(ziel);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final uebersicht = ref.watch(zuschussuebersichtProvider);
-    if (uebersicht.error case final PlanjahrUnlesbar fehler) return _planjahrseite(fehler);
-    if (uebersicht.hasError) {
-      return Center(
-        child: Text('Die Zuschüsse konnten nicht geprüft werden: ${uebersicht.error}'),
-      );
+    if (uebersicht.error case final fehler?) {
+      return _seite([
+        _kopf(ref.watch(stichtagProvider)),
+        const SizedBox(height: Mass.abstand24),
+        if (fehler is PlanjahrUnlesbar)
+          Planjahrfehler(fehler: fehler)
+        else
+          Text(
+            'Die Zuschüsse konnten nicht geprüft werden: $fehler',
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(color: AppFarben.textPrimaer),
+          ),
+        const SizedBox(height: Mass.abstand24),
+        // Die Karte braucht weder das Planjahr noch die Prüfung.
+        Bewilligungskarte(key: _karte),
+      ]);
     }
     if (!uebersicht.hasValue) return const Center(child: CircularProgressIndicator());
+    return _seite(_inhalt(uebersicht.requireValue));
+  }
 
+  Widget _seite(List<Widget> kinder) {
+    _rolleZurKarte();
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: _inhalt(uebersicht.requireValue),
-      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: kinder),
     );
   }
 
-  /// Ohne lesbares Planjahr bleibt nur der Kopf stehen.
-  Widget _planjahrseite(PlanjahrUnlesbar fehler) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Mass.abstand24, vertical: Mass.abstand32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _kopf(ref.watch(stichtagProvider)),
-          const SizedBox(height: Mass.abstand24),
-          Planjahrfehler(fehler: fehler),
+  /// Eine Fußzeile unter einer Tabelle.
+  List<Widget> _fusszeile(String? text) => [
+        if (text != null) ...[
+          const SizedBox(height: Mass.abstand16),
+          Text(
+            text,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+          ),
         ],
-      ),
-    );
-  }
+      ];
 
   Widget _kopf(DateTime stichtag) => Modulkopf(
         titel: 'Zuschüsse',
@@ -509,14 +819,12 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
                 zusaetzliche > 0
                     ? '${euro(p.zusaetzlichMoeglich * 12)} im Jahr · '
                         '${_anzahl(zusaetzliche, 'Leistung', 'Leistungen')}'
-                    : zeilen.sparzulageImJahr == null
-                        ? 'derzeit keine weitere Leistung'
-                        : 'Sparzulage nur als Jahresbetrag',
+                    : zeilen.ohneMonatsbetrag,
               ),
               (
                 p.eigenheim ? 'Lastenzuschuss im Monat' : 'Wohngeld im Monat',
                 euro(p.wohngeld.betrag),
-                p.wohngeld.status.bezeichnung,
+                zeilen.kennzahlzusatz(Leistung.wohngeld),
               ),
               (
                 'Gesamteinkommen nach WoGG',
@@ -525,7 +833,11 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
                     ? 'pro Monat, Haushalt'
                     : 'Wohngeld bis ${euro(p.wohngeld.einkommensgrenze)} im Monat',
               ),
-              ('Kinderzuschlag im Monat', euro(p.kinderzuschlag), zeilen.kinderzuschlagStatus),
+              (
+                'Kinderzuschlag im Monat',
+                euro(p.kinderzuschlag),
+                zeilen.kennzahlzusatz(Leistung.kinderzuschlag),
+              ),
             ].indexed) ...[
               if (i > 0) const SizedBox(width: Mass.abstand16),
               Expanded(
@@ -546,15 +858,24 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
         text: hinweisText,
         // Der Stand der Wohngeldtabellen nur, wenn die Parameter selbst passen.
         zusatz: parameterZusatz(u.jahr, u.parameter) +
-            (u.parameter.ohneStand == 0 ? ' · Wohngeld $wohngeldtabellenStand' : ''),
+            (u.parameter.ohneStand == 0 ? ' · Wohngeld $wohngeldtabellenText' : ''),
       ),
       abstand,
       if (_bereich != _Bereich.einkommen && !wohngeldtabellenGelten(u.jahr)) ...[
         Hinweisband(
           typ: StatusTyp.info,
-          text: 'Die Wohngeldtabellen der App haben den Stand $wohngeldtabellenStand. Für '
+          text: 'Die Wohngeldtabellen der App haben den Stand $wohngeldtabellenText. Für '
               '${u.jahr} rechnet sie damit weiter – das Wohngeld ist hier nur eine grobe '
               'Orientierung. Genau rechnet der Wohngeldrechner des Bundesbauministeriums.',
+        ),
+        abstand,
+      ],
+      if (u.wohngeldpruefung case final pruefung? when _bereich != _Bereich.einkommen) ...[
+        Hinweisband(
+          typ: StatusTyp.info,
+          text: _Zeilen.pruefbandText(pruefung),
+          aktion: 'Stimmt so',
+          onAktion: _bestaetigt ? null : () => _bestaetigen(pruefung),
         ),
         abstand,
       ],
@@ -573,15 +894,10 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
       abstand,
       ...switch (_bereich) {
         _Bereich.check => [
+            Bewilligungskarte(key: _karte),
+            abstand,
             _Checktabelle(zeilen: zeilen),
-            const SizedBox(height: Mass.abstand16),
-            Text(
-              _fussnote,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: AppFarben.textSekundaer),
-            ),
+            ..._fusszeile(zeilen.fussnote),
           ],
         _Bereich.wohngeld => [
             Wertetabelle(
@@ -597,6 +913,7 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
               zeilen: zeilen.wohngeld,
               aktionen: [('Szenario ändern', () => _szenarioBearbeiten(u))],
             ),
+            ..._fusszeile(zeilen.wohngeldVorlaeufigText),
             abstand,
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -644,6 +961,7 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
               zeilen: zeilen.einkommen,
               aktionen: [('Haushalt ändern', () => _haushaltBearbeiten(u))],
             ),
+            ..._fusszeile(zeilen.werbungskostenText),
             abstand,
             Wertetabelle(
               titel: 'Kinderzuschlag & Grundsicherung',
@@ -652,6 +970,7 @@ class _ZuschuesseScreenState extends ConsumerState<ZuschuesseScreen> {
               spalten: const [Wertespalte('Wert', breite: 150)],
               zeilen: zeilen.hilfsrechnung,
             ),
+            ..._fusszeile(zeilen.kinderzuschlagText),
           ],
       },
     ];
@@ -674,6 +993,7 @@ class _Checktabelle extends StatelessWidget {
     final klein = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
     final pruefung = zeilen.p;
     final leistungen = pruefung.zeilen;
+    final nurImJahr = pruefung.jahresleistungen.length;
 
     String betrag(Zuschusszeile z, double? wert) =>
         wert == null || z.status == Zuschussstatus.entfaellt ? '–' : euro(wert);
@@ -681,16 +1001,17 @@ class _Checktabelle extends StatelessWidget {
     return Datentabelle(
       rollend: false,
       zeilenhoehe: 60,
-      mindestbreite: 1000,
+      mindestbreite: 1030,
       hervorgehoben: (i) => i == leistungen.length,
       kopf: Tabellenkopf(
         'Zuschüsse & Leistungen – Check',
         '${_anzahl(leistungen.length, 'Leistung', 'Leistungen')} · '
-            '${zeilen.zusaetzliche.length} zusätzlich möglich',
+            '${zeilen.zusaetzliche.length} zusätzlich möglich'
+            '${nurImJahr == 0 ? '' : ', $nurImJahr nur als Jahresbetrag'}',
       ),
       spalten: const [
         Tabellenspalte('Leistung'),
-        Tabellenspalte('Status', breite: 270),
+        Tabellenspalte('Status', breite: 290),
         Tabellenspalte('pro Monat', breite: 100, rechts: true),
         Tabellenspalte('pro Jahr', breite: 110, rechts: true),
         Tabellenspalte('Zusätzlich im Monat', breite: 130, rechts: true),
@@ -721,7 +1042,7 @@ class _Checktabelle extends StatelessWidget {
                 style: betont,
               ),
               Text(
-                zeilen.voraussetzung(z.leistung),
+                zeilen.voraussetzung(z),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: klein,

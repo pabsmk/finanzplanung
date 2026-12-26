@@ -9,6 +9,7 @@ import '../../domain/steuer/abgabe.dart';
 import '../../domain/steuer/erklaerung.dart';
 import '../../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../../domain/steuer/steuerposten.dart' show ergebnistext;
+import '../../domain/steuer/vorauszahlungen.dart' show nichtsEigenes;
 import '../design/tokens.dart';
 import '../widgets/aufzaehlung.dart';
 import '../widgets/ohne_tastenwiederholung.dart';
@@ -97,8 +98,8 @@ String standzeile(Erklaerungslage l, DateTime stichtag) {
   }
   if (!_mitTerminen(l)) return hinweisOhneFrist;
   if (_ohneEigeneAngaben(l)) {
-    return 'Für ${_name(l)} ist nichts Eigenes eingetragen. Diese Erklärung zählt in der '
-        'Schätzung nicht mit.';
+    return '${nichtsEigenes(_name(l), offeneRaten: l.offeneEigeneRaten)}. Diese Erklärung zählt '
+        'in der Schätzung nicht mit.';
   }
   if (_nochOhneAngaben(l)) {
     return 'Noch ohne Arbeitslohn und Renten – trag sie in ihren Bereichen ein.';
@@ -162,13 +163,17 @@ Ergebniszeile? ergebniszeile(Erklaerungslage l) {
     );
   }
   if (!_unerledigt(l) || _ohneEigeneAngaben(l) || _nochOhneAngaben(l)) return null;
-  return l.zaehlt
-      ? (text: 'Geschätzt: ${ergebnistext(l.schaetzung.erstattung)}', betont: true)
-      : (
-          text: 'Für ${_name(l)} ist nichts Eigenes eingetragen, in der Schätzung zählt diese '
-              'Erklärung nicht mit.',
-          betont: false,
-        );
+  if (l.zaehlt) {
+    return (text: 'Geschätzt: ${ergebnistext(l.schaetzung.erstattung)}', betont: true);
+  }
+  final offeneRaten = l.offeneEigeneRaten;
+  final anfang = nichtsEigenes(_name(l), offeneRaten: offeneRaten);
+  return (
+    text: offeneRaten == 0
+        ? '$anfang, in der Schätzung zählt diese Erklärung nicht mit.'
+        : '$anfang. In der Schätzung zählt diese Erklärung nicht mit.',
+    betont: false,
+  );
 }
 
 /// Welcher Teil der gemeinsamen Belege wegfällt, weil die Erklärung nicht
@@ -177,6 +182,14 @@ String? verfallzeile(Erklaerungslage l) {
   final belege = l.verfallend?.belege ?? 0;
   return _unerledigt(l) && belege > 0
       ? 'Diese Hälfte der gemeinsamen Belege fällt weg: ${euro(belege)}'
+      : null;
+}
+
+/// Ebenso der Teil der gemeinsamen Vorauszahlungen, der wegfällt.
+String? ratenverfallzeile(Erklaerungslage l) {
+  final raten = l.verfallend?.vorauszahlungen ?? 0;
+  return _unerledigt(l) && raten > 0
+      ? 'Dieser Teil der gemeinsamen Vorauszahlungen fällt weg: ${euro(raten)}'
       : null;
 }
 
@@ -198,6 +211,10 @@ String? vergleichszeile(Erklaerungslage l) {
         : 'Abweichung ${euroMitVorzeichen(abweichung)}',
   ].join(' · ');
 }
+
+/// Ob der Vergleich mit dem Bescheid hinkt, weil seit der Abgabe Vorauszahlungen
+/// dazugekommen oder weggefallen sind ([ratenabweichung]); `null` ohne Bescheid.
+String? ratenabweichungszeile(Erklaerungslage l) => _hatBescheid(l) ? ratenabweichung(l) : null;
 
 /// Bei „keine Erklärung“: dass trotzdem ein Grund für eine Pflicht zu sehen ist.
 String? grundzeile(Erklaerungslage l) {
@@ -511,7 +528,7 @@ class _Fehlerzeile extends StatelessWidget {
 
 const _linie = Border(top: BorderSide(color: AppFarben.rahmenStandard));
 
-/// Eine Erklärung: Name, Stand und Handlungen, darunter bis zu vier Zeilen.
+/// Eine Erklärung: Name, Stand und Handlungen, darunter bis zu fünf Zeilen.
 class _Erklaerungsblock extends ConsumerWidget {
   const _Erklaerungsblock({
     super.key,
@@ -540,7 +557,13 @@ class _Erklaerungsblock extends ConsumerWidget {
         _ausfuehren(aktion, context, ref, lage.schluessel);
 
     final ergebnis = ergebniszeile(lage);
-    final kleine = [verfallzeile(lage), vergleichszeile(lage), grundzeile(lage)].nonNulls;
+    final kleine = [
+      verfallzeile(lage),
+      ratenverfallzeile(lage),
+      vergleichszeile(lage),
+      ratenabweichungszeile(lage),
+      grundzeile(lage),
+    ].nonNulls;
     final person = ohneSteuerklasse(lage);
     final name = lage.name;
 
@@ -563,6 +586,7 @@ class _Erklaerungsblock extends ConsumerWidget {
                         Flexible(
                           child: Tooltip(
                             message: name,
+                            excludeFromSemantics: true,
                             child: Text(
                               name,
                               maxLines: 1,

@@ -1,8 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
+/// Der Platz für die Bezeichnung über einem umrandeten Eingabefeld: Dort steht sie
+/// auf drei Viertel verkleinert, mit 16 Abstand zu beiden Rändern – 12 vom Inhalt
+/// und 4 von der Lücke im Rahmen.
+double platzUeberDemFeld(double breite) => (breite - 2 * 16) / 0.75;
+
 /// Legt den ganzen [titel] als Tooltip um [child], aber nur, wenn er in der
 /// Schrift [stil] nicht in [zeilen] Zeilen passt und dort mit „…“ endet. Hat er
 /// weniger Platz als [child], rechnet [platz] ihn aus dessen Breite aus.
+/// Vorlesehilfen bekommen den Titel schon ganz aus [child], nicht noch einmal
+/// aus dem Tooltip.
 class Titelhinweis extends StatelessWidget {
   const Titelhinweis({
     super.key,
@@ -32,6 +39,7 @@ class Titelhinweis extends StatelessWidget {
         if (!gekuerzt) return child;
         return Tooltip(
           message: titel,
+          excludeFromSemantics: true,
           constraints: const BoxConstraints(maxWidth: 420),
           child: child,
         );

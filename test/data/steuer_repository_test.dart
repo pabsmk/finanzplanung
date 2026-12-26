@@ -2,8 +2,11 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/steuer_repository.dart';
+import 'package:finanzplanung/data/vertraege_repository.dart' show zahlungsartVertrag;
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/steuer/jahresangaben.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1037,5 +1040,320 @@ void main() {
       privateRente: 0,
     );
     expect((await neuesRepo.beobachteRentenanpassungen().first).single.gesetzlicheRente, 1286.38);
+  });
+
+  group('Beleg aus einer Buchung oder Zahlung', () {
+    final januar = DateTime.utc(2027, 1, 4);
+
+    Future<int> buchung({String typ = buchungstypAusgabe}) =>
+        db.into(db.buchungen).insert(BuchungenCompanion.insert(
+              datum: januar,
+              beschreibung: 'Malerarbeiten Flur',
+              kategorie: 'Wohnen',
+              typ: typ,
+              betrag: 480,
+            ));
+
+    Future<int> zahlung({String art = zahlungsartVertrag, bool? eingang}) =>
+        db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+              datum: januar,
+              zahlungsart: art,
+              zuordnung: 'Hausreinigung',
+              betrag: 85,
+              zufluss: Value(eingang),
+            ));
+
+    /// Legt einen Beleg an der Prüfung vorbei an, wie ihn fremde Daten bringen.
+    Future<int> vorhanden({
+      DateTime? datum,
+      String? herkunft,
+      int? buchungId,
+      int? zahlungId,
+      int? steuerjahr,
+    }) =>
+        db.into(db.steuerbelege).insert(_beleg('Maler', datum ?? januar, betrag: 480).copyWith(
+              herkunft: Value(herkunft),
+              buchungId: Value(buchungId),
+              zahlungId: Value(zahlungId),
+              steuerjahr: Value(steuerjahr),
+            ));
+
+    Future<List<SteuerbelegZeile>> belege() =>
+        (db.select(db.steuerbelege)..orderBy([(b) => OrderingTerm(expression: b.id)])).get();
+
+    Future<SteuerbelegZeile> lies(int id) =>
+        (db.select(db.steuerbelege)..where((b) => b.id.equals(id))).getSingle();
+
+    /// Beide Vorgänge gegen dieselbe Quelle; der zweite mit dem Beleg [belegId].
+    Map<String, Future<void> Function()> vorgaenge(int belegId, {int? buchungId, int? zahlungId}) =>
+        {
+          'anlegen': () => repo.belegAusQuelleAnlegen(_beleg('Neu', januar),
+              buchungId: buchungId, zahlungId: zahlungId),
+          'verbinden': () =>
+              repo.belegVerbinden(belegId, buchungId: buchungId, zahlungId: zahlungId),
+        };
+
+    /// Beide Vorgänge werfen [fehler] mit [text] und schreiben nichts.
+    Future<void> beideWerfen(
+      Matcher fehler,
+      String text, {
+      required int belegId,
+      int? buchungId,
+      int? zahlungId,
+    }) async {
+      final vorher = await belege();
+      final faelle = vorgaenge(belegId, buchungId: buchungId, zahlungId: zahlungId);
+      for (final MapEntry(key: name, value: vorgang) in faelle.entries) {
+        await expectLater(
+          vorgang(),
+          throwsA(allOf(fehler, predicate<Object>((f) => '$f' == text, 'mit dem Text „$text“'))),
+          reason: name,
+        );
+        expect(await belege(), vorher, reason: name);
+      }
+    }
+
+    test('Anlegen liefert die Nummer, nennt genau eine Quelle und rundet auf den Cent', () async {
+      final b = await buchung();
+      final z = await zahlung();
+
+      final ausBuchung = await repo.belegAusQuelleAnlegen(
+        _beleg('Malerarbeiten', januar, betrag: 479.996).copyWith(
+          erstattung: const Value(1.234),
+          // Verweis und Steuerjahr bestimmt allein der Vorgang.
+          herkunft: const Value('nebenkosten'),
+          zahlungId: Value(z),
+          steuerjahr: const Value(2026),
+        ),
+        buchungId: b,
+      );
+      final ausZahlung =
+          await repo.belegAusQuelleAnlegen(_beleg('Reinigung', januar), zahlungId: z);
+
+      final eins = await lies(ausBuchung);
+      expect((eins.herkunft, eins.buchungId, eins.zahlungId), ('buchung', b, null));
+      expect((eins.beschreibung, eins.betrag, eins.erstattung), ('Malerarbeiten', 480, 1.23));
+      // Bezahlt am 04.01.2027: Der Beleg zählt 2027.
+      expect((eins.steuerjahr, eins.datum.year), (null, 2027));
+      final zwei = await lies(ausZahlung);
+      expect((zwei.herkunft, zwei.buchungId, zwei.zahlungId), ('zahlung', null, z));
+      expect(await belege(), hasLength(2));
+    });
+
+    test('Verbinden schreibt nur Herkunft und Nummer', () async {
+      final b = await buchung();
+      final z = await zahlung();
+      final dezember = await vorhanden(datum: DateTime.utc(2026, 12, 28));
+      // Ein toter Verweis bindet den Beleg nicht und verschwindet dabei.
+      final gewaehlt = await vorhanden(steuerjahr: 2026, herkunft: 'buchung', buchungId: 999);
+      final [vorDezember, vorGewaehlt] = await belege();
+
+      await repo.belegVerbinden(dezember, buchungId: b);
+      await repo.belegVerbinden(gewaehlt, zahlungId: z);
+
+      expect(await belege(), [
+        vorDezember.copyWith(herkunft: const Value('buchung'), buchungId: Value(b)),
+        vorGewaehlt.copyWith(
+          herkunft: const Value('zahlung'),
+          buchungId: const Value(null),
+          zahlungId: Value(z),
+        ),
+      ]);
+      expect((await lies(dezember)).datum, DateTime.utc(2026, 12, 28));
+      expect((await lies(gewaehlt)).steuerjahr, 2026);
+    });
+
+    test('ohne Quelle oder mit zweien ist es ein ArgumentError, noch vor jedem Lesen', () async {
+      final b = await buchung();
+      final z = await zahlung();
+      final id = await vorhanden();
+      final vorher = await belege();
+      final faelle = {
+        ...vorgaenge(id),
+        for (final e in vorgaenge(id, buchungId: b, zahlungId: z).entries) '${e.key} 2': e.value,
+        // Auch wenn es weder Quelle noch Beleg gibt.
+        for (final e in vorgaenge(999, buchungId: 999, zahlungId: 999).entries)
+          '${e.key} 3': e.value,
+      };
+      expect(faelle, hasLength(6));
+      for (final MapEntry(key: name, value: vorgang) in faelle.entries) {
+        await expectLater(vorgang(), throwsArgumentError, reason: name);
+      }
+      expect(await belege(), vorher);
+    });
+
+    test('ein Betrag ohne endlichen Wert wird abgelehnt', () async {
+      final b = await buchung();
+      await expectLater(
+        repo.belegAusQuelleAnlegen(_beleg('Maler', januar, betrag: double.nan), buchungId: b),
+        throwsArgumentError,
+      );
+      expect(await belege(), isEmpty);
+    });
+
+    test('fehlt die Quelle, sagen das beide zuerst – auch wenn der Beleg ebenfalls fehlt',
+        () async {
+      // Ein alter Verweis auf dieselbe Nummer ändert daran nichts.
+      await vorhanden(herkunft: 'buchung', buchungId: 999);
+      await beideWerfen(isA<BelegquelleFehlt>().having((f) => f.zahlung, 'zahlung', false),
+          'Die Buchung gibt es nicht mehr.',
+          belegId: 888, buchungId: 999);
+      await beideWerfen(isA<BelegquelleFehlt>().having((f) => f.zahlung, 'zahlung', true),
+          'Die Zahlung gibt es nicht mehr.',
+          belegId: 888, zahlungId: 999);
+    });
+
+    test('ungeeignet ist jede Buchung außer einer Ausgabe; das geht vor „schon vorhanden“',
+        () async {
+      for (final typ in [
+        buchungstypEinnahme,
+        buchungstypErstattung,
+        buchungstypUmbuchungAbgang,
+        buchungstypUmbuchungZugang,
+        'Sonderbuchung',
+      ]) {
+        final b = await buchung(typ: typ);
+        await vorhanden(herkunft: 'buchung', buchungId: b);
+        await beideWerfen(isA<BelegquelleUngeeignet>().having((f) => f.zahlung, 'zahlung', false),
+            'Die Buchung ist keine Ausgabe mehr.',
+            belegId: 888, buchungId: b);
+      }
+    });
+
+    test('ungeeignet sind Eingänge und Zahlungen, die zu keinem Vertrag gehören', () async {
+      Matcher ungeeignet({required bool ohneVertrag}) => isA<BelegquelleUngeeignet>()
+          .having((f) => f.zahlung, 'zahlung', true)
+          .having((f) => f.ohneVertrag, 'ohneVertrag', ohneVertrag);
+      final eingang = await zahlung(eingang: true);
+      await vorhanden(herkunft: 'zahlung', zahlungId: eingang);
+      await beideWerfen(ungeeignet(ohneVertrag: false),
+          'Die Zahlung ist jetzt ein Eingang aufs Konto.',
+          belegId: 888, zahlungId: eingang);
+      for (final z in [
+        await zahlung(art: zahlungsartKreditrate),
+        await zahlung(art: zahlungsartSondertilgung),
+        await zahlung(art: 'Überweisung'),
+        // Gehört die Zahlung zu keinem Vertrag, geht das dem Eingang vor.
+        await zahlung(art: zahlungsartKreditrate, eingang: true),
+      ]) {
+        await vorhanden(herkunft: 'zahlung', zahlungId: z);
+        await beideWerfen(ungeeignet(ohneVertrag: true),
+            'Die Zahlung gehört nicht mehr zu einem Vertrag.',
+            belegId: 888, zahlungId: z);
+      }
+      expect(const BelegquelleUngeeignet(zahlung: false, ohneVertrag: true).toString(),
+          'Die Buchung ist keine Ausgabe mehr.');
+      // Ausdrücklich kein Eingang ist wie leer.
+      await repo.belegAusQuelleAnlegen(_beleg('Reinigung', januar),
+          zahlungId: await zahlung(eingang: false));
+    });
+
+    test('schon vorhanden geht vor einem fehlenden Beleg', () async {
+      final b = await buchung();
+      final z = await zahlung();
+      await repo.belegAusQuelleAnlegen(_beleg('Maler', januar), buchungId: b);
+      // Maßgeblich ist der Verweis, nicht der Text der Herkunft.
+      await vorhanden(zahlungId: z);
+
+      await beideWerfen(isA<BelegSchonVorhanden>().having((f) => f.zahlung, 'zahlung', false),
+          'Zu dieser Buchung gibt es schon einen Steuerbeleg.',
+          belegId: 888, buchungId: b);
+      await beideWerfen(isA<BelegSchonVorhanden>().having((f) => f.zahlung, 'zahlung', true),
+          'Zu dieser Zahlung gibt es schon einen Steuerbeleg.',
+          belegId: 888, zahlungId: z);
+    });
+
+    test('nennt ein Beleg Buchung und Zahlung, gehört er zur Buchung, solange sie zählt',
+        () async {
+      final b = await buchung();
+      final z = await zahlung();
+      await vorhanden(herkunft: 'buchung', buchungId: b, zahlungId: z);
+      await expectLater(repo.belegAusQuelleAnlegen(_beleg('Neu', januar), buchungId: b),
+          throwsA(isA<BelegSchonVorhanden>()));
+      await repo.belegAusQuelleAnlegen(_beleg('Reinigung', januar), zahlungId: z);
+
+      // Ist die Buchung eine Umbuchung geworden, gehört er zur Zahlung.
+      final umbuchung = await buchung(typ: buchungstypUmbuchungAbgang);
+      final andere = await zahlung();
+      await vorhanden(herkunft: 'buchung', buchungId: umbuchung, zahlungId: andere);
+      await expectLater(repo.belegAusQuelleAnlegen(_beleg('Neu', januar), zahlungId: andere),
+          throwsA(isA<BelegSchonVorhanden>()));
+    });
+
+    test('Verbinden: Der Beleg fehlt, gehört schon woanders hin oder zur Abrechnung', () async {
+      final b = await buchung();
+      final andereBuchung = await buchung(typ: buchungstypErstattung);
+      final andereZahlung = await zahlung(eingang: true);
+      final vergeben = [
+        await vorhanden(herkunft: 'buchung', buchungId: andereBuchung),
+        await vorhanden(herkunft: 'zahlung', zahlungId: andereZahlung),
+        await vorhanden(herkunft: 'nebenkosten'),
+      ];
+      // Eine Nummer an einem Beleg der Abrechnung ist keine Verbindung: Die
+      // Buchung hat damit noch keinen Beleg.
+      vergeben.add(await vorhanden(herkunft: 'nebenkosten', buchungId: b));
+      final vorher = await belege();
+
+      await expectLater(
+        repo.belegVerbinden(888, buchungId: b),
+        throwsA(isA<BelegFehlt>()
+            .having((f) => '$f', 'Text', 'Diesen Beleg gibt es nicht mehr.')),
+      );
+      for (final id in vergeben) {
+        await expectLater(
+          repo.belegVerbinden(id, buchungId: b),
+          throwsA(isA<BelegAnderweitigVerbunden>().having(
+              (f) => '$f', 'Text', 'Der Beleg gehört schon zu einer anderen Zahlung.')),
+          reason: '$id',
+        );
+      }
+      expect(await belege(), vorher);
+    });
+
+    test('ein Verweis ins Leere bindet den Beleg nicht', () async {
+      final b = await buchung();
+      final umbuchung = await buchung(typ: buchungstypUmbuchungZugang);
+      final rate = await zahlung(art: zahlungsartKreditrate);
+      for (final id in [
+        await vorhanden(herkunft: 'buchung', buchungId: umbuchung),
+        await vorhanden(herkunft: 'zahlung', zahlungId: rate),
+        await vorhanden(herkunft: 'zahlung', zahlungId: 999),
+      ]) {
+        await repo.belegVerbinden(id, buchungId: b);
+        final beleg = await lies(id);
+        expect((beleg.herkunft, beleg.buchungId, beleg.zahlungId), ('buchung', b, null));
+        await repo.loescheBeleg(id);
+      }
+    });
+
+    test('zwei gleichzeitige Aufrufe ergeben einen Beleg und einmal „schon vorhanden“', () async {
+      Future<Object?> fehlerVon(Future<void> vorgang) =>
+          vorgang.then<Object?>((_) => null, onError: (Object f) => f);
+
+      final b = await buchung();
+      final anlegen = await Future.wait([
+        for (var i = 0; i < 2; i++)
+          fehlerVon(repo.belegAusQuelleAnlegen(_beleg('Maler', januar), buchungId: b)),
+      ]);
+      expect(anlegen, unorderedEquals([null, isA<BelegSchonVorhanden>()]));
+      expect(await belege(), hasLength(1));
+
+      final z = await zahlung();
+      final frei = [await vorhanden(), await vorhanden()];
+      final verbinden = await Future.wait(
+          [for (final id in frei) fehlerVon(repo.belegVerbinden(id, zahlungId: z))]);
+      expect(verbinden, unorderedEquals([null, isA<BelegSchonVorhanden>()]));
+      expect((await belege()).where((x) => x.zahlungId == z), hasLength(1));
+    });
+
+    test('Bearbeiten lässt die Verbindung stehen', () async {
+      final b = await buchung();
+      final id = await repo.belegAusQuelleAnlegen(_beleg('Maler', januar), buchungId: b);
+
+      await repo.speichereBeleg(_beleg('Maler Flur', januar, betrag: 300), id: id);
+
+      final beleg = await lies(id);
+      expect((beleg.beschreibung, beleg.herkunft, beleg.buchungId), ('Maler Flur', 'buchung', b));
+    });
   });
 }

@@ -3,13 +3,11 @@ import '../../core/format.dart';
 import '../../data/buchungen_repository.dart' show kontovorzeichen;
 import '../../data/db/datenbank.dart';
 import '../../domain/konten/kontostand.dart';
-import '../zahlungen/zahlungshinweise.dart' show Festgehalten, festhaltetext;
+import '../zahlungen/zahlungshinweise.dart' show Festgehalten, betragAnders, festhaltetext;
 import 'konten_anbieter.dart' show Kontostandinfo;
 
 bool _tagAnders(DateTime a, DateTime b) =>
     a.year != b.year || a.month != b.month || a.day != b.day;
-
-bool _centAnders(double a, double b) => (a * 100).round() != (b * 100).round();
 
 /// Der Text des Warnbands „abgeschlossenes Jahr“ im Buchungsdialog; `null`, wenn keins nötig ist.
 ///
@@ -35,7 +33,7 @@ String? buchungsarchivtext({
   final neuDatum = datum ?? bisher.datum;
   final neuBetrag = betrag ?? bisher.betrag;
   final anders = _tagAnders(bisher.datum, neuDatum) ||
-      _centAnders(bisher.betrag, neuBetrag) ||
+      betragAnders(bisher.betrag, neuBetrag) ||
       typ != bisher.typ;
   if (!anders) return null;
   return festhaltetext(
@@ -99,7 +97,8 @@ bool _gleich(List<(DateTime, int)> a, List<(DateTime, int)> b) {
 /// Kontowechsel, dann steht je Konto ein Satz, nach der Reihenfolge der
 /// Konten. Verschiebt die Änderung den Stand bis zum abgestimmten Tag nicht,
 /// weil sich nur der Tag ändert, meldet der Text nur die Abgleiche, die
-/// zwischen altem und neuem Tag liegen.
+/// zwischen altem und neuem Tag liegen. Mit einem beschädigten Betrag lässt sich
+/// nichts rechnen; dann gibt es keinen Satz.
 String? abgleichtext({
   required List<Kontoseite> vorher,
   required List<Kontoseite> nachher,
@@ -119,6 +118,7 @@ String? abgleichtext({
       for (final s in nachher)
         if (s.kontoId == id) s,
     ];
+    if (![...v, ...n].every((s) => istGueltigerBetrag(s.betrag))) continue;
     final imZeitraum = [
       for (final s in [...v, ...n])
         if (_zwischen(s.datum, am, bis)) nurDatum(s.datum),

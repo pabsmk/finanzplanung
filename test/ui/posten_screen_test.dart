@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/ui/design/tokens.dart';
+import 'package:finanzplanung/ui/posten/posten_anbieter.dart' show postenRepositoryProvider;
+import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
 import 'package:finanzplanung/ui/widgets/verlaufskarte.dart';
 import 'package:finanzplanung/ui/widgets/verlaufstexte.dart';
 import 'package:finanzplanung/ui/widgets/zweizeilig.dart';
@@ -20,6 +26,14 @@ Future<void> _oeffnePosten(WidgetTester tester) async {
 }
 
 Finder _feld(String bezeichnung) => find.widgetWithText(TextFormField, bezeichnung);
+
+/// Lässt nur das Zählen der Verweise scheitern.
+class _OhneZaehlung extends PostenRepository {
+  _OhneZaehlung(super.db);
+
+  @override
+  Future<int> anzahlVerweise(Postenart art, int id) async => throw StateError('nicht lesbar');
+}
 
 Future<void> _tippe(WidgetTester tester, Finder ziel) async {
   await tester.ensureVisible(ziel);
@@ -696,6 +710,255 @@ void main() {
     await _tippe(tester, find.text('Löschen').last);
     expect(find.text('Nebenjob'), findsNothing);
     await beendeApp(tester);
+  });
+
+  group('Löschen eines Postens mit Verweisen', () {
+    /// [raten] Vorauszahlungen mit der Ausgabe „Vorauszahlung Finanzamt“ und
+    /// [bewilligungen] Bewilligungen mit der Einnahme „Wohngeld“; eine Rate ist
+    /// bezahlt, eine Bewilligung abgelaufen – gezählt werden sie trotzdem.
+    Future<void> Function(AppDatenbank) mit({
+      int raten = 0,
+      int bewilligungen = 0,
+      int staende = 0,
+    }) =>
+        (db) async {
+          final ausgabe = await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+                bezeichnung: 'Vorauszahlung Finanzamt',
+                kategorie: 'Steuern',
+                art: 'Fix',
+                betrag: 275,
+                intervall: 'vierteljährlich',
+              ));
+          final einnahme = await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+                bezeichnung: 'Wohngeld',
+                kategorie: 'Sonstiges',
+                betrag: 301,
+                intervall: 'monatlich',
+              ));
+          for (var i = 0; i < staende; i++) {
+            await db.into(db.ausgabenstaende).insert(AusgabenstaendeCompanion.insert(
+                  ausgabeId: ausgabe,
+                  gueltigAb: DateTime.utc(2027, 1 + i),
+                  betrag: 280.0 + i,
+                ));
+          }
+          for (var i = 0; i < raten; i++) {
+            await db.into(db.steuervorauszahlungen).insert(
+                  SteuervorauszahlungenCompanion.insert(
+                    steuerjahr: 2027,
+                    person: 'Gemeinsam',
+                    faelligAm: DateTime.utc(2027, 3 * (i + 1), 10),
+                    bezahltAm: Value(i == 0 ? DateTime.utc(2026, 12, 1) : null),
+                    ausgabeId: Value(ausgabe),
+                  ),
+                );
+          }
+          for (var i = 0; i < bewilligungen; i++) {
+            await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
+                  art: 'wohngeld',
+                  von: Value(DateTime.utc(2025 + i)),
+                  bis: Value(DateTime.utc(2025 + i, 12, 31)),
+                  einnahmeId: Value(einnahme),
+                ));
+          }
+        };
+
+    Future<void> oeffne(WidgetTester tester, String posten) async {
+      await (posten == 'Wohngeld' ? _oeffnePosten(tester) : _oeffneAusgaben(tester));
+      await _tippe(tester, find.text(posten));
+    }
+
+    for (final (fall, posten, daten, saetze) in [
+      ('ohne Verweis', 'Vorauszahlung Finanzamt', mit(bewilligungen: 2), ''),
+      (
+        'eine Vorauszahlung',
+        'Vorauszahlung Finanzamt',
+        mit(raten: 1),
+        'Eine zugeordnete Vorauszahlung ans Finanzamt bleibt, danach ohne Ausgabe. ',
+      ),
+      (
+        'vier Vorauszahlungen',
+        'Vorauszahlung Finanzamt',
+        mit(raten: 4),
+        '4 zugeordnete Vorauszahlungen ans Finanzamt bleiben, danach ohne Ausgabe. ',
+      ),
+      ('Einnahme ohne Verweis', 'Wohngeld', mit(raten: 4), ''),
+      (
+        'eine Bewilligung',
+        'Wohngeld',
+        mit(bewilligungen: 1),
+        'Eine verknüpfte Bewilligung bleibt, danach ohne Einnahme. ',
+      ),
+      (
+        'zwei Bewilligungen',
+        'Wohngeld',
+        mit(bewilligungen: 2),
+        '2 verknüpfte Bewilligungen bleiben, danach ohne Einnahme. ',
+      ),
+      (
+        'eine Betragsänderung und eine Vorauszahlung',
+        'Vorauszahlung Finanzamt',
+        mit(raten: 1, staende: 1),
+        'Die Betragsänderung wird mitgelöscht. Eine zugeordnete Vorauszahlung ans Finanzamt '
+            'bleibt, danach ohne Ausgabe. ',
+      ),
+      (
+        'zwei Betragsänderungen und vier Vorauszahlungen',
+        'Vorauszahlung Finanzamt',
+        mit(raten: 4, staende: 2),
+        'Die 2 Betragsänderungen werden mitgelöscht. 4 zugeordnete Vorauszahlungen ans '
+            'Finanzamt bleiben, danach ohne Ausgabe. ',
+      ),
+    ]) {
+      testWidgets('Rückfrage: $fall', (tester) async {
+        final db = await starteApp(tester, vorbereiten: daten);
+        await oeffne(tester, posten);
+        await _tippe(tester, find.text('Löschen'));
+        expect(
+          find.text(posten == 'Wohngeld' ? 'Einnahme löschen?' : 'Ausgabe löschen?'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('„$posten“ wird gelöscht und zählt dann in keinem Monat mehr. ${saetze}Soll '
+              'der Posten nur enden, trage stattdessen ein Ende ein.'),
+          findsOneWidget,
+        );
+
+        await _tippe(tester, find.text('Löschen').last);
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.text(posten), findsNothing);
+        // Was auf den Posten zeigte, bleibt ohne Zuordnung stehen; die andere Seite unberührt.
+        final (raten, bescheide) = (await tester.runAsync(() async => (
+              await db.select(db.steuervorauszahlungen).get(),
+              await db.select(db.bewilligungen).get(),
+            )))!;
+        expect(
+          [for (final r in raten) r.ausgabeId == null],
+          everyElement(posten != 'Wohngeld'),
+        );
+        expect(
+          [for (final b in bescheide) b.einnahmeId == null],
+          everyElement(posten == 'Wohngeld'),
+        );
+        await beendeApp(tester);
+      });
+    }
+
+    testWidgets('ein Doppelklick fragt einmal; nach „Abbrechen“ geht „Löschen“ wieder',
+        (tester) async {
+      await starteApp(tester, vorbereiten: mit(raten: 1));
+      await oeffne(tester, 'Vorauszahlung Finanzamt');
+      final loeschen = find.text('Löschen');
+      await tester.ensureVisible(loeschen);
+      await tester.pumpAndSettle();
+      final stelle = tester.getCenter(loeschen);
+      await tester.tapAt(stelle);
+      await tester.tapAt(stelle);
+      await tester.pumpAndSettle();
+      expect(find.text('Ausgabe löschen?'), findsOneWidget);
+
+      await _tippe(tester, find.text('Abbrechen').last);
+      expect(find.text('Ausgabe löschen?'), findsNothing);
+      expect(find.text('Ausgabe bearbeiten'), findsOneWidget);
+      await _tippe(tester, loeschen);
+      expect(find.text('Ausgabe löschen?'), findsOneWidget);
+      await _tippe(tester, find.text('Löschen').last);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.text('Vorauszahlung Finanzamt'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('auch ohne die Sperre des Rahmens entsteht keine zweite Rückfrage', (tester) async {
+      await starteApp(tester, vorbereiten: mit(raten: 1));
+      await oeffne(tester, 'Vorauszahlung Finanzamt');
+      final loeschen = tester.widget<Dialograhmen>(find.byType(Dialograhmen)).onLoeschen!;
+      unawaited(Future.sync(loeschen));
+      unawaited(Future.sync(loeschen));
+      await tester.pumpAndSettle();
+      expect(find.text('Ausgabe löschen?'), findsOneWidget);
+      await _tippe(tester, find.text('Abbrechen').last);
+      expect(find.text('Ausgabe löschen?'), findsNothing);
+      expect(find.text('Ausgabe bearbeiten'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert das Löschen, bleibt der Dialog offen und ein zweiter Versuch gelingt',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: mit(raten: 2, staende: 1));
+      Future<(int, int, int)> bestand() async => (await tester.runAsync(() async => (
+            (await db.select(db.ausgaben).get()).length,
+            (await db.select(db.ausgabenstaende).get()).length,
+            (await db.select(db.steuervorauszahlungen).get())
+                .where((r) => r.ausgabeId != null)
+                .length,
+          )))!;
+      await oeffne(tester, 'Vorauszahlung Finanzamt');
+      await tester.enterText(_feld('Notiz'), 'neu');
+      await tester.runAsync(() => db.customStatement(
+            'CREATE TRIGGER sperre BEFORE DELETE ON ausgaben '
+            "BEGIN SELECT RAISE(ABORT, 'gesperrt'); END",
+          ));
+      // Eine Meldung gibt es dafür nicht: Der Fehler läuft ins Leere, hier in diese Liste.
+      final fehler = <Object>[];
+      runZonedGuarded(
+        tester.widget<TextButton>(find.widgetWithText(TextButton, 'Löschen')).onPressed!,
+        (f, _) => fehler.add(f),
+      );
+      await tester.pumpAndSettle();
+      await _tippe(tester, find.text('Löschen').last);
+      expect('${fehler.single}', contains('gesperrt'));
+      expect(find.text('Ausgabe bearbeiten'), findsOneWidget);
+      expect(tester.widget<TextFormField>(_feld('Notiz')).controller!.text, 'neu');
+      expect(await bestand(), (1, 1, 2));
+
+      await tester.runAsync(() => db.customStatement('DROP TRIGGER sperre'));
+      await _tippe(tester, find.text('Löschen'));
+      expect(find.text('Ausgabe löschen?'), findsOneWidget);
+      await _tippe(tester, find.text('Löschen').last);
+      expect(find.byType(Dialog), findsNothing);
+      expect(await bestand(), (0, 0, 0));
+      await beendeApp(tester);
+    });
+
+    testWidgets('lassen sich die Verweise nicht zählen, fehlt nur der Satz dazu', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: mit(raten: 4),
+        ueberschreiben: [
+          postenRepositoryProvider.overrideWith(
+            (ref) => _OhneZaehlung(ref.watch(datenbankProvider)),
+          ),
+        ],
+      );
+      await oeffne(tester, 'Vorauszahlung Finanzamt');
+      await _tippe(tester, find.text('Löschen'));
+      expect(
+        find.text('„Vorauszahlung Finanzamt“ wird gelöscht und zählt dann in keinem Monat mehr. '
+            'Soll der Posten nur enden, trage stattdessen ein Ende ein.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, find.text('Löschen').last);
+      expect(find.text('Vorauszahlung Finanzamt'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('bei 1100 × 700 passt die Rückfrage mit einer sehr langen Bezeichnung',
+        (tester) async {
+      final name = 'Vorauszahlung Finanzamt für Einkommensteuer, Solidaritätszuschlag und '
+          'Kirchensteuer von Markus und Petra';
+      await starteApp(tester, vorbereiten: (db) async {
+        await mit(raten: 4, staende: 2)(db);
+        await db.update(db.ausgaben).write(AusgabenCompanion(bezeichnung: Value(name)));
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await oeffne(tester, name);
+      await _tippe(tester, find.text('Löschen'));
+      expect(find.textContaining('„$name“ wird gelöscht'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(find.text('Löschen').last).bottom, lessThan(700));
+      await beendeApp(tester);
+    });
   });
 
   testWidgets('eine Änderung in einem abgeschlossenen Jahr zeigt den Hinweis', (tester) async {

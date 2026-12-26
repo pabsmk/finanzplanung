@@ -13,8 +13,10 @@ import '../../data/steuerarchiv.dart' show erklaerungsdatenAus;
 import '../../domain/dashboard/terminauswahl.dart' show istDringend;
 import '../../domain/steuer/erklaerung.dart';
 import '../../domain/steuer/steuerbelege.dart' show Belegperson;
+import '../../domain/steuer/vorauszahlungen.dart' show Vorauszahlungslage;
 import '../../domain/termine/termine.dart';
 import '../../domain/termine/wiederholung.dart';
+import '../../domain/zuschuesse/bewilligung.dart' show Bewilligung;
 import '../design/tokens.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../jahresplan/posten_bezahlt_dialog.dart';
@@ -23,9 +25,12 @@ import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
 import '../steuer/erklaerung_dialoge.dart' show abgabeZuruecknehmen, zeigeAbgabe;
 import '../steuer/erklaerungen_anbieter.dart';
+import '../steuer/vorauszahlung_dialoge.dart' show rateWiederOffen, zeigeRateBezahlt;
+import '../steuer/vorauszahlungen_anbieter.dart' show vorauszahlungslagenProvider;
 import '../vertraege/vertraege_anbieter.dart';
 import '../vertraege/vertrag_dialog.dart';
 import '../widgets/datentabelle.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/kennzahlen.dart';
 import '../widgets/modulkopf.dart';
 import '../widgets/ohne_tastenwiederholung.dart';
@@ -33,6 +38,7 @@ import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/zweizeilig.dart';
 import '../zaehler/zaehler_anbieter.dart';
+import '../zuschuesse/bewilligungen_anbieter.dart' show bewilligungenProvider;
 import 'benachrichtigungen_anbieter.dart';
 import 'benachrichtigungen_dialog.dart';
 import 'erledigt_dialog.dart';
@@ -70,8 +76,9 @@ enum _Filter {
 bool _vergangen(Termin t) => t.tage < -rueckschauTage;
 
 /// Eine Zeile des Verlaufs: ein abgehakter Termin, eine abgegebene
-/// Steuererklärung oder ein abgehakter einmaliger Posten – bei den beiden
-/// letzten steht der Haken an der Erklärung und am Posten selbst.
+/// Steuererklärung, eine bezahlte Vorauszahlung oder ein abgehakter einmaliger
+/// Posten – bei den drei letzten steht der Haken an der Erklärung, an der Rate
+/// und am Posten selbst.
 typedef _Verlaufszeile = ({
   DateTime erledigtAm,
   String bezeichnung,
@@ -90,6 +97,25 @@ typedef _Verlaufszeile = ({
 String _postennotiz(AbrechnungZeile a) => postenHakenMitBetrag(a)
     ? 'Tatsächlich ${euroMitVorzeichen(a.istBetrag!)} statt ${euroMitVorzeichen(a.betrag)}'
     : '';
+
+/// Text des Bands über der Liste, wenn Termine der Arten [fehlend] fehlen, weil
+/// sich ihre Quelle nicht lesen lässt; `null`, wenn keine fehlen. Ohne lesbare
+/// Vorauszahlungen rechnet kein Steuerjahr, deshalb nennt es auch dessen Fristen.
+String? _fehlbandText(Set<Terminart> fehlend) {
+  const auchAbgabefristen =
+      'Die Termine dazu fehlen hier, auch Abgabefristen der Steuererklärung können fehlen.';
+  return switch ((
+    fehlend.contains(Terminart.steuervorauszahlung),
+    fehlend.contains(Terminart.weiterantrag),
+  )) {
+    (true, true) =>
+      'Vorauszahlungen und Bewilligungen ließen sich nicht lesen. $auchAbgabefristen',
+    (true, false) => 'Die Vorauszahlungen ließen sich nicht lesen. $auchAbgabefristen',
+    (false, true) =>
+      'Die Bewilligungen ließen sich nicht lesen. Die Termine dazu fehlen hier.',
+    (false, false) => null,
+  };
+}
 
 String _monateText(int monate) => monate == 1 ? '1 Monat' : '$monate Monate';
 
@@ -110,6 +136,7 @@ class TermineScreen extends ConsumerStatefulWidget {
     required this.onModulOeffnen,
     required this.onAusgabenOeffnen,
     required this.onSteuerOeffnen,
+    this.onBewilligungenOeffnen,
   });
 
   /// Wechselt in das Modul, aus dem ein Termin stammt.
@@ -120,6 +147,10 @@ class TermineScreen extends ConsumerStatefulWidget {
 
   /// Öffnet das Modul „Steuer“ mit diesem Steuerjahr.
   final ValueChanged<int> onSteuerOeffnen;
+
+  /// Öffnet „Zuschüsse“ an der Karte „Bewilligte Leistungen“; ohne öffnet
+  /// [onModulOeffnen] das Modul am Anfang.
+  final VoidCallback? onBewilligungenOeffnen;
 
   @override
   ConsumerState<TermineScreen> createState() => _TermineScreenState();
@@ -190,6 +221,11 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       widget.onSteuerOeffnen(jahr);
       return;
     }
+    final zurKarte = widget.onBewilligungenOeffnen;
+    if (zurKarte != null && oeffnetBewilligungen(termin.eintrag)) {
+      zurKarte();
+      return;
+    }
     final modul = modulFuer(termin.eintrag.quelle);
     if (modul != null) widget.onModulOeffnen(modul);
   }
@@ -217,7 +253,8 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
   /// Hakt [termin] über den Dialog ab; mit [laeuftWeiter] als „Frist geprüft
   /// – läuft weiter“. Den Termin eines einmaligen Postens hakt der Dialog des
   /// Postens ab: Sein Haken steht am Posten, nicht unter den erledigten
-  /// Terminen. Ebenso trägt die Steuererklärung ihre Abgabe selbst.
+  /// Terminen. Ebenso trägt die Steuererklärung ihre Abgabe selbst und eine
+  /// Vorauszahlung den Tag ihrer Zahlung.
   Future<void> _abhaken(Termin termin, {bool laeuftWeiter = false}) async {
     if (termin.eintrag.art == Terminart.abrechnung) {
       final posten = ref
@@ -235,6 +272,11 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     if (termin.eintrag.art == Terminart.steuererklaerung) {
       final erklaerung = erklaerungAusKennung(termin.eintrag.kennung ?? '');
       if (erklaerung != null) await _abgabe(erklaerung);
+      return;
+    }
+    if (termin.eintrag.art == Terminart.steuervorauszahlung) {
+      // Der Dialog liest die Rate selbst und meldet, wenn es sie nicht mehr gibt.
+      await zeigeRateBezahlt(context, int.parse(termin.eintrag.kennung!));
       return;
     }
     VertragMitStand? vertrag;
@@ -414,12 +456,14 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
             );
 
   /// Chip hinter einem Eintrag des Verlaufs, dessen Quelle gelöscht ist;
-  /// `null`, solange eine Quelle lädt, und bei Arten ohne Prüfung.
+  /// `null`, solange eine Quelle lädt oder sich die Bewilligungen nicht lesen
+  /// lassen, und bei Arten ohne Prüfung.
   String? _geloescht(
     ErledigterTerminZeile e, {
     required List<VertragMitStand>? vertraege,
     required List<ZaehlerMitStand>? zaehler,
     required List<TerminZeile>? eigene,
+    required List<Bewilligung>? bewilligungen,
   }) {
     final art = Terminart.values.asNameMap()[e.art];
     bool fehlt(Iterable<int>? ids) => ids != null && !ids.any((id) => '$id' == e.kennung);
@@ -431,18 +475,21 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
           when fehlt(zaehler?.map((z) => z.zeile.id)) =>
         'Zähler gelöscht',
       Terminart.eigener when fehlt(eigene?.map((t) => t.id)) => 'Termin gelöscht',
+      Terminart.weiterantrag when fehlt(bewilligungen?.map((b) => b.id)) =>
+        'Bewilligung gelöscht',
       _ => null,
     };
   }
 
   /// Der Verlauf: die abgehakten Termine [erledigte], die [abgaben] der
-  /// Steuererklärungen und die abgehakten einmaligen Posten [bezahlte], der
-  /// zuletzt erledigte zuerst. Am selben Tag stehen erst die Termine, dann die
-  /// Erklärungen, beide in ihrer Reihenfolge, dann die Posten, der zuletzt
-  /// erfasste zuerst.
+  /// Steuererklärungen, die bezahlten Vorauszahlungen [raten] und die abgehakten
+  /// einmaligen Posten [bezahlte], der zuletzt erledigte zuerst. Am selben Tag
+  /// stehen erst die Termine, dann die Erklärungen, beide in ihrer Reihenfolge,
+  /// dann die Raten, dann die Posten, bei beiden der zuletzt erfasste zuerst.
   List<_Verlaufszeile> _verlauf(
     List<ErledigterTerminZeile> erledigte,
     List<Abgabeeintrag> abgaben,
+    List<Vorauszahlungslage> raten,
     List<AbrechnungZeile> bezahlte, {
     required String? Function(ErledigterTerminZeile) geloescht,
   }) {
@@ -489,10 +536,28 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
               onZuruecknehmen: zuruecknehmen,
             ),
           ),
+      for (final (i, r) in ([...raten]..sort((a, b) => b.rate.id.compareTo(a.rate.id))).indexed)
+        (
+          nurDatum(r.rate.bezahltAm!),
+          2,
+          i,
+          (
+            erledigtAm: r.rate.bezahltAm!,
+            bezeichnung: r.bezeichnung,
+            zumTermin: datumText(r.rate.zahltag),
+            bereich: Terminquelle.steuer.bereich,
+            notiz: r.rate.notiz.trim(),
+            geloescht: null,
+            onTap: () => zeigeRateBezahlt(context, r.rate.id),
+            onZuruecknehmen: () => _einmalZuruecknehmen(
+              () => rateWiederOffen(context, r.rate.id),
+            ),
+          ),
+        ),
       for (final (i, a) in ([...bezahlte]..sort((a, b) => b.id.compareTo(a.id))).indexed)
         (
           nurDatum(a.bezahltAm!),
-          2,
+          3,
           i,
           (
             erledigtAm: a.bezahltAm!,
@@ -582,10 +647,20 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     // Ebenso die Abgaben der Steuererklärungen.
     final abgaben =
         ref.watch(abgegebeneErklaerungenProvider).value ?? const <Abgabeeintrag>[];
+    // Und die bezahlten Vorauszahlungen. Ein alter Stand neben einem Fehler zählt
+    // nicht: Das Band sagt dann, dass sie fehlen.
+    final ratenquelle = ref.watch(vorauszahlungslagenProvider);
+    final bezahlteRaten = [
+      if (!ratenquelle.hasError)
+        for (final r in ratenquelle.value ?? const <Vorauszahlungslage>[])
+          if (r.rate.bezahltAm != null) r,
+    ];
+    final fehlband = _fehlbandText(ref.watch(fehlendeTerminartenProvider));
     final leer = liste.termine.isEmpty &&
         eigene.isEmpty &&
         erledigte.isEmpty &&
         abgaben.isEmpty &&
+        bezahlteRaten.isEmpty &&
         bezahlte.isEmpty;
     final eigeneJeId = {for (final t in eigene) t.id: t};
     // Beträge stehen mit geschütztem Leerzeichen vor „€“; getippt wird ein
@@ -598,15 +673,20 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     if (_filter == _Filter.erledigt) {
       final zaehler = ref.watch(zaehleruebersichtProvider);
       final eigeneQuelle = ref.watch(eigeneTermineProvider);
+      final bewilligungen = ref.watch(bewilligungenProvider);
       final zeilen = _verlauf(
         [for (final e in erledigte) if (_imVerlauf(e, erledigte)) e],
         abgaben,
+        bezahlteRaten,
         bezahlte,
         geloescht: (e) => _geloescht(
           e,
           vertraege: vertraege.hasValue ? vertraege.requireValue : null,
           zaehler: zaehler.hasValue ? zaehler.requireValue : null,
           eigene: eigeneQuelle.hasValue ? eigeneQuelle.requireValue : null,
+          bewilligungen: bewilligungen.isLoading || bewilligungen.hasError
+              ? null
+              : bewilligungen.requireValue,
         ),
       );
       tabelle = _Verlaufstabelle(
@@ -666,7 +746,7 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
               titel: 'Termine & Fristen',
               untertitel: '${anzahl == 1 ? '1 Termin' : '$anzahl Termine und Fristen'} aus '
                   'Verträgen, Einnahmen & Ausgaben, Zählern, Krediten, Baufinanzierung, '
-                  'Sparzielen, Abrechnungen, Steuer und eigenen Einträgen',
+                  'Sparzielen, Abrechnungen, Steuer, Zuschüssen und eigenen Einträgen',
               aktionen: [
                 _Vorschauwahl(
                   monate: vorschau,
@@ -703,6 +783,10 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
             ),
           ),
           const SizedBox(height: Mass.abstand24),
+          if (fehlband != null) ...[
+            Hinweisband(typ: StatusTyp.warnung, text: fehlband),
+            const SizedBox(height: Mass.abstand24),
+          ],
           if (leer)
             Expanded(
               child: Align(
@@ -712,8 +796,9 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
                   titel: 'Noch keine Termine',
                   erklaerung: 'Kündigungsfristen, fällige Beiträge, Einnahmen und Ausgaben mit '
                       'Zahltag, Zählerablesungen, letzte Kreditraten, Zinsbindung, Sparziele, '
-                      'Abrechnungen und Steuerfristen erscheinen hier von selbst, sobald sie '
-                      'erfasst sind. Eigene Termine wie TÜV oder Ausweis trägst du selbst ein.',
+                      'Abrechnungen, Steuerfristen, Vorauszahlungen und Weiteranträge '
+                      'erscheinen hier von selbst, sobald sie erfasst sind. Eigene Termine '
+                      'wie TÜV oder Ausweis trägst du selbst ein.',
                   aktion: 'Neuer Termin',
                   onAktion: _bearbeiten,
                 ),
@@ -1041,9 +1126,9 @@ class _Termintabelle extends StatelessWidget {
   }
 }
 
-/// Verlauf der erledigten Termine, der abgegebenen Steuererklärungen und der
-/// abgehakten einmaligen Posten (Figma: „Termine & Fristen · Erledigt –
-/// Verlauf“), der zuletzt erledigte zuerst.
+/// Verlauf der erledigten Termine, der abgegebenen Steuererklärungen, der
+/// bezahlten Vorauszahlungen und der abgehakten einmaligen Posten (Figma:
+/// „Termine & Fristen · Erledigt – Verlauf“), der zuletzt erledigte zuerst.
 class _Verlaufstabelle extends StatelessWidget {
   const _Verlaufstabelle({required this.eintraege, required this.leerText});
 

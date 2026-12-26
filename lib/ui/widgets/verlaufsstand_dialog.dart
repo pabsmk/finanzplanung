@@ -283,7 +283,7 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
       }
       return;
     }
-    if (mounted) Navigator.of(context).pop(true);
+    if (mounted) schliesseDialog(context, true);
   }
 
   Future<void> _loeschen() async {
@@ -320,7 +320,7 @@ class _VerlaufsstandDialogState extends ConsumerState<VerlaufsstandDialog> {
       }
       return;
     }
-    if (mounted) Navigator.of(context).pop(true);
+    if (mounted) schliesseDialog(context, true);
   }
 
   @override

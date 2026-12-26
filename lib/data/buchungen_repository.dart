@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import 'belegverweise.dart';
 import 'db/datenbank.dart';
 import 'konten_repository.dart' show bestandskontoIdLesen;
 import '../domain/haushaltsbuch/istsummen.dart' show Buchung;
@@ -124,6 +125,9 @@ class BuchungenRepository {
   /// Zeile: Nennt sie noch das bisherige Konto der Zeile als Gegenkonto, nennt
   /// sie danach das neue. Ohne [id] wirft das.
   ///
+  /// Ist die geänderte Zeile danach eine Umbuchung, löst sich ihr Steuerbeleg:
+  /// Er bleibt und zählt weiter, nennt die Buchung aber nicht mehr.
+  ///
   /// Alles läuft in einer Transaktion; scheitert ein Teil, bleibt nichts
   /// davon stehen.
   Future<void> speichern(
@@ -157,6 +161,10 @@ class BuchungenRepository {
         konto = kontoId ?? bisher;
         await (_db.update(_db.buchungen)..where((b) => b.id.equals(id)))
             .write(daten.copyWith(kontoId: Value(konto)));
+        final typ = daten.typ.present ? daten.typ.value : alt.typ;
+        if (buchungswirkung(typ) == Buchungswirkung.neutral) {
+          await loeseBelegeIn(_db, buchungen: [id]);
+        }
         if (gegenbuchungUmstellen != null && bisher != null && konto != null) {
           await (_db.update(_db.buchungen)
                 ..where((b) =>
@@ -184,7 +192,18 @@ class BuchungenRepository {
 
   /// Löscht die Buchung [id], mit [gegenbuchungId] in derselben Transaktion
   /// auch diese; fehlt eine der beiden, verschwindet die andere trotzdem.
-  Future<void> loeschen(int id, {int? gegenbuchungId}) => _db.transaction(() async {
+  ///
+  /// Ein Steuerbeleg zur Buchung bleibt und zählt weiter, nur seine Verbindung
+  /// löst sich; mit [mitBeleg] geht er mit. Der Beleg der Gegenbuchung bleibt
+  /// immer – nach ihm hat niemand gefragt.
+  Future<void> loeschen(int id, {int? gegenbuchungId, bool mitBeleg = false}) =>
+      _db.transaction(() async {
+        if (mitBeleg) {
+          await loescheBelegeZuIn(_db, buchungen: [id]);
+        } else {
+          await loeseBelegeIn(_db, buchungen: [id]);
+        }
+        if (gegenbuchungId != null) await loeseBelegeIn(_db, buchungen: [gegenbuchungId]);
         await (_db.delete(_db.buchungen)..where((b) => b.id.equals(id))).go();
         if (gegenbuchungId != null) {
           await (_db.delete(_db.buchungen)..where((b) => b.id.equals(gegenbuchungId))).go();

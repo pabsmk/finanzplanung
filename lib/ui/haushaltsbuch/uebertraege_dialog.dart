@@ -17,6 +17,7 @@ import '../../domain/kontoimport/uebertragswahl.dart';
 import '../../domain/kontoimport/zuordnung_konten.dart';
 import '../design/tokens.dart';
 import '../kredite/kredite_anbieter.dart';
+import '../steuer/steuer_anbieter.dart' show Belegquellen, belegquellenProvider;
 import '../vertraege/vertraege_anbieter.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/hinweisband.dart';
@@ -588,6 +589,10 @@ class _UebertraegeDialogState extends ConsumerState<UebertraegeDialog> {
     // Für die offenen Zeilen, die beim Anwenden gebucht werden.
     ref.watch(kontoimportProvider);
     final konten = ref.watch(kontenProvider).value ?? const <KontoZeile>[];
+    // Nur für den Satz zu Steuerbelegen: Laden sie oder sind sie nicht lesbar,
+    // fehlt er, und der Dialog geht trotzdem.
+    final belegwert = ref.watch(belegquellenProvider);
+    final belege = belegwert.isLoading || belegwert.hasError ? null : belegwert.value;
     final lage = _lage = lagewert.value ?? _lage;
     final alle = _einordnung = einordnung.value ?? _einordnung;
 
@@ -618,7 +623,7 @@ class _UebertraegeDialogState extends ConsumerState<UebertraegeDialog> {
           const SizedBox(height: Mass.abstand8),
           for (final e in g.eintraege) ...[
             const Divider(height: Mass.abstand16),
-            _eintrag(context, lage, alle, konten, e),
+            _eintrag(context, lage, alle, konten, belege, e),
           ],
           if (haken[i].isNotEmpty) ...[
             const Divider(height: Mass.abstand24),
@@ -661,10 +666,11 @@ class _UebertraegeDialogState extends ConsumerState<UebertraegeDialog> {
     );
   }
 
-  /// Ein Eintrag: links seine Umsätze, rechts die Felder und genau ein Satz;
+  /// Ein Eintrag: links seine Umsätze, rechts die Felder und genau ein Satz,
+  /// dahinter der zu einem Steuerbeleg, dessen Verbindung sich dabei löst;
   /// darunter über die ganze Breite der Hinweis zur Kreditkarte.
   Widget _eintrag(BuildContext context, Uebertragslage lage, Map<int, Zuordnung> alle,
-      List<KontoZeile> konten, Sammeleintrag e) {
+      List<KontoZeile> konten, Belegquellen? belege, Sammeleintrag e) {
     final text = Theme.of(context).textTheme;
     final klein = text.bodySmall?.copyWith(color: AppFarben.textSekundaer);
     final z = alle[e.zeileId];
@@ -682,7 +688,8 @@ class _UebertraegeDialogState extends ConsumerState<UebertraegeDialog> {
       null => [zeile],
     };
     final ziele = zieleFuer(lage, alle, e.zeileId, kandidat: kandidat);
-    final wirkung = w == null ? null : wirkungszeile(lage, z, w);
+    final angabe = w == null ? null : wirkungszeile(lage, z, w);
+    final belegtext = w == null ? null : belegVerbindungText(wirkung(lage, z, w), belege);
     final karte = kandidat == null ? null : kreditkarteVorAnfang(lage, e.zeileId, kandidat);
     final gesperrt = _wendetAn;
 
@@ -714,9 +721,13 @@ class _UebertraegeDialogState extends ConsumerState<UebertraegeDialog> {
               },
       ),
       if (w != null) ..._pflichtfelder(lage, z, e, w, konten, gesperrt, klein),
-      if (wirkung != null) ...[
+      if (angabe != null) ...[
         const SizedBox(height: Mass.abstand4),
-        Text(wirkungssatz(lage, wirkung), style: klein),
+        Text(wirkungssatz(lage, angabe), style: klein),
+        if (belegtext != null) ...[
+          const SizedBox(height: Mass.abstand4),
+          Text(belegtext, style: klein),
+        ],
         if (e.vorwahlNurNachBetrag && w == _vorwahlen[s]) ...[
           const SizedBox(height: Mass.abstand4),
           Text(vorwahlPruefenText, style: klein),

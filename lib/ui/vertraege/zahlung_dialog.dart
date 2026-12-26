@@ -8,11 +8,14 @@ import '../../data/vertraege_repository.dart';
 import '../../data/zahlungen_repository.dart';
 import '../../data/zahlungsziel.dart';
 import '../../domain/konten/konten.dart';
+import '../../domain/steuer/steuerbelege.dart';
 import '../design/tokens.dart';
 import '../haushaltsbuch/buchung_dialog.dart' show kontoanfang, kontofeld, kontoname;
 import '../haushaltsbuch/buchungshinweise.dart';
 import '../haushaltsbuch/konten_anbieter.dart';
 import '../haushaltsbuch/kontoimport_anbieter.dart' show zahlungenImVerlaufProvider;
+import '../steuer/beleg_aus_zahlung.dart';
+import '../steuer/steuer_anbieter.dart' show Belegquellen, belegquellenProvider;
 import '../widgets/datum_feld.dart';
 import '../widgets/dialograhmen.dart';
 import '../widgets/formularzeile.dart';
@@ -56,9 +59,22 @@ bool eingangAnbieten(List<KontoZeile> konten, ZahlungZeile? bisher) =>
     bisher?.zufluss == true ||
     konten.any((k) => k.anfangsstand != null && k.anfangsstandAm != null);
 
+bool _tagAnders(DateTime a, DateTime b) =>
+    a.year != b.year || a.month != b.month || a.day != b.day;
+
+/// Die Belege zu Buchungen und Zahlungen; `null`, solange sie laden oder wenn
+/// sie nicht lesbar sind.
+Belegquellen? _belegquellen(AsyncValue<Belegquellen> wert) => switch (wert) {
+      AsyncData(:final value) => value,
+      _ => null,
+    };
+
 /// Dialog zum Erfassen einer Zahlung auf einen Vertrag
 /// (Figma: „Dialog · Zahlung erfassen“) und, mit [bisher], zum Bearbeiten
 /// und Löschen einer erfassten Zahlung (Figma: „Zahlung bearbeiten · Vertrag“).
+/// Aus der gespeicherten Zahlung lässt sich ein Steuerbeleg anlegen; gibt es
+/// schon einen, öffnet derselbe Knopf ihn (Figma: „Dialog · Zahlung bearbeiten
+/// · mit Steuerbeleg“).
 class ZahlungDialog extends ConsumerStatefulWidget {
   const ZahlungDialog({super.key, required this.vertraege, this.vorauswahl, this.bisher});
 
@@ -85,11 +101,7 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
   /// gibt.
   late int? _vertragId = widget.bisher == null
       ? (widget.vorauswahl ?? widget.vertraege.first).vertrag.id
-      : widget.vertraege
-          .where((v) => v.vertrag.name == widget.bisher!.zuordnung)
-          .firstOrNull
-          ?.vertrag
-          .id;
+      : _gespeicherterVertrag;
   late final _datum = DatumController(
     art: Datumsart.vergangen,
     text: datumText(widget.bisher?.datum ?? ref.read(stichtagProvider)),
@@ -119,7 +131,18 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
   /// Ob der letzte Aufbau das Kästchen gezeigt hat.
   bool _eingangGezeigt = false;
 
+  /// Der Steuerbeleg, den der Nutzer gerade angelegt oder verbunden hat. Den
+  /// Text dazu bildet das Band aus dem Beleg, wie er heute ist.
+  ({int belegId, bool verbunden})? _geradeBelegt;
+
   bool get _bearbeiten => widget.bisher != null;
+
+  /// Die Nummer des Vertrags, auf den die gespeicherte Zahlung gebucht ist.
+  int? get _gespeicherterVertrag => widget.vertraege
+      .where((v) => v.vertrag.name == widget.bisher?.zuordnung)
+      .firstOrNull
+      ?.vertrag
+      .id;
 
   VertragMitStand? get _vertrag =>
       widget.vertraege.where((v) => v.vertrag.id == _vertragId).firstOrNull;
@@ -144,6 +167,8 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
     // „Vereinbart“ und die Hinweise folgen jeder Eingabe sofort.
     _datum.addListener(_datumGeaendert);
     _betrag.addListener(_neuZeichnen);
+    // Der Knopf zum Steuerbeleg wartet auch auf eine geänderte Notiz.
+    _notiz.addListener(_neuZeichnen);
   }
 
   void _neuZeichnen() => setState(() {});
@@ -167,6 +192,7 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
   void dispose() {
     _datum.removeListener(_datumGeaendert);
     _betrag.removeListener(_neuZeichnen);
+    _notiz.removeListener(_neuZeichnen);
     _datum.dispose();
     _betrag.dispose();
     _notiz.dispose();
@@ -203,7 +229,7 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
               eingang: _eingangGezeigt ? _eingang : null,
             );
       }
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) schliesseDialog(context);
     } on ZahlungszielFehlt catch (e) {
       // Der Vertrag wurde gelöscht oder umbenannt, während der Dialog offen war.
       if (!mounted) return;
@@ -213,13 +239,95 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
       // Die Zahlung verschwand, während der Dialog offen war: Es gibt nichts
       // mehr zu bearbeiten.
       if (!mounted) return;
-      Navigator.of(context).pop();
+      schliesseDialog(context);
       melder.showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }
 
+  /// Ob ein Feld vom gespeicherten Stand abweicht. Verglichen werden Werte,
+  /// nicht Texte: „480“ und „480,00“ sind gleich. Ein unlesbares Feld weicht ab.
+  bool _geaendert(ZahlungZeile bisher, {required int? bisherKonto}) {
+    final betrag = zahlAusText(_betrag.text);
+    final datum = _datum.datum(ref);
+    return _vertragId != _gespeicherterVertrag ||
+        // Vorher steht im Feld noch nichts, was der Nutzer gewählt hätte.
+        (_kontoGesetzt || _kontoGewaehlt) && _konto != bisherKonto ||
+        datum == null ||
+        _tagAnders(datum, bisher.datum) ||
+        betrag == null ||
+        betragAnders(bisher.betrag, betrag) ||
+        _notiz.text.trim() != bisher.notiz.trim() ||
+        (_eingangGezeigt && _eingang) != (bisher.zufluss == true);
+  }
+
+  /// Das Band zum verbundenen Steuerbeleg – höchstens eines. Ein unlesbares
+  /// Datum oder ein unlesbarer Betrag zählt wie bei den übrigen Bändern als
+  /// unverändert.
+  Zahlungsband _belegband(ZahlungZeile bisher, Steuerbeleg beleg) {
+    if (bisher.zufluss == true || _eingangGezeigt && _eingang) {
+      return (
+        typ: StatusTyp.warnung,
+        text: 'Zu dieser Zahlung gibt es einen Steuerbeleg über ${euro(beleg.betrag)}. Er zählt '
+            'weiter. Prüfe, ob das noch stimmt.',
+      );
+    }
+    final datum = _datum.datum(ref);
+    final betrag = zahlAusText(_betrag.text);
+    if (datum != null && _tagAnders(datum, bisher.datum) ||
+        betrag != null && betragAnders(bisher.betrag, betrag)) {
+      return (
+        typ: StatusTyp.info,
+        text: 'Der Steuerbeleg ${belegSatz(beleg)} bleibt, wie er ist – ändere ihn bei Bedarf '
+            'selbst.',
+      );
+    }
+    final jahrsatz = belegjahrSatz(beleg, bisher.datum);
+    return switch (_geradeBelegt) {
+      (:final belegId, verbunden: false) when belegId == beleg.id => (
+          typ: StatusTyp.positiv,
+          text: 'Steuerbeleg für ${beleg.steuerjahr} angelegt.',
+        ),
+      (:final belegId, verbunden: true) when belegId == beleg.id => jahrsatz == null
+          ? (typ: StatusTyp.positiv, text: 'Mit dem Steuerbeleg ${belegSatz(beleg)} verbunden.')
+          : (
+              typ: StatusTyp.warnung,
+              text: 'Verbunden. Der Steuerbeleg zählt für ${beleg.steuerjahr}, bezahlt hast du '
+                  '${bisher.datum.year} – ändere bei Bedarf sein Datum.',
+            ),
+      _ => (
+          typ: StatusTyp.info,
+          text: [belegVorhandenText(beleg), ?jahrsatz].join(' '),
+        ),
+    };
+  }
+
+  /// Öffnet „Beleg erfassen“ über diesem Dialog; er bleibt offen und sagt
+  /// danach, was geschehen ist.
+  Future<void> _alsSteuerbeleg() async {
+    final ergebnis = await showDialog<Belegergebnis>(
+      context: context,
+      builder: (_) => BelegAusZahlungDialog.zahlung(widget.bisher!),
+    );
+    if (ergebnis == null || !mounted) return;
+    setState(() => _geradeBelegt = (belegId: ergebnis.belegId, verbunden: ergebnis.verbunden));
+  }
+
+  Future<void> _steuerbelegOeffnen(int belegId) async {
+    setState(() => _geradeBelegt = null);
+    await showDialog<void>(
+      context: context,
+      builder: (_) => VerbundenerBelegDialog(belegId: belegId),
+    );
+  }
+
   Future<void> _loeschen() async {
     final bisher = widget.bisher!;
+    // Laden die Steuerbelege noch oder sind sie nicht lesbar, fragt der Dialog
+    // wie ohne Beleg; das Löschen löst die Verbindung trotzdem.
+    final beleg = _belegquellen(ref.read(belegquellenProvider))?.belegZuZahlung[bisher.id];
+    final mitBeleg = beleg == null
+        ? null
+        : Rueckfragekaestchen('Steuerbeleg ${belegSatz(beleg)} mit löschen', vorgabe: false);
     final staende = ref.read(kontostaendeProvider);
     final konto = _bisherKonto(ref.read(bestandskontoProvider).value?.id);
     final abgleich = staende.hasError || staende.value == null || konto == null
@@ -249,16 +357,25 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
       hinweisTyp: StatusTyp.warnung,
       hinweise: [
         if (abgleich != null) Rueckfragehinweis(StatusTyp.warnung, abgleich),
+        if (mitBeleg != null)
+          Rueckfragehinweis(
+            StatusTyp.info,
+            'Der Steuerbeleg bleibt und zählt weiter.',
+            nurOhne: mitBeleg,
+          ),
       ],
+      zweitesKaestchen: mitBeleg,
     );
     if (!bestaetigt || !mounted) return;
     final melder = ScaffoldMessenger.of(context);
     try {
-      await ref.read(zahlungenRepositoryProvider).loeschen(bisher.id, kredit: false);
-      if (mounted) Navigator.of(context).pop();
+      await ref
+          .read(zahlungenRepositoryProvider)
+          .loeschen(bisher.id, kredit: false, mitBeleg: mitBeleg?.wert ?? false);
+      if (mounted) schliesseDialog(context);
     } on ZahlungFehlt catch (e) {
       if (!mounted) return;
-      Navigator.of(context).pop();
+      schliesseDialog(context);
       melder.showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }
@@ -367,10 +484,28 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
                 (kontoId: ziel, datum: zahltag, betrag: summe * vorzeichen),
             ],
           );
+
+    // Der Knopf zum Steuerbeleg. Ohne Beleg gibt es ihn nur, solange die
+    // Zahlung gespeichert wie gewählt kein Eingang ist. Er arbeitet mit der
+    // gespeicherten Zahlung und wartet deshalb, bis im Dialog nichts anderes
+    // steht. Sind die Belege nicht lesbar, bleibt er frei: Einen zweiten Beleg
+    // verhindert das Speichern.
+    final belegeWert = bisher == null ? null : ref.watch(belegquellenProvider);
+    final beleg = belegeWert == null ? null : _belegquellen(belegeWert)?.belegZuZahlung[bisher!.id];
+    final belegknopf = bisher != null &&
+        (beleg != null || bisher.zufluss != true && !(eingangGezeigt && _eingang));
+    final belegsperre = !belegknopf
+        ? null
+        : _geaendert(bisher, bisherKonto: bisherKonto)
+            ? 'Speichere zuerst deine Änderungen und öffne die Zahlung dann noch einmal.'
+            : belegeWert is AsyncLoading
+                ? 'Steuerbelege werden geladen …'
+                : null;
     final alleBaender = [
       if (wechseltext != null) (typ: StatusTyp.info, text: wechseltext),
       for (final satz in abgleiche) (typ: StatusTyp.warnung, text: satz),
       ...baender,
+      if (beleg != null) _belegband(bisher!, beleg),
     ];
 
     return Dialograhmen(
@@ -379,6 +514,16 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
       // Solange die Kontostände laden, stimmten die Bänder nicht.
       onSpeichern: _speichert || laden ? null : _speichern,
       onLoeschen: bisher == null || _speichert ? null : _loeschen,
+      nebenaktionText: !belegknopf
+          ? null
+          : beleg == null
+              ? 'Als Steuerbeleg …'
+              : 'Steuerbeleg öffnen',
+      onNebenaktion: _speichert || belegsperre != null
+          ? null
+          : beleg == null
+              ? _alsSteuerbeleg
+              : () => _steuerbelegOeffnen(beleg.id!),
       kinder: [
         if (mehrere)
           Formularzeile(felder: [
@@ -406,7 +551,12 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
               for (final v in widget.vertraege)
                 DropdownMenuItem(
                   value: v.vertrag.id,
-                  child: Text(v.vertrag.name, overflow: TextOverflow.ellipsis),
+                  // Ein langer Name steht ganz im Tooltip.
+                  child: Tooltip(
+                    message: v.vertrag.name,
+                    excludeFromSemantics: true,
+                    child: Text(v.vertrag.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
                 ),
             ],
             validator: (id) => id == null ? 'Vertrag wählen' : null,
@@ -459,6 +609,15 @@ class _ZahlungDialogState extends ConsumerState<ZahlungDialog> {
             style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
           ),
           const SizedBox(height: Mass.abstand20),
+        ],
+        // In eigener Zeile über den Knöpfen: Neben ihnen bliebe in diesem
+        // schmalen Dialog zu wenig Platz für den Satz.
+        if (belegsperre != null) ...[
+          Text(
+            belegsperre,
+            style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+          ),
+          const SizedBox(height: Mass.abstand4),
         ],
       ],
     );

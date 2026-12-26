@@ -1613,6 +1613,51 @@ void main() {
       });
     });
 
+    for (final loeschen in [false, true]) {
+      testWidgets(
+          'ein beim ${loeschen ? 'Löschen' : 'Speichern'} geöffneter Kalender hält den Dialog '
+          'nicht offen', (tester) async {
+        final frei = Completer<void>();
+        var aufrufe = 0;
+        final lauf = await _oeffne(
+          tester,
+          VerlaufsstandDialog(
+            zerlegung: _warmmiete(),
+            bisher: loeschen ? _nov2026 : null,
+            wort: 'Betrag',
+            hinweis: _hinweis,
+            onSpeichern: (_) {
+              aufrufe++;
+              return frei.future;
+            },
+            onLoeschen: () {
+              aufrufe++;
+              return frei.future;
+            },
+          ),
+        );
+        if (loeschen) {
+          await _tippe(tester, find.text('Löschen'));
+          await _tippe(tester, find.text('Löschen').last);
+        } else {
+          await _eingeben(tester, 'Neuer Betrag', '1140');
+          await _tippe(tester, find.widgetWithText(FilledButton, 'Betrag ändern'));
+        }
+        await _tippe(tester, find.byTooltip('Kalender öffnen'));
+        expect(find.byType(DatePickerDialog), findsOneWidget);
+
+        frei.complete();
+        await tester.pumpAndSettle();
+        // Offen legte ein zweites Speichern eine Änderung in einem anderen
+        // Monat dazu.
+        expect(tester.takeException(), isNull);
+        expect(find.byType(DatePickerDialog), findsNothing);
+        expect(find.byType(VerlaufsstandDialog), findsNothing);
+        expect(find.text('öffnen'), findsOneWidget);
+        expect((lauf.geschlossen, lauf.ergebnis, aufrufe), (true, true, 1));
+      });
+    }
+
     group('Fehler beim Speichern und Löschen', () {
       /// Der rote Satz über den Knöpfen, falls es einen gibt – nicht der
       /// Fehlertext eines Felds.

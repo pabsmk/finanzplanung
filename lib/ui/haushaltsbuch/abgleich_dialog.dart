@@ -150,7 +150,7 @@ class _AbgleichDialogState extends ConsumerState<AbgleichDialog> {
       }
       return;
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   Future<void> _loeschen() async {
@@ -172,7 +172,7 @@ class _AbgleichDialogState extends ConsumerState<AbgleichDialog> {
       }
       return;
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) schliesseDialog(context);
   }
 
   /// Schließt den Dialog und öffnet an seiner Stelle den Kontodialog.

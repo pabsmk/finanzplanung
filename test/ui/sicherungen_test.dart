@@ -22,8 +22,10 @@ import 'test_app.dart';
 
 const _erklaerungenFehlen = 'Eingetragene Abgaben, Fristen und Bescheide deiner '
     'Steuererklärungen, die je Steuerjahr festgehaltenen Angaben zu Haushalt und Personen und '
-    'das Festhalten der § 35a-Beträge sind nicht mehr da. Prüfe danach im Modul Steuer, ob die '
-    'Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
+    'das Festhalten der § 35a-Beträge sind nicht mehr da. Auch Vorauszahlungen, bewilligte '
+    'Leistungen, die Verknüpfung von Belegen mit Zahlungen und Buchungen und die Angabe, ob '
+    'jemand Kinder hat oder hatte, fehlen dann. Prüfe danach im Modul Steuer, ob die Angabe zu '
+    'gemeinsamer oder eigener Erklärung noch stimmt.';
 
 const _vorErklaerungen = 'Die Sicherung stammt aus einer Version vor 1.9.0. Nach dem '
     'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_erklaerungenFehlen Ein '
@@ -531,6 +533,7 @@ void main() {
       expect(_baender(tester).last.text, umstellungsband(14));
       expect(find.textContaining('einzigen Konto „Girokonto“'), findsOneWidget);
       expect(find.textContaining('Giro Alltag'), findsNothing);
+      expect(_baender(tester).last.text, contains('Vorauszahlungen'));
       expect(find.textContaining('aus einer älteren Version der App'), findsNothing);
       await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
@@ -560,6 +563,7 @@ void main() {
       expect(find.textContaining('kennt keine Konten'), findsNothing);
       expect(find.textContaining('Haken an Terminen'), findsOneWidget);
       expect(find.textContaining('gemeinsamer oder eigener Erklärung'), findsOneWidget);
+      expect(_baender(tester).last.text, contains('Vorauszahlungen'));
       await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
     });
@@ -585,6 +589,7 @@ void main() {
       await _tippe(tester, _wiederherstellen().at(2));
       expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung, StatusTyp.info]);
       expect(find.text(_vorErklaerungen), findsOneWidget);
+      expect(_baender(tester).last.text, contains('Vorauszahlungen'));
       expect(find.textContaining('Haken an Terminen'), findsNothing);
       await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
@@ -621,6 +626,7 @@ void main() {
       await _tippe(tester, _wiederherstellen().at(0));
       expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung]);
       expect(find.textContaining('Haken an Terminen'), findsNothing);
+      expect(find.textContaining('Vorauszahlungen'), findsNothing);
       await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
     });

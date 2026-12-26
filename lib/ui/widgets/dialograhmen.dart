@@ -264,6 +264,20 @@ class _DialograhmenState extends State<Dialograhmen> {
   }
 }
 
+/// Schließt nach dem Schreiben genau den Dialog um [context], mit [ergebnis].
+/// Eine Auswahl oder ein Kalender, währenddessen geöffnet, liegt noch darüber
+/// und geht mit zu; ein einfaches `pop` träfe nur sie, und der Dialog bliebe
+/// trotz des Speicherns offen. Ist der Dialog schon zu, geschieht nichts –
+/// sonst träfe es die Seite dahinter.
+void schliesseDialog(BuildContext context, [Object? ergebnis]) {
+  if (!context.mounted) return;
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  Navigator.of(context)
+    ..popUntil((r) => identical(r, route))
+    ..pop(ergebnis);
+}
+
 /// Erklärender Text über den Feldern eines Dialogs.
 class Dialoghinweis extends StatelessWidget {
   const Dialoghinweis(this.text, {super.key});

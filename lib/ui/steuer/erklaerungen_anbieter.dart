@@ -12,6 +12,7 @@ import '../../domain/steuer/erklaerung.dart';
 import '../../domain/steuer/erklaerungsschaetzung.dart';
 import '../../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../../domain/steuer/steuerposten.dart';
+import '../../domain/steuer/vorauszahlungen.dart';
 import '../../domain/termine/termine.dart' show Terminart;
 import '../jahresabschluss/jahresabschluss_anbieter.dart' show archivjahreProvider;
 import '../jahresplan/jahresplan_anbieter.dart' show abrechnungenProvider, postenzustaendeProvider;
@@ -402,6 +403,7 @@ class Erklaerungslage {
     required this.posten,
     required this.postenDeckt,
     required this.verfallend,
+    required this.raten,
     required this.jahrOhneAngaben,
     required this.haushaltFestgehalten,
   });
@@ -472,6 +474,10 @@ class Erklaerungslage {
   /// Was wegfällt, weil diese Erklärung nicht zählt.
   final VerfallendeBetraege? verfallend;
 
+  /// Die Vorauszahlungen des Steuerjahres, die zu dieser Erklärung gehören, auch
+  /// offene: bei „Gemeinsam“ alle, sonst die eigenen und die gemeinsamen.
+  final List<Vorauszahlung> raten;
+
   /// Im ganzen Jahr hat keine Person, deren Angaben eingehen, Lohn, Rente oder
   /// Lohnersatz.
   final bool jahrOhneAngaben;
@@ -480,6 +486,19 @@ class Erklaerungslage {
   final bool haushaltFestgehalten;
 
   String get kennung => erklaerungskennung(schluessel);
+
+  /// Die [raten], die noch zu zahlen sind, auch solche mit beschädigtem Betrag:
+  /// vor dem Summieren [gueltigeBetraege] fragen.
+  List<Vorauszahlung> get offeneRaten => [
+        for (final r in raten)
+          if (r.offenMitBetrag) r,
+      ];
+
+  /// Wie viele davon der Person dieser Erklärung selbst gehören; 0 bei
+  /// „Gemeinsam“.
+  int get offeneEigeneRaten => schluessel.person == Belegperson.gemeinsam
+      ? 0
+      : offeneRaten.where((r) => r.person == schluessel.person).length;
 }
 
 /// Die Erklärungen eines Steuerjahres.
@@ -731,6 +750,10 @@ final erklaerungsjahrProvider = Provider.family<AsyncValue<Erklaerungsjahr>, int
         posten: folgen?.posten,
         postenDeckt: folgen?.postenDeckt ?? false,
         verfallend: verfallend?.person == person ? verfallend : null,
+        raten: [
+          for (final r in schaetzung.raten.passend)
+            if (gehoertZu(r, person)) r,
+        ],
         jahrOhneAngaben: !schaetzung.jahrHatEinkuenfte,
         haushaltFestgehalten: u.jahresstand.herkunft != null,
       );

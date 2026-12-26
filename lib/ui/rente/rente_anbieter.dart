@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/steuer_repository.dart';
+import '../../domain/rente/rente.dart';
 import '../../domain/rente/rentenplanung.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../kredite/kredite_anbieter.dart';
@@ -18,6 +19,7 @@ class Rentenuebersicht {
   const Rentenuebersicht({
     required this.planung,
     required this.namen,
+    required this.personen,
     required this.gespeichert,
     required this.parameter,
   });
@@ -27,6 +29,10 @@ class Rentenuebersicht {
   /// Anzeigenamen von Person 1 und Person 2.
   final (String, String) namen;
 
+  /// Die gespeicherten Personen, für den Dialog dazu; `null`, wenn es die Zeile
+  /// nicht gibt.
+  final (PersonZeile?, PersonZeile?) personen;
+
   /// Die gespeicherten Angaben; `null`, solange für die Person nichts erfasst ist.
   final (RentenangabenZeile?, RentenangabenZeile?) gespeichert;
 
@@ -35,6 +41,36 @@ class Rentenuebersicht {
 
   /// Jahr, dessen Beitragssätze die Planung ansetzt: das Planjahr.
   int get parameterjahr => planung.parameter.jahr;
+
+  /// Wer eine gesetzliche Rente hat und den höheren Pflegebeitrag nur zahlt,
+  /// weil weder eine Angabe zu Kindern noch ein Kind im Haushalt da ist.
+  List<String> get kinderangabeFehlt =>
+      _rollen((p) => p.pflegebeitragsgrund == Pflegebeitragsgrund.kinderlosAngenommen);
+
+  /// Wer eine gesetzliche Rente hat und „Nein“ angegeben hat, obwohl Kinder im
+  /// Haushalt eingetragen sind. Gerechnet wird mit „Nein“.
+  List<String> get kinderangabePruefen => _rollen(
+        (p) => p.pflegebeitragsgrund == Pflegebeitragsgrund.kinderlosAngegeben && p.kinder > 0,
+      );
+
+  /// Die Rollen der Personen mit gesetzlicher Rente, auf die [trifftZu] passt.
+  List<String> _rollen(bool Function(Rentenperson person) trifftZu) => [
+        for (final (rolle, person) in [
+          (steuerPerson1, planung.person1),
+          (steuerPerson2, planung.person2),
+        ])
+          if (person.angaben.gesetzlicheRente > 0 && trifftZu(person)) rolle,
+      ];
+
+  /// Die erste vorhandene Personenzeile zu den [rollen]; `null`, wenn es zu
+  /// keiner eine gibt.
+  PersonZeile? personFuer(List<String> rollen) {
+    for (final rolle in rollen) {
+      final person = rolle == steuerPerson1 ? personen.$1 : personen.$2;
+      if (person != null) return person;
+    }
+    return null;
+  }
 }
 
 /// Die Rentenplanung zum Stichtag: Geburtsdatum und Status aus den Personen,
@@ -59,15 +95,18 @@ final rentenuebersichtProvider = Provider<AsyncValue<Rentenuebersicht>>((ref) {
     if (!quelle.hasValue) return const AsyncLoading();
   }
 
+  PersonZeile? personVon(String rolle) =>
+      personen.requireValue.where((p) => p.person == rolle).firstOrNull;
   RentenangabenZeile? zeile(String rolle) =>
       renten.requireValue.where((r) => r.person == rolle).firstOrNull;
   Renteneingaben eingaben(String rolle) {
-    final person = personen.requireValue.where((p) => p.person == rolle).firstOrNull;
+    final person = personVon(rolle);
     final rente = zeile(rolle);
     // Nach einer Rentenanpassung zählen die Monatsrenten, die am Stichtag gelten.
     final stand = rentenverlaufVon(rente, anpassungen.requireValue, rolle).imMonat(stichtag);
     return Renteneingaben(
       geburtsdatum: person?.geburtsdatum,
+      elterneigenschaft: person?.elterneigenschaft,
       status: person?.status ?? 'Arbeitnehmer',
       abweichenderRentenbeginn: rente?.rentenbeginn,
       gesetzlicheRente: stand.gesetzlich,
@@ -97,6 +136,7 @@ final rentenuebersichtProvider = Provider<AsyncValue<Rentenuebersicht>>((ref) {
         parameter: satz,
       ),
       namen: ref.watch(personennamenProvider),
+      personen: (personVon(steuerPerson1), personVon(steuerPerson2)),
       gespeichert: (zeile(steuerPerson1), zeile(steuerPerson2)),
       parameter: parameter.requireValue,
     ));

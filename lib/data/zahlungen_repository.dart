@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 
 import '../domain/konten/konten.dart';
 import '../domain/konten/kontostand.dart';
+import 'belegverweise.dart';
 import 'db/datenbank.dart';
 import 'konten_repository.dart' show bestandskontoIdLesen;
 import 'kredite_repository.dart' show zahlungsartKreditrate, zahlungsartSondertilgung;
@@ -45,7 +46,8 @@ class ZahlungenRepository {
   /// Konto, `false` nimmt das zurück, `null` lässt es. Das Konto ist
   /// [kontoId]; ohne es behält die Zahlung ihr Konto – eine alte Zeile mit
   /// leerer Kontospalte bekommt das Konto aus der Umstellung, zu dem sie
-  /// ohnehin gehört.
+  /// ohnehin gehört. Ein Steuerbeleg zur Zahlung bleibt mit ihr verbunden, wie
+  /// er ist.
   ///
   /// Wirft [ArgumentError] bei einer Art der falschen Seite, bevor es die
   /// Datenbank liest; [ZahlungFehlt], wenn es die Zeile nicht als Zahlung
@@ -91,9 +93,17 @@ class ZahlungenRepository {
 
   /// Löscht die Zahlung [id], wenn sie eine Zahlung der Seite [kredit] ist;
   /// sonst wirft es [ZahlungFehlt] und löscht nichts. Importzeilen bleiben.
-  Future<void> loeschen(int id, {required bool kredit}) {
+  ///
+  /// Ein Steuerbeleg zur Zahlung bleibt und zählt weiter, nur seine Verbindung
+  /// löst sich; mit [mitBeleg] geht er mit.
+  Future<void> loeschen(int id, {required bool kredit, bool mitBeleg = false}) {
     return _db.transaction(() async {
       await _pruefeZeile(id, kredit: kredit);
+      if (mitBeleg) {
+        await loescheBelegeZuIn(_db, zahlungen: [id]);
+      } else {
+        await loeseBelegeIn(_db, zahlungen: [id]);
+      }
       await (_db.delete(_db.zahlungen)..where((z) => z.id.equals(id))).go();
     });
   }

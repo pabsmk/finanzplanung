@@ -15,6 +15,7 @@ const vorgabeRendite = 0.03;
 class Renteneingaben {
   const Renteneingaben({
     this.geburtsdatum,
+    this.elterneigenschaft,
     this.status = 'Arbeitnehmer',
     this.abweichenderRentenbeginn,
     this.gesetzlicheRente = 0,
@@ -27,6 +28,9 @@ class Renteneingaben {
   });
 
   final DateTime? geburtsdatum;
+
+  /// Ob die Person Kinder hat oder hatte; `null` heißt: nicht angegeben.
+  final bool? elterneigenschaft;
   final String status;
 
   /// Z. B. Rente mit 63; `null`: Beginn der Regelaltersrente (Rente!C13).
@@ -84,7 +88,8 @@ class Rentenperson {
   final Renteneingaben angaben;
   final DateTime stichtag;
 
-  /// Kinder mit Kindergeld; ohne sie gilt der höhere Pflegebeitrag.
+  /// Kinder mit Kindergeld. Für den Pflegebeitrag zählen sie nur, solange die
+  /// Person nichts dazu angegeben hat.
   final int kinder;
   final Parametersatz parameter;
 
@@ -132,10 +137,20 @@ class Rentenperson {
   double get krankenversicherung =>
       rente.krankenversicherungRentner(angaben.gesetzlicheRente, parameter);
 
+  /// Warum der Pflegebeitrag mit oder ohne Zuschlag für Kinderlose rechnet.
+  rente.Pflegebeitragsgrund get pflegebeitragsgrund => rente.pflegebeitragsgrund(
+        elterneigenschaft: angaben.elterneigenschaft,
+        kinder: kinder,
+        geburtsdatum: angaben.geburtsdatum,
+      );
+
+  /// Satz der Pflegeversicherung, der für die Person gilt, 0,036 = 3,6 %.
+  double get pflegebeitragssatz => rente.pflegebeitragssatz(pflegebeitragsgrund, parameter);
+
   /// Beitrag zur Pflegeversicherung auf die gesetzliche Rente, negativ
   /// (Rente!C22).
   double get pflegeversicherung =>
-      rente.pflegeversicherungRentner(angaben.gesetzlicheRente, parameter, kinder: kinder);
+      rente.pflegebeitragRentner(angaben.gesetzlicheRente, parameter, pflegebeitragsgrund);
 
   /// Rente netto vor Steuern (Rente!C23). Beiträge auf die Betriebsrente
   /// bleiben wie in der Mappe unberücksichtigt.

@@ -203,6 +203,64 @@ void main() {
     }
   });
 
+  test('eine Vorauszahlung hakt man an der Rate ab: abhaken und zurücknehmen über den Schlüssel '
+      'werfen und schreiben nichts', () async {
+    final rate = schluessel(Terminart.steuervorauszahlung, kennung: '12');
+    final abgelehnt = throwsA(isA<ArgumentError>()
+        .having((e) => e.name, 'name', 'schluessel')
+        .having((e) => e.invalidValue, 'invalidValue', 'steuervorauszahlung')
+        .having((e) => e.message, 'message', 'Eine Vorauszahlung hakt man an der Rate ab'));
+
+    await expectLater(
+        hake(rate, bezeichnung: 'Steuervorauszahlung 2027', bereich: 'Steuer'), abgelehnt);
+    expect(await roh(), isEmpty);
+
+    // Einen Eintrag dieser Art schreibt die App nie; einer von anderswo lässt
+    // sich über seine Nummer ändern und entfernen, nicht über den Schlüssel.
+    final id = await db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+          art: 'steuervorauszahlung',
+          kennung: const Value('12'),
+          erledigtAm: DateTime.utc(2027, 3, 10),
+          bezeichnung: 'Steuervorauszahlung 2027',
+          bereich: 'Steuer',
+        ));
+    final vorher = await roh();
+    await expectLater(hake(rate), abgelehnt);
+    await expectLater(repo.zuruecknehmenSchluessel(rate), abgelehnt);
+    expect(await roh(), vorher);
+
+    await repo.aendern(id, erledigtAm: DateTime.utc(2027, 3, 11), notiz: 'überwiesen');
+    final geaendert = (await alle()).single;
+    expect((geaendert.erledigtAm, geaendert.notiz), (DateTime.utc(2027, 3, 11), 'überwiesen'));
+    expect((await repo.zuruecknehmen(id))?.kennung, '12');
+    expect(await roh(), isEmpty);
+  });
+
+  test('ein Weiterantrag wird abgehakt, geändert und zurückgenommen wie jeder andere Termin',
+      () async {
+    final antrag = schluessel(Terminart.weiterantrag, kennung: '3', anlass: '2027-06-30');
+    final id = await hake(
+      antrag,
+      am: DateTime.utc(2027, 5, 3),
+      bezeichnung: 'Weiterantrag Wohngeld – bewilligt bis 30.06.2027',
+      bereich: 'Zuschüsse',
+    );
+    final zeile = (await alle()).single;
+    expect((zeile.art, zeile.kennung, zeile.anlass, zeile.bereich),
+        ('weiterantrag', '3', '2027-06-30', 'Zuschüsse'));
+
+    await repo.aendern(id, erledigtAm: DateTime.utc(2027, 5, 4), notiz: 'per Post');
+    expect((await repo.finde(antrag))?.notiz, 'per Post');
+    // Ein anderes Ende ist ein anderer Termin.
+    expect(
+      await repo.zuruecknehmenSchluessel(
+          schluessel(Terminart.weiterantrag, kennung: '3', anlass: '2027-07-31')),
+      isNull,
+    );
+    expect((await repo.zuruecknehmenSchluessel(antrag))?.id, id);
+    expect(await roh(), isEmpty);
+  });
+
   test('ein früherer Haken, dessen Kennung kein Jahr nennt, gehört zu keiner Erklärung: Er lässt '
       'sich ändern und entfernen', () async {
     Future<int> alt(String kennung, String anlass) =>

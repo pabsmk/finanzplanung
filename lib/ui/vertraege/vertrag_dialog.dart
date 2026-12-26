@@ -13,6 +13,8 @@ import '../design/tokens.dart';
 import '../haushaltsbuch/konten_anbieter.dart';
 import '../haushaltsbuch/kontoimport_anbieter.dart' show kontoimportRepositoryProvider;
 import '../jahresabschluss/jahresabschluss_anbieter.dart' show archivjahreProvider;
+import '../steuer/beleg_aus_zahlung.dart' show belegBleibtText;
+import '../steuer/steuer_anbieter.dart' show belegquellenProvider;
 import '../widgets/archivhinweis.dart';
 import '../widgets/betragsfeld.dart';
 import '../widgets/datum_feld.dart';
@@ -367,18 +369,37 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     }
   }
 
+  /// Die Zahlungen, die das Löschen des Vertrags [name] mitnimmt; `null`,
+  /// solange sie laden oder wenn sie nicht lesbar sind.
+  List<ZahlungZeile>? _zahlungenVon(String name) {
+    final zahlungen = ref.read(alleZahlungenProvider);
+    if (!zahlungen.hasValue || zahlungen.isLoading || zahlungen.hasError) return null;
+    return [
+      for (final z in zahlungen.requireValue)
+        if (z.zuordnung == name && z.zahlungsart == zahlungsartVertrag) z,
+    ];
+  }
+
+  /// Wie viele Steuerbelege zu den Zahlungen auf [name] bleiben; leer, wenn es
+  /// keine gibt oder sie noch nicht geladen sind.
+  String _belegsatz(String name) {
+    final zahlungen = _zahlungenVon(name);
+    final quellen = ref.read(belegquellenProvider);
+    if (zahlungen == null || !quellen.hasValue || quellen.isLoading || quellen.hasError) return '';
+    return belegBleibtText(
+      quellen.requireValue.zahlZuZahlungen([for (final z in zahlungen) z.id]),
+    );
+  }
+
   /// Welche Kontostände das Löschen der Zahlungen auf [name] ändert; `null`,
   /// wenn keiner oder Zahlungen und Konten noch nicht geladen sind.
   String? _kontosatz(String name) {
-    final zahlungen = ref.read(alleZahlungenProvider);
+    final zahlungen = _zahlungenVon(name);
     final konten = ref.read(kontenProvider);
-    if (!zahlungen.hasValue || zahlungen.isLoading || zahlungen.hasError) return null;
+    if (zahlungen == null) return null;
     if (!konten.hasValue || konten.isLoading || konten.hasError) return null;
     return kontosatzLoeschen(
-      zahlungen: [
-        for (final z in zahlungen.requireValue)
-          if (z.zuordnung == name && z.zahlungsart == zahlungsartVertrag) z,
-      ],
+      zahlungen: zahlungen,
       konten: konten.requireValue,
       bestand: ref.read(bestandskontoProvider).value?.id,
     );
@@ -408,11 +429,13 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     }
     if (!mounted) return;
     final kontosatz = _kontosatz(vertrag.name);
+    final belegsatz = _belegsatz(vertrag.name);
     final bestaetigt = await loeschenBestaetigen(
       context,
       'Vertrag löschen?',
       '„${vertrag.name}“ und alle dazu erfassten Zahlungen werden gelöscht. '
           '$beitraege$stichwoerter${kontosatz == null ? '' : '$kontosatz '}'
+          '${belegsatz.isEmpty ? '' : '$belegsatz '}'
           'Das lässt sich nicht rückgängig machen.',
     );
     if (!bestaetigt) return;
@@ -460,8 +483,12 @@ class _VertragDialogState extends ConsumerState<VertragDialog> {
     final archivjahre = [
       for (final z in ref.watch(archivjahreProvider).value ?? const <JahrZeile>[]) z.jahr,
     ];
-    // Gehalten, damit die Rückfrage beim Löschen die Kontostände nennen kann.
-    if (widget.bisher != null) ref.watch(alleZahlungenProvider);
+    // Gehalten, damit die Rückfrage beim Löschen die Kontostände und die
+    // Steuerbelege nennen kann.
+    if (widget.bisher != null) {
+      ref.watch(alleZahlungenProvider);
+      ref.watch(belegquellenProvider);
+    }
     final kontenWert = ref.watch(kontenProvider);
     final mehrere = ref.watch(mehrereKontenProvider);
 

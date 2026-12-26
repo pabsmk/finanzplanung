@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show OrderingTerm, Value;
@@ -8,6 +9,7 @@ import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/konten_repository.dart';
+import 'package:finanzplanung/data/kontoimport_repository.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
@@ -84,6 +86,26 @@ Future<void> _waehle<T>(WidgetTester tester, String bezeichnung, String wert) as
 }
 
 Future<void> _speichere(WidgetTester tester) => _tippe(tester, find.text('Speichern'));
+
+/// Hält „Trotzdem übernehmen“ und „Als erledigt merken“ an, bis [frei] fertig
+/// ist.
+class _LangsameUebernahme extends KontoimportRepository {
+  _LangsameUebernahme(super.db, this.frei);
+
+  final Completer<void> frei;
+
+  @override
+  Future<void> uebernehmen(List<Uebernahme> zeilen, {required DateTime verarbeitetAm}) async {
+    await frei.future;
+    await super.uebernehmen(zeilen, verarbeitetAm: verarbeitetAm);
+  }
+
+  @override
+  Future<int> alsErledigtMerken(List<Erledigung> zeilen, {required DateTime verarbeitetAm}) async {
+    await frei.future;
+    return super.alsErledigtMerken(zeilen, verarbeitetAm: verarbeitetAm);
+  }
+}
 
 List<(String, String, String)> _kennzahlen(WidgetTester tester) => [
       for (final k in tester.widgetList<KpiKarte>(find.byType(KpiKarte)))
@@ -994,6 +1016,43 @@ void main() {
     expect(_kennzahlen(tester).map((k) => k.$2), ['8', '1', '1']);
     await beendeApp(tester);
   });
+
+  for (final erledigt in [false, true]) {
+    final knopf = erledigt ? 'Als erledigt merken' : 'Trotzdem übernehmen';
+    testWidgets('eine nach „$knopf“ geöffnete Auswahl hält „Importierte Buchung“ nicht offen',
+        (tester) async {
+      final frei = Completer<void>();
+      final db = await starteApp(tester, vorbereiten: _mitErfassten, ueberschreiben: [
+        kontoimportRepositoryProvider
+            .overrideWith((ref) => _LangsameUebernahme(ref.watch(datenbankProvider), frei)),
+      ]);
+      final buchungenVorher = await _anzahl(tester, () => db.select(db.buchungen).get());
+      await _oeffne(tester);
+      await _oeffneZeile(tester, _import, 'REWE SAGT DANKE 4711');
+      await _tippe(tester, find.text(knopf));
+      if (erledigt) await _tippe(tester, find.text(knopf).last);
+      await _tippe(tester, find.widgetWithText(DropdownButtonFormField<String>, 'Kategorie'));
+      expect(ModalRoute.of(tester.element(find.text('Importierte Buchung')))!.isCurrent, isFalse);
+
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(DropdownMenuItem<String>), findsNothing);
+      expect(
+        find.text(erledigt
+            ? '1 Buchung als erledigt gemerkt.'
+            : '1 Buchung ins Haushaltsbuch übernommen.'),
+        findsOneWidget,
+      );
+      expect(
+        await _anzahl(tester, () => db.select(db.buchungen).get()),
+        erledigt ? buchungenVorher : buchungenVorher + 1,
+      );
+      expect(await _anzahl(tester, () => db.select(db.importzeilen).get()), 10);
+      await beendeApp(tester);
+    });
+  }
 
   testWidgets('ein Doppelklick auf „Trotzdem übernehmen“ bucht nur einmal', (tester) async {
     final db = await starteApp(tester, vorbereiten: _mitErfassten);

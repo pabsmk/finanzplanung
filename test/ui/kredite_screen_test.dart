@@ -7,6 +7,8 @@ import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/kontoimport_repository.dart' show KontoimportRepository;
 import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/data/zahlungen_repository.dart'
+    show ZahlungFehlt, ZahlungenRepository;
 import 'package:finanzplanung/ui/haushaltsbuch/kontoimport_anbieter.dart'
     show kontoimportRepositoryProvider;
 import 'package:finanzplanung/ui/kredite/kredite_anbieter.dart';
@@ -17,6 +19,8 @@ import 'package:finanzplanung/ui/widgets/dialograhmen.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zahlungen/zahlungen_anbieter.dart'
+    show zahlungenRepositoryProvider;
 import 'package:finanzplanung/ui/zahlungen/zahlungshinweise.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,6 +80,70 @@ Future<ZahlungZeile> _novemberrate(WidgetTester tester, AppDatenbank db) async =
               z.zuordnung.equals('Autokredit') &
               z.datum.equalsValue(DateTime.utc(2026, 11, 15))))
         .getSingle()))!;
+
+/// Hält das Ändern und Löschen einer Zahlung an, bis [frei] fertig ist.
+class _LangsameZahlungen extends ZahlungenRepository {
+  _LangsameZahlungen(super.db, this.frei);
+
+  final Completer<void> frei;
+  int aufrufe = 0;
+
+  @override
+  Future<void> aendern(
+    int id, {
+    required bool kredit,
+    required String zuordnung,
+    required String zahlungsart,
+    required DateTime datum,
+    required double betrag,
+    required String notiz,
+    String? gezahltVon,
+    int? kontoId,
+    bool? eingang,
+  }) {
+    aufrufe++;
+    return frei.future;
+  }
+
+  @override
+  Future<void> loeschen(int id, {required bool kredit, bool mitBeleg = false}) {
+    aufrufe++;
+    return frei.future;
+  }
+}
+
+/// Hält das Erfassen einer Zahlung an, bis [frei] fertig ist.
+class _LangsamesErfassen extends KrediteRepository {
+  _LangsamesErfassen(super.db, this.frei);
+
+  final Completer<void> frei;
+  int aufrufe = 0;
+
+  @override
+  Future<void> zahlungErfassen({
+    required String kredit,
+    required DateTime datum,
+    required double betrag,
+    required bool sondertilgung,
+    String gezahltVon = gezahltVonGemeinsam,
+    String notiz = '',
+    int? kontoId,
+    bool eingang = false,
+  }) async {
+    aufrufe++;
+    await frei.future;
+    await super.zahlungErfassen(
+      kredit: kredit,
+      datum: datum,
+      betrag: betrag,
+      sondertilgung: sondertilgung,
+      gezahltVon: gezahltVon,
+      notiz: notiz,
+      kontoId: kontoId,
+      eingang: eingang,
+    );
+  }
+}
 
 const _artsatzSondertilgung = 'Als Sondertilgung zählt die Zahlung nicht mehr als Rate – der '
     'Kredit kann dann eine fehlende Rate melden –, und im Budget zählt sie nicht mehr. Die '
@@ -157,6 +225,35 @@ void main() {
 
     expect(find.text('1 Rate fehlt'), findsNothing);
     expect(find.text('Plangemäß'), findsOneWidget);
+    await beendeApp(tester);
+  });
+
+  testWidgets('eine beim Speichern geöffnete Auswahl hält „Zahlung erfassen“ nicht offen',
+      (tester) async {
+    final weiter = Completer<void>();
+    late _LangsamesErfassen repository;
+    final db = await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+      krediteRepositoryProvider.overrideWith(
+        (ref) => repository = _LangsamesErfassen(ref.watch(datenbankProvider), weiter),
+      ),
+    ]);
+    final vorher = (await tester.runAsync(() => db.select(db.zahlungen).get()))!.length;
+    await _oeffneKredite(tester);
+    await tester.tap(find.text('Zahlung erfassen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Speichern'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(DropdownButtonFormField<bool>, 'Art'));
+    await tester.pumpAndSettle();
+    expect(ModalRoute.of(tester.element(find.byType(Dialograhmen)))!.isCurrent, isFalse);
+
+    weiter.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(Dialograhmen), findsNothing);
+    expect(find.byType(KrediteScreen), findsOneWidget);
+    expect(repository.aufrufe, 1);
+    expect(await tester.runAsync(() => db.select(db.zahlungen).get()), hasLength(vorher + 1));
     await beendeApp(tester);
   });
 
@@ -492,6 +589,33 @@ void main() {
       await beendeApp(tester);
     });
 
+    testWidgets('halbe Cent zeigen unverändert kein Band, ein Cent weniger schon',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        await (db.update(db.zahlungen)
+              ..where((z) =>
+                  z.zuordnung.equals('Autokredit') &
+                  z.datum.equalsValue(DateTime.utc(2026, 11, 15))))
+            .write(const ZahlungenCompanion(betrag: Value(1.045)));
+      });
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      await _bearbeite(tester, '15.11.2026');
+      expect(find.widgetWithText(TextFormField, '1,04'), findsOneWidget);
+      expect(find.byType(Hinweisband), findsNothing);
+      await tester.enterText(_feld('Betrag'), '1,03');
+      await tester.pump();
+      final baender = tester.widgetList<Hinweisband>(find.byType(Hinweisband)).toList();
+      expect(baender, hasLength(2));
+      expect(baender[0].text, importsatzAendern);
+      expect(baender[1].text, contains('ab dem 30.11.2026'));
+      await tester.enterText(_feld('Betrag'), '1,04');
+      await tester.pump();
+      expect(find.byType(Hinweisband), findsNothing);
+      await beendeApp(tester);
+    });
+
     testWidgets('eine Zahlung lässt sich nach einer Rückfrage löschen', (tester) async {
       final db = await starteApp(tester, vorbereiten: ladeMappe);
       final rate = await _novemberrate(tester, db);
@@ -536,6 +660,42 @@ void main() {
       expect(_gewaehlt(tester, 'Zahlungen'), isTrue);
       expect(find.text('2 Zahlungen'), findsOneWidget);
       expect(find.text('15.11.2026'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('zu einer Kreditzahlung gibt es keinen Steuerbeleg', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await ladeMappe(db);
+        final rate = await (db.select(db.zahlungen)
+              ..where((z) =>
+                  z.zuordnung.equals('Autokredit') &
+                  z.datum.equalsValue(DateTime.utc(2026, 11, 15))))
+            .getSingle();
+        // Ein Verweis auf sie zählt nicht: Der Beleg gilt als von Hand erfasst.
+        await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2026, 11, 15),
+              beschreibung: 'Rate',
+              steuerkategorie: 'Haushaltsnahe Dienstleistungen',
+              betrag: 338.86,
+              herkunft: const Value('zahlung'),
+              zahlungId: Value(rate.id),
+            ));
+      });
+      await _oeffneAutokredit(tester);
+      await _waehle(tester, 'Zahlungen');
+      expect(find.text('Steuerbeleg'), findsNothing);
+      await _bearbeite(tester, '15.11.2026');
+      expect(_imDialog(find.textContaining('Steuerbeleg')), findsNothing);
+
+      await tester.tap(_imDialog(find.text('Löschen')));
+      await tester.pumpAndSettle();
+      expect(find.text('Zahlung löschen?'), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(find.textContaining('Steuerbeleg'), findsNothing);
+      await tester.tap(find.text('Löschen').last);
+      await tester.pumpAndSettle();
+      final belege = (await tester.runAsync(() => db.select(db.steuerbelege).get()))!;
+      expect(belege.where((b) => b.beschreibung == 'Rate'), hasLength(1));
       await beendeApp(tester);
     });
 
@@ -635,6 +795,51 @@ void main() {
       expect(tester.takeException(), isNull);
       await beendeApp(tester);
     });
+
+    for (final (loeschen, fehlt) in [
+      (false, false),
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
+      testWidgets(
+          'eine beim ${loeschen ? 'Löschen' : 'Speichern'} geöffnete Auswahl hält '
+          '„Zahlung bearbeiten“ nicht offen'
+          '${fehlt ? ', auch wenn es die Zahlung nicht mehr gibt' : ''}', (tester) async {
+        final weiter = Completer<void>();
+        late _LangsameZahlungen repository;
+        await starteApp(tester, vorbereiten: ladeMappe, ueberschreiben: [
+          zahlungenRepositoryProvider.overrideWith(
+            (ref) => repository = _LangsameZahlungen(ref.watch(datenbankProvider), weiter),
+          ),
+        ]);
+        await _oeffneAutokredit(tester);
+        await _waehle(tester, 'Zahlungen');
+        await _bearbeite(tester, '15.11.2026');
+        await tester.tap(_imDialog(find.text(loeschen ? 'Löschen' : 'Speichern')));
+        await tester.pumpAndSettle();
+        if (loeschen) {
+          await tester.tap(find.text('Löschen').last);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.widgetWithText(DropdownButtonFormField<bool>, 'Art'));
+        await tester.pumpAndSettle();
+        expect(ModalRoute.of(tester.element(find.byType(Dialograhmen)))!.isCurrent, isFalse);
+
+        fehlt ? weiter.completeError(const ZahlungFehlt(1)) : weiter.complete();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Dialograhmen), findsNothing);
+        // Die Zahlungstabelle dahinter steht noch da.
+        expect(find.text('15.11.2026'), findsOneWidget);
+        expect(
+          find.text('Die Zahlung gibt es nicht mehr.'),
+          fehlt ? findsOneWidget : findsNothing,
+        );
+        expect(repository.aufrufe, 1);
+        await beendeApp(tester);
+      });
+    }
 
     testWidgets('verschwindet die Zahlung, während der Dialog offen ist, schließt er',
         (tester) async {

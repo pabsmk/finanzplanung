@@ -8,6 +8,7 @@ import '../../domain/posten/abbuchungscheck.dart';
 import '../../domain/posten/betragsverlauf.dart';
 import '../../domain/posten/einnahmencheck.dart';
 import '../../domain/posten/monatswert.dart';
+import '../../domain/termine/zahltermine.dart';
 import '../../domain/verlauf/verlauf.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
 
@@ -79,6 +80,70 @@ final postenuebersichtProvider =
         stichtag: stichtag,
       ),
   ]);
+});
+
+/// Ein Abschnitt im Betragsverlauf eines Postens als Glied einer Kette.
+typedef Postenglied = ({Posten posten, Zahlungsposten glied});
+
+/// Je Posten je Abschnitt seines Betragsverlaufs ein Glied, in der
+/// Reihenfolge der Posten: Die Abschnitte eines Postens bilden so eine Kette,
+/// ebenso früher geteilte Einträge. Posten ohne Nummer bleiben außen vor.
+List<Postenglied> postenglieder(List<PostenMitStand> posten) => [
+      for (final p in posten)
+        if (p.posten.id != null)
+          for (final a in p.abschnitte)
+            (
+              posten: p.posten,
+              glied: (
+                bezeichnung: p.posten.bezeichnung,
+                intervall: p.posten.intervall,
+                zahlungenProJahr: p.verlauf.zahlungenProJahr,
+                betrag: a.betrag,
+                beginn: a.beginn,
+                ende: a.ende,
+              ),
+            ),
+    ];
+
+/// Die Ketten aus [glieder] mit ihren Zahltagen von [von] bis [bis], beide
+/// Tage eingeschlossen ([zahltageJeKette]): je Kette die Nummern ihrer
+/// Ausgaben, je Zahltag der Betrag, der dann gilt, und der Index des zahlenden
+/// Glieds in [glieder].
+List<Ausgabenkette> ausgabenketten(
+  List<Postenglied> glieder, {
+  required DateTime von,
+  required DateTime bis,
+}) =>
+    [
+      for (final k in zahltageJeKette([for (final g in glieder) g.glied], von: von, bis: bis))
+        (
+          ausgaben: {for (final i in k.glieder) glieder[i].posten.id!},
+          abstandMonate: k.abstandMonate,
+          zahltage: [
+            for (final t in k.tage)
+              (tag: t.datum, betrag: glieder[t.glied].glied.betrag, glied: t.glied),
+          ],
+        ),
+    ];
+
+/// Die [ausgabenketten] aller Ausgaben im Zeitraum. Danach werden Zuordnungen
+/// gewählt: Solange eine Quelle neu lädt, gehört ihr alter Wert womöglich zur
+/// vorigen Datenbank – deshalb wartet dies auf die Ströme selbst und nicht nur
+/// auf die Übersicht, die dabei ihren alten Wert behält.
+final ausgabenkettenProvider = Provider.autoDispose
+    .family<AsyncValue<List<Ausgabenkette>>, ({DateTime von, DateTime bis})>((ref, zeitraum) {
+  final ausgaben = ref.watch(postenuebersichtProvider(Postenart.ausgabe));
+  return nochNichtFrisch<List<Ausgabenkette>>([
+        ref.watch(postenzeilenProvider(Postenart.ausgabe)),
+        ref.watch(betragsstaendeProvider(Postenart.ausgabe)),
+        ref.watch(intervalleProvider),
+        ausgaben,
+      ]) ??
+      AsyncData(ausgabenketten(
+        postenglieder(ausgaben.requireValue),
+        von: zeitraum.von,
+        bis: zeitraum.bis,
+      ));
 });
 
 /// Die Einnahmen, die am Stichtag laufen: Beendete fehlen, künftige kommen

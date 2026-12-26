@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:finanzplanung/data/belegverweise.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
@@ -926,5 +927,138 @@ void main() {
     expect(
         await pruefung.zurUmbuchungMachen(9999, typ: buchungstypEinnahme, gegenkontoId: tagesgeld),
         isFalse);
+  });
+
+  group('Steuerbeleg zu einer Bewegung', () {
+    /// Legt einen Beleg mit diesem Verweis an und liefert seine Nummer.
+    Future<int> beleg({String? herkunft, int? buchung, int? zahlung}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2027, 3, 12),
+              beschreibung: 'Malerarbeiten',
+              steuerkategorie: 'Handwerkerleistungen',
+              betrag: 480,
+              herkunft: Value(herkunft),
+              buchungId: Value(buchung),
+              zahlungId: Value(zahlung),
+            ));
+
+    /// Alle Belege nach Nummer.
+    Future<Map<int, SteuerbelegZeile>> belege() async =>
+        {for (final b in await db.select(db.steuerbelege).get()) b.id: b};
+
+    /// Der Beleg [b], wie er ohne Verbindung aussieht: sonst Feld für Feld gleich.
+    SteuerbelegZeile geloest(SteuerbelegZeile b) => b.copyWith(
+          herkunft: const Value(null),
+          buchungId: const Value(null),
+          zahlungId: const Value(null),
+        );
+
+    Future<int> zahlung() => db.into(db.zahlungen).insert(ZahlungenCompanion.insert(
+          datum: DateTime.utc(2027, 3, 12),
+          zahlungsart: zahlungsartVertrag,
+          zuordnung: 'Bausparvertrag',
+          betrag: 80,
+        ));
+
+    test('wird die Zahlung eine Umbuchung, bleibt er gelöst; die neue Buchung hat keinen',
+        () async {
+      final umgewandelt = await zahlung();
+      final andere = await zahlung();
+      final eigener = await beleg(herkunft: belegherkunftZahlung, zahlung: umgewandelt);
+      final fremder = await beleg(herkunft: belegherkunftZahlung, zahlung: andere);
+      final vorher = await belege();
+
+      await repo.aenderungenSchreiben([
+        aenderung(Knotenart.zahlung, umgewandelt, Aenderungsart.zahlungZuUmbuchung,
+            gegenkonto: tagesgeld),
+      ]);
+
+      expect((await alleBuchungen()).single.typ, buchungstypUmbuchungAbgang);
+      expect(await belege(), {eigener: geloest(vorher[eigener]!), fremder: vorher[fremder]!});
+    });
+
+    test('Umstellen löst ihn nur, wenn die Buchung eine Umbuchung wird', () async {
+      for (final (art, typ, loest) in [
+        (Aenderungsart.umstellen, buchungstypUmbuchungAbgang, true),
+        (Aenderungsart.umstellen, buchungstypUmbuchungZugang, true),
+        (Aenderungsart.umstellen, buchungstypErstattung, false),
+        (Aenderungsart.umstellen, null, false),
+        (Aenderungsart.nurGegenkonto, null, false),
+      ]) {
+        final id = await buchung();
+        final eigener = await beleg(herkunft: belegherkunftBuchung, buchung: id);
+        final vorher = (await belege())[eigener]!;
+
+        await repo.aenderungenSchreiben(
+            [aenderung(Knotenart.buchung, id, art, typ: typ, gegenkonto: tagesgeld)]);
+
+        expect((await lies(id)).gegenkontoId, tagesgeld);
+        expect((await belege())[eigener], loest ? geloest(vorher) : vorher, reason: '$art, $typ');
+      }
+    });
+
+    test('scheitert eine spätere Änderung, bleiben alle Belege verbunden', () async {
+      final umgestellt = await buchung();
+      final umgewandelt = await zahlung();
+      await beleg(herkunft: belegherkunftBuchung, buchung: umgestellt);
+      await beleg(herkunft: belegherkunftZahlung, zahlung: umgewandelt);
+      final vorher = await belege();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON buchungen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.aenderungenSchreiben([
+          aenderung(Knotenart.zahlung, umgewandelt, Aenderungsart.zahlungZuUmbuchung,
+              gegenkonto: tagesgeld),
+          aenderung(Knotenart.buchung, umgestellt, Aenderungsart.umstellen,
+              typ: buchungstypUmbuchungAbgang, gegenkonto: tagesgeld),
+        ]),
+        throwsA(anything),
+      );
+
+      expect((await db.select(db.zahlungen).get()).map((z) => z.id), [umgewandelt]);
+      expect((await alleBuchungen()).map((b) => b.id), [umgestellt]);
+      expect(await belege(), vorher);
+    });
+
+    test('als Umbuchung gespeichert löst er sich auch hier', () async {
+      final id = await buchung();
+      final eigener = await beleg(herkunft: belegherkunftBuchung, buchung: id);
+      final vorher = (await belege())[eigener]!;
+
+      await repo.buchungSpeichern(const BuchungenCompanion(betrag: Value(12)), id: id);
+      expect((await belege())[eigener], vorher);
+
+      await repo.buchungSpeichern(
+          const BuchungenCompanion(typ: Value(buchungstypUmbuchungZugang)), id: id);
+      expect((await belege())[eigener], geloest(vorher));
+    });
+
+    test('zur Umbuchung machen löst ihn, aber nur, wenn es etwas ändert', () async {
+      final pruefung = DatenpruefungRepository(db);
+      final id = await buchung(gegenkonto: visa);
+      final eigener = await beleg(herkunft: belegherkunftBuchung, buchung: id);
+      final vorher = (await belege())[eigener]!;
+
+      expect(
+          await pruefung.zurUmbuchungMachen(id, typ: buchungstypEinnahme, gegenkontoId: visa),
+          isFalse);
+      expect(
+          await pruefung.zurUmbuchungMachen(id, typ: buchungstypAusgabe, gegenkontoId: tagesgeld),
+          isFalse);
+      expect((await belege())[eigener], vorher);
+
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON buchungen '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+      await expectLater(
+          pruefung.zurUmbuchungMachen(id, typ: buchungstypAusgabe, gegenkontoId: visa),
+          throwsA(anything));
+      expect((await belege())[eigener], vorher);
+      await db.customStatement('DROP TRIGGER stoerung');
+
+      expect(await pruefung.zurUmbuchungMachen(id, typ: buchungstypAusgabe, gegenkontoId: visa),
+          isTrue);
+      expect((await belege())[eigener], geloest(vorher));
+    });
   });
 }

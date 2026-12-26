@@ -428,4 +428,171 @@ void main() {
       expect(postenOhneNachfolger(posten), [0]);
     });
   });
+
+  group('Zahltage einer Kette in einem Zeitraum', () {
+    Zahlungsposten quartal(String name, {double betrag = 300, DateTime? beginn, DateTime? ende}) =>
+        glied(
+          name,
+          intervall: 'vierteljährlich',
+          zahlungenProJahr: vierteljaehrlich,
+          betrag: betrag,
+          beginn: beginn,
+          ende: ende,
+        );
+
+    /// Die Tage der einzigen Kette.
+    List<DateTime> tage(List<Zahlungsposten> posten, DateTime von, DateTime bis) =>
+        [for (final t in zahltageJeKette(posten, von: von, bis: bis).single.tage) t.datum];
+
+    test('vierteljährlich ab dem 15.02.2027 alle Tage des Zeitraums', () {
+      final posten = [quartal('Finanzamt', beginn: tag(2027, 2, 15))];
+      final kette =
+          zahltageJeKette(posten, von: tag(2027, 1, 9), bis: tag(2028, 2, 8)).single;
+
+      expect(kette.glieder, [0]);
+      expect(kette.abstandMonate, 3);
+      expect(kette.tage, [
+        (glied: 0, datum: tag(2027, 2, 15)),
+        (glied: 0, datum: tag(2027, 5, 15)),
+        (glied: 0, datum: tag(2027, 8, 15)),
+        (glied: 0, datum: tag(2027, 11, 15)),
+      ]);
+    });
+
+    test('jeder Tag vom Beginn aus gerechnet: ein Monatsende bleibt Monatsende', () {
+      final posten = [quartal('Finanzamt', beginn: tag(2026, 8, 31))];
+      expect(tage(posten, tag(2026, 11, 1), tag(2027, 5, 31)),
+          [tag(2026, 11, 30), tag(2027, 2, 28), tag(2027, 5, 31)]);
+    });
+
+    test('beide Randtage zählen mit, einen Tag daneben nicht mehr', () {
+      final posten = [quartal('Finanzamt', beginn: tag(2027, 2, 15))];
+      expect(tage(posten, tag(2027, 5, 15), tag(2027, 8, 15)),
+          [tag(2027, 5, 15), tag(2027, 8, 15)]);
+      expect(tage(posten, tag(2027, 5, 16), tag(2027, 8, 14)), isEmpty);
+      // Die Uhrzeit der Ränder zählt nicht.
+      expect(tage(posten, DateTime(2027, 5, 15, 18), DateTime(2027, 8, 15)),
+          [tag(2027, 5, 15), tag(2027, 8, 15)]);
+    });
+
+    test('eine Kette nennt alle Glieder und je Tag das zahlende', () {
+      final posten = [
+        quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30)),
+        glied('Kfz-Steuer', beginn: tag(2027, 3, 10)),
+        quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1)),
+      ];
+      final ketten = zahltageJeKette(posten, von: tag(2027, 1, 1), bis: tag(2027, 12, 31));
+
+      expect([for (final k in ketten) k.glieder], [
+        [0, 2],
+        [1],
+      ]);
+      expect([for (final k in ketten) k.abstandMonate], [3, 12]);
+      expect(ketten.first.tage, [
+        (glied: 0, datum: tag(2027, 2, 15)),
+        (glied: 0, datum: tag(2027, 5, 15)),
+        (glied: 2, datum: tag(2027, 8, 15)),
+        (glied: 2, datum: tag(2027, 11, 15)),
+      ]);
+      expect(ketten.last.tage, [(glied: 1, datum: tag(2027, 3, 10))]);
+    });
+
+    test('nach dem Ende kommt nichts mehr, der Endtag selbst zählt', () {
+      List<DateTime> bisEnde(DateTime ende) => tage(
+            [quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: ende)],
+            tag(2027, 1, 1),
+            tag(2028, 12, 31),
+          );
+      expect(bisEnde(tag(2027, 8, 14)), [tag(2027, 2, 15), tag(2027, 5, 15)]);
+      expect(bisEnde(tag(2027, 8, 15)), [tag(2027, 2, 15), tag(2027, 5, 15), tag(2027, 8, 15)]);
+      expect(
+          bisEnde(DateTime(2027, 8, 15)), [tag(2027, 2, 15), tag(2027, 5, 15), tag(2027, 8, 15)]);
+    });
+
+    test('ein Betrag von 0 lässt nur seinen Tag aus', () {
+      final posten = [
+        quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: tag(2027, 4, 30)),
+        quartal('Finanzamt', betrag: 0.005, beginn: tag(2027, 5, 1), ende: tag(2027, 7, 31)),
+        quartal('Finanzamt', betrag: 0.01, beginn: tag(2027, 8, 1)),
+      ];
+      expect(tage(posten, tag(2027, 1, 1), tag(2027, 12, 31)),
+          [tag(2027, 2, 15), tag(2027, 8, 15), tag(2027, 11, 15)]);
+      // Ist es der nächste Tag, nennt der einzelne Zahltermin dagegen keinen.
+      expect(postenZahltermine(posten, stichtag: tag(2027, 3, 1)), isEmpty);
+      expect(tage(posten, tag(2027, 3, 1), tag(2027, 8, 31)), [tag(2027, 8, 15)]);
+    });
+
+    test('monatlich, unbekannt und ohne Beginn fehlen, ohne Tag im Zeitraum bleibt sie leer', () {
+      final posten = [
+        glied('Miete',
+            intervall: 'monatlich', zahlungenProJahr: monatlich, beginn: tag(2027, 1, 1)),
+        glied('Unbekannt', intervall: 'ab und zu', zahlungenProJahr: null, beginn: tag(2027, 1, 1)),
+        quartal('Ohne Beginn'),
+        glied('Später', beginn: tag(2029, 1, 1)),
+      ];
+      final ketten = zahltageJeKette(posten, von: tag(2027, 1, 1), bis: tag(2027, 12, 31));
+      expect(ketten.single.glieder, [3]);
+      expect(ketten.single.tage, isEmpty);
+    });
+
+    test('endet der Zeitraum vor seinem Beginn, sind die Listen leer', () {
+      final posten = [quartal('Finanzamt', beginn: tag(2027, 2, 15))];
+      expect(tage(posten, tag(2027, 5, 15), tag(2027, 5, 14)), isEmpty);
+      expect(tage(posten, tag(2027, 8, 16), tag(2027, 5, 1)), isEmpty);
+    });
+
+    test('zwei gleichnamige Ausgaben mit Änderung am selben Tag bilden vier Ketten', () {
+      final posten = [
+        quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30)),
+        quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1)),
+        quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30)),
+        quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1)),
+      ];
+      final ketten = zahltageJeKette(posten, von: tag(2027, 1, 1), bis: tag(2027, 12, 31));
+      expect([for (final k in ketten) k.glieder], [
+        [0],
+        [1],
+        [2],
+        [3],
+      ]);
+      for (final i in [0, 2]) {
+        expect([for (final t in ketten[i].tage) t.datum], [tag(2027, 2, 15), tag(2027, 5, 15)]);
+        expect([for (final t in ketten[i + 1].tage) t.datum], [tag(2027, 7, 1), tag(2027, 10, 1)]);
+      }
+    });
+
+    test('an 400 Stichtagen ist der erste Tag jeder Kette der einzelne Zahltermin', () {
+      final listen = [
+        [quartal('Finanzamt', beginn: tag(2026, 8, 31))],
+        [
+          glied('Versicherung', beginn: tag(2024, 2, 29)),
+          quartal('Garten', beginn: tag(2027, 5, 1)),
+        ],
+        [
+          quartal('Finanzamt', beginn: tag(2026, 2, 15), ende: tag(2027, 6, 30)),
+          glied('Abo', beginn: tag(2025, 3, 10), ende: tag(2027, 9, 30)),
+          quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1), ende: tag(2027, 11, 15)),
+        ],
+        [
+          quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30)),
+          quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1)),
+          quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30)),
+          quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1)),
+        ],
+      ];
+      for (final (nr, posten) in listen.indexed) {
+        for (var i = 0; i < 400; i++) {
+          final am = tag(2026, 12, 3 + i);
+          expect(
+            [
+              for (final k in zahltageJeKette(posten, von: am, bis: tag(2030, 12, 31)))
+                if (k.tage.isNotEmpty) k.tage.first,
+            ],
+            postenZahltermine(posten, stichtag: am),
+            reason: 'Liste $nr am $am',
+          );
+        }
+      }
+    });
+  });
 }

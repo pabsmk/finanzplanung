@@ -10,6 +10,7 @@ import '../design/tokens.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
 import '../steuer/erklaerungen_anbieter.dart' show steuerpostenProvider;
 import '../widgets/dialograhmen.dart';
+import '../widgets/formularpruefung.dart';
 
 /// Öffnet „Einmalige Posten ins Jahr [jahr] + 1 übernehmen“ und meldet danach,
 /// wie viele eingetragen wurden. Gibt deren Zahl zurück; `null`, wenn nichts
@@ -109,6 +110,7 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
   void _umschalten(_Zeile zeile, bool angekreuzt) {
     setState(() => zeile.angekreuzt = angekreuzt);
     // Eine abgewählte Zeile verliert ihren Prüftext, eine neu angekreuzte zeigt ihn.
+    // Gerollt wird dabei nicht: Der Dialog spränge sonst unter dem Mauszeiger weg.
     if (_geprueft) _formular.currentState?.validate();
   }
 
@@ -122,7 +124,8 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
 
   Future<void> _uebernehmen() async {
     _geprueft = true;
-    if (!_formular.currentState!.validate()) return;
+    if (_fehler != null) setState(() => _fehler = null);
+    if (!formularGueltig(_formular)) return;
     setState(() {
       _speichert = true;
       _fehler = null;
@@ -140,9 +143,9 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
             beruecksichtigen: Value(z.vorschlag.vorlage.beruecksichtigen),
           ),
     ];
+    final int anzahl;
     try {
-      final anzahl = await ref.read(abrechnungenRepositoryProvider).uebernehmen(neue);
-      if (mounted) Navigator.of(context).pop(anzahl);
+      anzahl = await ref.read(abrechnungenRepositoryProvider).uebernehmen(neue);
     } catch (fehler) {
       if (!mounted) return;
       setState(() {
@@ -150,7 +153,9 @@ class _AbrechnungenUebernehmenDialogState extends ConsumerState<AbrechnungenUebe
         _fehler = 'Die einmaligen Posten konnten nicht eingetragen werden – es wurde nichts '
             'geändert. (${fehlerKurz(fehler)})';
       });
+      return;
     }
+    if (mounted) schliesseDialog(context, anzahl);
   }
 
   @override
