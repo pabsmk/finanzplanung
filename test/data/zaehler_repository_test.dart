@@ -7,6 +7,8 @@ import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/domain/zaehler/preise.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
+
 void main() {
   // Der Test zur Migration öffnet bewusst eine zweite Datenbank auf einer eigenen Datei.
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -15,7 +17,11 @@ void main() {
   late ZaehlerRepository repo;
 
   Future<int> zaehler(String name) async {
-    await repo.speichereZaehler(ZaehlerCompanion.insert(name: name, medium: 'Strom'));
+    await repo.speichereZaehler(ZaehlerCompanion.insert(
+      name: name,
+      medium: 'Strom',
+      objektId: Value(await ersteWohnung(db)),
+    ));
     return (await repo.beobachteZaehler().first).firstWhere((z) => z.name == name).id;
   }
 
@@ -189,7 +195,12 @@ void main() {
 
   test('Lieferungen: der Bestand danach wird zur Ablesung des Tages', () async {
     final oel = await repo.speichereZaehler(
-      ZaehlerCompanion.insert(name: 'Heizöl', medium: 'Heizöl', istVorrat: const Value(true)),
+      ZaehlerCompanion.insert(
+        name: 'Heizöl',
+        medium: 'Heizöl',
+        istVorrat: const Value(true),
+        objektId: Value(await ersteWohnung(db)),
+      ),
     );
     final maerz = DateTime.utc(2026, 3, 1);
     await repo.speichereLieferung(
@@ -236,6 +247,7 @@ void main() {
       medium: 'Strom',
       abrechnungsbeginn: Value(DateTime.utc(2025, 1, 1)),
       standBeiBeginn: const Value(1000),
+      objektId: Value(await ersteWohnung(db)),
     ));
     Future<ZaehlerZeile> zeile() async => (await repo.beobachteZaehler().first).single;
 
@@ -291,6 +303,578 @@ void main() {
     expect(await repo.beobachteAbrechnungen().first, isEmpty);
   });
 
+  group('Abrechnung ändern und löschen:', () {
+    DateTime tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
+    final anfang = tag(2026, 1, 1);
+    final sommer = tag(2026, 7, 1);
+    final november = tag(2026, 11, 30);
+    final silvester = tag(2026, 12, 31);
+    const notiz = ZaehlerRepository.notizAbrechnung;
+    late int strom;
+
+    Future<int> lege(String name, {bool vorrat = false}) async =>
+        repo.speichereZaehler(ZaehlerCompanion.insert(
+          name: name,
+          medium: 'Strom',
+          istVorrat: Value(vorrat),
+          abrechnungsbeginn: Value(anfang),
+          standBeiBeginn: const Value(1000),
+          objektId: Value(await ersteWohnung(db)),
+        ));
+
+    setUp(() async {
+      strom = await lege('Strom');
+      await repo.speichereStand(zaehlerId: strom, datum: sommer, stand: 2000);
+    });
+
+    /// Hält eine Abrechnung fest oder ändert die mit [id]; liefert ihre id.
+    Future<int> halteFest(
+      DateTime bis,
+      double endstand, {
+      int? id,
+      DateTime? von,
+      double anfangsstand = 1000,
+      int? zaehler,
+    }) async {
+      await repo.speichereAbrechnung(
+        zaehlerId: zaehler ?? strom,
+        von: von ?? anfang,
+        bis: bis,
+        anfangsstand: anfangsstand,
+        endstand: endstand,
+        id: id,
+      );
+      return id ??
+          (await db.select(db.zaehlerabrechnungen).get())
+              .map((a) => a.id)
+              .reduce((a, b) => a > b ? a : b);
+    }
+
+    /// Beginn und Stand, die Ablesungen und die Abrechnungen des Zählers.
+    Future<
+        ({
+          (DateTime?, double?) beginn,
+          List<(DateTime, double, double?, String)> staende,
+          List<(DateTime, DateTime, double, double)> abrechnungen,
+        })> alles([int? id]) async {
+      final z = await (db.select(db.zaehler)..where((z) => z.id.equals(id ?? strom))).getSingle();
+      final staende = await (db.select(db.zaehlerstaende)
+            ..where((s) => s.zaehlerId.equals(z.id))
+            ..orderBy([(s) => OrderingTerm(expression: s.datum)]))
+          .get();
+      final abrechnungen = await (db.select(db.zaehlerabrechnungen)
+            ..where((a) => a.zaehlerId.equals(z.id))
+            ..orderBy([(a) => OrderingTerm(expression: a.id)]))
+          .get();
+      return (
+        beginn: (z.abrechnungsbeginn, z.standBeiBeginn),
+        staende: [for (final s in staende) (s.datum, s.stand, s.neuerStand, s.notiz)],
+        abrechnungen: [for (final a in abrechnungen) (a.von, a.bis, a.anfangsstand, a.endstand)],
+      );
+    }
+
+    Future<void> pruefe({
+      required (DateTime?, double?) beginn,
+      required List<(DateTime, double, double?, String)> staende,
+      required List<(DateTime, DateTime, double, double)> abrechnungen,
+      int? zaehler,
+    }) async {
+      final ist = await alles(zaehler);
+      expect(ist.beginn, beginn);
+      expect(ist.staende, staende);
+      expect(ist.abrechnungen, abrechnungen);
+    }
+
+    final imSommer = (sommer, 2000.0, null, '');
+
+    test('ein berichtigtes Ende nimmt die eigene Ablesung mit', () async {
+      final a = await halteFest(tag(2027, 12, 31), 3200);
+      await pruefe(
+        beginn: (tag(2028, 1, 1), 3200),
+        staende: [imSommer, (tag(2027, 12, 31), 3200, null, notiz)],
+        abrechnungen: [(anfang, tag(2027, 12, 31), 1000, 3200)],
+      );
+      await halteFest(silvester, 3200, id: a);
+      await pruefe(
+        beginn: (tag(2027, 1, 1), 3200),
+        staende: [imSommer, (silvester, 3200, null, notiz)],
+        abrechnungen: [(anfang, silvester, 1000, 3200)],
+      );
+      // Danach lässt sich der Zähler abschließen.
+      await repo.schliesseZaehlerAb(id: strom, am: tag(2027, 2, 20), name: 'Strom');
+    });
+
+    test('Ende vor und wieder zurück: am Schluss genau eine Ablesung der Abrechnung', () async {
+      final a = await halteFest(silvester, 3200);
+      await halteFest(november, 3000, id: a);
+      await pruefe(
+        beginn: (tag(2026, 12, 1), 3000),
+        staende: [imSommer, (november, 3000, null, notiz)],
+        abrechnungen: [(anfang, november, 1000, 3000)],
+      );
+      await halteFest(silvester, 3300, id: a);
+      await pruefe(
+        beginn: (tag(2027, 1, 1), 3300),
+        staende: [imSommer, (silvester, 3300, null, notiz)],
+        abrechnungen: [(anfang, silvester, 1000, 3300)],
+      );
+    });
+
+    test('ohne neues Ende folgt nur der Stand', () async {
+      final a = await halteFest(silvester, 3200);
+      await halteFest(silvester, 3250, id: a);
+      await pruefe(
+        beginn: (tag(2027, 1, 1), 3250),
+        staende: [imSommer, (silvester, 3250, null, notiz)],
+        abrechnungen: [(anfang, silvester, 1000, 3250)],
+      );
+    });
+
+    for (final (name, stand, text) in [
+      ('ein anderer Stand', 3210.0, notiz),
+      ('eine andere Notiz', 3200.0, 'selbst abgelesen'),
+    ]) {
+      test('die von Hand geänderte Ablesung am alten Ende bleibt: $name', () async {
+        final a = await halteFest(silvester, 3200);
+        await (db.update(db.zaehlerstaende)..where((s) => s.datum.equalsValue(silvester)))
+            .write(ZaehlerstaendeCompanion(stand: Value(stand), notiz: Value(text)));
+        await halteFest(november, 3000, id: a);
+        await pruefe(
+          beginn: (tag(2026, 12, 1), 3000),
+          staende: [imSommer, (november, 3000, null, notiz), (silvester, stand, null, text)],
+          abrechnungen: [(anfang, november, 1000, 3000)],
+        );
+      });
+    }
+
+    test('ein Tausch am alten Ende bleibt', () async {
+      final a = await halteFest(silvester, 3200);
+      final ablesung = (await repo.beobachteStaende().first).first;
+      await repo.speichereStand(
+        zaehlerId: strom,
+        datum: silvester,
+        stand: 3200,
+        neuerStand: 5,
+        notiz: notiz,
+        id: ablesung.id,
+      );
+      expect((await alles()).beginn, (tag(2027, 1, 1), 5.0));
+      await halteFest(november, 3000, id: a);
+      await pruefe(
+        beginn: (tag(2026, 12, 1), 3000),
+        staende: [imSommer, (november, 3000, null, notiz), (silvester, 3200, 5, notiz)],
+        abrechnungen: [(anfang, november, 1000, 3000)],
+      );
+    });
+
+    test('endet dort noch eine andere Abrechnung, bleibt die Ablesung', () async {
+      final a = await halteFest(silvester, 3200);
+      await halteFest(silvester, 3200);
+      await halteFest(november, 3000, id: a);
+      await pruefe(
+        beginn: (tag(2027, 1, 1), 3200),
+        staende: [imSommer, (november, 3000, null, notiz), (silvester, 3200, null, notiz)],
+        abrechnungen: [(anfang, november, 1000, 3000), (anfang, silvester, 1000, 3200)],
+      );
+    });
+
+    test('eine fremde Ablesung am neuen Ende bleibt, die am alten geht trotzdem', () async {
+      await repo.speichereStand(zaehlerId: strom, datum: november, stand: 2990, notiz: 'selbst');
+      final a = await halteFest(silvester, 3200);
+      await halteFest(november, 3000, id: a);
+      await pruefe(
+        beginn: (tag(2026, 12, 1), 3000),
+        staende: [imSommer, (november, 2990, null, 'selbst')],
+        abrechnungen: [(anfang, november, 1000, 3000)],
+      );
+    });
+
+    test('auch die Ablesung einer anderen Abrechnung am neuen Ende bleibt', () async {
+      final a = await halteFest(silvester, 3200);
+      await halteFest(november, 2990);
+      await halteFest(november, 3000, id: a);
+      expect((await alles()).staende, [imSommer, (november, 2990.0, null, notiz)]);
+    });
+
+    test('ein abgeschlossener Zähler behält den Stand vom letzten Tag', () async {
+      await repo.schliesseZaehlerAb(
+        id: strom,
+        am: silvester,
+        name: 'Strom',
+        stand: 3200,
+        schlussabrechnung: (quote: null),
+      );
+      final a = (await repo.beobachteAbrechnungen().first).single.id;
+      await halteFest(tag(2026, 12, 15), 3100, id: a);
+      await pruefe(
+        beginn: (tag(2026, 12, 16), 3100),
+        staende: [
+          imSommer,
+          (tag(2026, 12, 15), 3100, null, notiz),
+          (silvester, 3200, null, notiz),
+        ],
+        abrechnungen: [(anfang, tag(2026, 12, 15), 1000, 3100)],
+      );
+      // Wieder geöffnet fehlen die 100 vom 15. bis 31.12. nicht.
+      final vorher = await alles();
+      await repo.oeffneZaehlerWieder(strom);
+      expect((await alles()).beginn, vorher.beginn);
+      expect((await alles()).staende, vorher.staende);
+    });
+
+    test('abgeschlossen, Ende vor und zurück: Der Stand vom letzten Tag bleibt', () async {
+      await repo.schliesseZaehlerAb(
+        id: strom,
+        am: silvester,
+        name: 'Strom',
+        stand: 3200,
+        schlussabrechnung: (quote: null),
+      );
+      final a = (await repo.beobachteAbrechnungen().first).single.id;
+      await halteFest(tag(2026, 12, 15), 3100, id: a);
+      await halteFest(silvester, 3250, id: a);
+      await pruefe(
+        beginn: (tag(2027, 1, 1), 3250),
+        staende: [
+          imSommer,
+          (tag(2026, 12, 15), 3100, null, notiz),
+          (silvester, 3200, null, notiz),
+        ],
+        abrechnungen: [(anfang, silvester, 1000, 3250)],
+      );
+    });
+
+    test('für einen Vorrat ändert sich nichts', () async {
+      final oel = await lege('Heizöl', vorrat: true);
+      final a = await halteFest(silvester, 3200, zaehler: oel);
+      final b = await halteFest(november, 3000, zaehler: oel, id: a);
+      await pruefe(
+        zaehler: oel,
+        beginn: (tag(2026, 12, 1), 3000),
+        staende: [(november, 3000, null, notiz), (silvester, 3200, null, notiz)],
+        abrechnungen: [(anfang, november, 1000, 3000)],
+      );
+      await halteFest(november, 3010, zaehler: oel);
+      await repo.loescheAbrechnung(b);
+      expect((await alles(oel)).beginn, (anfang, 1000.0));
+    });
+
+    test('von zweien mit gleichem Ende gelöscht: Das Jahr bleibt abgerechnet', () async {
+      final erste = await halteFest(silvester, 3200);
+      await halteFest(silvester, 3210);
+      expect((await alles()).beginn, (tag(2027, 1, 1), 3200.0));
+      await repo.loescheAbrechnung(erste);
+      // Der Stand kommt jetzt aus der verbliebenen.
+      await pruefe(
+        beginn: (tag(2027, 1, 1), 3210),
+        staende: [imSommer, (silvester, 3200, null, notiz)],
+        abrechnungen: [(anfang, silvester, 1000, 3210)],
+      );
+    });
+
+    test('mit einem Tausch am letzten Tag bleibt der Stand des neuen Zählers', () async {
+      await repo.speichereStand(
+          zaehlerId: strom, datum: silvester, stand: 3200, neuerStand: 5);
+      final erste = await halteFest(silvester, 3200);
+      await halteFest(silvester, 3200);
+      await repo.loescheAbrechnung(erste);
+      await pruefe(
+        beginn: (tag(2027, 1, 1), 5),
+        staende: [imSommer, (silvester, 3200, 5, '')],
+        abrechnungen: [(anfang, silvester, 1000, 3200)],
+      );
+    });
+
+    test('endet die verbliebene früher, beginnt das Jahr am Tag nach ihr', () async {
+      await halteFest(november, 3000);
+      final zweite = await halteFest(silvester, 3200);
+      await repo.loescheAbrechnung(zweite);
+      await pruefe(
+        beginn: (tag(2026, 12, 1), 3000),
+        staende: [imSommer, (november, 3000, null, notiz), (silvester, 3200, null, notiz)],
+        abrechnungen: [(anfang, november, 1000, 3000)],
+      );
+    });
+
+    test('eine verbliebene aus dem Jahr davor bestimmt nichts', () async {
+      await halteFest(tag(2025, 12, 31), 1000, von: tag(2025, 1, 1), anfangsstand: 0);
+      final a = await halteFest(silvester, 3200);
+      await repo.loescheAbrechnung(a);
+      expect((await alles()).beginn, (anfang, 1000.0));
+    });
+
+    test('hat die gelöschte das Jahr nicht bestimmt, bleibt der Beginn', () async {
+      final fruehere = await halteFest(november, 3000);
+      await halteFest(silvester, 3200);
+      await repo.loescheAbrechnung(fruehere);
+      expect((await alles()).beginn, (tag(2027, 1, 1), 3200.0));
+    });
+
+    group('ein berichtigtes Ende, und eine andere endet später:', () {
+      final ende2024 = tag(2024, 12, 31);
+      final ende2025 = tag(2025, 12, 31);
+      final neujahr = tag(2027, 1, 1);
+      final abrechnung2025 = (tag(2025, 1, 1), ende2025, 800.0, 1000.0);
+      final am2025 = (ende2025, 1000.0, null, notiz);
+
+      Future<int> halte2025({double endstand = 1000, int? zaehler}) => halteFest(ende2025, endstand,
+          von: tag(2025, 1, 1), anfangsstand: 800, zaehler: zaehler);
+
+      Future<int> halte2024(DateTime bis, {double endstand = 800, int? id, int? zaehler}) =>
+          halteFest(bis, endstand,
+              von: tag(2024, 1, 1), anfangsstand: 500, id: id, zaehler: zaehler);
+
+      /// Alle Spalten der Ablesungen von [zaehler], nach dem Tag geordnet.
+      Future<List<Map<String, Object?>>> zeilen(int zaehler) async => [
+            for (final z in await db
+                .customSelect('SELECT * FROM zaehlerstaende WHERE zaehler_id = $zaehler '
+                    'ORDER BY datum')
+                .get())
+              z.data,
+          ];
+
+      test('das vertippte Jahr: Der Beginn kommt wieder aus der spätesten', () async {
+        // Ein anderer Zähler mit einer noch späteren Abrechnung zählt nicht mit.
+        final gas = await lege('Gas');
+        await halteFest(tag(2028, 12, 31), 9000, zaehler: gas);
+        final gasVorher = await alles(gas);
+
+        await halte2025();
+        expect((await alles()).beginn, (anfang, 1000.0));
+        final a = await halte2024(silvester);
+        await pruefe(
+          beginn: (neujahr, 800),
+          staende: [am2025, imSommer, (silvester, 800, null, notiz)],
+          abrechnungen: [abrechnung2025, (tag(2024, 1, 1), silvester, 500, 800)],
+        );
+        await halte2024(ende2024, id: a);
+        await pruefe(
+          beginn: (anfang, 1000),
+          staende: [(ende2024, 800, null, notiz), am2025, imSommer],
+          abrechnungen: [abrechnung2025, (tag(2024, 1, 1), ende2024, 500, 800)],
+        );
+        // Wer die berichtigte danach löscht, ändert am Beginn nichts mehr.
+        await repo.loescheAbrechnung(a);
+        await pruefe(
+          beginn: (anfang, 1000),
+          staende: [(ende2024, 800, null, notiz), am2025, imSommer],
+          abrechnungen: [abrechnung2025],
+        );
+        final gasNachher = await alles(gas);
+        expect(gasNachher.beginn, gasVorher.beginn);
+        expect(gasNachher.staende, gasVorher.staende);
+        expect(gasNachher.abrechnungen, gasVorher.abrechnungen);
+      });
+
+      test('mit einem Tausch an ihrem letzten Tag: der Stand des neuen Zählers', () async {
+        await repo.speichereStand(
+            zaehlerId: strom, datum: ende2025, stand: 1000, neuerStand: 5);
+        await halte2025();
+        final a = await halte2024(silvester);
+        expect((await alles()).beginn, (neujahr, 800.0));
+        await halte2024(ende2024, id: a);
+        await pruefe(
+          beginn: (anfang, 5),
+          staende: [(ende2024, 800, null, notiz), (ende2025, 1000, 5, ''), imSommer],
+          abrechnungen: [abrechnung2025, (tag(2024, 1, 1), ende2024, 500, 800)],
+        );
+      });
+
+      test('von zweien mit gleichem spätestem Ende zählt die zuletzt festgehaltene', () async {
+        await halte2025();
+        await halte2025(endstand: 1010);
+        final a = await halte2024(silvester);
+        await halte2024(ende2024, id: a);
+        await pruefe(
+          beginn: (anfang, 1010),
+          staende: [(ende2024, 800, null, notiz), am2025, imSommer],
+          abrechnungen: [
+            abrechnung2025,
+            (tag(2025, 1, 1), ende2025, 800, 1010),
+            (tag(2024, 1, 1), ende2024, 500, 800),
+          ],
+        );
+      });
+
+      test('endete die andere am selben Tag, bleibt der Tag, und ihr Stand gilt', () async {
+        final a = await halteFest(silvester, 3200);
+        await halteFest(silvester, 3210);
+        expect((await alles()).beginn, (neujahr, 3200.0));
+        await halteFest(november, 3000, id: a);
+        await pruefe(
+          beginn: (neujahr, 3210),
+          staende: [imSommer, (november, 3000, null, notiz), (silvester, 3200, null, notiz)],
+          abrechnungen: [(anfang, november, 1000, 3000), (anfang, silvester, 1000, 3210)],
+        );
+      });
+
+      test('auch bei einem abgeschlossenen Zähler; „Wieder öffnen“ ändert nichts mehr', () async {
+        await halte2025();
+        await repo.schliesseZaehlerAb(id: strom, am: silvester, name: 'Strom', stand: 3200);
+        const letzter = ZaehlerRepository.notizLetzterStand;
+        final a = await halte2024(tag(2026, 6, 30));
+        await pruefe(
+          beginn: (sommer, 800),
+          staende: [
+            am2025,
+            (tag(2026, 6, 30), 800, null, notiz),
+            imSommer,
+            (silvester, 3200, null, letzter),
+          ],
+          abrechnungen: [abrechnung2025, (tag(2024, 1, 1), tag(2026, 6, 30), 500, 800)],
+        );
+        await halte2024(ende2024, id: a);
+        Future<void> steht() => pruefe(
+              beginn: (anfang, 1000),
+              staende: [
+                (ende2024, 800, null, notiz),
+                am2025,
+                (tag(2026, 6, 30), 800, null, notiz),
+                imSommer,
+                (silvester, 3200, null, letzter),
+              ],
+              abrechnungen: [abrechnung2025, (tag(2024, 1, 1), ende2024, 500, 800)],
+            );
+        await steht();
+        await repo.oeffneZaehlerWieder(strom);
+        await steht();
+      });
+
+      test('stammt der Beginn nicht aus ihr, bleibt er', () async {
+        await halte2025();
+        final a = await halte2024(silvester);
+        // Einen Tag daneben, von Hand gesetzt.
+        await (db.update(db.zaehler)..where((z) => z.id.equals(strom))).write(ZaehlerCompanion(
+          abrechnungsbeginn: Value(tag(2027, 1, 2)),
+          standBeiBeginn: const Value(810),
+        ));
+        await halte2024(ende2024, id: a);
+        await pruefe(
+          beginn: (tag(2027, 1, 2), 810),
+          staende: [(ende2024, 800, null, notiz), am2025, imSommer],
+          abrechnungen: [abrechnung2025, (tag(2024, 1, 1), ende2024, 500, 800)],
+        );
+      });
+
+      test('bleibt das Ende gleich, bleibt der Beginn; nur die Ablesung folgt', () async {
+        final a = await halte2024(ende2024);
+        await halte2025();
+        // Von Hand auf den Tag nach der früheren gestellt.
+        await (db.update(db.zaehler)..where((z) => z.id.equals(strom))).write(ZaehlerCompanion(
+          abrechnungsbeginn: Value(tag(2025, 1, 1)),
+          standBeiBeginn: const Value(800),
+        ));
+        await halte2024(ende2024, endstand: 805, id: a);
+        await pruefe(
+          beginn: (tag(2025, 1, 1), 800),
+          staende: [(ende2024, 805, null, notiz), am2025, imSommer],
+          abrechnungen: [(tag(2024, 1, 1), ende2024, 500, 805), abrechnung2025],
+        );
+      });
+
+      test('hinter alle anderen verlegt, bestimmt sie selbst den Beginn', () async {
+        final a = await halteFest(november, 3000);
+        await halteFest(silvester, 3200);
+        final januar = tag(2027, 1, 31);
+        await halteFest(januar, 3300, id: a);
+        await pruefe(
+          beginn: (tag(2027, 2, 1), 3300),
+          staende: [imSommer, (silvester, 3200, null, notiz), (januar, 3300, null, notiz)],
+          abrechnungen: [(anfang, januar, 1000, 3300), (anfang, silvester, 1000, 3200)],
+        );
+      });
+
+      test('ein Vorrat bleibt, wie er ist', () async {
+        final oel = await lege('Heizöl', vorrat: true);
+        await halte2025(zaehler: oel);
+        final a = await halte2024(silvester, zaehler: oel);
+        await halte2024(ende2024, id: a, zaehler: oel);
+        await pruefe(
+          zaehler: oel,
+          beginn: (neujahr, 800),
+          staende: [(ende2024, 800, null, notiz), am2025, (silvester, 800, null, notiz)],
+          abrechnungen: [abrechnung2025, (tag(2024, 1, 1), ende2024, 500, 800)],
+        );
+      });
+
+      test('Ende zurück und wieder vor: wie nach einmaligem Festhalten', () async {
+        await halte2025();
+        final a = await halteFest(silvester, 3200);
+        final einmal = await alles();
+        await halteFest(tag(2025, 11, 30), 900, id: a);
+        expect((await alles()).beginn, (anfang, 1000.0));
+        await halteFest(silvester, 3200, id: a);
+        await pruefe(
+          beginn: einmal.beginn,
+          staende: einmal.staende,
+          abrechnungen: einmal.abrechnungen,
+        );
+        expect(einmal.beginn, (neujahr, 3200.0));
+        expect(einmal.staende, [am2025, imSommer, (silvester, 3200.0, null, notiz)]);
+      });
+
+      test('zurück und wieder vor nach dem Abschließen: „Wieder öffnen“ holt den Beginn nach',
+          () async {
+        await halte2025();
+        final a = await halteFest(silvester, 3200);
+        await repo.schliesseZaehlerAb(id: strom, am: silvester, name: 'Strom');
+        final einmal = await alles();
+        expect(einmal.beginn, (neujahr, 3200.0));
+        await halteFest(tag(2025, 11, 30), 900, id: a);
+        expect((await alles()).beginn, (anfang, 1000.0));
+        // Bis zum letzten Tag beginnt an einem abgeschlossenen kein neues Jahr,
+        // und seine Ablesungen fallen nicht weg.
+        await halteFest(silvester, 3200, id: a);
+        final staende = [(tag(2025, 11, 30), 900.0, null, notiz), ...einmal.staende];
+        await pruefe(
+          beginn: (anfang, 1000),
+          staende: staende,
+          abrechnungen: einmal.abrechnungen,
+        );
+        await repo.oeffneZaehlerWieder(strom);
+        await pruefe(
+          beginn: (neujahr, 3200),
+          staende: staende,
+          abrechnungen: einmal.abrechnungen,
+        );
+      });
+
+      test('die mitziehende Ablesung behält Zeile und Angaben', () async {
+        final a = await halteFest(silvester, 3200);
+        await db.customStatement("UPDATE zaehlerstaende SET ablesart = 'versorger', stand2 = 11, "
+            "neuer_stand2 = 12, stand3 = 13, neuer_stand3 = 14 WHERE datum = '2026-12-31'");
+        final [vorSommer, eigene] = await zeilen(strom);
+        expect(eigene['ablesart'], 'versorger');
+
+        await halteFest(november, 3000, id: a);
+        expect(await zeilen(strom), [
+          vorSommer,
+          {...eigene, 'datum': '2026-11-30', 'stand': 3000.0},
+        ]);
+        // Mit neuem Ende und gleichem Stand, und wieder zurück.
+        await halteFest(tag(2026, 12, 30), 3000, id: a);
+        await halteFest(silvester, 3200, id: a);
+        expect(await zeilen(strom), [vorSommer, eigene]);
+      });
+
+      test('steht am neuen Ende eine fremde, bleibt deren Zeile, und die eigene geht', () async {
+        await repo.speichereStand(
+          zaehlerId: strom,
+          datum: november,
+          stand: 2990,
+          notiz: 'selbst',
+          ablesart: const Value('selbst'),
+        );
+        final a = await halteFest(silvester, 3200);
+        await db.customStatement(
+            "UPDATE zaehlerstaende SET ablesart = 'versorger' WHERE datum = '2026-12-31'");
+        final [vorSommer, fremde, _] = await zeilen(strom);
+        await halteFest(november, 3000, id: a);
+        expect(await zeilen(strom), [vorSommer, fremde]);
+      });
+    });
+  });
+
   test('mit dem Zähler geht alles, was zu ihm gehört', () async {
     final strom = await zaehler('Strom');
     final gas = await zaehler('Gas');
@@ -326,7 +910,9 @@ void main() {
     final datei = File('${ordner.path}/v3.sqlite');
 
     final alt = AppDatenbank(NativeDatabase(datei));
-    await alt.into(alt.sparziele).insert(SparzieleCompanion.insert(name: 'Urlaub', zielbetrag: 3000));
+    await alt
+        .into(alt.sparziele)
+        .insert(SparzieleCompanion.insert(name: 'Urlaub', zielbetrag: 3000));
     await alt.customStatement('DROP TABLE zaehlerstaende');
     await alt.customStatement('DROP TABLE zaehler');
     await alt.customStatement('PRAGMA user_version = 3');
@@ -335,7 +921,11 @@ void main() {
     final neu = AppDatenbank(NativeDatabase(datei));
     addTearDown(neu.close);
     final neuesRepo = ZaehlerRepository(neu);
-    await neuesRepo.speichereZaehler(ZaehlerCompanion.insert(name: 'Strom', medium: 'Strom'));
+    await neuesRepo.speichereZaehler(ZaehlerCompanion.insert(
+      name: 'Strom',
+      medium: 'Strom',
+      objektId: Value(await ersteWohnung(neu)),
+    ));
     final id = (await neuesRepo.beobachteZaehler().first).single.id;
     await neuesRepo.speichereStand(zaehlerId: id, datum: DateTime.utc(2026, 12, 1), stand: 1);
     expect(await neuesRepo.beobachteStaende().first, hasLength(1));

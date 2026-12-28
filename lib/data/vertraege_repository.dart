@@ -142,7 +142,8 @@ class VertraegeRepository {
   /// Offene Importzeilen, die ihm von Hand zugeordnet waren, stehen danach
   /// wieder auf „nach Vorschlag“; Stichwörter, die sich ihn gemerkt haben,
   /// verlieren ihre Zuordnung. Steuerbelege zu den Zahlungen bleiben und
-  /// zählen weiter, nur ihre Verbindung löst sich.
+  /// zählen weiter, nur ihre Verbindung löst sich. Zähler und Wohnungen, die
+  /// ihn als ihre Zahlung nennen, stehen danach ohne Vertrag da.
   Future<void> loeschen(VertragZeile vertrag) {
     return _db.transaction(() async {
       // Nur die Nummern: Auch eine Zahlung mit unlesbarem Datum lässt sich löschen.
@@ -160,6 +161,10 @@ class VertraegeRepository {
           .write(const StichworteCompanion(zahlungsart: Value(null), zuordnung: Value(null)));
       await (_db.delete(_db.beitragsaenderungen)..where((b) => b.vertragId.equals(vertrag.id)))
           .go();
+      await (_db.update(_db.zaehler)..where((z) => z.vertragId.equals(vertrag.id)))
+          .write(const ZaehlerCompanion(vertragId: Value(null)));
+      await (_db.update(_db.objekte)..where((o) => o.zahlungVertragId.equals(vertrag.id)))
+          .write(const ObjekteCompanion(zahlungVertragId: Value(null)));
       await (_db.delete(_db.vertraege)..where((v) => v.id.equals(vertrag.id))).go();
     });
   }

@@ -17,6 +17,8 @@ import '../../data/steuererklaerungen_repository.dart';
 import '../../domain/jahresplan/einmalige_posten.dart';
 import '../../domain/konten/kontostand.dart'
     show centVon, istGueltigerBetrag, unterschiedAufCent;
+import '../../domain/nebenkosten/nebenkosten.dart' show Abrechnungsart, Paragraf35aLage;
+import '../../domain/nebenkosten/nebenkostentexte.dart' show abrechnungswortSteuer;
 import '../../domain/parameter/parametersatz.dart';
 import '../../domain/steuer/abgabe.dart';
 import '../../domain/steuer/bescheidstand.dart' show bescheidstandAus;
@@ -164,7 +166,7 @@ class Erklaerungsgrundlage {
     required this.zeilen,
     required this.alterHaken,
     required this.angaben,
-    required this.nebenkosten,
+    required this.staende35a,
     required this.alleposten,
     required this.vergeben,
     required this.zustaende,
@@ -191,7 +193,9 @@ class Erklaerungsgrundlage {
 
   /// Die Angaben zum Haushalt und ob sie schon festgehalten sind.
   final Jahresstand angaben;
-  final Paragraf35aStand nebenkosten;
+
+  /// Der Stand jeder Nebenkostenabrechnung nach § 35a.
+  final List<Paragraf35aStand> staende35a;
   final List<AbrechnungZeile> alleposten;
 
   /// Nummern der einmaligen Posten, die schon zu einem Bescheid gehören.
@@ -248,8 +252,27 @@ class Erklaerungsgrundlage {
   AbrechnungZeile? get posten =>
       alleposten.where((p) => p.id == zeile?.abrechnungId).firstOrNull;
 
-  /// Ob es für das Jahr festgehaltene Belege nach § 35a gibt.
-  bool get hatBelege35a => nebenkosten.belege.any((b) => b.steuerjahr == jahr);
+  /// Aus wie vielen Abrechnungen es für das Jahr festgehaltene Belege nach § 35a
+  /// gibt.
+  int get abrechnungenMitBelegen =>
+      staende35a.where((s) => s.belege.any((b) => steuerjahrVon(b) == jahr)).length;
+
+  /// Was mit der Abgabe für das Jahr festgehalten wird.
+  List<Paragraf35aStand> get wirdFestgehalten => [
+        for (final s in staende35a)
+          if (s.automatisch && s.stichtag!.year == jahr) s,
+      ];
+
+  /// Abrechnungen, deren Beträge in keinem Steuerjahr zählen.
+  List<Paragraf35aStand> get ohneStichtag => [
+        for (final s in staende35a)
+          if (s.ohneJahr) s,
+      ];
+
+  /// Ob es genau eine Abrechnung gibt; eine berichtigte zählt mit ihrer
+  /// Berichtigung als eine.
+  bool get eineAbrechnung =>
+      staende35a.where((s) => s.lage != Paragraf35aLage.zaehltNicht).length == 1;
 
   bool get haushaltFestgehalten => angaben.herkunft != null;
 
@@ -275,7 +298,7 @@ final _grundlageProvider =
   final zustaende = ref.watch(postenzustaendeProvider);
   final archivjahre = ref.watch(archivjahreProvider);
   final angaben = ref.watch(jahresangabenProvider(jahr));
-  final nebenkosten = ref.watch(paragraf35aStandProvider);
+  final nebenkosten = ref.watch(paragraf35aStaendeProvider);
   final rahmen = ref.watch(jahresrahmenProvider(jahr));
   final offen = nochNichtFrisch<Erklaerungsgrundlage>([
     zeilen,
@@ -315,7 +338,7 @@ final _grundlageProvider =
       erledigte: erledigte.requireValue,
     ),
     angaben: angaben.requireValue,
-    nebenkosten: nebenkosten.requireValue,
+    staende35a: nebenkosten.requireValue,
     alleposten: posten.requireValue,
     vergeben: {for (final z in zeilen.requireValue) ?z.abrechnungId},
     zustaende: zustaende.requireValue,
@@ -470,7 +493,13 @@ void _melden(ScaffoldMessengerState melder, String text, {SnackBarAction? aktion
     ));
 }
 
-const _belegeBleiben = 'Festgehaltene Beträge aus der Nebenkostenabrechnung bleiben.';
+/// Dass die Rücknahme die festgehaltenen Belege nach § 35a aus so vielen
+/// [abrechnungen] stehen lässt; `null` ohne Belege.
+String? _belegeBleiben(int abrechnungen) => switch (abrechnungen) {
+      0 => null,
+      1 => 'Festgehaltene Beträge aus der Nebenkostenabrechnung bleiben.',
+      final n => 'Festgehaltene §\u00A035a-Beträge aus $n Abrechnungen bleiben.',
+    };
 const _laedtNoch = 'Die Daten werden noch geladen.';
 const _ratenEintragen = 'Vorauszahlungen eintragen …';
 const _zuerstBescheid = 'Zum Zurücknehmen entfernst du zuerst den Bescheid.';
@@ -1061,8 +1090,8 @@ Future<bool> _nimmAbgabeZurueck(
     hinweise: [
       if (bleibt != null)
         Rueckfragehinweis(StatusTyp.info, 'Die Erklärung von $bleibt bleibt abgegeben.'),
-      if (g.hatBelege35a)
-        const Rueckfragehinweis(StatusTyp.info, _belegeBleiben),
+      if (_belegeBleiben(g.abrechnungenMitBelegen) case final satz?)
+        Rueckfragehinweis(StatusTyp.info, satz),
     ],
   );
   if (!bestaetigt) return false;
@@ -1323,14 +1352,17 @@ class _Absatz extends StatelessWidget {
 }
 
 class _Band extends StatelessWidget {
-  const _Band(this.typ, this.text);
+  const _Band(this.typ, this.text, {this.abstand = Mass.abstand20});
 
   final StatusTyp typ;
   final String text;
 
+  /// Bis zu dem, was darunter steht.
+  final double abstand;
+
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: Mass.abstand20),
+        padding: EdgeInsets.only(bottom: abstand),
         child: Hinweisband(typ: typ, text: text),
       );
 }
@@ -1659,7 +1691,7 @@ class _AbgabeDialogState extends _Erklaerungszustand<AbgabeDialog> {
                   // Angabe verschöbe sie sonst die Frist.
                   beratung: Value(ausgang.zeile?.beratung),
                 );
-                return jetzt.hatBelege35a ? '$meldung $_belegeBleiben' : meldung;
+                return [meldung, ?_belegeBleiben(jetzt.abrechnungenMitBelegen)].join(' ');
               }),
       );
       return true;
@@ -1704,16 +1736,17 @@ class _AbgabeDialogState extends _Erklaerungszustand<AbgabeDialog> {
           'es für diese Erklärung nicht.',
       (false, true) => 'Eine Schätzung gibt es für diese Erklärung nicht.',
     };
-    final nebenkosten = g.nebenkosten;
-    final auch35a = !nebenkosten.festgehalten &&
-        nebenkosten.betraege.isNotEmpty &&
-        nebenkosten.zugang?.year == jahr;
+    final auch35a = g.wirdFestgehalten;
+    final summe = euro(_summe35a(auch35a));
     return [
-      if (auch35a)
-        '$satz Auch die § 35a-Beträge deiner Nebenkostenabrechnung (${euro(_summe35a(g))}) '
-            'bleiben dann als Belege für $jahr stehen.'
-      else
-        satz,
+      switch (auch35a) {
+        [] => satz,
+        [final eine] =>
+          '$satz Auch die §\u00A035a-Beträge deiner ${abrechnungswortSteuer(eine.art)} ($summe) '
+              'bleiben dann als Belege für $jahr stehen.',
+        _ => '$satz §\u00A035a-Beträge aus ${auch35a.length} Abrechnungen ($summe) bleiben als '
+            'Belege für $jahr stehen.',
+      },
       // Bis zum Jahresende zählen offene Raten als geplant mit; erst danach fehlen
       // sie.
       if (lage.zaehlt && stichtag.year > jahr) ?_ratensatz(lage.offeneRaten),
@@ -1729,12 +1762,40 @@ class _AbgabeDialogState extends _Erklaerungszustand<AbgabeDialog> {
             'eingetragen und fehlen in der festgehaltenen Schätzung.',
       };
 
-  double _summe35a(Erklaerungsgrundlage g) =>
-      g.nebenkosten.betraege.fold(0, (summe, b) => summe + b.betrag);
+  double _summe35a(List<Paragraf35aStand> staende) => [
+        for (final n in staende)
+          for (final b in n.betraege) b.betrag,
+      ].fold(0, (summe, betrag) => summe + betrag);
+
+  /// Ein Satz je Abrechnung, deren Beträge in keinem Steuerjahr zählen, ab vier
+  /// einer für alle.
+  List<String> _ohneStichtagsaetze(Erklaerungsgrundlage g) {
+    final alle = g.ohneStichtag;
+    String satz(String womit, String feld, List<Paragraf35aStand> staende) =>
+        '$womit fehlt $feld. Ihre §\u00A035a-Beträge (${euro(_summe35a(staende))}) zählen in '
+        'keinem Steuerjahr. Gehören sie zu $jahr, halte sie vorher in „Zähler & Nebenkosten“ fest.';
+    if (alle.length > 3) {
+      return [
+        satz('Zu ${alle.length} Abrechnungen', '„Abrechnung erhalten am“ oder „Beschluss am“',
+            alle),
+      ];
+    }
+    return [
+      for (final s in alle)
+        satz(
+          g.eineAbrechnung
+              ? 'Zu deiner ${abrechnungswortSteuer(s.art)}'
+              : 'Zu „${[s.name, ?s.wohnung].join(' · ')}“',
+          s.art == Abrechnungsart.hausgeld ? '„Beschluss am“' : '„Abrechnung erhalten am“',
+          [s],
+        ),
+    ];
+  }
 
   List<Widget> _baender(Erklaerungsgrundlage g) {
     if (_bearbeiten) return const [];
     final lage = g.lage;
+    final ohneStichtag = _ohneStichtagsaetze(g);
     final personen = lage?.schaetzung.personen ?? const [];
     final vorlaeufig = [
       for (final (i, p) in personen.indexed)
@@ -1748,12 +1809,11 @@ class _AbgabeDialogState extends _Erklaerungszustand<AbgabeDialog> {
           'Der Arbeitslohn von ${aufzaehlung(vorlaeufig)} ist noch vorläufig. Trag am besten '
           'zuerst die Werte der Lohnsteuerbescheinigung ein.',
         ),
-      if (g.nebenkosten.ohneJahr)
+      for (final (i, satz) in ohneStichtag.indexed)
         _Band(
           StatusTyp.warnung,
-          'Zu deiner Nebenkostenabrechnung fehlt „Abrechnung erhalten am“. Ihre § 35a-Beträge '
-          '(${euro(_summe35a(g))}) zählen in keinem Steuerjahr. Gehören sie zu $jahr, halte sie '
-          'vorher in „Zähler & Nebenkosten“ fest.',
+          satz,
+          abstand: i < ohneStichtag.length - 1 ? Mass.abstand8 : Mass.abstand20,
         ),
       if (lage == null)
         _Band(

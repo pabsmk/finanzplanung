@@ -43,7 +43,9 @@ Termingruppe gruppeVon(Terminart art) => switch (art) {
       Terminart.zaehlerablesung ||
       Terminart.bestandsablesung ||
       Terminart.nachbestellen ||
-      Terminart.vorratAufgebraucht =>
+      Terminart.vorratAufgebraucht ||
+      Terminart.abrechnungsjahrEndet ||
+      Terminart.jahresrechnungErwartet =>
         Termingruppe.ablesungen,
       Terminart.letzteRate ||
       Terminart.endeZinsbindung ||
@@ -53,7 +55,9 @@ Termingruppe gruppeVon(Terminart art) => switch (art) {
       Terminart.bescheidPruefen ||
       Terminart.steuernachzahlung ||
       Terminart.steuervorauszahlung ||
-      Terminart.einwendungsfrist =>
+      Terminart.einwendungsfrist ||
+      Terminart.abrechnungszugang ||
+      Terminart.beschlussPruefen =>
         Termingruppe.steuer,
       Terminart.einnahmeFaellig ||
       Terminart.ausgabeFaellig ||

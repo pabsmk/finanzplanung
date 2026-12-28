@@ -97,7 +97,7 @@ class _ErledigtDialogState extends ConsumerState<ErledigtDialog> {
       Terminart.steuernachzahlung => '$hinweisZahlungstag $hinweisZahlungTrotzEinspruch',
       Terminart.kuendigungsfrist => 'Am Vertrag steht danach „Frist geprüft“. Ist der Vertrag '
           'gekündigt, trag stattdessen „Endet am“ ein.',
-      Terminart.weiterantrag => _eintrag.hinweis,
+      Terminart.weiterantrag || Terminart.abrechnungszugang => _eintrag.hinweis,
       _ => null,
     };
   }
@@ -149,6 +149,7 @@ class _ErledigtDialogState extends ConsumerState<ErledigtDialog> {
           '„${_eintrag.bezeichnung}“ am ${datumText(widget.termin.datum)}',
         ),
         if (_zusatz case final zusatz?) Dialoghinweis(zusatz),
+        if (_eintrag.nachDemHaken case final danach?) Dialoghinweis(danach),
         ..._hakenfelder(context, ref, datum: _datum, notiz: _notiz, fehler: _fehler),
       ],
     );

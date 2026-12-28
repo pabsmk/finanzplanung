@@ -10,6 +10,7 @@ import '../../domain/jahresabschluss/checklistenpruefung.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/jahresabschluss/kategorienjahre.dart';
 import '../../domain/konten/kontostand.dart' show istGueltigerBetrag;
+import '../../domain/nebenkosten/summentexte.dart' show jahreswertzeile;
 import '../design/tokens.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../einstellungen/parameteruebersicht_dialog.dart';
@@ -28,7 +29,9 @@ import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
 import '../widgets/zweizeilig.dart';
-import '../zaehler/nebenkosten_anbieter.dart' show nebenkostenProvider;
+import '../termine/terminziel.dart' show Nebenkostenziel;
+import '../zaehler/nebenkosten_anbieter.dart'
+    show laufendeNebenkostenProvider, nebenkostenuebersichtProvider;
 import 'abrechnungen_uebernehmen_dialog.dart';
 import 'checkliste.dart';
 import 'jahre_diagramme.dart';
@@ -72,10 +75,18 @@ const _kartenNebeneinander = 760.0;
 /// Modul Jahresabschluss nach den Figma-Screens „Jahresabschluss · …“: Plan und
 /// Ist des Planjahres, Checkliste zum Jahreswechsel und Mehrjahresübersicht.
 class JahresabschlussScreen extends ConsumerStatefulWidget {
-  const JahresabschlussScreen({super.key, required this.onModulOeffnen});
+  const JahresabschlussScreen({
+    super.key,
+    required this.onModulOeffnen,
+    this.onNebenkostenOeffnen,
+  });
 
   /// Wechselt in das Modul, in dem eine Aufgabe der Checkliste erledigt wird.
   final ValueChanged<Modul> onModulOeffnen;
+
+  /// Öffnet „Zähler & Nebenkosten“ im Bereich „Zähler“ mit allen Wohnungen; ohne
+  /// öffnet [onModulOeffnen] das Modul am Anfang.
+  final ValueChanged<Nebenkostenziel>? onNebenkostenOeffnen;
 
   @override
   ConsumerState<JahresabschlussScreen> createState() => _JahresabschlussScreenState();
@@ -184,6 +195,15 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
         },
       );
     }
+    final zuNebenkosten = widget.onNebenkostenOeffnen;
+    if (modul == Modul.zaehler && zuNebenkosten != null) {
+      return (
+        modul.titel,
+        () => zuNebenkosten(
+              (nebenkosten: false, objektId: null, abrechnungId: null, zaehlerId: null),
+            ),
+      );
+    }
     return (modul.titel, () => widget.onModulOeffnen(modul));
   }
 
@@ -254,7 +274,10 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
     // Warum ein Ergebnis fehlt, sagt der Jahresabschluss selbst nicht.
     final steuerfehler = ref.watch(erwartetesSteuerergebnisProvider(a.jahr)).hasError;
     final ohneErklaerung = ref.watch(ohneSteuererklaerungProvider(a.jahr));
-    final kostenFehlen = ref.watch(nebenkostenProvider).value?.ergebnis.kostenFehlen ?? false;
+    final nebenkosten = jahreswertzeile(
+      ref.watch(laufendeNebenkostenProvider).value,
+      alle: ref.watch(nebenkostenuebersichtProvider).value?.staende ?? const [],
+    );
 
     return [
       Modulkopf(
@@ -366,15 +389,7 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
                                 : 'offen – noch keine Angaben im Modul Steuer',
                       ),
                     ),
-                    (
-                      'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
-                      _ergebnis(
-                        a.nebenkostenErgebnis,
-                        kostenFehlen
-                            ? 'offen – Kosten der Abrechnung fehlen noch'
-                            : 'keine Abrechnung erfasst',
-                      ),
-                    ),
+                    (nebenkosten.bezeichnung, nebenkosten.wert),
                     ('Versicherungsbeiträge im Jahr', euro(a.versicherungsbeitraege ?? 0)),
                     ('Auf Sparziele angespart', euro(a.sparzieleAngespart)),
                   ],
@@ -457,6 +472,7 @@ class _JahresabschlussScreenState extends ConsumerState<JahresabschlussScreen> {
                   if (z.steuerVorlaeufig ?? false)
                     z.jahr: ?ref.watch(archivsteuerProvider(z.jahr)).value?.teilweise,
               },
+              zuUebernehmen: ref.watch(nebenkostenZuUebernehmenProvider).value ?? const {},
               onNachtragen: _jahrBearbeiten,
               onJahresblatt: _jahresblatt,
               onLaufendesJahr: () => setState(() => _bereich = _Bereich.abschluss),
@@ -1005,6 +1021,7 @@ class _Jahrestabelle extends StatelessWidget {
     required this.uebersicht,
     required this.archiv,
     required this.teilweise,
+    required this.zuUebernehmen,
     required this.onNachtragen,
     required this.onJahresblatt,
     required this.onLaufendesJahr,
@@ -1016,6 +1033,10 @@ class _Jahrestabelle extends StatelessWidget {
   /// Je vorläufigem Jahr, dem noch ein Bescheid von mehreren fehlt, wie viele da
   /// sind.
   final Map<int, ({int da, int von})> teilweise;
+
+  /// Die Jahre, deren Nebenkostenergebnis feststeht, aber noch nicht im
+  /// Jahresblatt übernommen ist.
+  final Set<int> zuUebernehmen;
   final VoidCallback onNachtragen;
 
   /// Öffnet das Jahresblatt eines archivierten Jahres.
@@ -1091,7 +1112,10 @@ class _Jahrestabelle extends StatelessWidget {
               (:final da, :final von) => 'Steuer: $da von $von Bescheiden da',
               null => 'Steuer: Bescheid fehlt noch',
             },
-          if (j.nebenkostenVorlaeufig) 'Nebenkosten: Abrechnung fehlt noch',
+          if (j.nebenkostenVorlaeufig)
+            zuUebernehmen.contains(j.jahr)
+                ? 'Nebenkosten: Ergebnis noch nicht übernommen'
+                : 'Nebenkosten: Abrechnung fehlt noch',
         ];
         return [
           // Jahr und Marke bleiben auch in einem schmalen Fenster in ihrer Spalte.

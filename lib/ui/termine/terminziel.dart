@@ -28,6 +28,39 @@ bool oeffnetAusgaben(Termineintrag e) =>
 /// „Zuschüsse“ an der Karte „Bewilligte Leistungen“.
 bool oeffnetBewilligungen(Termineintrag e) => e.art == Terminart.weiterantrag;
 
+/// Wohin „Zähler & Nebenkosten“ springt. Ohne [objektId] stehen alle Wohnungen
+/// da; [nebenkosten] wählt den Bereich, ohne [abrechnungId] deren Liste.
+typedef Nebenkostenziel = ({
+  bool nebenkosten,
+  int? objektId,
+  int? abrechnungId,
+  int? zaehlerId,
+});
+
+/// Das Ziel eines Termins der Zähler oder der Nebenkosten; sonst `null`.
+/// [wohnungen] nennt zu jedem Zähler seine Wohnung; fehlt sie, steht „Alle“ da.
+Nebenkostenziel? nebenkostenzielVon(
+  Termineintrag eintrag, {
+  Map<int, int?> wohnungen = const {},
+}) {
+  final zaehlerId = int.tryParse(eintrag.kennung ?? '');
+  return switch (eintrag.quelle) {
+    Terminquelle.nebenkosten => (
+        nebenkosten: true,
+        objektId: eintrag.wohnungId,
+        abrechnungId: eintrag.abrechnungId,
+        zaehlerId: null,
+      ),
+    Terminquelle.zaehler => (
+        nebenkosten: false,
+        objektId: wohnungen[zaehlerId],
+        abrechnungId: null,
+        zaehlerId: zaehlerId,
+      ),
+    _ => null,
+  };
+}
+
 /// Das Steuerjahr eines Termins der Steuer aus seiner Kennung, bei einer
 /// Vorauszahlung aus dem Eintrag selbst; `null` bei anderen Terminen und wenn
 /// die Kennung nicht zu lesen ist. Solche Termine öffnen das Modul „Steuer“

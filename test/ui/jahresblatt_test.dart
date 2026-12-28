@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'abrechnungen_daten.dart';
 import 'bescheid_daten.dart';
 import 'test_app.dart';
 
@@ -825,6 +826,51 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('fehlt noch'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  testWidgets('die Summe der Abrechnungen steht als Vorschlag da und lässt sich übernehmen',
+      (tester) async {
+    final db = await _starte(
+      tester,
+      jahre: [_abgeschlossen()],
+      uhr: () => DateTime(2027, 12, 1, 9),
+      dazu: ladeVierAbrechnungen,
+    );
+    await _oeffnen(tester);
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    expect(
+      find.text('Summe aus 2 Abrechnungen, die 2026 enden: ${euroMitVorzeichen(-220)}'),
+      findsOneWidget,
+    );
+    // Von selbst steht der Betrag nicht im Feld; „Übernehmen“ nimmt den Haken heraus.
+    await _tippe(tester, 'Keine Nebenkostenabrechnung für 2026');
+    Finder uebernehmen() => find.widgetWithText(TextButton, 'Übernehmen');
+    await _tippe(tester, 'Übernehmen');
+    expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value, isFalse);
+    expect(tester.widget<TextButton>(uebernehmen()).onPressed, isNull);
+    await _tippe(tester, 'Speichern');
+    final zeile = await _zeile(tester, db, 2026);
+    expect((zeile.nebenkostenErgebnis, zeile.nebenkostenVorlaeufig), (-220.0, false));
+    await beendeApp(tester);
+  });
+
+  testWidgets('lassen sich die Abrechnungen nicht lesen, geht das Eintragen trotzdem',
+      (tester) async {
+    final db = await _starte(tester, jahre: [_abgeschlossen()], dazu: (db) async {
+      await trageAbrechnungEin(db, 1, wohnung: 1, jahr: 2026, laut: -50);
+      await db.customStatement("UPDATE nebenkosteneckdaten SET von = 'kaputt'");
+    });
+    await _oeffnen(tester);
+    await _tippe(tester, 'Nebenkosten: Ergebnis laut Abrechnung eintragen …');
+    expect(find.widgetWithText(TextButton, 'Übernehmen'), findsNothing);
+    expect(
+      find.text('Die Summe der Abrechnungen lässt sich gerade nicht berechnen.'),
+      findsOneWidget,
+    );
+    await tester.enterText(find.widgetWithText(TextFormField, 'Guthaben (+)'), '-50');
+    await _tippe(tester, 'Speichern');
+    expect((await _zeile(tester, db, 2026)).nebenkostenErgebnis, -50);
     await beendeApp(tester);
   });
 

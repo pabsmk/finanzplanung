@@ -14,6 +14,8 @@ import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/konten/kontensumme.dart' show AnfangssaldoWeichtAb;
 import '../../domain/konten/kontostand.dart' show istGueltigerBetrag;
+import '../../domain/nebenkosten/nebenkostensummen.dart' show Nebenkostensumme;
+import '../../domain/nebenkosten/summentexte.dart' show Summenanzahl;
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../design/tokens.dart';
 import '../haushaltsbuch/haushaltsbuch_anbieter.dart';
@@ -32,6 +34,9 @@ import '../widgets/kennzahlen.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
+import '../zaehler/nebenkosten_anbieter.dart'
+    show NichtLesbareAbrechnung, nebenkostenuebersichtProvider;
+import '../zaehler/wohnungen_anbieter.dart' show wohnungenProvider;
 import '../zaehler/zaehler_hilfen.dart' show auswahlpfeil;
 import 'jahresabschluss_anbieter.dart';
 
@@ -76,6 +81,9 @@ Widget _betragsfeld(
   bool pflicht = true,
   bool negativ = false,
   String? hilfe,
+  // Flutter kürzte längere Hilfetexte sonst auf eine Zeile mit „…“; so viele
+  // braucht der längste gewöhnliche im schmalen Feld.
+  int hilfezeilen = 4,
   bool gesperrt = false,
   ValueChanged<String>? onChanged,
   Key? key,
@@ -90,10 +98,7 @@ Widget _betragsfeld(
         suffixText: '€',
         helperText: hilfe,
         helperStyle: gesperrt ? _hilfeGesperrt : null,
-        // Flutter kürzte längere Hilfetexte sonst auf eine Zeile mit „…“; der
-        // Hinweis zu einer Abrechnung mit Zeitraum braucht im schmalen Feld bis zu
-        // vier Zeilen.
-        helperMaxLines: 4,
+        helperMaxLines: hilfezeilen,
         // „Der Wert darf nicht negativ sein“ braucht im schmalen Feld zwei Zeilen.
         errorMaxLines: 2,
       ),
@@ -848,6 +853,8 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
           negativ: true,
           gesperrt: _nebenkostenStand == Ergebnisstand.entfaellt,
           hilfe: v.nebenkosten.hilfe,
+          // Mehrere Gründe, warum die Summe noch vorläufig ist, stehen hintereinander.
+          hilfezeilen: (v.nebenkostensumme?.gesamt ?? 0) > 1 ? 6 : 4,
           onChanged: (_) => _nebenkostenSelbst = true,
         ),
         ergebnis(
@@ -865,9 +872,69 @@ class _JahrAbschliessenDialogState extends ConsumerState<JahrAbschliessenDialog>
           }),
         ),
       ]),
+      if (v.nebenkostensumme case final summe? when summe.gesamt > 1)
+        _Abrechnungsaufstellung(summe: summe, unlesbar: v.unlesbareAbrechnungen),
       const SizedBox(height: Mass.abstand4),
     ];
   }
+}
+
+/// Die Abrechnungen hinter der Summe, zunächst zugeklappt: je Abrechnung der Name
+/// und ihr Ergebnis für den Haushalt.
+class _Abrechnungsaufstellung extends ConsumerStatefulWidget {
+  const _Abrechnungsaufstellung({required this.summe, required this.unlesbar});
+
+  final Nebenkostensumme summe;
+  final List<NichtLesbareAbrechnung> unlesbar;
+
+  @override
+  ConsumerState<_Abrechnungsaufstellung> createState() => _AbrechnungsaufstellungState();
+}
+
+class _AbrechnungsaufstellungState extends ConsumerState<_Abrechnungsaufstellung> {
+  bool _offen = false;
+
+  List<(String, String)> get _zeilen {
+    final liste = ref.watch(nebenkostenuebersichtProvider).value;
+    final wohnungen = ref.watch(wohnungenProvider).value ?? const [];
+    String mitWohnung(String name, int? wohnungId) => [
+          name,
+          if (wohnungen.length > 1)
+            ?wohnungen.where((w) => w.id == wohnungId).firstOrNull?.name,
+        ].join(' · ');
+    return [
+      for (final a in widget.summe.abrechnungen)
+        (
+          mitWohnung(liste?.mit(a.id)?.name ?? 'Nebenkostenabrechnung', a.wohnungId),
+          switch (a.ergebnis.ergebnisHaushalt) {
+            null => 'Ergebnis fehlt',
+            final betrag when a.eckdaten.istHausgeld && a.eckdaten.beschlussAm == null =>
+              '${euroMitVorzeichen(betrag)} · vorläufig',
+            final betrag => euroMitVorzeichen(betrag),
+          },
+        ),
+      for (final u in widget.unlesbar) (mitWohnung('Abrechnung nicht lesbar', u.wohnungId), '–'),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: Mass.abstand12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextButton.icon(
+              onPressed: () => setState(() => _offen = !_offen),
+              iconAlignment: IconAlignment.end,
+              icon: Icon(_offen ? Icons.expand_less : Icons.expand_more, size: 20),
+              label: Text(_offen ? 'Abrechnungen ausblenden' : 'Abrechnungen zeigen'),
+            ),
+            if (_offen)
+              for (final (bezeichnung, wert) in _zeilen)
+                Kennzahlzeile(bezeichnung: bezeichnung, wert: wert, umbrechen: true),
+          ],
+        ),
+      );
 }
 
 /// Dialog für ein archiviertes Jahr der Mehrjahresübersicht (Figma: „Dialog ·

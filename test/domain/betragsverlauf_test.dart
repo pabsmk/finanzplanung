@@ -31,11 +31,13 @@ List<Zahlungsposten> glieder(
   String bezeichnung,
   String intervall,
   int n,
-  Iterable<Postenabschnitt> abschnitte,
-) =>
+  Iterable<Postenabschnitt> abschnitte, {
+  int? posten,
+}) =>
     [
       for (final a in abschnitte)
         (
+          posten: posten,
           bezeichnung: bezeichnung,
           intervall: intervall,
           zahlungenProJahr: n,
@@ -260,7 +262,12 @@ void main() {
   });
 
   group('zwei gleichnamige Einnahmen', () {
-    List<double> rechne(String intervall, int n, {required bool zweite}) {
+    List<double> rechne(
+      String intervall,
+      int n, {
+      required bool zweite,
+      (int?, int?) nummern = (1, 2),
+    }) {
       final erste = Betragsverlauf(
         betrag: 320,
         zahlungenProJahr: n,
@@ -272,8 +279,8 @@ void main() {
         ende: tag(2026, 2, 28),
       ).abschnitte;
       final werte = betraegeImJahr([
-        ...glieder('Zinsen', intervall, n, erste),
-        if (zweite) ...glieder('Zinsen', intervall, n, andere),
+        ...glieder('Zinsen', intervall, n, erste, posten: nummern.$1),
+        if (zweite) ...glieder('Zinsen', intervall, n, andere, posten: nummern.$2),
       ], jahr: 2026);
       return [
         summe(werte.take(erste.length)),
@@ -281,9 +288,16 @@ void main() {
       ];
     }
 
-    test('jährlich reißt die Kette, und jede Seite zählt für sich', () {
+    test('jährlich zählt jede wie allein: Ihre Abschnitte hängen über die Nummer zusammen', () {
       expect(rechne('jährlich', 1, zweite: false).single, closeTo(386.67, 0.005));
+      // 2/12 × 320 € + 10/12 × 400 € und 2/12 × 120 €.
       final beide = rechne('jährlich', 1, zweite: true);
+      expect(beide[0], closeTo(386.67, 0.005));
+      expect(beide[1], closeTo(20, 0.005));
+    });
+
+    test('jährlich ohne Nummern reißt die Kette, und jede Seite zählt für sich', () {
+      final beide = rechne('jährlich', 1, zweite: true, nummern: (null, null));
       expect(beide[0], closeTo(453.33, 0.005));
       expect(beide[1], closeTo(20, 0.005));
     });

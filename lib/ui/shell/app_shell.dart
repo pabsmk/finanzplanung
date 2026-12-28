@@ -20,7 +20,10 @@ import '../kredite/kredite_screen.dart';
 import '../posten/posten_screen.dart';
 import '../rente/rente_screen.dart';
 import '../termine/termine_screen.dart';
+import '../termine/terminziel.dart';
 import '../vermoegen/vermoegen_screen.dart';
+import '../zaehler/nebenkosten_anbieter.dart' show nebenkostenwahlProvider;
+import '../zaehler/wohnungen_anbieter.dart' show wohnungsspeicherProvider;
 import '../zaehler/zaehler_screen.dart';
 import '../szenarien/szenarien_screen.dart';
 import '../versicherungen/versicherungscheck_screen.dart';
@@ -54,11 +57,26 @@ class AusgewaehltesModul extends Notifier<Modul> {
   bool get bewilligungenZuerst => _bewilligungenZuerst;
   bool _bewilligungenZuerst = false;
 
+  /// Wohin der letzte Sprung nach „Zähler & Nebenkosten“ führte; `null`, sobald
+  /// danach ein Modul gewählt ist. Gewirkt hat er dann längst.
+  Nebenkostenziel? get nebenkostenziel => _nebenkostensprung?.ziel;
+
+  /// Der Sprung selbst; ihn nimmt der Bildschirm genau einmal an.
+  Nebenkostensprung? get nebenkostensprung => _nebenkostensprung;
+  Nebenkostensprung? _nebenkostensprung;
+
+  /// Ein Sprung nach „Zähler & Nebenkosten“ wirkt auch, wenn das Modul schon
+  /// offen ist: Die Auswahl bleibt dann gleich, gemeldet wird er trotzdem.
+  @override
+  bool updateShouldNotify(Modul previous, Modul next) =>
+      previous != next || (_nebenkostensprung?.offen ?? false);
+
   void waehle(Modul modul) {
     _kontoimportZuerst = false;
     _ausgabenZuerst = false;
     _kontenZuerst = false;
     _bewilligungenZuerst = false;
+    _nebenkostensprung = null;
     state = modul;
   }
 
@@ -67,6 +85,7 @@ class AusgewaehltesModul extends Notifier<Modul> {
     _kontoimportZuerst = true;
     _ausgabenZuerst = false;
     _bewilligungenZuerst = false;
+    _nebenkostensprung = null;
     ref.read(kontoimportFilterProvider.notifier).zuruecksetzen();
     state = Modul.haushaltsbuch;
   }
@@ -77,6 +96,7 @@ class AusgewaehltesModul extends Notifier<Modul> {
     _kontoimportZuerst = false;
     _kontenZuerst = false;
     _bewilligungenZuerst = false;
+    _nebenkostensprung = null;
     state = Modul.posten;
   }
 
@@ -86,6 +106,7 @@ class AusgewaehltesModul extends Notifier<Modul> {
     _kontoimportZuerst = false;
     _ausgabenZuerst = false;
     _bewilligungenZuerst = false;
+    _nebenkostensprung = null;
     state = Modul.haushaltsbuch;
   }
 
@@ -95,7 +116,28 @@ class AusgewaehltesModul extends Notifier<Modul> {
     _kontoimportZuerst = false;
     _ausgabenZuerst = false;
     _kontenZuerst = false;
+    _nebenkostensprung = null;
     state = Modul.zuschuesse;
+  }
+
+  /// Öffnet „Zähler & Nebenkosten“ am [ziel] und zeigt dort dessen Wohnung und
+  /// Abrechnung – sofort, auch wenn das Modul schon offen ist. Gibt es die
+  /// Wohnung nicht mehr, stehen alle da; fehlt nur die Abrechnung, zeigt der
+  /// Bereich, was ohne Wahl zu sehen wäre. Die gemerkte Wohnung bleibt, wie sie
+  /// ist.
+  void oeffneNebenkosten(Nebenkostenziel ziel) {
+    _nebenkostensprung = Nebenkostensprung(ziel);
+    _kontoimportZuerst = false;
+    _ausgabenZuerst = false;
+    _kontenZuerst = false;
+    _bewilligungenZuerst = false;
+    ref.read(wohnungsspeicherProvider.notifier).zeige(ziel.objektId);
+    if (ziel.nebenkosten) {
+      final wahl = ref.read(nebenkostenwahlProvider.notifier);
+      final id = ziel.abrechnungId;
+      id == null ? wahl.zeigeListe() : wahl.waehle(id);
+    }
+    state = Modul.zaehler;
   }
 }
 
@@ -187,6 +229,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onAusgabenOeffnen: auswahl.oeffneAusgaben,
                   onSteuerOeffnen: _oeffneSteuer,
                   onBewilligungenOeffnen: auswahl.oeffneBewilligungen,
+                  onNebenkostenOeffnen: auswahl.oeffneNebenkosten,
                 ),
               Modul.jahresplan => const JahresplanScreen(),
               Modul.termine => TermineScreen(
@@ -194,6 +237,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   onAusgabenOeffnen: auswahl.oeffneAusgaben,
                   onSteuerOeffnen: _oeffneSteuer,
                   onBewilligungenOeffnen: auswahl.oeffneBewilligungen,
+                  onNebenkostenOeffnen: auswahl.oeffneNebenkosten,
                 ),
               Modul.posten => PostenScreen(mitAusgaben: auswahl.ausgabenZuerst),
               Modul.vertraege => const VertraegeScreen(),
@@ -204,10 +248,13 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ),
               Modul.budget => const BudgetScreen(),
               Modul.vermoegen => const VermoegenScreen(),
-              Modul.zaehler => const ZaehlerScreen(),
+              Modul.zaehler => ZaehlerScreen(sprung: auswahl.nebenkostensprung),
               Modul.baufinanzierung => const BaufinanzierungScreen(),
-              Modul.jahresabschluss => JahresabschlussScreen(onModulOeffnen: waehle),
-              Modul.steuer => const SteuerScreen(),
+              Modul.jahresabschluss => JahresabschlussScreen(
+                  onModulOeffnen: waehle,
+                  onNebenkostenOeffnen: auswahl.oeffneNebenkosten,
+                ),
+              Modul.steuer => SteuerScreen(onNebenkostenOeffnen: auswahl.oeffneNebenkosten),
               Modul.rente => const RenteScreen(),
               Modul.zuschuesse => ZuschuesseScreen(zurKarte: auswahl.bewilligungenZuerst),
               Modul.szenarien => const SzenarienScreen(),

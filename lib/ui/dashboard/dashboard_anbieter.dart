@@ -10,7 +10,8 @@ import '../../domain/jahresabschluss/jahresabschluss.dart';
 import '../../domain/jahresabschluss/jahresblatt.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/kredite/kreditrechner.dart';
-import '../../domain/nebenkosten/nebenkosten.dart';
+import '../../domain/nebenkosten/nebenkostensummen.dart' show Nebenkostensumme;
+import '../../domain/nebenkosten/summentexte.dart' show summenstatus;
 import '../../domain/posten/monatswert.dart';
 import '../../domain/rente/rentenplanung.dart';
 import '../../domain/steuer/abgabe.dart';
@@ -118,6 +119,11 @@ Steuerzeile? _steuerzeile(Erklaerungsjahr jahr) {
   );
 }
 
+/// Ein Zähler und seine Wohnung, für den Sprung dorthin.
+typedef Zaehlerstelle = ({int zaehlerId, int? wohnungId});
+
+Zaehlerstelle _stelle(ZaehlerMitStand z) => (zaehlerId: z.zeile.id, wohnungId: z.wohnung?.id);
+
 /// Alles, was das Dashboard zeigt.
 class DashboardDaten {
   const DashboardDaten({
@@ -133,6 +139,8 @@ class DashboardDaten {
     required this.vermoegen,
     required this.sparzieleRateZuNiedrig,
     required this.zaehlerNachzahlung,
+    this.einzigerNachzahler,
+    required this.zaehlerOhneAbrechnung,
     required this.nebenkosten,
     required this.baufinanzierung,
     required this.steuer,
@@ -148,6 +156,7 @@ class DashboardDaten {
     required this.leer,
     this.abgelaufeneFristen = const [],
     this.bescheide = const {},
+    this.nebenkostenergebnisse = const {},
     this.zuschuesseNurJahr = false,
   });
 
@@ -179,12 +188,19 @@ class DashboardDaten {
   /// Sparziele, deren geplante Rate nicht reicht; `null` ohne Sparziele.
   final int? sparzieleRateZuNiedrig;
 
-  /// Zähler, bei denen die Prognose eine Nachzahlung erwartet; `null` ohne Zähler.
+  /// Zähler, bei denen die Prognose eine Nachzahlung erwartet; `null` ohne
+  /// Zähler. Abgeschlossene zählen nicht mit.
   final int? zaehlerNachzahlung;
 
-  /// Die geprüfte Nebenkostenabrechnung; `null`, solange sie keine
-  /// Positionen hat oder alle Kosten noch fehlen.
-  final Nebenkostenergebnis? nebenkosten;
+  /// Der eine Zähler hinter [zaehlerNachzahlung]; `null` bei keinem und mehreren.
+  final Zaehlerstelle? einzigerNachzahler;
+
+  /// Zähler, zu deren vergangenem Abrechnungsjahr die Rechnung fehlt.
+  final List<Zaehlerstelle> zaehlerOhneAbrechnung;
+
+  /// Die laufende Summe der Nebenkosten; `null`, solange keine Abrechnung ein
+  /// Ergebnis hat und keine nicht lesbar ist.
+  final Nebenkostensumme? nebenkosten;
 
   /// Die Baufinanzierung; `null`, solange sie nicht in der Planung
   /// berücksichtigt wird.
@@ -244,6 +260,11 @@ class DashboardDaten {
   /// es werden sollen. Ein Jahr, das lädt oder sich nicht rechnen lässt, fehlt.
   final Map<int, ({int da, int von})> bescheide;
 
+  /// Die Jahre mit vorläufigen Nebenkosten, deren Ergebnis aus den Abrechnungen
+  /// feststeht und nur noch im Jahresblatt zu übernehmen ist. Leer, wenn sich die
+  /// Abrechnungen nicht lesen lassen.
+  final Set<int> nebenkostenergebnisse;
+
   /// Noch nichts erfasst: Das Dashboard hätte nur Nullen zu zeigen.
   final bool leer;
 }
@@ -263,9 +284,10 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
   final vermoegen = ref.watch(vermoegensuebersichtProvider);
   final sparziele = ref.watch(sparzieluebersichtProvider);
   final zaehler = ref.watch(zaehleruebersichtProvider);
-  final nebenkosten = ref.watch(nebenkostenProvider);
+  final nebenkosten = ref.watch(laufendeNebenkostenProvider);
   final baufinanzierung = ref.watch(baufinanzierungProvider);
   final mehrjahre = ref.watch(mehrjahresuebersichtProvider);
+  final zuUebernehmen = ref.watch(nebenkostenZuUebernehmenProvider);
   final checkliste = ref.watch(checklistenstandProvider);
   final stichtag = ref.watch(stichtagProvider);
   // Steuererklärungen, Rentenplanung und Zuschüsse halten das Dashboard nicht auf.
@@ -298,9 +320,20 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
     if (!quelle.hasValue) return const AsyncLoading();
   }
   if (checkliste == null) return const AsyncLoading();
+  // Ein Fehler hier nimmt der Startseite nur den genaueren Text einer Zeile.
+  if (zuUebernehmen.isLoading) return const AsyncLoading();
 
   String einstellung(Einstellung e) => einstellungen.requireValue[e.schluessel] ?? e.vorgabe!;
   final alleKredite = kredite.requireValue;
+  final laufendeZaehler = [
+    for (final z in zaehler.requireValue)
+      if (!z.istAbgeschlossen) z,
+  ];
+  final nachzahler = [
+    for (final z in laufendeZaehler)
+      if (z.stand.status == Zaehlerstatus.nachzahlung) z,
+  ];
+  final nebenkostensumme = nebenkosten.requireValue;
   final geteilt = alleKredite.any((k) => k.zeile.anteilPerson1 > 0 && k.zeile.anteilPerson1 < 1);
   // Der Jahreswechsel steht ab November an – oder sobald jemand damit begonnen hat. Was
   // die App selbst erkennt, zählt dafür nicht: Sonst erschiene die Zeile mitten im Jahr.
@@ -359,15 +392,14 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
     sparzieleRateZuNiedrig: sparziele.requireValue.ziele.isEmpty
         ? null
         : sparziele.requireValue.plan.rateZuNiedrig,
-    zaehlerNachzahlung: zaehler.requireValue.isEmpty
+    zaehlerNachzahlung: laufendeZaehler.isEmpty ? null : nachzahler.length,
+    einzigerNachzahler: nachzahler.length == 1 ? _stelle(nachzahler.single) : null,
+    zaehlerOhneAbrechnung: [
+      for (final z in ohneJahresabrechnung(laufendeZaehler)) _stelle(z),
+    ],
+    nebenkosten: nebenkostensumme == null || summenstatus(nebenkostensumme) == null
         ? null
-        : zaehler.requireValue
-            .where((z) => z.stand.status == Zaehlerstatus.nachzahlung)
-            .length,
-    nebenkosten: nebenkosten.requireValue.positionen.isEmpty ||
-            nebenkosten.requireValue.ergebnis.kostenFehlen
-        ? null
-        : nebenkosten.requireValue.ergebnis,
+        : nebenkostensumme,
     baufinanzierung:
         baufinanzierung.requireValue?.darlehen.aktiv ?? false ? baufinanzierung.requireValue : null,
     steuer: steuer == null ? null : _steuerzeile(steuer),
@@ -413,6 +445,7 @@ final dashboardProvider = Provider<AsyncValue<DashboardDaten>>((ref) {
           if (ref.watch(erklaerungsjahrProvider(z.jahr)).value?.bescheide case final b?)
             z.jahr: (da: b.eingetragen, von: b.erwartet - b.ohneErklaerung),
     },
+    nebenkostenergebnisse: zuUebernehmen.value ?? const {},
     leer: einnahmen.requireValue.isEmpty &&
         ausgaben.requireValue.isEmpty &&
         vertraege.requireValue.isEmpty &&

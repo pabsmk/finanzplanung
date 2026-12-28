@@ -159,7 +159,8 @@ List<Kettenzahltage> zahltageJeKette(
 typedef Ausgabenzahltag = ({DateTime tag, double betrag, int glied});
 
 /// Eine Kette von Ausgaben mit den Nummern ihrer Einträge und ihren
-/// Zahltagen. Dieselbe Ausgabe kann in mehreren Ketten stehen.
+/// Zahltagen. Die Abschnitte einer Ausgabe hängen über ihre Nummer zusammen;
+/// in mehreren Ketten steht sie nur bei widersprüchlichen Daten.
 typedef Ausgabenkette =
     ({Set<int> ausgaben, int abstandMonate, List<Ausgabenzahltag> zahltage});
 

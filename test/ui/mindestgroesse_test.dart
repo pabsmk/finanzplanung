@@ -54,6 +54,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/erste_wohnung.dart';
 import 'bescheid_daten.dart';
 import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
@@ -1106,7 +1107,7 @@ void main() {
       nichtsGekuerzt(find.byType(Hinweisband), 'Bänder der Nebenkosten');
       nichtsGekuerzt(find.byType(NebenkostenKennzahlen), 'Kennzahlen');
       nichtsGekuerzt(find.byType(NebenkostenBereich), 'Nebenkosten', tabellen: false);
-      expect(find.text('§ 35a festgehalten'), findsOneWidget);
+      expect(find.text('Festgehalten'), findsOneWidget);
       final loesen = find.text('Festhalten lösen');
       await tester.ensureVisible(loesen);
       await tester.pumpAndSettle();
@@ -2182,6 +2183,7 @@ void main() {
               id: const Value(1),
               von: Value(DateTime.utc(2025)),
               bis: Value(DateTime.utc(2025, 12, 31)),
+              objektId: Value(await ersteWohnung(db)),
             ));
       });
       await modul(tester, 'Jahresabschluss');

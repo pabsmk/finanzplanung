@@ -7,6 +7,8 @@ import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/domain/verlauf/verlauf.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
+
 void main() {
   late AppDatenbank db;
   late PostenRepository repo;
@@ -1072,6 +1074,253 @@ void main() {
       expect(await naechsteBewilligungen(), [1, 1, 1, 4, null]);
       await repo.loeschen(nr(Postenart.einnahme, 1));
       expect(await naechsteBewilligungen(), [null, null, null, 4, null]);
+    });
+
+    group('und von Zählern, Wohnungen und Renten', () {
+      // Eine Eingabe gibt es für diese Spalten nicht; sie sind direkt gefüllt.
+      late int wohnung;
+
+      Future<void> zaehler(String name, {int? ausgabe, int? einnahme, int? vertrag}) =>
+          db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+                name: name,
+                medium: 'Strom',
+                objektId: Value(wohnung),
+                vertragId: Value(vertrag),
+                ausgabeId: Value(ausgabe),
+                einnahmeId: Value(einnahme),
+              ));
+
+      Future<void> renten(String person, int? gesetzlich, int? betrieb, int? privat) =>
+          db.into(db.rentenangaben).insert(RentenangabenCompanion.insert(
+                person: person,
+                gesetzlicheRente: const Value(1400),
+                gesetzlicheEinnahmeId: Value(gesetzlich),
+                betriebsEinnahmeId: Value(betrieb),
+                privateEinnahmeId: Value(privat),
+              ));
+
+      /// Alle Zeilen der drei Tabellen, je Tabelle nach ihrem Schlüssel.
+      Future<(List<ZaehlerZeile>, List<ObjektZeile>, List<RentenangabenZeile>)>
+          alles() async => (
+                await (db.select(db.zaehler)
+                      ..orderBy([(z) => OrderingTerm(expression: z.id)]))
+                    .get(),
+                await (db.select(db.objekte)
+                      ..orderBy([(o) => OrderingTerm(expression: o.id)]))
+                    .get(),
+                await (db.select(db.rentenangaben)
+                      ..orderBy([(r) => OrderingTerm(expression: r.person)]))
+                    .get(),
+              );
+
+      /// Die Wohnung je Ausgabe.
+      Future<Map<int, int?>> wohnungen() async => {
+            for (final a in await db.select(db.ausgaben).get()) a.id: a.objektId,
+          };
+
+      Future<void> wohnungDerAusgabe(int id, int? wohnung) =>
+          (db.update(db.ausgaben)..where((a) => a.id.equals(id)))
+              .write(AusgabenCompanion(objektId: Value(wohnung)));
+
+      setUp(() async {
+        wohnung = await ersteWohnung(db);
+        // Ausgaben, Einnahmen und Verträge tragen dieselben Nummern: So fiele
+        // auf, wenn der Verweis einer anderen Spalte geleert würde.
+        for (final id in [1, 2, 3, 4]) {
+          await zaehler('Ausgabe $id', ausgabe: id);
+          await zaehler('Einnahme $id', einnahme: id);
+          await zaehler('Vertrag $id', vertrag: id);
+        }
+        await db.update(db.objekte).write(const ObjekteCompanion(zahlungAusgabeId: Value(3)));
+        await db.into(db.objekte).insert(ObjekteCompanion.insert(
+              name: 'Ferienhaus',
+              zahlungAusgabeId: const Value(4),
+            ));
+        await db.into(db.objekte).insert(ObjekteCompanion.insert(
+              name: 'Wohnung Lindenstraße',
+              zahlungVertragId: const Value(3),
+            ));
+        await renten('Person 1', 3, 4, 3);
+        await renten('Person 2', 2, 3, null);
+      });
+
+      test('Löschen einer Ausgabe leert den Verweis ihres Zählers und ihrer Wohnung, sonst '
+          'keinen', () async {
+        final (zaehlerVorher, wohnungenVorher, rentenVorher) = await alles();
+
+        await repo.loeschen(nr(Postenart.ausgabe, 3));
+
+        final (zaehlerNachher, wohnungenNachher, rentenNachher) = await alles();
+        expect(zaehlerNachher, [
+          for (final z in zaehlerVorher)
+            z.name == 'Ausgabe 3' ? z.copyWith(ausgabeId: const Value(null)) : z,
+        ]);
+        expect([for (final z in zaehlerNachher) ?z.ausgabeId], [1, 2, 4]);
+        expect([for (final o in wohnungenNachher) o.zahlungAusgabeId], [null, 4, null]);
+        expect(wohnungenNachher, [
+          wohnungenVorher.first.copyWith(zahlungAusgabeId: const Value(null)),
+          ...wohnungenVorher.skip(1),
+        ]);
+        expect(rentenNachher, rentenVorher);
+      });
+
+      test('Löschen einer Einnahme leert den Verweis ihres Zählers und jede Rente, die sie '
+          'nennt', () async {
+        final (zaehlerVorher, wohnungenVorher, rentenVorher) = await alles();
+
+        await repo.loeschen(nr(Postenart.einnahme, 3));
+
+        final (zaehlerNachher, wohnungenNachher, rentenNachher) = await alles();
+        expect(zaehlerNachher, [
+          for (final z in zaehlerVorher)
+            z.name == 'Einnahme 3' ? z.copyWith(einnahmeId: const Value(null)) : z,
+        ]);
+        expect([for (final z in zaehlerNachher) ?z.einnahmeId], [1, 2, 4]);
+        expect(wohnungenNachher, wohnungenVorher);
+        // Die Rente, die eine andere Einnahme nennt, behält sie.
+        expect(rentenNachher, [
+          rentenVorher.first.copyWith(
+            gesetzlicheEinnahmeId: const Value(null),
+            privateEinnahmeId: const Value(null),
+          ),
+          rentenVorher.last.copyWith(betriebsEinnahmeId: const Value(null)),
+        ]);
+        expect(
+          [
+            for (final r in rentenNachher)
+              (r.gesetzlicheEinnahmeId, r.betriebsEinnahmeId, r.privateEinnahmeId),
+          ],
+          [(null, 4, null), (2, null, null)],
+        );
+      });
+
+      test('nach dem Zusammenführen von Ausgaben zeigen Zähler und Wohnung auf das erste '
+          'Glied', () async {
+        final (zaehlerVorher, wohnungenVorher, rentenVorher) = await alles();
+
+        expect(await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]), 2);
+
+        final (zaehlerNachher, wohnungenNachher, rentenNachher) = await alles();
+        expect(zaehlerNachher, [
+          for (final z in zaehlerVorher)
+            z.name == 'Ausgabe 2' || z.name == 'Ausgabe 3'
+                ? z.copyWith(ausgabeId: const Value(1))
+                : z,
+        ]);
+        expect([for (final z in zaehlerNachher) ?z.ausgabeId], [1, 1, 1, 4]);
+        expect(wohnungenNachher, [
+          wohnungenVorher.first.copyWith(zahlungAusgabeId: const Value(1)),
+          ...wohnungenVorher.skip(1),
+        ]);
+        expect(rentenNachher, rentenVorher);
+      });
+
+      test('nach dem Zusammenführen von Einnahmen zeigen Zähler und Renten auf das erste '
+          'Glied', () async {
+        final (zaehlerVorher, wohnungenVorher, _) = await alles();
+
+        expect(await repo.zusammenfuehren(Postenart.einnahme, [1, 2, 3]), 2);
+
+        final (zaehlerNachher, wohnungenNachher, rentenNachher) = await alles();
+        expect(zaehlerNachher, [
+          for (final z in zaehlerVorher)
+            z.name == 'Einnahme 2' || z.name == 'Einnahme 3'
+                ? z.copyWith(einnahmeId: const Value(1))
+                : z,
+        ]);
+        expect([for (final z in zaehlerNachher) ?z.einnahmeId], [1, 1, 1, 4]);
+        expect(wohnungenNachher, wohnungenVorher);
+        expect(
+          [
+            for (final r in rentenNachher)
+              (r.gesetzlicheEinnahmeId, r.betriebsEinnahmeId, r.privateEinnahmeId),
+          ],
+          [(1, 4, 1), (1, 1, null)],
+        );
+      });
+
+      for (final (glieder, ergebnis) in [
+        ([null, 2, 1], 2),
+        ([1, 2, null], 1),
+        ([null, null, 3], 3),
+        ([null, null, null], null),
+      ]) {
+        test('Glieder mit den Wohnungen $glieder ergeben nach dem Zusammenführen $ergebnis',
+            () async {
+          for (final (i, wohnung) in glieder.indexed) {
+            await wohnungDerAusgabe(i + 1, wohnung);
+          }
+          // Die Ausgabe daneben behält ihre eigene.
+          await wohnungDerAusgabe(4, 3);
+
+          expect(await repo.zusammenfuehren(Postenart.ausgabe, [1, 2, 3]), 2);
+
+          expect(await wohnungen(), {1: ergebnis, 4: 3});
+        });
+      }
+
+      test('sind frühere Glieder nachgetragen, zählt die Reihenfolge der Kette, nicht die der '
+          'Nummern', () async {
+        const art = Postenart.ausgabe;
+        await posten(art, 'Nachgetragen', beginn: DateTime.utc(2027));
+        await posten(art, 'Nachgetragen',
+            beginn: DateTime.utc(2026, 7), ende: DateTime.utc(2026, 12, 31));
+        await posten(art, 'Nachgetragen',
+            beginn: DateTime.utc(2026), ende: DateTime.utc(2026, 6, 30));
+        await wohnungDerAusgabe(5, 1);
+        await wohnungDerAusgabe(6, 2);
+        await zaehler('Ausgabe 5', ausgabe: 5);
+        await zaehler('Ausgabe 6', ausgabe: 6);
+        await (db.update(db.objekte)..where((o) => o.name.equals('Ferienhaus')))
+            .write(const ObjekteCompanion(zahlungAusgabeId: Value(5)));
+
+        expect(await repo.zusammenfuehren(art, [7, 6, 5]), 2);
+
+        expect(await wohnungen(), {1: null, 2: null, 3: null, 4: null, 7: 2});
+        final (zaehlerNachher, wohnungenNachher, _) = await alles();
+        expect([for (final z in zaehlerNachher) ?z.ausgabeId], [1, 2, 3, 4, 7, 7]);
+        expect([for (final o in wohnungenNachher) o.zahlungAusgabeId], [3, 7, null]);
+      });
+
+      test('scheitert das Löschen oder Zusammenführen oder ist es keine Kette mehr, bleibt '
+          'jeder Verweis', () async {
+        await wohnungDerAusgabe(2, 2);
+        final (zaehlerVorher, wohnungenVorher, rentenVorher) = await alles();
+        Future<void> unveraendert() async {
+          final (zaehlerNachher, wohnungenNachher, rentenNachher) = await alles();
+          expect(zaehlerNachher, zaehlerVorher);
+          expect(wohnungenNachher, wohnungenVorher);
+          expect(rentenNachher, rentenVorher);
+          expect(await wohnungen(), {1: null, 2: 2, 3: null, 4: null});
+        }
+
+        for (final art in Postenart.values) {
+          await expectLater(
+            repo.zusammenfuehren(art, [1, 3, 2]),
+            throwsA(isA<PostenketteGeaendert>()),
+          );
+        }
+        await unveraendert();
+
+        final gestoert = throwsA(predicate((e) => '$e'.contains('gestört')));
+        for (final tabelle in ['ausgaben', 'einnahmen']) {
+          await db.customStatement('CREATE TRIGGER stoerung_$tabelle BEFORE DELETE ON $tabelle '
+              "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+        }
+        for (final art in Postenart.values) {
+          await expectLater(repo.loeschen(nr(art, 3)), gestoert);
+          await expectLater(repo.zusammenfuehren(art, [1, 2, 3]), gestoert);
+        }
+        await unveraendert();
+      });
+
+      test('gezählt werden sie nicht', () async {
+        for (final (id, anzahl) in [(1, 0), (2, 1), (3, 2), (4, 1)]) {
+          for (final art in Postenart.values) {
+            expect(await repo.anzahlVerweise(art, id), anzahl, reason: '$art $id');
+          }
+        }
+      });
     });
   });
 }

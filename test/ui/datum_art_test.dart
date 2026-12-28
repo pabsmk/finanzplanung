@@ -1,6 +1,8 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/ui/widgets/datum_feld.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
@@ -9,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/erste_wohnung.dart';
 import 'stand_daten.dart';
 import 'test_app.dart';
 
@@ -263,7 +266,12 @@ void main() {
 
     testWidgets('Nebenkosten: „erhalten am“ im Vorjahr, der Zeitraum daneben bleibt frei',
         (tester) async {
-      final db = await starteApp(tester, uhr: _januar);
+      final db = await starteApp(
+        tester,
+        uhr: _januar,
+        vorbereiten: (db) async => NebenkostenRepository(db)
+            .legeUeblicheKostenartenAn(wohnungId: await ersteWohnung(db)),
+      );
       await _tippe(tester, find.text('Zähler & Nebenkosten'));
       await _tippe(tester, find.widgetWithText(AuswahlChip, 'Nebenkosten'));
       await _tippe(tester, find.text('Eckdaten ändern'));
@@ -272,6 +280,8 @@ void main() {
       await tester.enterText(_feld('Abrechnung erhalten am'), '31.12.');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
+      // Der Zugang liegt vor dem Ende des Zeitraums; danach fragt der Dialog.
+      await _tippe(tester, find.text('Trotzdem speichern'));
 
       expect(find.byType(Dialog), findsNothing);
       final eckdaten =
@@ -287,8 +297,11 @@ void main() {
       final db = await starteApp(
         tester,
         uhr: _januar,
-        vorbereiten: (db) =>
-            db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: 'Strom', medium: 'Strom')),
+        vorbereiten: (db) async => db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+              name: 'Strom',
+              medium: 'Strom',
+              objektId: Value(await ersteWohnung(db)),
+            )),
       );
       await _tippe(tester, find.text('Zähler & Nebenkosten'));
       await _tippe(tester, find.widgetWithText(AuswahlChip, 'Ablesungen'));

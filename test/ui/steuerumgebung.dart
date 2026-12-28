@@ -8,6 +8,7 @@ import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/data/steuer_repository.dart';
 import 'package:finanzplanung/data/steuererklaerungen_repository.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -236,15 +237,25 @@ class Steuerumgebung {
             steuerSchaetzung: Value(schaetzung),
           ));
 
-  /// Eine laufende Abrechnung mit je einer Position für haushaltsnahe
+  /// Legt eine Abrechnung über [jahr] an, mit je einer Position für haushaltsnahe
   /// Dienstleistungen und Handwerker; der eigene Anteil ist der ganze Betrag.
-  Future<void> abrechnung({
+  /// Ergibt ihre Nummer. Jeder Aufruf legt eine weitere an.
+  Future<int> abrechnung({
     double haushaltsnah = 0,
     double handwerker = 0,
     DateTime? zugang,
+    int jahr = 2025,
+    int? wohnungId,
   }) async {
     final repo = NebenkostenRepository(db);
-    await repo.speichereEckdaten(NebenkosteneckdatenCompanion(erhaltenAm: Value(zugang)));
+    final id = await repo.legeAbrechnungAn(
+      wohnungId: wohnungId ?? (await db.select(db.objekte).get()).firstOrNull?.id,
+      art: Abrechnungsart.beides,
+      zeitraum: (von: tag(jahr, 1, 1), bis: tag(jahr, 12, 31)),
+      kostenarten: Kostenartenwahl.keine,
+      am: tag(2026, 12, 3),
+    );
+    await repo.speichereEckdaten(id, NebenkosteneckdatenCompanion(erhaltenAm: Value(zugang)));
     for (final (art, betrag) in [
       ('Haushaltsnah', haushaltsnah),
       ('Handwerker', handwerker),
@@ -256,8 +267,9 @@ class Steuerumgebung {
         kostenHaus: Value(betrag),
         art35a: Value(art),
         anteil35a: const Value(1),
-      ));
+      ), eckdatenId: id);
     }
+    return id;
   }
 }
 
@@ -306,9 +318,9 @@ class GehaltenesNebenkostenRepository extends NebenkostenRepository {
   final Future<void> frei;
 
   @override
-  Stream<NebenkosteneckdatenZeile?> beobachteEckdaten() => name == 'eckdaten'
-      ? zurueckgehalten(super.beobachteEckdaten(), frei)
-      : super.beobachteEckdaten();
+  Stream<List<Eckdatenzeile>> beobachteAbrechnungen() => name == 'abrechnungen'
+      ? zurueckgehalten(super.beobachteAbrechnungen(), frei)
+      : super.beobachteAbrechnungen();
 
   @override
   Stream<List<NebenkostenpositionZeile>> beobachtePositionen() => name == 'positionen'

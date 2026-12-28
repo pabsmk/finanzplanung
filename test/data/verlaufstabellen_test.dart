@@ -167,10 +167,12 @@ void main() {
     expect(await _anzahl(db, 'beitragsaenderungen'), 2);
   });
 
-  test('die neuen Spalten der Verträge stehen hinten, leer erlaubt und ohne Vorgabe', () async {
+  test('die neuen Spalten der Verträge stehen zusammenhängend, leer erlaubt und ohne Vorgabe',
+      () async {
     final spalten = await _roh(db, 'PRAGMA table_info("vertraege")');
-    final hinten = spalten.skip(spalten.length - 8).take(7).toList();
-    expect([for (final s in hinten) s['name']], [
+    final ab = spalten.indexWhere((s) => s['name'] == 'endet_am');
+    final eigene = spalten.sublist(ab, ab + 7);
+    expect([for (final s in eigene) s['name']], [
       'endet_am',
       'notiz',
       'jederzeit_kuendbar',
@@ -180,10 +182,10 @@ void main() {
       'betragstoleranz',
     ]);
     expect(
-      [for (final s in hinten) s['type']],
+      [for (final s in eigene) s['type']],
       ['TEXT', 'TEXT', 'INTEGER', 'TEXT', 'INTEGER', 'TEXT', 'REAL'],
     );
-    for (final s in hinten) {
+    for (final s in eigene) {
       expect((s['notnull'], s['dflt_value']), (0, null), reason: '${s['name']}');
     }
 
@@ -208,12 +210,13 @@ void main() {
     );
   });
 
-  test('das Zielkonto steht als letzte Spalte der Verträge, leer erlaubt und ohne Vorgabe',
+  test('das Zielkonto steht hinter der Betragstoleranz, leer erlaubt und ohne Vorgabe',
       () async {
     final spalten = await _roh(db, 'PRAGMA table_info("vertraege")');
-    final letzte = spalten.last;
+    final platz = spalten.indexWhere((s) => s['name'] == 'betragstoleranz') + 1;
+    final zielkonto = spalten[platz];
     expect(
-      (letzte['name'], letzte['type'], letzte['notnull'], letzte['dflt_value']),
+      (zielkonto['name'], zielkonto['type'], zielkonto['notnull'], zielkonto['dflt_value']),
       ('zielkonto_id', 'INTEGER', 0, null),
     );
   });

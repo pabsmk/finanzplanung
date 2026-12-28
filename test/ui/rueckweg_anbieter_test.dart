@@ -50,6 +50,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../data/rueckweg_stand.dart';
 import 'test_app.dart';
+import 'vergleichshaushalte.dart' show fehlerwert, leseWerte;
 
 /// Ein Betrag auf den Cent.
 Matcher _cent(double wert) => closeTo(wert, 0.005);
@@ -58,7 +59,9 @@ Matcher _cent(double wert) => closeTo(wert, 0.005);
 typedef _Zeilen = Map<Leistung, (Zuschussstatus, String, double?, double?)>;
 
 /// Die Terminliste am 15.03.2027 für die Datei ohne neue Eingaben – so hat sie
-/// auch die Fassung vor Vorauszahlungen und Bewilligungen gerechnet.
+/// auch die Fassung vor Vorauszahlungen und Bewilligungen gerechnet. Nur die
+/// Einwendungsfrist nennt jetzt Jahr und Wohnung, weil die Datei mehrere
+/// Abrechnungen und Wohnungen hat.
 const _termineOhneNeues = [
   '2027-02-15 Abrechnung: Jahresabrechnung Kaltwasser',
   '2027-02-15 Abrechnung: Jahresabrechnung Gas Heizung',
@@ -82,7 +85,7 @@ const _termineOhneNeues = [
   '2027-09-24 Steuerbescheid 2026 prüfen',
   '2027-09-30 Kündigungsfrist: Privathaftpflicht',
   '2027-09-30 Preisgarantie endet: Gas Einliegerwohnung',
-  '2027-10-15 Einwendungsfrist Nebenkostenabrechnung',
+  '2027-10-15 Einwendungsfrist Nebenkostenabrechnung 2025 – Wohnung',
   '2027-11-30 Kündigungsfrist: Kfz-Versicherung',
   '2027-12-01 Letzte Rate: 0%-Finanzierung Fernseher',
   '2027-12-31 Sparziel: Notgroschen auffüllen',
@@ -118,7 +121,7 @@ const _termineZurueck = [
   '2027-09-24 Steuerbescheid 2026 prüfen',
   '2027-09-30 Kündigungsfrist: Privathaftpflicht',
   '2027-09-30 Preisgarantie endet: Gas Einliegerwohnung',
-  '2027-10-15 Einwendungsfrist Nebenkostenabrechnung',
+  '2027-10-15 Einwendungsfrist Nebenkostenabrechnung 2025 – Wohnung',
   '2027-11-30 Kündigungsfrist: Kfz-Versicherung',
   '2027-12-01 Letzte Rate: 0%-Finanzierung Fernseher',
   '2027-12-31 Sparziel: Notgroschen auffüllen',
@@ -128,6 +131,164 @@ const _termineZurueck = [
   '2028-07-31 Steuererklärung 2027 – Petra (Pflichtabgabe – Einkünfte ohne Lohn)',
   '2028-09-01 Letzte Rate: Küchenfinanzierung',
 ];
+
+/// Was seither dazugekommen ist, je hinter dem Termin, auf den es am selben Tag
+/// oder davor folgt: erwartete Jahresrechnungen, endende Abrechnungsjahre und der
+/// Zugang der Nebenkostenabrechnung.
+const _neueTermine = [
+  (
+    nach: '2027-03-31 Kündigungsfrist: Internet & Festnetz',
+    termin: '2027-03-31 Jahresrechnung erwartet: Kaltwasser',
+  ),
+  (
+    nach: '2027-03-31 Jahresrechnung erwartet: Kaltwasser',
+    termin: '2027-03-31 Jahresrechnung erwartet: Warmwasser',
+  ),
+  (
+    nach: '2027-05-17 Kündigungsfrist: Strom',
+    termin: '2027-05-31 Abrechnungsjahr endet: Strom Haushalt',
+  ),
+  (
+    nach: '2027-12-31 Sparziel: Notgroschen auffüllen',
+    termin: '2027-12-31 Nebenkostenabrechnung 2026 (Wohnung) muss zugehen bis',
+  ),
+];
+
+const _neueArten = {
+  Terminart.abrechnungszugang,
+  Terminart.beschlussPruefen,
+  Terminart.abrechnungsjahrEndet,
+  Terminart.jahresrechnungErwartet,
+};
+
+/// Prüft, dass [liste] genau aus den Terminen [bisher] und den [_neueTermine]
+/// besteht und nur diese zu den neuen Arten gehören.
+void _pruefeTermine(Terminliste liste, List<String> bisher) {
+  final alle = [...bisher];
+  for (final (:nach, :termin) in _neueTermine) {
+    alle.insert(alle.indexOf(nach) + 1, termin);
+  }
+  expect(_termine(liste), alle);
+  expect(
+    [
+      for (final (i, t) in liste.termine.indexed)
+        if (_neueArten.contains(t.eintrag.art)) _termine(liste)[i],
+    ],
+    [for (final n in _neueTermine) n.termin],
+  );
+  // Unter diesem Schlüssel stehen vorhandene Haken an der Einwendungsfrist: ohne
+  // Kennung, mit dem Tag als Anlass – auch mit neuem Titel.
+  expect(
+    [
+      for (final t in liste.termine)
+        if (t.eintrag.art == Terminart.einwendungsfrist) t.eintrag.schluessel,
+    ],
+    [(art: Terminart.einwendungsfrist, kennung: '', anlass: '2027-10-15')],
+  );
+}
+
+/// Spalten, die diese Version aufhebt, aber weder zeigt noch zum Rechnen
+/// benutzt. Benutzt eine Version eine davon, entfällt sie hier.
+const _ungenutzteSpalten = {
+  'objekte': ['zahlung_vertrag_id', 'zahlung_ausgabe_id'],
+  'nebenkosteneckdaten': [
+    'verbrauchsanteil_heizung',
+    'verbrauchsanteil_warmwasser',
+    'verbrauch_geschaetzt',
+    'kuerzung_nicht_nach_verbrauch',
+    'kuerzung_nicht_fernablesbar',
+    'kuerzung_ohne_information',
+    'co2_menge_kg',
+    'co2_kosten',
+    'co2_anteil_genannt',
+    'co2_stufe_genannt',
+    'co2_grundlagen_genannt',
+  ],
+  'zaehler': [
+    'verbrauchsprofil',
+    'anteil_gleichmaessig',
+    'vertrag_id',
+    'ausgabe_id',
+    'vertragsart',
+    'co2_weitere_geraete',
+    'co2_gewerblich',
+    'einnahme_id',
+    'richtung',
+    'anzahl_zaehlwerke',
+    'zaehlwerk_name',
+    'zaehlwerk2_name',
+    'zaehlwerk3_name',
+    'stand_bei_beginn2',
+    'stand_bei_beginn3',
+    'hauptzaehler_id',
+    'unterzaehler_art',
+    'eichjahr',
+    'eichung_bis',
+  ],
+  'zaehlerstaende': ['stand2', 'neuer_stand2', 'stand3', 'neuer_stand3'],
+  'preisstaende': ['mitgeteilt_am'],
+  'preisbestandteile': ['zaehlwerk', 'ohne_abzugszaehler'],
+  'lieferungen': ['rechnung_am', 'co2_menge_kg', 'co2_kosten'],
+  'zaehlerabrechnungen': [
+    'rechnung_am',
+    'erhalten_am',
+    'zahlungsziel',
+    'guthaben_verwendung',
+    'co2_menge_kg',
+    'co2_kosten',
+    'anfangsstand2',
+    'endstand2',
+    'anfangsstand3',
+    'endstand3',
+  ],
+  'abrechnungen': ['herkunft', 'herkunft_kennung', 'herkunft_betrag', 'herkunft_faellig_am'],
+  'rentenangaben': ['gesetzliche_einnahme_id', 'betriebs_einnahme_id', 'private_einnahme_id'],
+  'ausgaben': ['objekt_id'],
+  'vertraege': ['objekt_id'],
+};
+
+/// Die Tage unter den [_ungenutzteSpalten].
+const _tagesspalten = {
+  'eichung_bis',
+  'mitgeteilt_am',
+  'rechnung_am',
+  'erhalten_am',
+  'zahlungsziel',
+  'herkunft_faellig_am',
+};
+
+/// Schreibt in der [datei] in jede Zeile der [_ungenutzteSpalten] nichts oder,
+/// wenn [gefuellt], einen Wert; ebenso in die beiden ungenutzten Einstellungen.
+Future<void> _setzeUngenutzte(File datei, {required bool gefuellt}) =>
+    rohzugriff(datei, (db) async {
+      for (final MapEntry(key: tabelle, value: spalten) in _ungenutzteSpalten.entries) {
+        final typen = {
+          for (final s in await db.runSelect('PRAGMA table_info("$tabelle")', const []))
+            s['name']: s['type'],
+        };
+        String wert(String spalte) => switch (typen[spalte]) {
+              _ when !gefuellt => 'NULL',
+              'TEXT' when _tagesspalten.contains(spalte) => "'2027-03-20'",
+              'TEXT' => "'Angabe'",
+              'INTEGER' => '1',
+              'REAL' => '7.25',
+              final typ => fail('$tabelle.$spalte hat den Typ $typ'),
+            };
+        final zeilen = await db.runUpdate(
+          'UPDATE $tabelle SET ${[for (final s in spalten) '$s = ${wert(s)}'].join(', ')}',
+          const [],
+        );
+        expect(zeilen, greaterThan(0), reason: tabelle);
+      }
+      expect(
+        await db.runUpdate(
+          'UPDATE einstellungen SET wert = ? '
+          "WHERE schluessel IN ('heizung_monatsanteile', 'vorschlaege_ausgeblendet')",
+          [gefuellt ? 'Angabe' : ''],
+        ),
+        2,
+      );
+    });
 
 const _Zeilen _zuschuesseOhneNeues = {
   Leistung.wohngeld: (Zuschussstatus.nein, 'Einkommen zu hoch', 0.00, 0.00),
@@ -426,7 +587,7 @@ void main() {
 
       test('die Termine sind vollständig', () async {
         final liste = await wert(terminlisteProvider);
-        expect(_termine(liste), _termineZurueck);
+        _pruefeTermine(liste, _termineZurueck);
         expect(container.read(fehlendeTerminartenProvider), isEmpty);
         await wert(vormerktermineProvider);
         await wert(erinnerungstermineProvider);
@@ -444,7 +605,7 @@ void main() {
         expect(d.steuer?.steuerjahr, 2026);
         expect(d.steuer?.ergebnis, _cent(-312.45));
         expect(d.zuschuesse, _cent(51.25));
-        expect((d.hinweise.termineDringend, d.postenUeberfaellig), (8, 2));
+        expect((d.hinweise.termineDringend, d.postenUeberfaellig), (10, 2));
       });
     });
 
@@ -505,7 +666,7 @@ void main() {
         final riester = zeilen[Leistung.riester]!;
         expect(riester.monat, isNull);
         expect(riester.jahr, _cent(840));
-        expect(_termine(await wert(terminlisteProvider)), _termineZurueck);
+        _pruefeTermine(await wert(terminlisteProvider), _termineZurueck);
 
         expect(u.wohngeldpruefung, isNull);
         await db.setzeEinstellung(Einstellung.wohngeldGeprueftAb, '');
@@ -574,10 +735,29 @@ void main() {
       });
 
       test('zeigt dieselben Termine wie zuvor', () async {
-        expect(_termine(await wert(terminlisteProvider)), _termineOhneNeues);
+        _pruefeTermine(await wert(terminlisteProvider), _termineOhneNeues);
         expect(container.read(fehlendeTerminartenProvider), isEmpty);
       });
     });
+  });
+
+  test('was in den ungenutzten Spalten und Einstellungen steht, ändert keinen Wert', () async {
+    Future<Map<String, Object?>> werte(String name, {bool? gefuellt}) async {
+      final datei = vorlageIn(Directory('${ordner.path}/$name')..createSync());
+      if (gefuellt != null) await _setzeUngenutzte(datei, gefuellt: gefuellt);
+      final db = AppDatenbank(NativeDatabase(datei), uhr: rueckwegUhr);
+      try {
+        return await leseWerte(db, rueckwegHeute, beiFehler: (b, f) => fail('$b: $f'));
+      } finally {
+        await db.close();
+      }
+    }
+
+    final vorlage = await werte('vorlage');
+    expect(vorlage, isNotEmpty);
+    expect(vorlage.values, isNot(contains(fehlerwert)));
+    expect(await werte('leer', gefuellt: false), vorlage);
+    expect(await werte('gefuellt', gefuellt: true), vorlage);
   });
 
   group('Bildschirme nach dem Weg hin und zurück', () {

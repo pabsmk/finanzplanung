@@ -8,12 +8,17 @@ import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zaehler/wohnungen_anbieter.dart';
 import 'package:finanzplanung/ui/zaehler/zaehler_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/zaehler_screen.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/erste_wohnung.dart';
 import '../fixtures/finanzmappe.dart';
+import 'abrechnungen_daten.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
 
@@ -122,7 +127,8 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('Ablesungen: Verbrauch seit der vorherigen, Filter und neue Ablesung', (tester) async {
+  testWidgets('Ablesungen: Verbrauch seit der vorherigen, Filter und neue Ablesung',
+      (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
     await _oeffne(tester, 'Ablesungen');
 
@@ -302,7 +308,7 @@ void main() {
     await tester.enterText(_feld('Betrag').at(0), '2,10');
     await tester.enterText(_feld('Betrag').at(1), '2,40');
     await tester.enterText(_feld('Betrag').at(2), '96');
-    await tester.enterText(_feld('Abschlag pro Monat'), '20');
+    await tester.enterText(_feld('Abschlag'), '20');
     await tester.pumpAndSettle();
     expect(
       find.text('Entspricht 4,50 €/m³ und ${euro(96)} Grundpreis im Jahr.'),
@@ -347,14 +353,14 @@ void main() {
     expect(find.text('pro Monat'), findsNWidgets(6));
     expect(_status(tester, 'Aktuell'), 3);
 
-    await _tippe(tester, find.text('Neuer Preisstand'));
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Neuer Preisstand'));
     // Vorbelegt mit dem bisherigen Preisstand des ersten Zählers, ab dem Stichtag.
     expect(_inhalt(tester, _feld('Gültig ab')), '03.12.2026');
     expect(_inhalt(tester, _feld('Betrag').first), '0,32');
-    expect(_inhalt(tester, _feld('Abschlag pro Monat')), '95');
+    expect(_inhalt(tester, _feld('Abschlag')), '95');
     await tester.enterText(_feld('Gültig ab'), '01.01.2027');
     await tester.enterText(_feld('Betrag').first, '0,36');
-    await tester.enterText(_feld('Abschlag pro Monat'), '105');
+    await tester.enterText(_feld('Abschlag'), '105');
     await tester.pumpAndSettle();
     // 4 ct mehr bei 2.742 kWh im Jahr.
     expect(
@@ -374,7 +380,7 @@ void main() {
     expect(_kennzahlen(tester).first.$2, euro(summe('Abschläge Jahr') + 5 * 10));
 
     // Je Zähler beginnt an einem Tag nur ein Preisstand.
-    await _tippe(tester, find.text('Neuer Preisstand'));
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Neuer Preisstand'));
     expect(_inhalt(tester, _feld('Betrag').first), '0,36');
     await tester.enterText(_feld('Gültig ab'), '01.01.2027');
     await _tippe(tester, find.text('Speichern'));
@@ -393,7 +399,7 @@ void main() {
 
     // Rückwirkend: ab dem 01.09.2026 schon 0,40 €.
     await _oeffne(tester, 'Preise');
-    await _tippe(tester, find.text('Neuer Preisstand'));
+    await _tippe(tester, find.widgetWithText(FilledButton, 'Neuer Preisstand'));
     await tester.enterText(_feld('Gültig ab'), '01.09.2026');
     await tester.enterText(_feld('Betrag').first, '0,40');
     await _tippe(tester, find.text('Speichern'));
@@ -452,14 +458,15 @@ void main() {
     testWidgets('Lieferung', (tester) async {
       final frei = Completer<void>();
       final db = await starteApp(tester, vorbereiten: (db) async {
-        final tank = await db.into(db.zaehler).insert(const ZaehlerCompanion(
-              name: Value('Öltank'),
-              medium: Value('Heizöl'),
-              zaehlernummer: Value(''),
-              istVorrat: Value(true),
-              einheit: Value('l'),
-              abrechnungseinheit: Value(''),
-              preisInCent: Value(false),
+        final tank = await db.into(db.zaehler).insert(ZaehlerCompanion(
+              name: const Value('Öltank'),
+              medium: const Value('Heizöl'),
+              zaehlernummer: const Value(''),
+              istVorrat: const Value(true),
+              einheit: const Value('l'),
+              abrechnungseinheit: const Value(''),
+              preisInCent: const Value(false),
+              objektId: Value(await ersteWohnung(db)),
             ));
         await db.into(db.lieferungen).insert(LieferungenCompanion.insert(
               zaehlerId: tank,
@@ -675,7 +682,7 @@ void main() {
     // 1.375 kWh zu 0,32 €, 183 Tage Grundpreis, sechs Abschläge zu 95 €.
     final lautApp = 440 + grundpreis(183);
     expect(
-      find.text('Laut App: 1.375 kWh in 183 Tagen, Kosten ${euro(lautApp)}, Abschläge '
+      find.text('Nachgerechnet: 1.375 kWh in 183 Tagen, Kosten ${euro(lautApp)}, Abschläge '
           '${euro(570)}. Danach: Guthaben ${euro(570 - lautApp)}.'),
       findsOneWidget,
     );
@@ -688,7 +695,7 @@ void main() {
     expect(find.text('183 Tage'), findsOneWidget);
     expect(find.text('gezahlt'), findsOneWidget);
     expect(find.text(euro(520)), findsOneWidget);
-    expect(find.text('laut App ${euro(lautApp)}'), findsOneWidget);
+    expect(find.text('nachgerechnet ${euro(lautApp)}'), findsOneWidget);
     expect(find.text(euroMitVorzeichen(50)), findsOneWidget);
     expect(_status(tester, 'Guthaben'), 1);
 
@@ -827,8 +834,100 @@ void main() {
     expect(_gesperrt<FilledButton>(tester, 'Abrechnung festhalten'), isTrue);
 
     await _tippe(tester, _chip('Nebenkosten'));
-    expect(find.text('Noch keine Kostenpositionen'), findsOneWidget);
-    expect(find.text('Neue Kostenart'), findsOneWidget);
+    expect(find.text('Noch keine Abrechnung'), findsOneWidget);
+    // Im Kopf und im Leerzustand.
+    expect(find.widgetWithText(FilledButton, 'Neue Abrechnung'), findsNWidgets(2));
+    expect(find.text('Neue Kostenart'), findsNothing);
+    await beendeApp(tester);
+  });
+
+  group('„Neue Abrechnung“ im Kopf', () {
+    /// Öffnet den Dialog über den Kopf oder mit Strg+N, liest die gewählte Wohnung
+    /// und schließt ihn wieder.
+    Future<String?> wohnungImDialog(WidgetTester tester, {required bool taste}) async {
+      if (taste) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      } else {
+        await _tippe(tester, find.widgetWithText(FilledButton, 'Neue Abrechnung').first);
+      }
+      final dialog = find.byType(Dialog);
+      expect(find.descendant(of: dialog, matching: find.text('Neue Abrechnung')), findsOneWidget);
+      final feld = find.descendant(
+        of: dialog,
+        matching: find.widgetWithText(DropdownButtonFormField<int>, 'Für'),
+      );
+      String? name;
+      if (feld.evaluate().isNotEmpty) {
+        final id = tester.state<FormFieldState<int>>(feld).value;
+        name = {1: 'Wohnung', 2: 'Ferienhaus'}[id];
+      }
+      await _tippe(tester, find.descendant(of: dialog, matching: find.text('Abbrechen')));
+      expect(dialog, findsNothing);
+      return name;
+    }
+
+    testWidgets('gibt wie Strg+N die gewählte Wohnung vor, bei „Alle“ keine', (tester) async {
+      late Wohnungspaar w;
+      await starteApp(tester, vorbereiten: (db) async => w = await ladeVierAbrechnungen(db));
+      expect((w.wohnung, w.ferienhaus), (1, 2));
+      await _oeffne(tester, 'Nebenkosten');
+      final speicher = ProviderScope.containerOf(tester.element(find.byType(ZaehlerScreen)))
+          .read(wohnungsspeicherProvider.notifier);
+      for (final (gewaehlt, vorgabe) in [
+        (w.ferienhaus, 'Ferienhaus'),
+        (w.wohnung, 'Wohnung'),
+        // Dann wählt der Dialog die Wohnung, die sonst auch vorne steht.
+        (null, 'Wohnung'),
+      ]) {
+        speicher.zeige(gewaehlt);
+        await tester.pumpAndSettle();
+        for (final taste in [false, true]) {
+          expect(await wohnungImDialog(tester, taste: taste), vorgabe, reason: '$gewaehlt');
+        }
+      }
+      await beendeApp(tester);
+    });
+
+    testWidgets('steht auch über einer Abrechnung, der Liste und nach einem Bereichswechsel da',
+        (tester) async {
+      await starteApp(tester, vorbereiten: ladeMappe);
+      await _oeffne(tester, 'Nebenkosten');
+      expect(find.text('Abrechnung & Eckdaten'), findsOneWidget);
+      // Bei einer Wohnung fragt der Dialog nicht, für welche.
+      expect(await wohnungImDialog(tester, taste: false), isNull);
+      expect(await wohnungImDialog(tester, taste: true), isNull);
+      await _tippe(tester, _chip('Zähler'));
+      expect(find.text('Neue Abrechnung'), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Neuer Zähler'), findsOneWidget);
+      await beendeApp(tester);
+    });
+  });
+
+  testWidgets('eine gehaltene Eingabetaste öffnet „Neue Abrechnung“ nicht noch einmal',
+      (tester) async {
+    await starteApp(tester, vorbereiten: ladeMappe);
+    await _oeffne(tester, 'Nebenkosten');
+    final knopf = find.text('Neue Abrechnung');
+    Focus.of(tester.element(knopf)).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    Focus.of(tester.element(find.text('Abbrechen'))).requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(Focus.of(tester.element(knopf)).hasPrimaryFocus, isTrue);
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
     await beendeApp(tester);
   });
 

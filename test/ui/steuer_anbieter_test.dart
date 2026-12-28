@@ -22,6 +22,7 @@ import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/vorauszahlungen_anbieter.dart';
 import 'package:finanzplanung/ui/termine/termine_anbieter.dart';
 import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/wohnungen_anbieter.dart';
 import 'package:flutter/widgets.dart' show Placeholder;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -604,8 +605,9 @@ void main() {
 
     Future<void> festhalten({int steuerjahr = 2026}) async {
       u.starte();
-      final s = await u.wert(paragraf35aStandProvider);
+      final s = await u.wert(paragraf35aStandProvider(1));
       await NebenkostenRepository(u.db).halteParagraf35aFest(
+        eckdatenId: 1,
         betraege: s.betraege,
         steuerjahr: steuerjahr,
         am: tag(2026, 12, 3),
@@ -619,6 +621,55 @@ void main() {
       expect((b.automatisch, b.beschreibung, b.kategorie, b.datum),
           (true, texte.beschreibung, texte.kategorie, tag(2026, 11, 14)));
       expect((await summe35a(2026), await summe35a(2027)), (300, 0));
+    });
+
+    test('laden die Abrechnungen neu, bleibt die Schätzung stehen, die Quellen laden', () async {
+      await u.abrechnung(haushaltsnah: 300, zugang: tag(2026, 11, 14));
+      final zeilen = await NebenkostenRepository(u.db).beobachteAbrechnungen().first;
+      final strom = StreamController<List<Eckdatenzeile>>.broadcast();
+      addTearDown(() {
+        strom.close();
+      });
+      u.starte(dazu: [abrechnungszeilenProvider.overrideWith((ref) => strom.stream)]);
+      u.container.listen(steuerquellenProvider(2026), (_, _) {});
+      u.container.listen(steueruebersichtFuerProvider(2026), (_, _) {});
+      strom.add(zeilen);
+      await u.wert(steuerquellenProvider(2026));
+      await u.wert(steueruebersichtFuerProvider(2026));
+
+      u.container.invalidate(abrechnungszeilenProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(u.container.read(steuerquellenProvider(2026)).isLoading, isTrue);
+      final stand = u.container.read(steueruebersichtFuerProvider(2026));
+      expect(stand.requireValue.schaetzung.belege.belege.single.betrag, 300);
+      strom.add(zeilen);
+      await u.wert(steuerquellenProvider(2026));
+    });
+
+    test('eine nicht lesbare neben einer lesbaren ist ein Fehler, der Abschluss geht weiter',
+        () async {
+      await u.lohn(2026, p1);
+      await u.abrechnung(haushaltsnah: 300, zugang: tag(2026, 11, 14));
+      final zweite = await u.abrechnung(jahr: 2024);
+      await u.db.customStatement(
+        "UPDATE nebenkosteneckdaten SET von = 'kaputt' WHERE id = $zweite",
+      );
+      u.starte();
+      expect(await u.fehler(steueruebersichtFuerProvider(2026)), isNotNull);
+      expect(await u.fehler(steuerquellenProvider(2026)), isNotNull);
+      // Welche Erklärungen das Jahr braucht, steht ohne sie nicht fest.
+      expect((await u.wert(steuererwartungProvider(2026))).sicher, isFalse);
+    });
+
+    test('ohne lesbare Wohnungen steht auch nicht fest, welche Erklärungen zu erwarten sind',
+        () async {
+      await u.lohn(2026, p1);
+      await u.abrechnung(haushaltsnah: 300, zugang: tag(2026, 11, 14));
+      u.starte(dazu: [
+        wohnungenProvider.overrideWith((ref) => Stream.error(StateError('nicht lesbar'))),
+      ]);
+      expect(await u.fehler(steueruebersichtFuerProvider(2026)), isNotNull);
+      expect(await u.fehler(steuererwartungProvider(2026)), isNotNull);
     });
 
     test('ohne Zugang gibt es keine', () async {
@@ -639,35 +690,15 @@ void main() {
     test('zwei Abrechnungen in einem Jahr zählen beide', () async {
       await u.abrechnung(haushaltsnah: 300, zugang: tag(2026, 2, 1));
       await festhalten();
-      // Die nächste Abrechnung: neue Nummer, noch nichts festgehalten.
-      final repo = NebenkostenRepository(u.db);
-      await repo.speichereEckdaten(NebenkosteneckdatenCompanion(
-        abrechnungNr: const Value(2),
-        paragraf35aFestgehaltenAm: const Value(null),
-        erhaltenAm: Value(tag(2026, 11, 14)),
-      ));
-      final position = (await repo.beobachtePositionen().first).single;
-      await repo.speicherePosition(
-        const NebenkostenpositionenCompanion(kostenHaus: Value(320.40)),
-        id: position.id,
-      );
+      // Die nächste ist noch nicht festgehalten.
+      await u.abrechnung(haushaltsnah: 320.40, zugang: tag(2026, 11, 14));
       expect(await summe35a(2026), closeTo(620.40, 1e-9));
     });
 
     test('eine neue Abrechnung im Folgejahr lässt das alte Jahr unverändert', () async {
       await u.abrechnung(haushaltsnah: 300, zugang: tag(2026, 11, 14));
       await festhalten();
-      final repo = NebenkostenRepository(u.db);
-      await repo.speichereEckdaten(NebenkosteneckdatenCompanion(
-        abrechnungNr: const Value(2),
-        paragraf35aFestgehaltenAm: const Value(null),
-        erhaltenAm: Value(tag(2027, 2, 10)),
-      ));
-      final position = (await repo.beobachtePositionen().first).single;
-      await repo.speicherePosition(
-        const NebenkostenpositionenCompanion(kostenHaus: Value(0)),
-        id: position.id,
-      );
+      await u.abrechnung(jahr: 2026, zugang: tag(2027, 2, 10));
       expect((await summe35a(2026), await summe35a(2027)), (300, 0));
     });
   });
@@ -795,9 +826,11 @@ void main() {
       ])
         name: (frei) => steuerRepositoryProvider
             .overrideWithValue(GehaltenesSteuerRepository(u.db, name, frei)),
-      for (final name in ['eckdaten', 'positionen', 'festgehaltene Belege'])
+      for (final name in ['abrechnungen', 'positionen', 'festgehaltene Belege'])
         name: (frei) => nebenkostenRepositoryProvider
             .overrideWithValue(GehaltenesNebenkostenRepository(u.db, name, frei)),
+      'Wohnungen': (frei) => wohnungenProvider.overrideWith((ref) =>
+          zurueckgehalten(ref.watch(wohnungenRepositoryProvider).beobachte(), frei)),
       'Erklärungen': (frei) => steuererklaerungenRepositoryProvider
           .overrideWithValue(GehaltenesErklaerungenRepository(u.db, frei)),
       'Vorauszahlungen': (frei) => vorauszahlungenProvider.overrideWith(
@@ -932,9 +965,11 @@ void main() {
       ])
         name: (frei) => steuerRepositoryProvider
             .overrideWithValue(_WechselndesSteuerRepository(u.db, name, frei)),
-      for (final name in ['eckdaten', 'positionen', 'festgehaltene Belege'])
+      for (final name in ['abrechnungen', 'positionen', 'festgehaltene Belege'])
         name: (frei) => nebenkostenRepositoryProvider
             .overrideWithValue(_WechselndesNebenkostenRepository(u.db, name, frei)),
+      'Wohnungen': (frei) => wohnungenProvider.overrideWith((ref) =>
+          zurueckgehalten(ref.watch(wohnungenRepositoryProvider).beobachte(), frei())),
       'Erklärungen': (frei) => steuererklaerungenProvider.overrideWith(
           (ref) => zurueckgehalten(u.db.select(u.db.steuererklaerungen).watch(), frei())),
       'Vorauszahlungen': (frei) => vorauszahlungenProvider.overrideWith(
@@ -1034,12 +1069,16 @@ void main() {
                 .overrideWithValue(GehaltenesSteuerRepository(u.db, name, frei)),
           ]));
     }
-    for (final name in ['eckdaten', 'positionen']) {
+    for (final name in ['abrechnungen', 'positionen']) {
       test(name, () => pruefe((frei) => [
             nebenkostenRepositoryProvider
                 .overrideWithValue(GehaltenesNebenkostenRepository(u.db, name, frei)),
           ]));
     }
+    test('Wohnungen', () => pruefe((frei) => [
+          wohnungenProvider.overrideWith((ref) =>
+              zurueckgehalten(ref.watch(wohnungenRepositoryProvider).beobachte(), frei)),
+        ]));
     test('Vorauszahlungen', () => pruefe((frei) => [
           vorauszahlungenProvider.overrideWith(
               (ref) => zurueckgehalten(u.db.select(u.db.steuervorauszahlungen).watch(), frei)),
@@ -1066,6 +1105,32 @@ void main() {
           parameterzeilenProvider.overrideWith(
               (ref) => zurueckgehalten(u.db.select(u.db.parameterwerte).watch(), frei)),
         ]));
+  });
+
+  test('laden die Wohnungen oder die Haken neu, behält die Schätzung ihren Wert', () async {
+    await u.lohn(2026, p1);
+    await u.abrechnung(haushaltsnah: 200, zugang: tag(2026, 11, 14));
+    for (final neuGelesen in [wohnungenRepositoryProvider, erledigteTermineRepositoryProvider]) {
+      var frei = Completer<void>()..complete();
+      u.starte(dazu: [
+        wohnungenProvider.overrideWith((ref) => zurueckgehalten(
+            ref.watch(wohnungenRepositoryProvider).beobachte(), frei.future)),
+        erledigteTermineProvider.overrideWith((ref) => zurueckgehalten(
+            ref.watch(erledigteTermineRepositoryProvider).beobachte(), frei.future)),
+      ]);
+      final schaetzung = u.container.listen(steueruebersichtFuerProvider(2026), (_, _) {});
+      final quellen = u.container.listen(steuerquellenProvider(2026), (_, _) {});
+      final vorher = (await u.wert(steueruebersichtFuerProvider(2026))).schaetzung;
+      await u.wert(steuerquellenProvider(2026));
+      frei = Completer<void>();
+      u.container.invalidate(neuGelesen);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(schaetzung.read().value?.schaetzung.erstattung, vorher.erstattung);
+      // Danach wird geschrieben; an den Haken hängt keine der Quellen.
+      expect(quellen.read().isLoading, neuGelesen == wohnungenRepositoryProvider);
+      frei.complete();
+      await u.wert(steuerquellenProvider(2026));
+    }
   });
 
   test('ein vorläufiger Grundfreibetrag nennt den zuletzt beschlossenen', () async {

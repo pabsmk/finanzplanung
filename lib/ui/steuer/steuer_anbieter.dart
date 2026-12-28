@@ -10,6 +10,7 @@ import '../../data/posten_repository.dart';
 import '../../data/steuer_repository.dart';
 import '../../data/vorauszahlungen_repository.dart';
 import '../../domain/nebenkosten/nebenkosten.dart';
+import '../../domain/nebenkosten/nebenkostentexte.dart' show text35aVorbelegt;
 import '../../domain/posten/monatswert.dart';
 import '../../domain/rente/rente.dart';
 import '../../domain/rente/rentenverlauf.dart';
@@ -483,7 +484,7 @@ class Jahresangabenquellen {
 final jahresangabenquellenProvider = Provider<AsyncValue<Jahresangabenquellen>>((ref) {
   final angaben = ref.watch(_frischeAngabenquellenProvider);
   final steuerjahre = ref.watch(_steuerjahreProvider);
-  final paragraf35a = ref.watch(paragraf35aStandProvider);
+  final paragraf35a = ref.watch(paragraf35aStaendeProvider);
   final erklaerungen = ref.watch(steuererklaerungenProvider);
   final haken = ref.watch(erledigteTermineProvider);
   final archivjahre = ref.watch(archivjahreProvider);
@@ -513,7 +514,6 @@ final jahresangabenquellenProvider = Provider<AsyncValue<Jahresangabenquellen>>(
   }
 
   final q = angaben.requireValue;
-  final abrechnung = paragraf35a.requireValue;
   return AsyncData(
     Jahresangabenquellen._(
       q,
@@ -526,12 +526,7 @@ final jahresangabenquellenProvider = Provider<AsyncValue<Jahresangabenquellen>>(
         for (final s in steuerjahre.requireValue)
           if (s.kapitalertraege != null || s.kapitalertragsteuer != 0) s.steuerjahr,
         for (final b in q.belege) b.steuerjahr,
-        for (final b in _belegeAusNebenkosten(
-          betraege: abrechnung.betraege,
-          zugang: abrechnung.zugang,
-          festgehaltenAm: abrechnung.festgehaltenAm,
-        ))
-          b.steuerjahr,
+        for (final b in _belegeAusNebenkosten(paragraf35a.requireValue)) b.steuerjahr,
         for (final r in q.raten) ...[
           r.steuerjahr,
           if (r.betraege.kirchensteuer > 0) (r.bezahltAm ?? r.zahltag).year,
@@ -781,29 +776,38 @@ class Steueruebersicht {
   };
 }
 
-/// Die Belege, die sich aus der laufenden Nebenkostenabrechnung ergeben: Kosten
-/// nach § 35a, datiert auf den Zugang der Abrechnung (Steuerbelege, letzte
-/// Zeilen). Sobald sie festgehalten sind, gibt es sie nicht mehr – auch dann
-/// nicht, wenn die festgehaltenen Belege gelöscht wurden.
-List<Steuerbeleg> _belegeAusNebenkosten({
-  required List<Paragraf35aBetrag> betraege,
-  required DateTime? zugang,
-  required DateTime? festgehaltenAm,
-}) {
-  if (zugang == null || festgehaltenAm != null) return const [];
+/// Die Belege, die sich aus den Nebenkostenabrechnungen ergeben: Kosten nach
+/// § 35a, datiert auf den Zugang oder den Beschluss der Abrechnung. Sobald sie
+/// festgehalten sind, gibt es sie nicht mehr – auch dann nicht, wenn die
+/// festgehaltenen Belege gelöscht wurden.
+List<Steuerbeleg> _belegeAusNebenkosten(List<Paragraf35aStand> staende) => [
+      for (final stand in staende)
+        if (stand.automatisch)
+          for (final (:art, :betrag) in stand.betraege)
+            if (belegtexte35a(art) case (:final beschreibung, :final kategorie))
+              Steuerbeleg(
+                datum: stand.stichtag!,
+                beschreibung: beschreibung,
+                kategorie: kategorie,
+                person: Belegperson.gemeinsam,
+                betrag: betrag,
+                notiz: notizAusNebenkosten,
+                automatisch: true,
+                anzeigezusatz: _anzeigezusatz(stand, staende),
+                abrechnungId: stand.abrechnungId,
+              ),
+    ];
+
+/// Woher die Beträge aus [stand] sind: die Wohnung und, wenn im selben Jahr noch
+/// eine Abrechnung dieser Wohnung zählt, auch der Name.
+String _anzeigezusatz(Paragraf35aStand stand, List<Paragraf35aStand> staende) {
+  final gleiche = staende.where((s) =>
+      s.automatisch && s.wohnung == stand.wohnung && s.stichtag!.year == stand.stichtag!.year);
   return [
-    for (final (:art, :betrag) in betraege)
-      if (belegtexte35a(art) case (:final beschreibung, :final kategorie))
-        Steuerbeleg(
-          datum: zugang,
-          beschreibung: beschreibung,
-          kategorie: kategorie,
-          person: Belegperson.gemeinsam,
-          betrag: betrag,
-          notiz: notizAusNebenkosten,
-          automatisch: true,
-        ),
-  ];
+    ?stand.wohnung,
+    if (gleiche.length > 1) stand.name,
+    if (stand.vorbelegtMitQuote) text35aVorbelegt,
+  ].join(' · ');
 }
 
 /// Ob alles frisch gelesen ist, womit [steueruebersichtFuerProvider] ein Jahr
@@ -821,7 +825,7 @@ final steuerquellenProvider = Provider.family<AsyncValue<void>, int>((ref, jahr)
     ref.watch(intervalleProvider),
     ref.watch(parameterzeilenProvider),
     ref.watch(postenuebersichtProvider(Postenart.einnahme)),
-    ref.watch(paragraf35aStandProvider),
+    ref.watch(paragraf35aStaendeProvider),
     ref.watch(parameterjahrProvider(jahr)),
   ]);
   return offen ?? const AsyncData(null);
@@ -836,7 +840,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
   final steuerjahre = ref.watch(_steuerjahreProvider);
   final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
   final intervalle = ref.watch(intervalleProvider);
-  final nebenkosten = ref.watch(nebenkostenProvider);
+  final nebenkosten = ref.watch(nebenkostenuebersichtProvider);
   final parameter = ref.watch(parameterjahrProvider(jahr));
   final stichtag = ref.watch(stichtagProvider);
   final offen = nochNicht<Steueruebersicht>([
@@ -846,8 +850,19 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
     intervalle,
     nebenkosten,
     parameter,
+    for (final a in nebenkosten.value?.lesbare ?? const <Nebenkostenuebersicht>[]) a.paragraf35a,
   ]);
   if (offen != null) return offen;
+  if (nebenkosten.requireValue.nichtLesbare.firstOrNull case final erste?) {
+    return AsyncError(erste.fehler, StackTrace.current);
+  }
+  final paragraf35a = [
+    for (final a in nebenkosten.requireValue.lesbare) a.paragraf35a.requireValue,
+  ];
+  final wohnungZuBeleg = {
+    for (final s in paragraf35a)
+      for (final b in s.belege) b.id: ?s.wohnung,
+  };
   final q = angaben.requireValue;
   final stand = q.stand(jahr);
 
@@ -870,6 +885,7 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
   final imJahr = betraegeImJahr([
     for (final (:posten, :abschnitt) in glieder)
       (
+        posten: posten.id,
         bezeichnung: posten.bezeichnung,
         intervall: posten.intervall,
         zahlungenProJahr: intervalle.requireValue[posten.intervall],
@@ -885,17 +901,13 @@ final steueruebersichtFuerProvider = Provider.family<AsyncValue<Steueruebersicht
           (imJahr[i] - abschnitt.monatlich * 12).abs() > 0.005,
   ].any((abweichend) => abweichend);
 
-  final nk = nebenkosten.requireValue;
   // Gespeicherte Belege kommen neueste zuerst; die automatischen reihen sich
   // nach ihrem Datum ein.
   final alle =
       [
-        ...q.belege,
-        ..._belegeAusNebenkosten(
-          betraege: paragraf35aBetraege(nk.ergebnis),
-          zugang: nk.eckdaten?.erhaltenAm,
-          festgehaltenAm: nk.eckdaten?.paragraf35aFestgehaltenAm,
-        ),
+        for (final b in q.belege)
+          if (wohnungZuBeleg[b.id] case final wohnung?) b.mitAnzeigezusatz(wohnung) else b,
+        ..._belegeAusNebenkosten(paragraf35a),
       ].indexed.toList()..sort((a, b) {
         final nachDatum = b.$2.datum.compareTo(a.$2.datum);
         return nachDatum != 0 ? nachDatum : a.$1.compareTo(b.$1);
@@ -1128,14 +1140,8 @@ final belegquellenProvider = Provider<AsyncValue<Belegquellen>>((ref) {
   );
 });
 
-/// Die Belege, die sich aus der laufenden Nebenkostenabrechnung ergeben,
-/// unabhängig vom Steuerjahr. Lädt auch, solange die Abrechnung neu lädt.
+/// Die Belege, die sich aus den Nebenkostenabrechnungen ergeben, unabhängig vom
+/// Steuerjahr. Lädt auch, solange eine Abrechnung neu lädt.
 final automatischeBelegeProvider = Provider<AsyncValue<List<Steuerbeleg>>>(
-  (ref) => ref.watch(paragraf35aStandProvider).whenData(
-        (stand) => _belegeAusNebenkosten(
-          betraege: stand.betraege,
-          zugang: stand.zugang,
-          festgehaltenAm: stand.festgehaltenAm,
-        ),
-      ),
+  (ref) => ref.watch(paragraf35aStaendeProvider).whenData(_belegeAusNebenkosten),
 );

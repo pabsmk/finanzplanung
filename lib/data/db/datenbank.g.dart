@@ -618,6 +618,17 @@ class $AusgabenTable extends Ausgaben
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _objektIdMeta = const VerificationMeta(
+    'objektId',
+  );
+  @override
+  late final GeneratedColumn<int> objektId = GeneratedColumn<int>(
+    'objekt_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -630,6 +641,7 @@ class $AusgabenTable extends Ausgaben
     ende,
     notiz,
     zielkontoId,
+    objektId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -704,6 +716,12 @@ class $AusgabenTable extends Ausgaben
         ),
       );
     }
+    if (data.containsKey('objekt_id')) {
+      context.handle(
+        _objektIdMeta,
+        objektId.isAcceptableOrUnknown(data['objekt_id']!, _objektIdMeta),
+      );
+    }
     return context;
   }
 
@@ -757,6 +775,10 @@ class $AusgabenTable extends Ausgaben
         DriftSqlType.int,
         data['${effectivePrefix}zielkonto_id'],
       ),
+      objektId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}objekt_id'],
+      ),
     );
   }
 
@@ -790,6 +812,10 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
 
   /// Konto, auf das die Ausgabe spart; `NULL` heißt „kein Zielkonto“.
   final int? zielkontoId;
+
+  /// Wohnung in [Objekte], ohne `references`; `NULL` heißt „keiner
+  /// zugeordnet“. Nur Anzeige.
+  final int? objektId;
   const AusgabeZeile({
     required this.id,
     required this.bezeichnung,
@@ -801,6 +827,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     this.ende,
     required this.notiz,
     this.zielkontoId,
+    this.objektId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -825,6 +852,9 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     if (!nullToAbsent || zielkontoId != null) {
       map['zielkonto_id'] = Variable<int>(zielkontoId);
     }
+    if (!nullToAbsent || objektId != null) {
+      map['objekt_id'] = Variable<int>(objektId);
+    }
     return map;
   }
 
@@ -844,6 +874,9 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       zielkontoId: zielkontoId == null && nullToAbsent
           ? const Value.absent()
           : Value(zielkontoId),
+      objektId: objektId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(objektId),
     );
   }
 
@@ -863,6 +896,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       ende: serializer.fromJson<DateTime?>(json['ende']),
       notiz: serializer.fromJson<String>(json['notiz']),
       zielkontoId: serializer.fromJson<int?>(json['zielkontoId']),
+      objektId: serializer.fromJson<int?>(json['objektId']),
     );
   }
   @override
@@ -879,6 +913,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       'ende': serializer.toJson<DateTime?>(ende),
       'notiz': serializer.toJson<String>(notiz),
       'zielkontoId': serializer.toJson<int?>(zielkontoId),
+      'objektId': serializer.toJson<int?>(objektId),
     };
   }
 
@@ -893,6 +928,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     Value<DateTime?> ende = const Value.absent(),
     String? notiz,
     Value<int?> zielkontoId = const Value.absent(),
+    Value<int?> objektId = const Value.absent(),
   }) => AusgabeZeile(
     id: id ?? this.id,
     bezeichnung: bezeichnung ?? this.bezeichnung,
@@ -904,6 +940,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     ende: ende.present ? ende.value : this.ende,
     notiz: notiz ?? this.notiz,
     zielkontoId: zielkontoId.present ? zielkontoId.value : this.zielkontoId,
+    objektId: objektId.present ? objektId.value : this.objektId,
   );
   AusgabeZeile copyWithCompanion(AusgabenCompanion data) {
     return AusgabeZeile(
@@ -921,6 +958,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
       zielkontoId: data.zielkontoId.present
           ? data.zielkontoId.value
           : this.zielkontoId,
+      objektId: data.objektId.present ? data.objektId.value : this.objektId,
     );
   }
 
@@ -936,7 +974,8 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
           ..write('beginn: $beginn, ')
           ..write('ende: $ende, ')
           ..write('notiz: $notiz, ')
-          ..write('zielkontoId: $zielkontoId')
+          ..write('zielkontoId: $zielkontoId, ')
+          ..write('objektId: $objektId')
           ..write(')'))
         .toString();
   }
@@ -953,6 +992,7 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
     ende,
     notiz,
     zielkontoId,
+    objektId,
   );
   @override
   bool operator ==(Object other) =>
@@ -967,7 +1007,8 @@ class AusgabeZeile extends DataClass implements Insertable<AusgabeZeile> {
           other.beginn == this.beginn &&
           other.ende == this.ende &&
           other.notiz == this.notiz &&
-          other.zielkontoId == this.zielkontoId);
+          other.zielkontoId == this.zielkontoId &&
+          other.objektId == this.objektId);
 }
 
 class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
@@ -981,6 +1022,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
   final Value<DateTime?> ende;
   final Value<String> notiz;
   final Value<int?> zielkontoId;
+  final Value<int?> objektId;
   const AusgabenCompanion({
     this.id = const Value.absent(),
     this.bezeichnung = const Value.absent(),
@@ -992,6 +1034,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     this.ende = const Value.absent(),
     this.notiz = const Value.absent(),
     this.zielkontoId = const Value.absent(),
+    this.objektId = const Value.absent(),
   });
   AusgabenCompanion.insert({
     this.id = const Value.absent(),
@@ -1004,6 +1047,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     this.ende = const Value.absent(),
     this.notiz = const Value.absent(),
     this.zielkontoId = const Value.absent(),
+    this.objektId = const Value.absent(),
   }) : bezeichnung = Value(bezeichnung),
        kategorie = Value(kategorie),
        art = Value(art),
@@ -1020,6 +1064,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     Expression<String>? ende,
     Expression<String>? notiz,
     Expression<int>? zielkontoId,
+    Expression<int>? objektId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1032,6 +1077,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
       if (ende != null) 'ende': ende,
       if (notiz != null) 'notiz': notiz,
       if (zielkontoId != null) 'zielkonto_id': zielkontoId,
+      if (objektId != null) 'objekt_id': objektId,
     });
   }
 
@@ -1046,6 +1092,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     Value<DateTime?>? ende,
     Value<String>? notiz,
     Value<int?>? zielkontoId,
+    Value<int?>? objektId,
   }) {
     return AusgabenCompanion(
       id: id ?? this.id,
@@ -1058,6 +1105,7 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
       ende: ende ?? this.ende,
       notiz: notiz ?? this.notiz,
       zielkontoId: zielkontoId ?? this.zielkontoId,
+      objektId: objektId ?? this.objektId,
     );
   }
 
@@ -1098,6 +1146,9 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
     if (zielkontoId.present) {
       map['zielkonto_id'] = Variable<int>(zielkontoId.value);
     }
+    if (objektId.present) {
+      map['objekt_id'] = Variable<int>(objektId.value);
+    }
     return map;
   }
 
@@ -1113,7 +1164,8 @@ class AusgabenCompanion extends UpdateCompanion<AusgabeZeile> {
           ..write('beginn: $beginn, ')
           ..write('ende: $ende, ')
           ..write('notiz: $notiz, ')
-          ..write('zielkontoId: $zielkontoId')
+          ..write('zielkontoId: $zielkontoId, ')
+          ..write('objektId: $objektId')
           ..write(')'))
         .toString();
   }
@@ -1336,6 +1388,17 @@ class $VertraegeTable extends Vertraege
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _objektIdMeta = const VerificationMeta(
+    'objektId',
+  );
+  @override
+  late final GeneratedColumn<int> objektId = GeneratedColumn<int>(
+    'objekt_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1358,6 +1421,7 @@ class $VertraegeTable extends Vertraege
     laufzeitAb,
     betragstoleranz,
     zielkontoId,
+    objektId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1496,6 +1560,12 @@ class $VertraegeTable extends Vertraege
         ),
       );
     }
+    if (data.containsKey('objekt_id')) {
+      context.handle(
+        _objektIdMeta,
+        objektId.isAcceptableOrUnknown(data['objekt_id']!, _objektIdMeta),
+      );
+    }
     return context;
   }
 
@@ -1593,6 +1663,10 @@ class $VertraegeTable extends Vertraege
         DriftSqlType.int,
         data['${effectivePrefix}zielkonto_id'],
       ),
+      objektId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}objekt_id'],
+      ),
     );
   }
 
@@ -1663,6 +1737,10 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
 
   /// Konto, auf das der Vertrag einzahlt; `NULL` heißt „kein Zielkonto“.
   final int? zielkontoId;
+
+  /// Wohnung in [Objekte], ohne `references`; `NULL` heißt „keiner
+  /// zugeordnet“. Nur Anzeige.
+  final int? objektId;
   const VertragZeile({
     required this.id,
     required this.name,
@@ -1684,6 +1762,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     this.laufzeitAb,
     this.betragstoleranz,
     this.zielkontoId,
+    this.objektId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1734,6 +1813,9 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     if (!nullToAbsent || zielkontoId != null) {
       map['zielkonto_id'] = Variable<int>(zielkontoId);
     }
+    if (!nullToAbsent || objektId != null) {
+      map['objekt_id'] = Variable<int>(objektId);
+    }
     return map;
   }
 
@@ -1777,6 +1859,9 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       zielkontoId: zielkontoId == null && nullToAbsent
           ? const Value.absent()
           : Value(zielkontoId),
+      objektId: objektId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(objektId),
     );
   }
 
@@ -1816,6 +1901,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       laufzeitAb: serializer.fromJson<DateTime?>(json['laufzeitAb']),
       betragstoleranz: serializer.fromJson<double?>(json['betragstoleranz']),
       zielkontoId: serializer.fromJson<int?>(json['zielkontoId']),
+      objektId: serializer.fromJson<int?>(json['objektId']),
     );
   }
   @override
@@ -1842,6 +1928,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       'laufzeitAb': serializer.toJson<DateTime?>(laufzeitAb),
       'betragstoleranz': serializer.toJson<double?>(betragstoleranz),
       'zielkontoId': serializer.toJson<int?>(zielkontoId),
+      'objektId': serializer.toJson<int?>(objektId),
     };
   }
 
@@ -1866,6 +1953,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     Value<DateTime?> laufzeitAb = const Value.absent(),
     Value<double?> betragstoleranz = const Value.absent(),
     Value<int?> zielkontoId = const Value.absent(),
+    Value<int?> objektId = const Value.absent(),
   }) => VertragZeile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -1896,6 +1984,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
         ? betragstoleranz.value
         : this.betragstoleranz,
     zielkontoId: zielkontoId.present ? zielkontoId.value : this.zielkontoId,
+    objektId: objektId.present ? objektId.value : this.objektId,
   );
   VertragZeile copyWithCompanion(VertraegeCompanion data) {
     return VertragZeile(
@@ -1939,6 +2028,7 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
       zielkontoId: data.zielkontoId.present
           ? data.zielkontoId.value
           : this.zielkontoId,
+      objektId: data.objektId.present ? data.objektId.value : this.objektId,
     );
   }
 
@@ -1964,13 +2054,14 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
           ..write('kuendigungsfristTage: $kuendigungsfristTage, ')
           ..write('laufzeitAb: $laufzeitAb, ')
           ..write('betragstoleranz: $betragstoleranz, ')
-          ..write('zielkontoId: $zielkontoId')
+          ..write('zielkontoId: $zielkontoId, ')
+          ..write('objektId: $objektId')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     name,
     anbieter,
@@ -1991,7 +2082,8 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
     laufzeitAb,
     betragstoleranz,
     zielkontoId,
-  );
+    objektId,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2015,7 +2107,8 @@ class VertragZeile extends DataClass implements Insertable<VertragZeile> {
           other.kuendigungsfristTage == this.kuendigungsfristTage &&
           other.laufzeitAb == this.laufzeitAb &&
           other.betragstoleranz == this.betragstoleranz &&
-          other.zielkontoId == this.zielkontoId);
+          other.zielkontoId == this.zielkontoId &&
+          other.objektId == this.objektId);
 }
 
 class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
@@ -2039,6 +2132,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
   final Value<DateTime?> laufzeitAb;
   final Value<double?> betragstoleranz;
   final Value<int?> zielkontoId;
+  final Value<int?> objektId;
   const VertraegeCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
@@ -2060,6 +2154,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     this.laufzeitAb = const Value.absent(),
     this.betragstoleranz = const Value.absent(),
     this.zielkontoId = const Value.absent(),
+    this.objektId = const Value.absent(),
   });
   VertraegeCompanion.insert({
     this.id = const Value.absent(),
@@ -2082,6 +2177,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     this.laufzeitAb = const Value.absent(),
     this.betragstoleranz = const Value.absent(),
     this.zielkontoId = const Value.absent(),
+    this.objektId = const Value.absent(),
   }) : name = Value(name),
        kategorie = Value(kategorie),
        betrag = Value(betrag),
@@ -2107,6 +2203,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     Expression<String>? laufzeitAb,
     Expression<double>? betragstoleranz,
     Expression<int>? zielkontoId,
+    Expression<int>? objektId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -2133,6 +2230,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
       if (laufzeitAb != null) 'laufzeit_ab': laufzeitAb,
       if (betragstoleranz != null) 'betragstoleranz': betragstoleranz,
       if (zielkontoId != null) 'zielkonto_id': zielkontoId,
+      if (objektId != null) 'objekt_id': objektId,
     });
   }
 
@@ -2157,6 +2255,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     Value<DateTime?>? laufzeitAb,
     Value<double?>? betragstoleranz,
     Value<int?>? zielkontoId,
+    Value<int?>? objektId,
   }) {
     return VertraegeCompanion(
       id: id ?? this.id,
@@ -2181,6 +2280,7 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
       laufzeitAb: laufzeitAb ?? this.laufzeitAb,
       betragstoleranz: betragstoleranz ?? this.betragstoleranz,
       zielkontoId: zielkontoId ?? this.zielkontoId,
+      objektId: objektId ?? this.objektId,
     );
   }
 
@@ -2261,6 +2361,9 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
     if (zielkontoId.present) {
       map['zielkonto_id'] = Variable<int>(zielkontoId.value);
     }
+    if (objektId.present) {
+      map['objekt_id'] = Variable<int>(objektId.value);
+    }
     return map;
   }
 
@@ -2286,7 +2389,8 @@ class VertraegeCompanion extends UpdateCompanion<VertragZeile> {
           ..write('kuendigungsfristTage: $kuendigungsfristTage, ')
           ..write('laufzeitAb: $laufzeitAb, ')
           ..write('betragstoleranz: $betragstoleranz, ')
-          ..write('zielkontoId: $zielkontoId')
+          ..write('zielkontoId: $zielkontoId, ')
+          ..write('objektId: $objektId')
           ..write(')'))
         .toString();
   }
@@ -5656,6 +5760,48 @@ class $AbrechnungenTable extends Abrechnungen
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _herkunftMeta = const VerificationMeta(
+    'herkunft',
+  );
+  @override
+  late final GeneratedColumn<String> herkunft = GeneratedColumn<String>(
+    'herkunft',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _herkunftKennungMeta = const VerificationMeta(
+    'herkunftKennung',
+  );
+  @override
+  late final GeneratedColumn<String> herkunftKennung = GeneratedColumn<String>(
+    'herkunft_kennung',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _herkunftBetragMeta = const VerificationMeta(
+    'herkunftBetrag',
+  );
+  @override
+  late final GeneratedColumn<double> herkunftBetrag = GeneratedColumn<double>(
+    'herkunft_betrag',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  herkunftFaelligAm = GeneratedColumn<String>(
+    'herkunft_faellig_am',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<DateTime?>($AbrechnungenTable.$converterherkunftFaelligAmn);
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -5666,6 +5812,10 @@ class $AbrechnungenTable extends Abrechnungen
     beruecksichtigen,
     bezahltAm,
     istBetrag,
+    herkunft,
+    herkunftKennung,
+    herkunftBetrag,
+    herkunftFaelligAm,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -5719,6 +5869,30 @@ class $AbrechnungenTable extends Abrechnungen
         istBetrag.isAcceptableOrUnknown(data['ist_betrag']!, _istBetragMeta),
       );
     }
+    if (data.containsKey('herkunft')) {
+      context.handle(
+        _herkunftMeta,
+        herkunft.isAcceptableOrUnknown(data['herkunft']!, _herkunftMeta),
+      );
+    }
+    if (data.containsKey('herkunft_kennung')) {
+      context.handle(
+        _herkunftKennungMeta,
+        herkunftKennung.isAcceptableOrUnknown(
+          data['herkunft_kennung']!,
+          _herkunftKennungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('herkunft_betrag')) {
+      context.handle(
+        _herkunftBetragMeta,
+        herkunftBetrag.isAcceptableOrUnknown(
+          data['herkunft_betrag']!,
+          _herkunftBetragMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -5764,6 +5938,25 @@ class $AbrechnungenTable extends Abrechnungen
         DriftSqlType.double,
         data['${effectivePrefix}ist_betrag'],
       ),
+      herkunft: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}herkunft'],
+      ),
+      herkunftKennung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}herkunft_kennung'],
+      ),
+      herkunftBetrag: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}herkunft_betrag'],
+      ),
+      herkunftFaelligAm: $AbrechnungenTable.$converterherkunftFaelligAmn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}herkunft_faellig_am'],
+            ),
+          ),
     );
   }
 
@@ -5780,6 +5973,10 @@ class $AbrechnungenTable extends Abrechnungen
       const DatumConverter();
   static TypeConverter<DateTime?, String?> $converterbezahltAmn =
       NullAwareTypeConverter.wrap($converterbezahltAm);
+  static TypeConverter<DateTime, String> $converterherkunftFaelligAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterherkunftFaelligAmn =
+      NullAwareTypeConverter.wrap($converterherkunftFaelligAm);
 }
 
 class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
@@ -5798,6 +5995,18 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
   /// floss – die Art darf von [betrag] abweichen; `NULL` heißt „wie geplant“.
   /// Zählt nur zusammen mit [bezahltAm].
   final double? istBetrag;
+
+  /// „nebenkosten“, „zaehler“ oder „steuer“; `NULL` heißt „von Hand
+  /// angelegt“.
+  final String? herkunft;
+
+  /// Woraus der Posten entstand, je Herkunft; `NULL` heißt „keine“.
+  final String? herkunftKennung;
+
+  /// Zuletzt übernommener Betrag und Tag – daran ist eine eigene Änderung zu
+  /// erkennen; `NULL` heißt „nichts übernommen“.
+  final double? herkunftBetrag;
+  final DateTime? herkunftFaelligAm;
   const AbrechnungZeile({
     required this.id,
     required this.name,
@@ -5807,6 +6016,10 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     required this.beruecksichtigen,
     this.bezahltAm,
     this.istBetrag,
+    this.herkunft,
+    this.herkunftKennung,
+    this.herkunftBetrag,
+    this.herkunftFaelligAm,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5829,6 +6042,22 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     if (!nullToAbsent || istBetrag != null) {
       map['ist_betrag'] = Variable<double>(istBetrag);
     }
+    if (!nullToAbsent || herkunft != null) {
+      map['herkunft'] = Variable<String>(herkunft);
+    }
+    if (!nullToAbsent || herkunftKennung != null) {
+      map['herkunft_kennung'] = Variable<String>(herkunftKennung);
+    }
+    if (!nullToAbsent || herkunftBetrag != null) {
+      map['herkunft_betrag'] = Variable<double>(herkunftBetrag);
+    }
+    if (!nullToAbsent || herkunftFaelligAm != null) {
+      map['herkunft_faellig_am'] = Variable<String>(
+        $AbrechnungenTable.$converterherkunftFaelligAmn.toSql(
+          herkunftFaelligAm,
+        ),
+      );
+    }
     return map;
   }
 
@@ -5848,6 +6077,18 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
       istBetrag: istBetrag == null && nullToAbsent
           ? const Value.absent()
           : Value(istBetrag),
+      herkunft: herkunft == null && nullToAbsent
+          ? const Value.absent()
+          : Value(herkunft),
+      herkunftKennung: herkunftKennung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(herkunftKennung),
+      herkunftBetrag: herkunftBetrag == null && nullToAbsent
+          ? const Value.absent()
+          : Value(herkunftBetrag),
+      herkunftFaelligAm: herkunftFaelligAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(herkunftFaelligAm),
     );
   }
 
@@ -5865,6 +6106,12 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
       beruecksichtigen: serializer.fromJson<bool>(json['beruecksichtigen']),
       bezahltAm: serializer.fromJson<DateTime?>(json['bezahltAm']),
       istBetrag: serializer.fromJson<double?>(json['istBetrag']),
+      herkunft: serializer.fromJson<String?>(json['herkunft']),
+      herkunftKennung: serializer.fromJson<String?>(json['herkunftKennung']),
+      herkunftBetrag: serializer.fromJson<double?>(json['herkunftBetrag']),
+      herkunftFaelligAm: serializer.fromJson<DateTime?>(
+        json['herkunftFaelligAm'],
+      ),
     );
   }
   @override
@@ -5879,6 +6126,10 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
       'beruecksichtigen': serializer.toJson<bool>(beruecksichtigen),
       'bezahltAm': serializer.toJson<DateTime?>(bezahltAm),
       'istBetrag': serializer.toJson<double?>(istBetrag),
+      'herkunft': serializer.toJson<String?>(herkunft),
+      'herkunftKennung': serializer.toJson<String?>(herkunftKennung),
+      'herkunftBetrag': serializer.toJson<double?>(herkunftBetrag),
+      'herkunftFaelligAm': serializer.toJson<DateTime?>(herkunftFaelligAm),
     };
   }
 
@@ -5891,6 +6142,10 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     bool? beruecksichtigen,
     Value<DateTime?> bezahltAm = const Value.absent(),
     Value<double?> istBetrag = const Value.absent(),
+    Value<String?> herkunft = const Value.absent(),
+    Value<String?> herkunftKennung = const Value.absent(),
+    Value<double?> herkunftBetrag = const Value.absent(),
+    Value<DateTime?> herkunftFaelligAm = const Value.absent(),
   }) => AbrechnungZeile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -5900,6 +6155,16 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     beruecksichtigen: beruecksichtigen ?? this.beruecksichtigen,
     bezahltAm: bezahltAm.present ? bezahltAm.value : this.bezahltAm,
     istBetrag: istBetrag.present ? istBetrag.value : this.istBetrag,
+    herkunft: herkunft.present ? herkunft.value : this.herkunft,
+    herkunftKennung: herkunftKennung.present
+        ? herkunftKennung.value
+        : this.herkunftKennung,
+    herkunftBetrag: herkunftBetrag.present
+        ? herkunftBetrag.value
+        : this.herkunftBetrag,
+    herkunftFaelligAm: herkunftFaelligAm.present
+        ? herkunftFaelligAm.value
+        : this.herkunftFaelligAm,
   );
   AbrechnungZeile copyWithCompanion(AbrechnungenCompanion data) {
     return AbrechnungZeile(
@@ -5913,6 +6178,16 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
           : this.beruecksichtigen,
       bezahltAm: data.bezahltAm.present ? data.bezahltAm.value : this.bezahltAm,
       istBetrag: data.istBetrag.present ? data.istBetrag.value : this.istBetrag,
+      herkunft: data.herkunft.present ? data.herkunft.value : this.herkunft,
+      herkunftKennung: data.herkunftKennung.present
+          ? data.herkunftKennung.value
+          : this.herkunftKennung,
+      herkunftBetrag: data.herkunftBetrag.present
+          ? data.herkunftBetrag.value
+          : this.herkunftBetrag,
+      herkunftFaelligAm: data.herkunftFaelligAm.present
+          ? data.herkunftFaelligAm.value
+          : this.herkunftFaelligAm,
     );
   }
 
@@ -5926,7 +6201,11 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
           ..write('quelle: $quelle, ')
           ..write('beruecksichtigen: $beruecksichtigen, ')
           ..write('bezahltAm: $bezahltAm, ')
-          ..write('istBetrag: $istBetrag')
+          ..write('istBetrag: $istBetrag, ')
+          ..write('herkunft: $herkunft, ')
+          ..write('herkunftKennung: $herkunftKennung, ')
+          ..write('herkunftBetrag: $herkunftBetrag, ')
+          ..write('herkunftFaelligAm: $herkunftFaelligAm')
           ..write(')'))
         .toString();
   }
@@ -5941,6 +6220,10 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
     beruecksichtigen,
     bezahltAm,
     istBetrag,
+    herkunft,
+    herkunftKennung,
+    herkunftBetrag,
+    herkunftFaelligAm,
   );
   @override
   bool operator ==(Object other) =>
@@ -5953,7 +6236,11 @@ class AbrechnungZeile extends DataClass implements Insertable<AbrechnungZeile> {
           other.quelle == this.quelle &&
           other.beruecksichtigen == this.beruecksichtigen &&
           other.bezahltAm == this.bezahltAm &&
-          other.istBetrag == this.istBetrag);
+          other.istBetrag == this.istBetrag &&
+          other.herkunft == this.herkunft &&
+          other.herkunftKennung == this.herkunftKennung &&
+          other.herkunftBetrag == this.herkunftBetrag &&
+          other.herkunftFaelligAm == this.herkunftFaelligAm);
 }
 
 class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
@@ -5965,6 +6252,10 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
   final Value<bool> beruecksichtigen;
   final Value<DateTime?> bezahltAm;
   final Value<double?> istBetrag;
+  final Value<String?> herkunft;
+  final Value<String?> herkunftKennung;
+  final Value<double?> herkunftBetrag;
+  final Value<DateTime?> herkunftFaelligAm;
   const AbrechnungenCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
@@ -5974,6 +6265,10 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     this.beruecksichtigen = const Value.absent(),
     this.bezahltAm = const Value.absent(),
     this.istBetrag = const Value.absent(),
+    this.herkunft = const Value.absent(),
+    this.herkunftKennung = const Value.absent(),
+    this.herkunftBetrag = const Value.absent(),
+    this.herkunftFaelligAm = const Value.absent(),
   });
   AbrechnungenCompanion.insert({
     this.id = const Value.absent(),
@@ -5984,6 +6279,10 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     this.beruecksichtigen = const Value.absent(),
     this.bezahltAm = const Value.absent(),
     this.istBetrag = const Value.absent(),
+    this.herkunft = const Value.absent(),
+    this.herkunftKennung = const Value.absent(),
+    this.herkunftBetrag = const Value.absent(),
+    this.herkunftFaelligAm = const Value.absent(),
   }) : name = Value(name),
        betrag = Value(betrag);
   static Insertable<AbrechnungZeile> custom({
@@ -5995,6 +6294,10 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     Expression<bool>? beruecksichtigen,
     Expression<String>? bezahltAm,
     Expression<double>? istBetrag,
+    Expression<String>? herkunft,
+    Expression<String>? herkunftKennung,
+    Expression<double>? herkunftBetrag,
+    Expression<String>? herkunftFaelligAm,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -6005,6 +6308,10 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
       if (beruecksichtigen != null) 'beruecksichtigen': beruecksichtigen,
       if (bezahltAm != null) 'bezahlt_am': bezahltAm,
       if (istBetrag != null) 'ist_betrag': istBetrag,
+      if (herkunft != null) 'herkunft': herkunft,
+      if (herkunftKennung != null) 'herkunft_kennung': herkunftKennung,
+      if (herkunftBetrag != null) 'herkunft_betrag': herkunftBetrag,
+      if (herkunftFaelligAm != null) 'herkunft_faellig_am': herkunftFaelligAm,
     });
   }
 
@@ -6017,6 +6324,10 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     Value<bool>? beruecksichtigen,
     Value<DateTime?>? bezahltAm,
     Value<double?>? istBetrag,
+    Value<String?>? herkunft,
+    Value<String?>? herkunftKennung,
+    Value<double?>? herkunftBetrag,
+    Value<DateTime?>? herkunftFaelligAm,
   }) {
     return AbrechnungenCompanion(
       id: id ?? this.id,
@@ -6027,6 +6338,10 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
       beruecksichtigen: beruecksichtigen ?? this.beruecksichtigen,
       bezahltAm: bezahltAm ?? this.bezahltAm,
       istBetrag: istBetrag ?? this.istBetrag,
+      herkunft: herkunft ?? this.herkunft,
+      herkunftKennung: herkunftKennung ?? this.herkunftKennung,
+      herkunftBetrag: herkunftBetrag ?? this.herkunftBetrag,
+      herkunftFaelligAm: herkunftFaelligAm ?? this.herkunftFaelligAm,
     );
   }
 
@@ -6061,6 +6376,22 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
     if (istBetrag.present) {
       map['ist_betrag'] = Variable<double>(istBetrag.value);
     }
+    if (herkunft.present) {
+      map['herkunft'] = Variable<String>(herkunft.value);
+    }
+    if (herkunftKennung.present) {
+      map['herkunft_kennung'] = Variable<String>(herkunftKennung.value);
+    }
+    if (herkunftBetrag.present) {
+      map['herkunft_betrag'] = Variable<double>(herkunftBetrag.value);
+    }
+    if (herkunftFaelligAm.present) {
+      map['herkunft_faellig_am'] = Variable<String>(
+        $AbrechnungenTable.$converterherkunftFaelligAmn.toSql(
+          herkunftFaelligAm.value,
+        ),
+      );
+    }
     return map;
   }
 
@@ -6074,7 +6405,11 @@ class AbrechnungenCompanion extends UpdateCompanion<AbrechnungZeile> {
           ..write('quelle: $quelle, ')
           ..write('beruecksichtigen: $beruecksichtigen, ')
           ..write('bezahltAm: $bezahltAm, ')
-          ..write('istBetrag: $istBetrag')
+          ..write('istBetrag: $istBetrag, ')
+          ..write('herkunft: $herkunft, ')
+          ..write('herkunftKennung: $herkunftKennung, ')
+          ..write('herkunftBetrag: $herkunftBetrag, ')
+          ..write('herkunftFaelligAm: $herkunftFaelligAm')
           ..write(')'))
         .toString();
   }
@@ -8257,6 +8592,263 @@ class $ZaehlerTable extends Zaehler
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _objektIdMeta = const VerificationMeta(
+    'objektId',
+  );
+  @override
+  late final GeneratedColumn<int> objektId = GeneratedColumn<int>(
+    'objekt_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  abgeschlossenAm = GeneratedColumn<String>(
+    'abgeschlossen_am',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<DateTime?>($ZaehlerTable.$converterabgeschlossenAmn);
+  static const VerificationMeta _ableseintervallTageMeta =
+      const VerificationMeta('ableseintervallTage');
+  @override
+  late final GeneratedColumn<int> ableseintervallTage = GeneratedColumn<int>(
+    'ableseintervall_tage',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _mitQuoteMeta = const VerificationMeta(
+    'mitQuote',
+  );
+  @override
+  late final GeneratedColumn<bool> mitQuote = GeneratedColumn<bool>(
+    'mit_quote',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("mit_quote" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _verbrauchsprofilMeta = const VerificationMeta(
+    'verbrauchsprofil',
+  );
+  @override
+  late final GeneratedColumn<String> verbrauchsprofil = GeneratedColumn<String>(
+    'verbrauchsprofil',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _anteilGleichmaessigMeta =
+      const VerificationMeta('anteilGleichmaessig');
+  @override
+  late final GeneratedColumn<double> anteilGleichmaessig =
+      GeneratedColumn<double>(
+        'anteil_gleichmaessig',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _vertragIdMeta = const VerificationMeta(
+    'vertragId',
+  );
+  @override
+  late final GeneratedColumn<int> vertragId = GeneratedColumn<int>(
+    'vertrag_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _ausgabeIdMeta = const VerificationMeta(
+    'ausgabeId',
+  );
+  @override
+  late final GeneratedColumn<int> ausgabeId = GeneratedColumn<int>(
+    'ausgabe_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _vertragsartMeta = const VerificationMeta(
+    'vertragsart',
+  );
+  @override
+  late final GeneratedColumn<String> vertragsart = GeneratedColumn<String>(
+    'vertragsart',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _co2WeitereGeraeteMeta = const VerificationMeta(
+    'co2WeitereGeraete',
+  );
+  @override
+  late final GeneratedColumn<bool> co2WeitereGeraete = GeneratedColumn<bool>(
+    'co2_weitere_geraete',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("co2_weitere_geraete" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _co2GewerblichMeta = const VerificationMeta(
+    'co2Gewerblich',
+  );
+  @override
+  late final GeneratedColumn<bool> co2Gewerblich = GeneratedColumn<bool>(
+    'co2_gewerblich',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("co2_gewerblich" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _einnahmeIdMeta = const VerificationMeta(
+    'einnahmeId',
+  );
+  @override
+  late final GeneratedColumn<int> einnahmeId = GeneratedColumn<int>(
+    'einnahme_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _richtungMeta = const VerificationMeta(
+    'richtung',
+  );
+  @override
+  late final GeneratedColumn<String> richtung = GeneratedColumn<String>(
+    'richtung',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _anzahlZaehlwerkeMeta = const VerificationMeta(
+    'anzahlZaehlwerke',
+  );
+  @override
+  late final GeneratedColumn<int> anzahlZaehlwerke = GeneratedColumn<int>(
+    'anzahl_zaehlwerke',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zaehlwerkNameMeta = const VerificationMeta(
+    'zaehlwerkName',
+  );
+  @override
+  late final GeneratedColumn<String> zaehlwerkName = GeneratedColumn<String>(
+    'zaehlwerk_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zaehlwerk2NameMeta = const VerificationMeta(
+    'zaehlwerk2Name',
+  );
+  @override
+  late final GeneratedColumn<String> zaehlwerk2Name = GeneratedColumn<String>(
+    'zaehlwerk2_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zaehlwerk3NameMeta = const VerificationMeta(
+    'zaehlwerk3Name',
+  );
+  @override
+  late final GeneratedColumn<String> zaehlwerk3Name = GeneratedColumn<String>(
+    'zaehlwerk3_name',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _standBeiBeginn2Meta = const VerificationMeta(
+    'standBeiBeginn2',
+  );
+  @override
+  late final GeneratedColumn<double> standBeiBeginn2 = GeneratedColumn<double>(
+    'stand_bei_beginn2',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _standBeiBeginn3Meta = const VerificationMeta(
+    'standBeiBeginn3',
+  );
+  @override
+  late final GeneratedColumn<double> standBeiBeginn3 = GeneratedColumn<double>(
+    'stand_bei_beginn3',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _hauptzaehlerIdMeta = const VerificationMeta(
+    'hauptzaehlerId',
+  );
+  @override
+  late final GeneratedColumn<int> hauptzaehlerId = GeneratedColumn<int>(
+    'hauptzaehler_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _unterzaehlerArtMeta = const VerificationMeta(
+    'unterzaehlerArt',
+  );
+  @override
+  late final GeneratedColumn<String> unterzaehlerArt = GeneratedColumn<String>(
+    'unterzaehler_art',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _eichjahrMeta = const VerificationMeta(
+    'eichjahr',
+  );
+  @override
+  late final GeneratedColumn<int> eichjahr = GeneratedColumn<int>(
+    'eichjahr',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> eichungBis =
+      GeneratedColumn<String>(
+        'eichung_bis',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($ZaehlerTable.$convertereichungBisn);
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -8270,6 +8862,29 @@ class $ZaehlerTable extends Zaehler
     abrechnungsbeginn,
     standBeiBeginn,
     meldebestand,
+    objektId,
+    abgeschlossenAm,
+    ableseintervallTage,
+    mitQuote,
+    verbrauchsprofil,
+    anteilGleichmaessig,
+    vertragId,
+    ausgabeId,
+    vertragsart,
+    co2WeitereGeraete,
+    co2Gewerblich,
+    einnahmeId,
+    richtung,
+    anzahlZaehlwerke,
+    zaehlwerkName,
+    zaehlwerk2Name,
+    zaehlwerk3Name,
+    standBeiBeginn2,
+    standBeiBeginn3,
+    hauptzaehlerId,
+    unterzaehlerArt,
+    eichjahr,
+    eichungBis,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -8359,6 +8974,174 @@ class $ZaehlerTable extends Zaehler
         ),
       );
     }
+    if (data.containsKey('objekt_id')) {
+      context.handle(
+        _objektIdMeta,
+        objektId.isAcceptableOrUnknown(data['objekt_id']!, _objektIdMeta),
+      );
+    }
+    if (data.containsKey('ableseintervall_tage')) {
+      context.handle(
+        _ableseintervallTageMeta,
+        ableseintervallTage.isAcceptableOrUnknown(
+          data['ableseintervall_tage']!,
+          _ableseintervallTageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('mit_quote')) {
+      context.handle(
+        _mitQuoteMeta,
+        mitQuote.isAcceptableOrUnknown(data['mit_quote']!, _mitQuoteMeta),
+      );
+    }
+    if (data.containsKey('verbrauchsprofil')) {
+      context.handle(
+        _verbrauchsprofilMeta,
+        verbrauchsprofil.isAcceptableOrUnknown(
+          data['verbrauchsprofil']!,
+          _verbrauchsprofilMeta,
+        ),
+      );
+    }
+    if (data.containsKey('anteil_gleichmaessig')) {
+      context.handle(
+        _anteilGleichmaessigMeta,
+        anteilGleichmaessig.isAcceptableOrUnknown(
+          data['anteil_gleichmaessig']!,
+          _anteilGleichmaessigMeta,
+        ),
+      );
+    }
+    if (data.containsKey('vertrag_id')) {
+      context.handle(
+        _vertragIdMeta,
+        vertragId.isAcceptableOrUnknown(data['vertrag_id']!, _vertragIdMeta),
+      );
+    }
+    if (data.containsKey('ausgabe_id')) {
+      context.handle(
+        _ausgabeIdMeta,
+        ausgabeId.isAcceptableOrUnknown(data['ausgabe_id']!, _ausgabeIdMeta),
+      );
+    }
+    if (data.containsKey('vertragsart')) {
+      context.handle(
+        _vertragsartMeta,
+        vertragsart.isAcceptableOrUnknown(
+          data['vertragsart']!,
+          _vertragsartMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_weitere_geraete')) {
+      context.handle(
+        _co2WeitereGeraeteMeta,
+        co2WeitereGeraete.isAcceptableOrUnknown(
+          data['co2_weitere_geraete']!,
+          _co2WeitereGeraeteMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_gewerblich')) {
+      context.handle(
+        _co2GewerblichMeta,
+        co2Gewerblich.isAcceptableOrUnknown(
+          data['co2_gewerblich']!,
+          _co2GewerblichMeta,
+        ),
+      );
+    }
+    if (data.containsKey('einnahme_id')) {
+      context.handle(
+        _einnahmeIdMeta,
+        einnahmeId.isAcceptableOrUnknown(data['einnahme_id']!, _einnahmeIdMeta),
+      );
+    }
+    if (data.containsKey('richtung')) {
+      context.handle(
+        _richtungMeta,
+        richtung.isAcceptableOrUnknown(data['richtung']!, _richtungMeta),
+      );
+    }
+    if (data.containsKey('anzahl_zaehlwerke')) {
+      context.handle(
+        _anzahlZaehlwerkeMeta,
+        anzahlZaehlwerke.isAcceptableOrUnknown(
+          data['anzahl_zaehlwerke']!,
+          _anzahlZaehlwerkeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('zaehlwerk_name')) {
+      context.handle(
+        _zaehlwerkNameMeta,
+        zaehlwerkName.isAcceptableOrUnknown(
+          data['zaehlwerk_name']!,
+          _zaehlwerkNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('zaehlwerk2_name')) {
+      context.handle(
+        _zaehlwerk2NameMeta,
+        zaehlwerk2Name.isAcceptableOrUnknown(
+          data['zaehlwerk2_name']!,
+          _zaehlwerk2NameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('zaehlwerk3_name')) {
+      context.handle(
+        _zaehlwerk3NameMeta,
+        zaehlwerk3Name.isAcceptableOrUnknown(
+          data['zaehlwerk3_name']!,
+          _zaehlwerk3NameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('stand_bei_beginn2')) {
+      context.handle(
+        _standBeiBeginn2Meta,
+        standBeiBeginn2.isAcceptableOrUnknown(
+          data['stand_bei_beginn2']!,
+          _standBeiBeginn2Meta,
+        ),
+      );
+    }
+    if (data.containsKey('stand_bei_beginn3')) {
+      context.handle(
+        _standBeiBeginn3Meta,
+        standBeiBeginn3.isAcceptableOrUnknown(
+          data['stand_bei_beginn3']!,
+          _standBeiBeginn3Meta,
+        ),
+      );
+    }
+    if (data.containsKey('hauptzaehler_id')) {
+      context.handle(
+        _hauptzaehlerIdMeta,
+        hauptzaehlerId.isAcceptableOrUnknown(
+          data['hauptzaehler_id']!,
+          _hauptzaehlerIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('unterzaehler_art')) {
+      context.handle(
+        _unterzaehlerArtMeta,
+        unterzaehlerArt.isAcceptableOrUnknown(
+          data['unterzaehler_art']!,
+          _unterzaehlerArtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('eichjahr')) {
+      context.handle(
+        _eichjahrMeta,
+        eichjahr.isAcceptableOrUnknown(data['eichjahr']!, _eichjahrMeta),
+      );
+    }
     return context;
   }
 
@@ -8414,6 +9197,102 @@ class $ZaehlerTable extends Zaehler
         DriftSqlType.double,
         data['${effectivePrefix}meldebestand'],
       ),
+      objektId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}objekt_id'],
+      ),
+      abgeschlossenAm: $ZaehlerTable.$converterabgeschlossenAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}abgeschlossen_am'],
+        ),
+      ),
+      ableseintervallTage: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ableseintervall_tage'],
+      ),
+      mitQuote: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}mit_quote'],
+      ),
+      verbrauchsprofil: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}verbrauchsprofil'],
+      ),
+      anteilGleichmaessig: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}anteil_gleichmaessig'],
+      ),
+      vertragId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}vertrag_id'],
+      ),
+      ausgabeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ausgabe_id'],
+      ),
+      vertragsart: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}vertragsart'],
+      ),
+      co2WeitereGeraete: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}co2_weitere_geraete'],
+      ),
+      co2Gewerblich: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}co2_gewerblich'],
+      ),
+      einnahmeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}einnahme_id'],
+      ),
+      richtung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}richtung'],
+      ),
+      anzahlZaehlwerke: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}anzahl_zaehlwerke'],
+      ),
+      zaehlwerkName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}zaehlwerk_name'],
+      ),
+      zaehlwerk2Name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}zaehlwerk2_name'],
+      ),
+      zaehlwerk3Name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}zaehlwerk3_name'],
+      ),
+      standBeiBeginn2: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}stand_bei_beginn2'],
+      ),
+      standBeiBeginn3: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}stand_bei_beginn3'],
+      ),
+      hauptzaehlerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}hauptzaehler_id'],
+      ),
+      unterzaehlerArt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}unterzaehler_art'],
+      ),
+      eichjahr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}eichjahr'],
+      ),
+      eichungBis: $ZaehlerTable.$convertereichungBisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}eichung_bis'],
+        ),
+      ),
     );
   }
 
@@ -8426,6 +9305,14 @@ class $ZaehlerTable extends Zaehler
       const DatumConverter();
   static TypeConverter<DateTime?, String?> $converterabrechnungsbeginnn =
       NullAwareTypeConverter.wrap($converterabrechnungsbeginn);
+  static TypeConverter<DateTime, String> $converterabgeschlossenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterabgeschlossenAmn =
+      NullAwareTypeConverter.wrap($converterabgeschlossenAm);
+  static TypeConverter<DateTime, String> $convertereichungBis =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertereichungBisn =
+      NullAwareTypeConverter.wrap($convertereichungBis);
 }
 
 class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
@@ -8452,6 +9339,74 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
 
   /// Vorrat: Bestand, unter dem nachbestellt werden soll.
   final double? meldebestand;
+
+  /// Wohnung in [Objekte]. `NULL` ist ein Fehler, den „Daten prüfen“ meldet.
+  final int? objektId;
+
+  /// Letzter Tag des Zählers; `NULL` heißt „läuft“.
+  final DateTime? abgeschlossenAm;
+
+  /// Tage zwischen zwei Ablesungen, 0 heißt „nie erinnern“; `NULL` heißt
+  /// „wie in den Einstellungen“.
+  final int? ableseintervallTage;
+
+  /// Ob der Anteil des Haushalts am Eigentum gilt. `NULL` heißt hier „nein“,
+  /// der Zähler zählt voll – an der Abrechnung der Nebenkosten heißt es „ja“
+  /// (siehe [Nebenkosteneckdaten.mitQuote]).
+  final bool? mitQuote;
+
+  /// „heizung“; `NULL` heißt „gleichmäßig über das Jahr“.
+  final String? verbrauchsprofil;
+
+  /// Bei „heizung“: gleichmäßig verbrauchter Teil, 0 bis 1; `NULL` heißt 0.
+  final double? anteilGleichmaessig;
+
+  /// Verbundener Vertrag oder verbundene Ausgabe; `NULL` heißt „nicht
+  /// verbunden“. Von diesen beiden und [einnahmeId] ist höchstens eines
+  /// gesetzt.
+  final int? vertragId;
+  final int? ausgabeId;
+
+  /// „grundversorgung“ oder „sondervertrag“; `NULL` heißt „nicht angegeben“.
+  final String? vertragsart;
+
+  /// Weitere Geräte am selben Anschluss; `NULL` heißt „nein“.
+  final bool? co2WeitereGeraete;
+
+  /// Auch gewerblich genutzt; `NULL` heißt „nein“.
+  final bool? co2Gewerblich;
+
+  /// Verbundene Einnahme, nur bei „einspeisung“; `NULL` heißt „nicht
+  /// verbunden“.
+  final int? einnahmeId;
+
+  /// „einspeisung“; `NULL` heißt „Bezug“.
+  final String? richtung;
+
+  /// 2 oder 3; `NULL` heißt „ein Zählwerk“.
+  final int? anzahlZaehlwerke;
+
+  /// Namen der Zählwerke; `NULL` heißt „Tag“, „Nacht“ und „Stufe 3“.
+  final String? zaehlwerkName;
+  final String? zaehlwerk2Name;
+  final String? zaehlwerk3Name;
+
+  /// Stand des zweiten und dritten Zählwerks bei Beginn; `NULL` heißt „nicht
+  /// bekannt“.
+  final double? standBeiBeginn2;
+  final double? standBeiBeginn3;
+
+  /// Zähler, hinter dem dieser hängt; `NULL` heißt „eigenständig“.
+  final int? hauptzaehlerId;
+
+  /// „abzug“; `NULL` heißt „nur zeigen“.
+  final String? unterzaehlerArt;
+
+  /// Jahr der Eichung; `NULL` heißt „nicht eingetragen“.
+  final int? eichjahr;
+
+  /// Letzter Tag der Eichung; `NULL` heißt „nicht eingetragen“.
+  final DateTime? eichungBis;
   const ZaehlerZeile({
     required this.id,
     required this.name,
@@ -8464,6 +9419,29 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     this.abrechnungsbeginn,
     this.standBeiBeginn,
     this.meldebestand,
+    this.objektId,
+    this.abgeschlossenAm,
+    this.ableseintervallTage,
+    this.mitQuote,
+    this.verbrauchsprofil,
+    this.anteilGleichmaessig,
+    this.vertragId,
+    this.ausgabeId,
+    this.vertragsart,
+    this.co2WeitereGeraete,
+    this.co2Gewerblich,
+    this.einnahmeId,
+    this.richtung,
+    this.anzahlZaehlwerke,
+    this.zaehlwerkName,
+    this.zaehlwerk2Name,
+    this.zaehlwerk3Name,
+    this.standBeiBeginn2,
+    this.standBeiBeginn3,
+    this.hauptzaehlerId,
+    this.unterzaehlerArt,
+    this.eichjahr,
+    this.eichungBis,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -8487,6 +9465,79 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     if (!nullToAbsent || meldebestand != null) {
       map['meldebestand'] = Variable<double>(meldebestand);
     }
+    if (!nullToAbsent || objektId != null) {
+      map['objekt_id'] = Variable<int>(objektId);
+    }
+    if (!nullToAbsent || abgeschlossenAm != null) {
+      map['abgeschlossen_am'] = Variable<String>(
+        $ZaehlerTable.$converterabgeschlossenAmn.toSql(abgeschlossenAm),
+      );
+    }
+    if (!nullToAbsent || ableseintervallTage != null) {
+      map['ableseintervall_tage'] = Variable<int>(ableseintervallTage);
+    }
+    if (!nullToAbsent || mitQuote != null) {
+      map['mit_quote'] = Variable<bool>(mitQuote);
+    }
+    if (!nullToAbsent || verbrauchsprofil != null) {
+      map['verbrauchsprofil'] = Variable<String>(verbrauchsprofil);
+    }
+    if (!nullToAbsent || anteilGleichmaessig != null) {
+      map['anteil_gleichmaessig'] = Variable<double>(anteilGleichmaessig);
+    }
+    if (!nullToAbsent || vertragId != null) {
+      map['vertrag_id'] = Variable<int>(vertragId);
+    }
+    if (!nullToAbsent || ausgabeId != null) {
+      map['ausgabe_id'] = Variable<int>(ausgabeId);
+    }
+    if (!nullToAbsent || vertragsart != null) {
+      map['vertragsart'] = Variable<String>(vertragsart);
+    }
+    if (!nullToAbsent || co2WeitereGeraete != null) {
+      map['co2_weitere_geraete'] = Variable<bool>(co2WeitereGeraete);
+    }
+    if (!nullToAbsent || co2Gewerblich != null) {
+      map['co2_gewerblich'] = Variable<bool>(co2Gewerblich);
+    }
+    if (!nullToAbsent || einnahmeId != null) {
+      map['einnahme_id'] = Variable<int>(einnahmeId);
+    }
+    if (!nullToAbsent || richtung != null) {
+      map['richtung'] = Variable<String>(richtung);
+    }
+    if (!nullToAbsent || anzahlZaehlwerke != null) {
+      map['anzahl_zaehlwerke'] = Variable<int>(anzahlZaehlwerke);
+    }
+    if (!nullToAbsent || zaehlwerkName != null) {
+      map['zaehlwerk_name'] = Variable<String>(zaehlwerkName);
+    }
+    if (!nullToAbsent || zaehlwerk2Name != null) {
+      map['zaehlwerk2_name'] = Variable<String>(zaehlwerk2Name);
+    }
+    if (!nullToAbsent || zaehlwerk3Name != null) {
+      map['zaehlwerk3_name'] = Variable<String>(zaehlwerk3Name);
+    }
+    if (!nullToAbsent || standBeiBeginn2 != null) {
+      map['stand_bei_beginn2'] = Variable<double>(standBeiBeginn2);
+    }
+    if (!nullToAbsent || standBeiBeginn3 != null) {
+      map['stand_bei_beginn3'] = Variable<double>(standBeiBeginn3);
+    }
+    if (!nullToAbsent || hauptzaehlerId != null) {
+      map['hauptzaehler_id'] = Variable<int>(hauptzaehlerId);
+    }
+    if (!nullToAbsent || unterzaehlerArt != null) {
+      map['unterzaehler_art'] = Variable<String>(unterzaehlerArt);
+    }
+    if (!nullToAbsent || eichjahr != null) {
+      map['eichjahr'] = Variable<int>(eichjahr);
+    }
+    if (!nullToAbsent || eichungBis != null) {
+      map['eichung_bis'] = Variable<String>(
+        $ZaehlerTable.$convertereichungBisn.toSql(eichungBis),
+      );
+    }
     return map;
   }
 
@@ -8509,6 +9560,75 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       meldebestand: meldebestand == null && nullToAbsent
           ? const Value.absent()
           : Value(meldebestand),
+      objektId: objektId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(objektId),
+      abgeschlossenAm: abgeschlossenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abgeschlossenAm),
+      ableseintervallTage: ableseintervallTage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ableseintervallTage),
+      mitQuote: mitQuote == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mitQuote),
+      verbrauchsprofil: verbrauchsprofil == null && nullToAbsent
+          ? const Value.absent()
+          : Value(verbrauchsprofil),
+      anteilGleichmaessig: anteilGleichmaessig == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anteilGleichmaessig),
+      vertragId: vertragId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vertragId),
+      ausgabeId: ausgabeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ausgabeId),
+      vertragsart: vertragsart == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vertragsart),
+      co2WeitereGeraete: co2WeitereGeraete == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2WeitereGeraete),
+      co2Gewerblich: co2Gewerblich == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2Gewerblich),
+      einnahmeId: einnahmeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(einnahmeId),
+      richtung: richtung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(richtung),
+      anzahlZaehlwerke: anzahlZaehlwerke == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anzahlZaehlwerke),
+      zaehlwerkName: zaehlwerkName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zaehlwerkName),
+      zaehlwerk2Name: zaehlwerk2Name == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zaehlwerk2Name),
+      zaehlwerk3Name: zaehlwerk3Name == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zaehlwerk3Name),
+      standBeiBeginn2: standBeiBeginn2 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(standBeiBeginn2),
+      standBeiBeginn3: standBeiBeginn3 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(standBeiBeginn3),
+      hauptzaehlerId: hauptzaehlerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(hauptzaehlerId),
+      unterzaehlerArt: unterzaehlerArt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(unterzaehlerArt),
+      eichjahr: eichjahr == null && nullToAbsent
+          ? const Value.absent()
+          : Value(eichjahr),
+      eichungBis: eichungBis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(eichungBis),
     );
   }
 
@@ -8533,6 +9653,33 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       ),
       standBeiBeginn: serializer.fromJson<double?>(json['standBeiBeginn']),
       meldebestand: serializer.fromJson<double?>(json['meldebestand']),
+      objektId: serializer.fromJson<int?>(json['objektId']),
+      abgeschlossenAm: serializer.fromJson<DateTime?>(json['abgeschlossenAm']),
+      ableseintervallTage: serializer.fromJson<int?>(
+        json['ableseintervallTage'],
+      ),
+      mitQuote: serializer.fromJson<bool?>(json['mitQuote']),
+      verbrauchsprofil: serializer.fromJson<String?>(json['verbrauchsprofil']),
+      anteilGleichmaessig: serializer.fromJson<double?>(
+        json['anteilGleichmaessig'],
+      ),
+      vertragId: serializer.fromJson<int?>(json['vertragId']),
+      ausgabeId: serializer.fromJson<int?>(json['ausgabeId']),
+      vertragsart: serializer.fromJson<String?>(json['vertragsart']),
+      co2WeitereGeraete: serializer.fromJson<bool?>(json['co2WeitereGeraete']),
+      co2Gewerblich: serializer.fromJson<bool?>(json['co2Gewerblich']),
+      einnahmeId: serializer.fromJson<int?>(json['einnahmeId']),
+      richtung: serializer.fromJson<String?>(json['richtung']),
+      anzahlZaehlwerke: serializer.fromJson<int?>(json['anzahlZaehlwerke']),
+      zaehlwerkName: serializer.fromJson<String?>(json['zaehlwerkName']),
+      zaehlwerk2Name: serializer.fromJson<String?>(json['zaehlwerk2Name']),
+      zaehlwerk3Name: serializer.fromJson<String?>(json['zaehlwerk3Name']),
+      standBeiBeginn2: serializer.fromJson<double?>(json['standBeiBeginn2']),
+      standBeiBeginn3: serializer.fromJson<double?>(json['standBeiBeginn3']),
+      hauptzaehlerId: serializer.fromJson<int?>(json['hauptzaehlerId']),
+      unterzaehlerArt: serializer.fromJson<String?>(json['unterzaehlerArt']),
+      eichjahr: serializer.fromJson<int?>(json['eichjahr']),
+      eichungBis: serializer.fromJson<DateTime?>(json['eichungBis']),
     );
   }
   @override
@@ -8550,6 +9697,29 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       'abrechnungsbeginn': serializer.toJson<DateTime?>(abrechnungsbeginn),
       'standBeiBeginn': serializer.toJson<double?>(standBeiBeginn),
       'meldebestand': serializer.toJson<double?>(meldebestand),
+      'objektId': serializer.toJson<int?>(objektId),
+      'abgeschlossenAm': serializer.toJson<DateTime?>(abgeschlossenAm),
+      'ableseintervallTage': serializer.toJson<int?>(ableseintervallTage),
+      'mitQuote': serializer.toJson<bool?>(mitQuote),
+      'verbrauchsprofil': serializer.toJson<String?>(verbrauchsprofil),
+      'anteilGleichmaessig': serializer.toJson<double?>(anteilGleichmaessig),
+      'vertragId': serializer.toJson<int?>(vertragId),
+      'ausgabeId': serializer.toJson<int?>(ausgabeId),
+      'vertragsart': serializer.toJson<String?>(vertragsart),
+      'co2WeitereGeraete': serializer.toJson<bool?>(co2WeitereGeraete),
+      'co2Gewerblich': serializer.toJson<bool?>(co2Gewerblich),
+      'einnahmeId': serializer.toJson<int?>(einnahmeId),
+      'richtung': serializer.toJson<String?>(richtung),
+      'anzahlZaehlwerke': serializer.toJson<int?>(anzahlZaehlwerke),
+      'zaehlwerkName': serializer.toJson<String?>(zaehlwerkName),
+      'zaehlwerk2Name': serializer.toJson<String?>(zaehlwerk2Name),
+      'zaehlwerk3Name': serializer.toJson<String?>(zaehlwerk3Name),
+      'standBeiBeginn2': serializer.toJson<double?>(standBeiBeginn2),
+      'standBeiBeginn3': serializer.toJson<double?>(standBeiBeginn3),
+      'hauptzaehlerId': serializer.toJson<int?>(hauptzaehlerId),
+      'unterzaehlerArt': serializer.toJson<String?>(unterzaehlerArt),
+      'eichjahr': serializer.toJson<int?>(eichjahr),
+      'eichungBis': serializer.toJson<DateTime?>(eichungBis),
     };
   }
 
@@ -8565,6 +9735,29 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     Value<DateTime?> abrechnungsbeginn = const Value.absent(),
     Value<double?> standBeiBeginn = const Value.absent(),
     Value<double?> meldebestand = const Value.absent(),
+    Value<int?> objektId = const Value.absent(),
+    Value<DateTime?> abgeschlossenAm = const Value.absent(),
+    Value<int?> ableseintervallTage = const Value.absent(),
+    Value<bool?> mitQuote = const Value.absent(),
+    Value<String?> verbrauchsprofil = const Value.absent(),
+    Value<double?> anteilGleichmaessig = const Value.absent(),
+    Value<int?> vertragId = const Value.absent(),
+    Value<int?> ausgabeId = const Value.absent(),
+    Value<String?> vertragsart = const Value.absent(),
+    Value<bool?> co2WeitereGeraete = const Value.absent(),
+    Value<bool?> co2Gewerblich = const Value.absent(),
+    Value<int?> einnahmeId = const Value.absent(),
+    Value<String?> richtung = const Value.absent(),
+    Value<int?> anzahlZaehlwerke = const Value.absent(),
+    Value<String?> zaehlwerkName = const Value.absent(),
+    Value<String?> zaehlwerk2Name = const Value.absent(),
+    Value<String?> zaehlwerk3Name = const Value.absent(),
+    Value<double?> standBeiBeginn2 = const Value.absent(),
+    Value<double?> standBeiBeginn3 = const Value.absent(),
+    Value<int?> hauptzaehlerId = const Value.absent(),
+    Value<String?> unterzaehlerArt = const Value.absent(),
+    Value<int?> eichjahr = const Value.absent(),
+    Value<DateTime?> eichungBis = const Value.absent(),
   }) => ZaehlerZeile(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -8581,6 +9774,57 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
         ? standBeiBeginn.value
         : this.standBeiBeginn,
     meldebestand: meldebestand.present ? meldebestand.value : this.meldebestand,
+    objektId: objektId.present ? objektId.value : this.objektId,
+    abgeschlossenAm: abgeschlossenAm.present
+        ? abgeschlossenAm.value
+        : this.abgeschlossenAm,
+    ableseintervallTage: ableseintervallTage.present
+        ? ableseintervallTage.value
+        : this.ableseintervallTage,
+    mitQuote: mitQuote.present ? mitQuote.value : this.mitQuote,
+    verbrauchsprofil: verbrauchsprofil.present
+        ? verbrauchsprofil.value
+        : this.verbrauchsprofil,
+    anteilGleichmaessig: anteilGleichmaessig.present
+        ? anteilGleichmaessig.value
+        : this.anteilGleichmaessig,
+    vertragId: vertragId.present ? vertragId.value : this.vertragId,
+    ausgabeId: ausgabeId.present ? ausgabeId.value : this.ausgabeId,
+    vertragsart: vertragsart.present ? vertragsart.value : this.vertragsart,
+    co2WeitereGeraete: co2WeitereGeraete.present
+        ? co2WeitereGeraete.value
+        : this.co2WeitereGeraete,
+    co2Gewerblich: co2Gewerblich.present
+        ? co2Gewerblich.value
+        : this.co2Gewerblich,
+    einnahmeId: einnahmeId.present ? einnahmeId.value : this.einnahmeId,
+    richtung: richtung.present ? richtung.value : this.richtung,
+    anzahlZaehlwerke: anzahlZaehlwerke.present
+        ? anzahlZaehlwerke.value
+        : this.anzahlZaehlwerke,
+    zaehlwerkName: zaehlwerkName.present
+        ? zaehlwerkName.value
+        : this.zaehlwerkName,
+    zaehlwerk2Name: zaehlwerk2Name.present
+        ? zaehlwerk2Name.value
+        : this.zaehlwerk2Name,
+    zaehlwerk3Name: zaehlwerk3Name.present
+        ? zaehlwerk3Name.value
+        : this.zaehlwerk3Name,
+    standBeiBeginn2: standBeiBeginn2.present
+        ? standBeiBeginn2.value
+        : this.standBeiBeginn2,
+    standBeiBeginn3: standBeiBeginn3.present
+        ? standBeiBeginn3.value
+        : this.standBeiBeginn3,
+    hauptzaehlerId: hauptzaehlerId.present
+        ? hauptzaehlerId.value
+        : this.hauptzaehlerId,
+    unterzaehlerArt: unterzaehlerArt.present
+        ? unterzaehlerArt.value
+        : this.unterzaehlerArt,
+    eichjahr: eichjahr.present ? eichjahr.value : this.eichjahr,
+    eichungBis: eichungBis.present ? eichungBis.value : this.eichungBis,
   );
   ZaehlerZeile copyWithCompanion(ZaehlerCompanion data) {
     return ZaehlerZeile(
@@ -8607,6 +9851,63 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
       meldebestand: data.meldebestand.present
           ? data.meldebestand.value
           : this.meldebestand,
+      objektId: data.objektId.present ? data.objektId.value : this.objektId,
+      abgeschlossenAm: data.abgeschlossenAm.present
+          ? data.abgeschlossenAm.value
+          : this.abgeschlossenAm,
+      ableseintervallTage: data.ableseintervallTage.present
+          ? data.ableseintervallTage.value
+          : this.ableseintervallTage,
+      mitQuote: data.mitQuote.present ? data.mitQuote.value : this.mitQuote,
+      verbrauchsprofil: data.verbrauchsprofil.present
+          ? data.verbrauchsprofil.value
+          : this.verbrauchsprofil,
+      anteilGleichmaessig: data.anteilGleichmaessig.present
+          ? data.anteilGleichmaessig.value
+          : this.anteilGleichmaessig,
+      vertragId: data.vertragId.present ? data.vertragId.value : this.vertragId,
+      ausgabeId: data.ausgabeId.present ? data.ausgabeId.value : this.ausgabeId,
+      vertragsart: data.vertragsart.present
+          ? data.vertragsart.value
+          : this.vertragsart,
+      co2WeitereGeraete: data.co2WeitereGeraete.present
+          ? data.co2WeitereGeraete.value
+          : this.co2WeitereGeraete,
+      co2Gewerblich: data.co2Gewerblich.present
+          ? data.co2Gewerblich.value
+          : this.co2Gewerblich,
+      einnahmeId: data.einnahmeId.present
+          ? data.einnahmeId.value
+          : this.einnahmeId,
+      richtung: data.richtung.present ? data.richtung.value : this.richtung,
+      anzahlZaehlwerke: data.anzahlZaehlwerke.present
+          ? data.anzahlZaehlwerke.value
+          : this.anzahlZaehlwerke,
+      zaehlwerkName: data.zaehlwerkName.present
+          ? data.zaehlwerkName.value
+          : this.zaehlwerkName,
+      zaehlwerk2Name: data.zaehlwerk2Name.present
+          ? data.zaehlwerk2Name.value
+          : this.zaehlwerk2Name,
+      zaehlwerk3Name: data.zaehlwerk3Name.present
+          ? data.zaehlwerk3Name.value
+          : this.zaehlwerk3Name,
+      standBeiBeginn2: data.standBeiBeginn2.present
+          ? data.standBeiBeginn2.value
+          : this.standBeiBeginn2,
+      standBeiBeginn3: data.standBeiBeginn3.present
+          ? data.standBeiBeginn3.value
+          : this.standBeiBeginn3,
+      hauptzaehlerId: data.hauptzaehlerId.present
+          ? data.hauptzaehlerId.value
+          : this.hauptzaehlerId,
+      unterzaehlerArt: data.unterzaehlerArt.present
+          ? data.unterzaehlerArt.value
+          : this.unterzaehlerArt,
+      eichjahr: data.eichjahr.present ? data.eichjahr.value : this.eichjahr,
+      eichungBis: data.eichungBis.present
+          ? data.eichungBis.value
+          : this.eichungBis,
     );
   }
 
@@ -8623,13 +9924,36 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
           ..write('preisInCent: $preisInCent, ')
           ..write('abrechnungsbeginn: $abrechnungsbeginn, ')
           ..write('standBeiBeginn: $standBeiBeginn, ')
-          ..write('meldebestand: $meldebestand')
+          ..write('meldebestand: $meldebestand, ')
+          ..write('objektId: $objektId, ')
+          ..write('abgeschlossenAm: $abgeschlossenAm, ')
+          ..write('ableseintervallTage: $ableseintervallTage, ')
+          ..write('mitQuote: $mitQuote, ')
+          ..write('verbrauchsprofil: $verbrauchsprofil, ')
+          ..write('anteilGleichmaessig: $anteilGleichmaessig, ')
+          ..write('vertragId: $vertragId, ')
+          ..write('ausgabeId: $ausgabeId, ')
+          ..write('vertragsart: $vertragsart, ')
+          ..write('co2WeitereGeraete: $co2WeitereGeraete, ')
+          ..write('co2Gewerblich: $co2Gewerblich, ')
+          ..write('einnahmeId: $einnahmeId, ')
+          ..write('richtung: $richtung, ')
+          ..write('anzahlZaehlwerke: $anzahlZaehlwerke, ')
+          ..write('zaehlwerkName: $zaehlwerkName, ')
+          ..write('zaehlwerk2Name: $zaehlwerk2Name, ')
+          ..write('zaehlwerk3Name: $zaehlwerk3Name, ')
+          ..write('standBeiBeginn2: $standBeiBeginn2, ')
+          ..write('standBeiBeginn3: $standBeiBeginn3, ')
+          ..write('hauptzaehlerId: $hauptzaehlerId, ')
+          ..write('unterzaehlerArt: $unterzaehlerArt, ')
+          ..write('eichjahr: $eichjahr, ')
+          ..write('eichungBis: $eichungBis')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     name,
     medium,
@@ -8641,7 +9965,30 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
     abrechnungsbeginn,
     standBeiBeginn,
     meldebestand,
-  );
+    objektId,
+    abgeschlossenAm,
+    ableseintervallTage,
+    mitQuote,
+    verbrauchsprofil,
+    anteilGleichmaessig,
+    vertragId,
+    ausgabeId,
+    vertragsart,
+    co2WeitereGeraete,
+    co2Gewerblich,
+    einnahmeId,
+    richtung,
+    anzahlZaehlwerke,
+    zaehlwerkName,
+    zaehlwerk2Name,
+    zaehlwerk3Name,
+    standBeiBeginn2,
+    standBeiBeginn3,
+    hauptzaehlerId,
+    unterzaehlerArt,
+    eichjahr,
+    eichungBis,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -8656,7 +10003,30 @@ class ZaehlerZeile extends DataClass implements Insertable<ZaehlerZeile> {
           other.preisInCent == this.preisInCent &&
           other.abrechnungsbeginn == this.abrechnungsbeginn &&
           other.standBeiBeginn == this.standBeiBeginn &&
-          other.meldebestand == this.meldebestand);
+          other.meldebestand == this.meldebestand &&
+          other.objektId == this.objektId &&
+          other.abgeschlossenAm == this.abgeschlossenAm &&
+          other.ableseintervallTage == this.ableseintervallTage &&
+          other.mitQuote == this.mitQuote &&
+          other.verbrauchsprofil == this.verbrauchsprofil &&
+          other.anteilGleichmaessig == this.anteilGleichmaessig &&
+          other.vertragId == this.vertragId &&
+          other.ausgabeId == this.ausgabeId &&
+          other.vertragsart == this.vertragsart &&
+          other.co2WeitereGeraete == this.co2WeitereGeraete &&
+          other.co2Gewerblich == this.co2Gewerblich &&
+          other.einnahmeId == this.einnahmeId &&
+          other.richtung == this.richtung &&
+          other.anzahlZaehlwerke == this.anzahlZaehlwerke &&
+          other.zaehlwerkName == this.zaehlwerkName &&
+          other.zaehlwerk2Name == this.zaehlwerk2Name &&
+          other.zaehlwerk3Name == this.zaehlwerk3Name &&
+          other.standBeiBeginn2 == this.standBeiBeginn2 &&
+          other.standBeiBeginn3 == this.standBeiBeginn3 &&
+          other.hauptzaehlerId == this.hauptzaehlerId &&
+          other.unterzaehlerArt == this.unterzaehlerArt &&
+          other.eichjahr == this.eichjahr &&
+          other.eichungBis == this.eichungBis);
 }
 
 class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
@@ -8671,6 +10041,29 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
   final Value<DateTime?> abrechnungsbeginn;
   final Value<double?> standBeiBeginn;
   final Value<double?> meldebestand;
+  final Value<int?> objektId;
+  final Value<DateTime?> abgeschlossenAm;
+  final Value<int?> ableseintervallTage;
+  final Value<bool?> mitQuote;
+  final Value<String?> verbrauchsprofil;
+  final Value<double?> anteilGleichmaessig;
+  final Value<int?> vertragId;
+  final Value<int?> ausgabeId;
+  final Value<String?> vertragsart;
+  final Value<bool?> co2WeitereGeraete;
+  final Value<bool?> co2Gewerblich;
+  final Value<int?> einnahmeId;
+  final Value<String?> richtung;
+  final Value<int?> anzahlZaehlwerke;
+  final Value<String?> zaehlwerkName;
+  final Value<String?> zaehlwerk2Name;
+  final Value<String?> zaehlwerk3Name;
+  final Value<double?> standBeiBeginn2;
+  final Value<double?> standBeiBeginn3;
+  final Value<int?> hauptzaehlerId;
+  final Value<String?> unterzaehlerArt;
+  final Value<int?> eichjahr;
+  final Value<DateTime?> eichungBis;
   const ZaehlerCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
@@ -8683,6 +10076,29 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     this.abrechnungsbeginn = const Value.absent(),
     this.standBeiBeginn = const Value.absent(),
     this.meldebestand = const Value.absent(),
+    this.objektId = const Value.absent(),
+    this.abgeschlossenAm = const Value.absent(),
+    this.ableseintervallTage = const Value.absent(),
+    this.mitQuote = const Value.absent(),
+    this.verbrauchsprofil = const Value.absent(),
+    this.anteilGleichmaessig = const Value.absent(),
+    this.vertragId = const Value.absent(),
+    this.ausgabeId = const Value.absent(),
+    this.vertragsart = const Value.absent(),
+    this.co2WeitereGeraete = const Value.absent(),
+    this.co2Gewerblich = const Value.absent(),
+    this.einnahmeId = const Value.absent(),
+    this.richtung = const Value.absent(),
+    this.anzahlZaehlwerke = const Value.absent(),
+    this.zaehlwerkName = const Value.absent(),
+    this.zaehlwerk2Name = const Value.absent(),
+    this.zaehlwerk3Name = const Value.absent(),
+    this.standBeiBeginn2 = const Value.absent(),
+    this.standBeiBeginn3 = const Value.absent(),
+    this.hauptzaehlerId = const Value.absent(),
+    this.unterzaehlerArt = const Value.absent(),
+    this.eichjahr = const Value.absent(),
+    this.eichungBis = const Value.absent(),
   });
   ZaehlerCompanion.insert({
     this.id = const Value.absent(),
@@ -8696,6 +10112,29 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     this.abrechnungsbeginn = const Value.absent(),
     this.standBeiBeginn = const Value.absent(),
     this.meldebestand = const Value.absent(),
+    this.objektId = const Value.absent(),
+    this.abgeschlossenAm = const Value.absent(),
+    this.ableseintervallTage = const Value.absent(),
+    this.mitQuote = const Value.absent(),
+    this.verbrauchsprofil = const Value.absent(),
+    this.anteilGleichmaessig = const Value.absent(),
+    this.vertragId = const Value.absent(),
+    this.ausgabeId = const Value.absent(),
+    this.vertragsart = const Value.absent(),
+    this.co2WeitereGeraete = const Value.absent(),
+    this.co2Gewerblich = const Value.absent(),
+    this.einnahmeId = const Value.absent(),
+    this.richtung = const Value.absent(),
+    this.anzahlZaehlwerke = const Value.absent(),
+    this.zaehlwerkName = const Value.absent(),
+    this.zaehlwerk2Name = const Value.absent(),
+    this.zaehlwerk3Name = const Value.absent(),
+    this.standBeiBeginn2 = const Value.absent(),
+    this.standBeiBeginn3 = const Value.absent(),
+    this.hauptzaehlerId = const Value.absent(),
+    this.unterzaehlerArt = const Value.absent(),
+    this.eichjahr = const Value.absent(),
+    this.eichungBis = const Value.absent(),
   }) : name = Value(name),
        medium = Value(medium);
   static Insertable<ZaehlerZeile> custom({
@@ -8710,6 +10149,29 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     Expression<String>? abrechnungsbeginn,
     Expression<double>? standBeiBeginn,
     Expression<double>? meldebestand,
+    Expression<int>? objektId,
+    Expression<String>? abgeschlossenAm,
+    Expression<int>? ableseintervallTage,
+    Expression<bool>? mitQuote,
+    Expression<String>? verbrauchsprofil,
+    Expression<double>? anteilGleichmaessig,
+    Expression<int>? vertragId,
+    Expression<int>? ausgabeId,
+    Expression<String>? vertragsart,
+    Expression<bool>? co2WeitereGeraete,
+    Expression<bool>? co2Gewerblich,
+    Expression<int>? einnahmeId,
+    Expression<String>? richtung,
+    Expression<int>? anzahlZaehlwerke,
+    Expression<String>? zaehlwerkName,
+    Expression<String>? zaehlwerk2Name,
+    Expression<String>? zaehlwerk3Name,
+    Expression<double>? standBeiBeginn2,
+    Expression<double>? standBeiBeginn3,
+    Expression<int>? hauptzaehlerId,
+    Expression<String>? unterzaehlerArt,
+    Expression<int>? eichjahr,
+    Expression<String>? eichungBis,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -8723,6 +10185,31 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
       if (abrechnungsbeginn != null) 'abrechnungsbeginn': abrechnungsbeginn,
       if (standBeiBeginn != null) 'stand_bei_beginn': standBeiBeginn,
       if (meldebestand != null) 'meldebestand': meldebestand,
+      if (objektId != null) 'objekt_id': objektId,
+      if (abgeschlossenAm != null) 'abgeschlossen_am': abgeschlossenAm,
+      if (ableseintervallTage != null)
+        'ableseintervall_tage': ableseintervallTage,
+      if (mitQuote != null) 'mit_quote': mitQuote,
+      if (verbrauchsprofil != null) 'verbrauchsprofil': verbrauchsprofil,
+      if (anteilGleichmaessig != null)
+        'anteil_gleichmaessig': anteilGleichmaessig,
+      if (vertragId != null) 'vertrag_id': vertragId,
+      if (ausgabeId != null) 'ausgabe_id': ausgabeId,
+      if (vertragsart != null) 'vertragsart': vertragsart,
+      if (co2WeitereGeraete != null) 'co2_weitere_geraete': co2WeitereGeraete,
+      if (co2Gewerblich != null) 'co2_gewerblich': co2Gewerblich,
+      if (einnahmeId != null) 'einnahme_id': einnahmeId,
+      if (richtung != null) 'richtung': richtung,
+      if (anzahlZaehlwerke != null) 'anzahl_zaehlwerke': anzahlZaehlwerke,
+      if (zaehlwerkName != null) 'zaehlwerk_name': zaehlwerkName,
+      if (zaehlwerk2Name != null) 'zaehlwerk2_name': zaehlwerk2Name,
+      if (zaehlwerk3Name != null) 'zaehlwerk3_name': zaehlwerk3Name,
+      if (standBeiBeginn2 != null) 'stand_bei_beginn2': standBeiBeginn2,
+      if (standBeiBeginn3 != null) 'stand_bei_beginn3': standBeiBeginn3,
+      if (hauptzaehlerId != null) 'hauptzaehler_id': hauptzaehlerId,
+      if (unterzaehlerArt != null) 'unterzaehler_art': unterzaehlerArt,
+      if (eichjahr != null) 'eichjahr': eichjahr,
+      if (eichungBis != null) 'eichung_bis': eichungBis,
     });
   }
 
@@ -8738,6 +10225,29 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     Value<DateTime?>? abrechnungsbeginn,
     Value<double?>? standBeiBeginn,
     Value<double?>? meldebestand,
+    Value<int?>? objektId,
+    Value<DateTime?>? abgeschlossenAm,
+    Value<int?>? ableseintervallTage,
+    Value<bool?>? mitQuote,
+    Value<String?>? verbrauchsprofil,
+    Value<double?>? anteilGleichmaessig,
+    Value<int?>? vertragId,
+    Value<int?>? ausgabeId,
+    Value<String?>? vertragsart,
+    Value<bool?>? co2WeitereGeraete,
+    Value<bool?>? co2Gewerblich,
+    Value<int?>? einnahmeId,
+    Value<String?>? richtung,
+    Value<int?>? anzahlZaehlwerke,
+    Value<String?>? zaehlwerkName,
+    Value<String?>? zaehlwerk2Name,
+    Value<String?>? zaehlwerk3Name,
+    Value<double?>? standBeiBeginn2,
+    Value<double?>? standBeiBeginn3,
+    Value<int?>? hauptzaehlerId,
+    Value<String?>? unterzaehlerArt,
+    Value<int?>? eichjahr,
+    Value<DateTime?>? eichungBis,
   }) {
     return ZaehlerCompanion(
       id: id ?? this.id,
@@ -8751,6 +10261,29 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
       abrechnungsbeginn: abrechnungsbeginn ?? this.abrechnungsbeginn,
       standBeiBeginn: standBeiBeginn ?? this.standBeiBeginn,
       meldebestand: meldebestand ?? this.meldebestand,
+      objektId: objektId ?? this.objektId,
+      abgeschlossenAm: abgeschlossenAm ?? this.abgeschlossenAm,
+      ableseintervallTage: ableseintervallTage ?? this.ableseintervallTage,
+      mitQuote: mitQuote ?? this.mitQuote,
+      verbrauchsprofil: verbrauchsprofil ?? this.verbrauchsprofil,
+      anteilGleichmaessig: anteilGleichmaessig ?? this.anteilGleichmaessig,
+      vertragId: vertragId ?? this.vertragId,
+      ausgabeId: ausgabeId ?? this.ausgabeId,
+      vertragsart: vertragsart ?? this.vertragsart,
+      co2WeitereGeraete: co2WeitereGeraete ?? this.co2WeitereGeraete,
+      co2Gewerblich: co2Gewerblich ?? this.co2Gewerblich,
+      einnahmeId: einnahmeId ?? this.einnahmeId,
+      richtung: richtung ?? this.richtung,
+      anzahlZaehlwerke: anzahlZaehlwerke ?? this.anzahlZaehlwerke,
+      zaehlwerkName: zaehlwerkName ?? this.zaehlwerkName,
+      zaehlwerk2Name: zaehlwerk2Name ?? this.zaehlwerk2Name,
+      zaehlwerk3Name: zaehlwerk3Name ?? this.zaehlwerk3Name,
+      standBeiBeginn2: standBeiBeginn2 ?? this.standBeiBeginn2,
+      standBeiBeginn3: standBeiBeginn3 ?? this.standBeiBeginn3,
+      hauptzaehlerId: hauptzaehlerId ?? this.hauptzaehlerId,
+      unterzaehlerArt: unterzaehlerArt ?? this.unterzaehlerArt,
+      eichjahr: eichjahr ?? this.eichjahr,
+      eichungBis: eichungBis ?? this.eichungBis,
     );
   }
 
@@ -8794,6 +10327,79 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
     if (meldebestand.present) {
       map['meldebestand'] = Variable<double>(meldebestand.value);
     }
+    if (objektId.present) {
+      map['objekt_id'] = Variable<int>(objektId.value);
+    }
+    if (abgeschlossenAm.present) {
+      map['abgeschlossen_am'] = Variable<String>(
+        $ZaehlerTable.$converterabgeschlossenAmn.toSql(abgeschlossenAm.value),
+      );
+    }
+    if (ableseintervallTage.present) {
+      map['ableseintervall_tage'] = Variable<int>(ableseintervallTage.value);
+    }
+    if (mitQuote.present) {
+      map['mit_quote'] = Variable<bool>(mitQuote.value);
+    }
+    if (verbrauchsprofil.present) {
+      map['verbrauchsprofil'] = Variable<String>(verbrauchsprofil.value);
+    }
+    if (anteilGleichmaessig.present) {
+      map['anteil_gleichmaessig'] = Variable<double>(anteilGleichmaessig.value);
+    }
+    if (vertragId.present) {
+      map['vertrag_id'] = Variable<int>(vertragId.value);
+    }
+    if (ausgabeId.present) {
+      map['ausgabe_id'] = Variable<int>(ausgabeId.value);
+    }
+    if (vertragsart.present) {
+      map['vertragsart'] = Variable<String>(vertragsart.value);
+    }
+    if (co2WeitereGeraete.present) {
+      map['co2_weitere_geraete'] = Variable<bool>(co2WeitereGeraete.value);
+    }
+    if (co2Gewerblich.present) {
+      map['co2_gewerblich'] = Variable<bool>(co2Gewerblich.value);
+    }
+    if (einnahmeId.present) {
+      map['einnahme_id'] = Variable<int>(einnahmeId.value);
+    }
+    if (richtung.present) {
+      map['richtung'] = Variable<String>(richtung.value);
+    }
+    if (anzahlZaehlwerke.present) {
+      map['anzahl_zaehlwerke'] = Variable<int>(anzahlZaehlwerke.value);
+    }
+    if (zaehlwerkName.present) {
+      map['zaehlwerk_name'] = Variable<String>(zaehlwerkName.value);
+    }
+    if (zaehlwerk2Name.present) {
+      map['zaehlwerk2_name'] = Variable<String>(zaehlwerk2Name.value);
+    }
+    if (zaehlwerk3Name.present) {
+      map['zaehlwerk3_name'] = Variable<String>(zaehlwerk3Name.value);
+    }
+    if (standBeiBeginn2.present) {
+      map['stand_bei_beginn2'] = Variable<double>(standBeiBeginn2.value);
+    }
+    if (standBeiBeginn3.present) {
+      map['stand_bei_beginn3'] = Variable<double>(standBeiBeginn3.value);
+    }
+    if (hauptzaehlerId.present) {
+      map['hauptzaehler_id'] = Variable<int>(hauptzaehlerId.value);
+    }
+    if (unterzaehlerArt.present) {
+      map['unterzaehler_art'] = Variable<String>(unterzaehlerArt.value);
+    }
+    if (eichjahr.present) {
+      map['eichjahr'] = Variable<int>(eichjahr.value);
+    }
+    if (eichungBis.present) {
+      map['eichung_bis'] = Variable<String>(
+        $ZaehlerTable.$convertereichungBisn.toSql(eichungBis.value),
+      );
+    }
     return map;
   }
 
@@ -8810,7 +10416,30 @@ class ZaehlerCompanion extends UpdateCompanion<ZaehlerZeile> {
           ..write('preisInCent: $preisInCent, ')
           ..write('abrechnungsbeginn: $abrechnungsbeginn, ')
           ..write('standBeiBeginn: $standBeiBeginn, ')
-          ..write('meldebestand: $meldebestand')
+          ..write('meldebestand: $meldebestand, ')
+          ..write('objektId: $objektId, ')
+          ..write('abgeschlossenAm: $abgeschlossenAm, ')
+          ..write('ableseintervallTage: $ableseintervallTage, ')
+          ..write('mitQuote: $mitQuote, ')
+          ..write('verbrauchsprofil: $verbrauchsprofil, ')
+          ..write('anteilGleichmaessig: $anteilGleichmaessig, ')
+          ..write('vertragId: $vertragId, ')
+          ..write('ausgabeId: $ausgabeId, ')
+          ..write('vertragsart: $vertragsart, ')
+          ..write('co2WeitereGeraete: $co2WeitereGeraete, ')
+          ..write('co2Gewerblich: $co2Gewerblich, ')
+          ..write('einnahmeId: $einnahmeId, ')
+          ..write('richtung: $richtung, ')
+          ..write('anzahlZaehlwerke: $anzahlZaehlwerke, ')
+          ..write('zaehlwerkName: $zaehlwerkName, ')
+          ..write('zaehlwerk2Name: $zaehlwerk2Name, ')
+          ..write('zaehlwerk3Name: $zaehlwerk3Name, ')
+          ..write('standBeiBeginn2: $standBeiBeginn2, ')
+          ..write('standBeiBeginn3: $standBeiBeginn3, ')
+          ..write('hauptzaehlerId: $hauptzaehlerId, ')
+          ..write('unterzaehlerArt: $unterzaehlerArt, ')
+          ..write('eichjahr: $eichjahr, ')
+          ..write('eichungBis: $eichungBis')
           ..write(')'))
         .toString();
   }
@@ -8888,6 +10517,57 @@ class $ZaehlerstaendeTable extends Zaehlerstaende
     type: DriftSqlType.double,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _ablesartMeta = const VerificationMeta(
+    'ablesart',
+  );
+  @override
+  late final GeneratedColumn<String> ablesart = GeneratedColumn<String>(
+    'ablesart',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _stand2Meta = const VerificationMeta('stand2');
+  @override
+  late final GeneratedColumn<double> stand2 = GeneratedColumn<double>(
+    'stand2',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _neuerStand2Meta = const VerificationMeta(
+    'neuerStand2',
+  );
+  @override
+  late final GeneratedColumn<double> neuerStand2 = GeneratedColumn<double>(
+    'neuer_stand2',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _stand3Meta = const VerificationMeta('stand3');
+  @override
+  late final GeneratedColumn<double> stand3 = GeneratedColumn<double>(
+    'stand3',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _neuerStand3Meta = const VerificationMeta(
+    'neuerStand3',
+  );
+  @override
+  late final GeneratedColumn<double> neuerStand3 = GeneratedColumn<double>(
+    'neuer_stand3',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -8896,6 +10576,11 @@ class $ZaehlerstaendeTable extends Zaehlerstaende
     stand,
     notiz,
     neuerStand,
+    ablesart,
+    stand2,
+    neuerStand2,
+    stand3,
+    neuerStand3,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -8940,6 +10625,42 @@ class $ZaehlerstaendeTable extends Zaehlerstaende
         neuerStand.isAcceptableOrUnknown(data['neuer_stand']!, _neuerStandMeta),
       );
     }
+    if (data.containsKey('ablesart')) {
+      context.handle(
+        _ablesartMeta,
+        ablesart.isAcceptableOrUnknown(data['ablesart']!, _ablesartMeta),
+      );
+    }
+    if (data.containsKey('stand2')) {
+      context.handle(
+        _stand2Meta,
+        stand2.isAcceptableOrUnknown(data['stand2']!, _stand2Meta),
+      );
+    }
+    if (data.containsKey('neuer_stand2')) {
+      context.handle(
+        _neuerStand2Meta,
+        neuerStand2.isAcceptableOrUnknown(
+          data['neuer_stand2']!,
+          _neuerStand2Meta,
+        ),
+      );
+    }
+    if (data.containsKey('stand3')) {
+      context.handle(
+        _stand3Meta,
+        stand3.isAcceptableOrUnknown(data['stand3']!, _stand3Meta),
+      );
+    }
+    if (data.containsKey('neuer_stand3')) {
+      context.handle(
+        _neuerStand3Meta,
+        neuerStand3.isAcceptableOrUnknown(
+          data['neuer_stand3']!,
+          _neuerStand3Meta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -8979,6 +10700,26 @@ class $ZaehlerstaendeTable extends Zaehlerstaende
         DriftSqlType.double,
         data['${effectivePrefix}neuer_stand'],
       ),
+      ablesart: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ablesart'],
+      ),
+      stand2: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}stand2'],
+      ),
+      neuerStand2: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}neuer_stand2'],
+      ),
+      stand3: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}stand3'],
+      ),
+      neuerStand3: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}neuer_stand3'],
+      ),
     );
   }
 
@@ -9002,6 +10743,17 @@ class ZaehlerstandZeile extends DataClass
   /// Zählerwechsel an diesem Tag: [stand] ist der Endstand des alten, dies
   /// der Anfangsstand des neuen Zählers.
   final double? neuerStand;
+
+  /// „selbst“, „versorger“ oder „geschaetzt“; `NULL` heißt „nicht
+  /// angegeben“. Ändert keine Zahl.
+  final String? ablesart;
+
+  /// Zweites und drittes Zählwerk: Stand und Anfangsstand nach einem
+  /// Wechsel; `NULL` heißt „nicht abgelesen“ und „nicht gewechselt“.
+  final double? stand2;
+  final double? neuerStand2;
+  final double? stand3;
+  final double? neuerStand3;
   const ZaehlerstandZeile({
     required this.id,
     required this.zaehlerId,
@@ -9009,6 +10761,11 @@ class ZaehlerstandZeile extends DataClass
     required this.stand,
     required this.notiz,
     this.neuerStand,
+    this.ablesart,
+    this.stand2,
+    this.neuerStand2,
+    this.stand3,
+    this.neuerStand3,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -9025,6 +10782,21 @@ class ZaehlerstandZeile extends DataClass
     if (!nullToAbsent || neuerStand != null) {
       map['neuer_stand'] = Variable<double>(neuerStand);
     }
+    if (!nullToAbsent || ablesart != null) {
+      map['ablesart'] = Variable<String>(ablesart);
+    }
+    if (!nullToAbsent || stand2 != null) {
+      map['stand2'] = Variable<double>(stand2);
+    }
+    if (!nullToAbsent || neuerStand2 != null) {
+      map['neuer_stand2'] = Variable<double>(neuerStand2);
+    }
+    if (!nullToAbsent || stand3 != null) {
+      map['stand3'] = Variable<double>(stand3);
+    }
+    if (!nullToAbsent || neuerStand3 != null) {
+      map['neuer_stand3'] = Variable<double>(neuerStand3);
+    }
     return map;
   }
 
@@ -9038,6 +10810,21 @@ class ZaehlerstandZeile extends DataClass
       neuerStand: neuerStand == null && nullToAbsent
           ? const Value.absent()
           : Value(neuerStand),
+      ablesart: ablesart == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ablesart),
+      stand2: stand2 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(stand2),
+      neuerStand2: neuerStand2 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(neuerStand2),
+      stand3: stand3 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(stand3),
+      neuerStand3: neuerStand3 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(neuerStand3),
     );
   }
 
@@ -9053,6 +10840,11 @@ class ZaehlerstandZeile extends DataClass
       stand: serializer.fromJson<double>(json['stand']),
       notiz: serializer.fromJson<String>(json['notiz']),
       neuerStand: serializer.fromJson<double?>(json['neuerStand']),
+      ablesart: serializer.fromJson<String?>(json['ablesart']),
+      stand2: serializer.fromJson<double?>(json['stand2']),
+      neuerStand2: serializer.fromJson<double?>(json['neuerStand2']),
+      stand3: serializer.fromJson<double?>(json['stand3']),
+      neuerStand3: serializer.fromJson<double?>(json['neuerStand3']),
     );
   }
   @override
@@ -9065,6 +10857,11 @@ class ZaehlerstandZeile extends DataClass
       'stand': serializer.toJson<double>(stand),
       'notiz': serializer.toJson<String>(notiz),
       'neuerStand': serializer.toJson<double?>(neuerStand),
+      'ablesart': serializer.toJson<String?>(ablesart),
+      'stand2': serializer.toJson<double?>(stand2),
+      'neuerStand2': serializer.toJson<double?>(neuerStand2),
+      'stand3': serializer.toJson<double?>(stand3),
+      'neuerStand3': serializer.toJson<double?>(neuerStand3),
     };
   }
 
@@ -9075,6 +10872,11 @@ class ZaehlerstandZeile extends DataClass
     double? stand,
     String? notiz,
     Value<double?> neuerStand = const Value.absent(),
+    Value<String?> ablesart = const Value.absent(),
+    Value<double?> stand2 = const Value.absent(),
+    Value<double?> neuerStand2 = const Value.absent(),
+    Value<double?> stand3 = const Value.absent(),
+    Value<double?> neuerStand3 = const Value.absent(),
   }) => ZaehlerstandZeile(
     id: id ?? this.id,
     zaehlerId: zaehlerId ?? this.zaehlerId,
@@ -9082,6 +10884,11 @@ class ZaehlerstandZeile extends DataClass
     stand: stand ?? this.stand,
     notiz: notiz ?? this.notiz,
     neuerStand: neuerStand.present ? neuerStand.value : this.neuerStand,
+    ablesart: ablesart.present ? ablesart.value : this.ablesart,
+    stand2: stand2.present ? stand2.value : this.stand2,
+    neuerStand2: neuerStand2.present ? neuerStand2.value : this.neuerStand2,
+    stand3: stand3.present ? stand3.value : this.stand3,
+    neuerStand3: neuerStand3.present ? neuerStand3.value : this.neuerStand3,
   );
   ZaehlerstandZeile copyWithCompanion(ZaehlerstaendeCompanion data) {
     return ZaehlerstandZeile(
@@ -9093,6 +10900,15 @@ class ZaehlerstandZeile extends DataClass
       neuerStand: data.neuerStand.present
           ? data.neuerStand.value
           : this.neuerStand,
+      ablesart: data.ablesart.present ? data.ablesart.value : this.ablesart,
+      stand2: data.stand2.present ? data.stand2.value : this.stand2,
+      neuerStand2: data.neuerStand2.present
+          ? data.neuerStand2.value
+          : this.neuerStand2,
+      stand3: data.stand3.present ? data.stand3.value : this.stand3,
+      neuerStand3: data.neuerStand3.present
+          ? data.neuerStand3.value
+          : this.neuerStand3,
     );
   }
 
@@ -9104,14 +10920,30 @@ class ZaehlerstandZeile extends DataClass
           ..write('datum: $datum, ')
           ..write('stand: $stand, ')
           ..write('notiz: $notiz, ')
-          ..write('neuerStand: $neuerStand')
+          ..write('neuerStand: $neuerStand, ')
+          ..write('ablesart: $ablesart, ')
+          ..write('stand2: $stand2, ')
+          ..write('neuerStand2: $neuerStand2, ')
+          ..write('stand3: $stand3, ')
+          ..write('neuerStand3: $neuerStand3')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, zaehlerId, datum, stand, notiz, neuerStand);
+  int get hashCode => Object.hash(
+    id,
+    zaehlerId,
+    datum,
+    stand,
+    notiz,
+    neuerStand,
+    ablesart,
+    stand2,
+    neuerStand2,
+    stand3,
+    neuerStand3,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -9121,7 +10953,12 @@ class ZaehlerstandZeile extends DataClass
           other.datum == this.datum &&
           other.stand == this.stand &&
           other.notiz == this.notiz &&
-          other.neuerStand == this.neuerStand);
+          other.neuerStand == this.neuerStand &&
+          other.ablesart == this.ablesart &&
+          other.stand2 == this.stand2 &&
+          other.neuerStand2 == this.neuerStand2 &&
+          other.stand3 == this.stand3 &&
+          other.neuerStand3 == this.neuerStand3);
 }
 
 class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
@@ -9131,6 +10968,11 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
   final Value<double> stand;
   final Value<String> notiz;
   final Value<double?> neuerStand;
+  final Value<String?> ablesart;
+  final Value<double?> stand2;
+  final Value<double?> neuerStand2;
+  final Value<double?> stand3;
+  final Value<double?> neuerStand3;
   const ZaehlerstaendeCompanion({
     this.id = const Value.absent(),
     this.zaehlerId = const Value.absent(),
@@ -9138,6 +10980,11 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     this.stand = const Value.absent(),
     this.notiz = const Value.absent(),
     this.neuerStand = const Value.absent(),
+    this.ablesart = const Value.absent(),
+    this.stand2 = const Value.absent(),
+    this.neuerStand2 = const Value.absent(),
+    this.stand3 = const Value.absent(),
+    this.neuerStand3 = const Value.absent(),
   });
   ZaehlerstaendeCompanion.insert({
     this.id = const Value.absent(),
@@ -9146,6 +10993,11 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     required double stand,
     this.notiz = const Value.absent(),
     this.neuerStand = const Value.absent(),
+    this.ablesart = const Value.absent(),
+    this.stand2 = const Value.absent(),
+    this.neuerStand2 = const Value.absent(),
+    this.stand3 = const Value.absent(),
+    this.neuerStand3 = const Value.absent(),
   }) : zaehlerId = Value(zaehlerId),
        datum = Value(datum),
        stand = Value(stand);
@@ -9156,6 +11008,11 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     Expression<double>? stand,
     Expression<String>? notiz,
     Expression<double>? neuerStand,
+    Expression<String>? ablesart,
+    Expression<double>? stand2,
+    Expression<double>? neuerStand2,
+    Expression<double>? stand3,
+    Expression<double>? neuerStand3,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -9164,6 +11021,11 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
       if (stand != null) 'stand': stand,
       if (notiz != null) 'notiz': notiz,
       if (neuerStand != null) 'neuer_stand': neuerStand,
+      if (ablesart != null) 'ablesart': ablesart,
+      if (stand2 != null) 'stand2': stand2,
+      if (neuerStand2 != null) 'neuer_stand2': neuerStand2,
+      if (stand3 != null) 'stand3': stand3,
+      if (neuerStand3 != null) 'neuer_stand3': neuerStand3,
     });
   }
 
@@ -9174,6 +11036,11 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     Value<double>? stand,
     Value<String>? notiz,
     Value<double?>? neuerStand,
+    Value<String?>? ablesart,
+    Value<double?>? stand2,
+    Value<double?>? neuerStand2,
+    Value<double?>? stand3,
+    Value<double?>? neuerStand3,
   }) {
     return ZaehlerstaendeCompanion(
       id: id ?? this.id,
@@ -9182,6 +11049,11 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
       stand: stand ?? this.stand,
       notiz: notiz ?? this.notiz,
       neuerStand: neuerStand ?? this.neuerStand,
+      ablesart: ablesart ?? this.ablesart,
+      stand2: stand2 ?? this.stand2,
+      neuerStand2: neuerStand2 ?? this.neuerStand2,
+      stand3: stand3 ?? this.stand3,
+      neuerStand3: neuerStand3 ?? this.neuerStand3,
     );
   }
 
@@ -9208,6 +11080,21 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
     if (neuerStand.present) {
       map['neuer_stand'] = Variable<double>(neuerStand.value);
     }
+    if (ablesart.present) {
+      map['ablesart'] = Variable<String>(ablesart.value);
+    }
+    if (stand2.present) {
+      map['stand2'] = Variable<double>(stand2.value);
+    }
+    if (neuerStand2.present) {
+      map['neuer_stand2'] = Variable<double>(neuerStand2.value);
+    }
+    if (stand3.present) {
+      map['stand3'] = Variable<double>(stand3.value);
+    }
+    if (neuerStand3.present) {
+      map['neuer_stand3'] = Variable<double>(neuerStand3.value);
+    }
     return map;
   }
 
@@ -9219,7 +11106,12 @@ class ZaehlerstaendeCompanion extends UpdateCompanion<ZaehlerstandZeile> {
           ..write('datum: $datum, ')
           ..write('stand: $stand, ')
           ..write('notiz: $notiz, ')
-          ..write('neuerStand: $neuerStand')
+          ..write('neuerStand: $neuerStand, ')
+          ..write('ablesart: $ablesart, ')
+          ..write('stand2: $stand2, ')
+          ..write('neuerStand2: $neuerStand2, ')
+          ..write('stand3: $stand3, ')
+          ..write('neuerStand3: $neuerStand3')
           ..write(')'))
         .toString();
   }
@@ -9330,6 +11222,26 @@ class $PreisstaendeTable extends Preisstaende
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _abschlaegeJahrMeta = const VerificationMeta(
+    'abschlaegeJahr',
+  );
+  @override
+  late final GeneratedColumn<int> abschlaegeJahr = GeneratedColumn<int>(
+    'abschlaege_jahr',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> mitgeteiltAm =
+      GeneratedColumn<String>(
+        'mitgeteilt_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($PreisstaendeTable.$convertermitgeteiltAmn);
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -9341,6 +11253,8 @@ class $PreisstaendeTable extends Preisstaende
     abschlagMonat,
     faktor,
     notiz,
+    abschlaegeJahr,
+    mitgeteiltAm,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -9398,6 +11312,15 @@ class $PreisstaendeTable extends Preisstaende
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('abschlaege_jahr')) {
+      context.handle(
+        _abschlaegeJahrMeta,
+        abschlaegeJahr.isAcceptableOrUnknown(
+          data['abschlaege_jahr']!,
+          _abschlaegeJahrMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -9451,6 +11374,16 @@ class $PreisstaendeTable extends Preisstaende
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      abschlaegeJahr: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}abschlaege_jahr'],
+      ),
+      mitgeteiltAm: $PreisstaendeTable.$convertermitgeteiltAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}mitgeteilt_am'],
+        ),
+      ),
     );
   }
 
@@ -9465,6 +11398,10 @@ class $PreisstaendeTable extends Preisstaende
       const DatumConverter();
   static TypeConverter<DateTime?, String?> $converterpreisgarantieBisn =
       NullAwareTypeConverter.wrap($converterpreisgarantieBis);
+  static TypeConverter<DateTime, String> $convertermitgeteiltAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertermitgeteiltAmn =
+      NullAwareTypeConverter.wrap($convertermitgeteiltAm);
 }
 
 class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
@@ -9474,11 +11411,21 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
   final String anbieter;
   final String tarif;
   final DateTime? preisgarantieBis;
+
+  /// Betrag je Abschlag; wie viele es im Jahr sind, sagt [abschlaegeJahr].
   final double abschlagMonat;
 
   /// Abrechnungseinheiten je Einheit des Zählers (Gas: kWh je m³).
   final double faktor;
   final String notiz;
+
+  /// Zahl der Abschläge im Jahr, 0 bis 12; `NULL` heißt 12, 0 „ohne
+  /// Abschlag“.
+  final int? abschlaegeJahr;
+
+  /// Tag, an dem der Preis mitgeteilt wurde; `NULL` heißt „nicht
+  /// eingetragen“.
+  final DateTime? mitgeteiltAm;
   const PreisstandZeile({
     required this.id,
     required this.zaehlerId,
@@ -9489,6 +11436,8 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
     required this.abschlagMonat,
     required this.faktor,
     required this.notiz,
+    this.abschlaegeJahr,
+    this.mitgeteiltAm,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -9510,6 +11459,14 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
     map['abschlag_monat'] = Variable<double>(abschlagMonat);
     map['faktor'] = Variable<double>(faktor);
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || abschlaegeJahr != null) {
+      map['abschlaege_jahr'] = Variable<int>(abschlaegeJahr);
+    }
+    if (!nullToAbsent || mitgeteiltAm != null) {
+      map['mitgeteilt_am'] = Variable<String>(
+        $PreisstaendeTable.$convertermitgeteiltAmn.toSql(mitgeteiltAm),
+      );
+    }
     return map;
   }
 
@@ -9526,6 +11483,12 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
       abschlagMonat: Value(abschlagMonat),
       faktor: Value(faktor),
       notiz: Value(notiz),
+      abschlaegeJahr: abschlaegeJahr == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abschlaegeJahr),
+      mitgeteiltAm: mitgeteiltAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mitgeteiltAm),
     );
   }
 
@@ -9546,6 +11509,8 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
       abschlagMonat: serializer.fromJson<double>(json['abschlagMonat']),
       faktor: serializer.fromJson<double>(json['faktor']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      abschlaegeJahr: serializer.fromJson<int?>(json['abschlaegeJahr']),
+      mitgeteiltAm: serializer.fromJson<DateTime?>(json['mitgeteiltAm']),
     );
   }
   @override
@@ -9561,6 +11526,8 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
       'abschlagMonat': serializer.toJson<double>(abschlagMonat),
       'faktor': serializer.toJson<double>(faktor),
       'notiz': serializer.toJson<String>(notiz),
+      'abschlaegeJahr': serializer.toJson<int?>(abschlaegeJahr),
+      'mitgeteiltAm': serializer.toJson<DateTime?>(mitgeteiltAm),
     };
   }
 
@@ -9574,6 +11541,8 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
     double? abschlagMonat,
     double? faktor,
     String? notiz,
+    Value<int?> abschlaegeJahr = const Value.absent(),
+    Value<DateTime?> mitgeteiltAm = const Value.absent(),
   }) => PreisstandZeile(
     id: id ?? this.id,
     zaehlerId: zaehlerId ?? this.zaehlerId,
@@ -9586,6 +11555,10 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
     abschlagMonat: abschlagMonat ?? this.abschlagMonat,
     faktor: faktor ?? this.faktor,
     notiz: notiz ?? this.notiz,
+    abschlaegeJahr: abschlaegeJahr.present
+        ? abschlaegeJahr.value
+        : this.abschlaegeJahr,
+    mitgeteiltAm: mitgeteiltAm.present ? mitgeteiltAm.value : this.mitgeteiltAm,
   );
   PreisstandZeile copyWithCompanion(PreisstaendeCompanion data) {
     return PreisstandZeile(
@@ -9602,6 +11575,12 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
           : this.abschlagMonat,
       faktor: data.faktor.present ? data.faktor.value : this.faktor,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      abschlaegeJahr: data.abschlaegeJahr.present
+          ? data.abschlaegeJahr.value
+          : this.abschlaegeJahr,
+      mitgeteiltAm: data.mitgeteiltAm.present
+          ? data.mitgeteiltAm.value
+          : this.mitgeteiltAm,
     );
   }
 
@@ -9616,7 +11595,9 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
           ..write('preisgarantieBis: $preisgarantieBis, ')
           ..write('abschlagMonat: $abschlagMonat, ')
           ..write('faktor: $faktor, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('abschlaegeJahr: $abschlaegeJahr, ')
+          ..write('mitgeteiltAm: $mitgeteiltAm')
           ..write(')'))
         .toString();
   }
@@ -9632,6 +11613,8 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
     abschlagMonat,
     faktor,
     notiz,
+    abschlaegeJahr,
+    mitgeteiltAm,
   );
   @override
   bool operator ==(Object other) =>
@@ -9645,7 +11628,9 @@ class PreisstandZeile extends DataClass implements Insertable<PreisstandZeile> {
           other.preisgarantieBis == this.preisgarantieBis &&
           other.abschlagMonat == this.abschlagMonat &&
           other.faktor == this.faktor &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.abschlaegeJahr == this.abschlaegeJahr &&
+          other.mitgeteiltAm == this.mitgeteiltAm);
 }
 
 class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
@@ -9658,6 +11643,8 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
   final Value<double> abschlagMonat;
   final Value<double> faktor;
   final Value<String> notiz;
+  final Value<int?> abschlaegeJahr;
+  final Value<DateTime?> mitgeteiltAm;
   const PreisstaendeCompanion({
     this.id = const Value.absent(),
     this.zaehlerId = const Value.absent(),
@@ -9668,6 +11655,8 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
     this.abschlagMonat = const Value.absent(),
     this.faktor = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.abschlaegeJahr = const Value.absent(),
+    this.mitgeteiltAm = const Value.absent(),
   });
   PreisstaendeCompanion.insert({
     this.id = const Value.absent(),
@@ -9679,6 +11668,8 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
     this.abschlagMonat = const Value.absent(),
     this.faktor = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.abschlaegeJahr = const Value.absent(),
+    this.mitgeteiltAm = const Value.absent(),
   }) : zaehlerId = Value(zaehlerId),
        gueltigAb = Value(gueltigAb);
   static Insertable<PreisstandZeile> custom({
@@ -9691,6 +11682,8 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
     Expression<double>? abschlagMonat,
     Expression<double>? faktor,
     Expression<String>? notiz,
+    Expression<int>? abschlaegeJahr,
+    Expression<String>? mitgeteiltAm,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -9702,6 +11695,8 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
       if (abschlagMonat != null) 'abschlag_monat': abschlagMonat,
       if (faktor != null) 'faktor': faktor,
       if (notiz != null) 'notiz': notiz,
+      if (abschlaegeJahr != null) 'abschlaege_jahr': abschlaegeJahr,
+      if (mitgeteiltAm != null) 'mitgeteilt_am': mitgeteiltAm,
     });
   }
 
@@ -9715,6 +11710,8 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
     Value<double>? abschlagMonat,
     Value<double>? faktor,
     Value<String>? notiz,
+    Value<int?>? abschlaegeJahr,
+    Value<DateTime?>? mitgeteiltAm,
   }) {
     return PreisstaendeCompanion(
       id: id ?? this.id,
@@ -9726,6 +11723,8 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
       abschlagMonat: abschlagMonat ?? this.abschlagMonat,
       faktor: faktor ?? this.faktor,
       notiz: notiz ?? this.notiz,
+      abschlaegeJahr: abschlaegeJahr ?? this.abschlaegeJahr,
+      mitgeteiltAm: mitgeteiltAm ?? this.mitgeteiltAm,
     );
   }
 
@@ -9765,6 +11764,14 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (abschlaegeJahr.present) {
+      map['abschlaege_jahr'] = Variable<int>(abschlaegeJahr.value);
+    }
+    if (mitgeteiltAm.present) {
+      map['mitgeteilt_am'] = Variable<String>(
+        $PreisstaendeTable.$convertermitgeteiltAmn.toSql(mitgeteiltAm.value),
+      );
+    }
     return map;
   }
 
@@ -9779,7 +11786,9 @@ class PreisstaendeCompanion extends UpdateCompanion<PreisstandZeile> {
           ..write('preisgarantieBis: $preisgarantieBis, ')
           ..write('abschlagMonat: $abschlagMonat, ')
           ..write('faktor: $faktor, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('abschlaegeJahr: $abschlaegeJahr, ')
+          ..write('mitgeteiltAm: $mitgeteiltAm')
           ..write(')'))
         .toString();
   }
@@ -9858,6 +11867,31 @@ class $PreisbestandteileTable extends Preisbestandteile
     type: DriftSqlType.double,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _zaehlwerkMeta = const VerificationMeta(
+    'zaehlwerk',
+  );
+  @override
+  late final GeneratedColumn<int> zaehlwerk = GeneratedColumn<int>(
+    'zaehlwerk',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _ohneAbzugszaehlerMeta = const VerificationMeta(
+    'ohneAbzugszaehler',
+  );
+  @override
+  late final GeneratedColumn<bool> ohneAbzugszaehler = GeneratedColumn<bool>(
+    'ohne_abzugszaehler',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("ohne_abzugszaehler" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -9866,6 +11900,8 @@ class $PreisbestandteileTable extends Preisbestandteile
     bezeichnung,
     art,
     betrag,
+    zaehlwerk,
+    ohneAbzugszaehler,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -9928,6 +11964,21 @@ class $PreisbestandteileTable extends Preisbestandteile
     } else if (isInserting) {
       context.missing(_betragMeta);
     }
+    if (data.containsKey('zaehlwerk')) {
+      context.handle(
+        _zaehlwerkMeta,
+        zaehlwerk.isAcceptableOrUnknown(data['zaehlwerk']!, _zaehlwerkMeta),
+      );
+    }
+    if (data.containsKey('ohne_abzugszaehler')) {
+      context.handle(
+        _ohneAbzugszaehlerMeta,
+        ohneAbzugszaehler.isAcceptableOrUnknown(
+          data['ohne_abzugszaehler']!,
+          _ohneAbzugszaehlerMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -9961,6 +12012,14 @@ class $PreisbestandteileTable extends Preisbestandteile
         DriftSqlType.double,
         data['${effectivePrefix}betrag'],
       )!,
+      zaehlwerk: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zaehlwerk'],
+      ),
+      ohneAbzugszaehler: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}ohne_abzugszaehler'],
+      ),
     );
   }
 
@@ -9984,6 +12043,13 @@ class PreisbestandteilZeile extends DataClass
 
   /// Euro je Abrechnungseinheit, je Monat oder je Jahr.
   final double betrag;
+
+  /// Zählwerk 1 bis 3, für das der Preis gilt; `NULL` heißt „ganzer
+  /// Verbrauch“.
+  final int? zaehlwerk;
+
+  /// Ob die Menge der Abzugszähler hier nicht zählt; `NULL` heißt „nein“.
+  final bool? ohneAbzugszaehler;
   const PreisbestandteilZeile({
     required this.id,
     required this.preisstandId,
@@ -9991,6 +12057,8 @@ class PreisbestandteilZeile extends DataClass
     required this.bezeichnung,
     required this.art,
     required this.betrag,
+    this.zaehlwerk,
+    this.ohneAbzugszaehler,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -10001,6 +12069,12 @@ class PreisbestandteilZeile extends DataClass
     map['bezeichnung'] = Variable<String>(bezeichnung);
     map['art'] = Variable<String>(art);
     map['betrag'] = Variable<double>(betrag);
+    if (!nullToAbsent || zaehlwerk != null) {
+      map['zaehlwerk'] = Variable<int>(zaehlwerk);
+    }
+    if (!nullToAbsent || ohneAbzugszaehler != null) {
+      map['ohne_abzugszaehler'] = Variable<bool>(ohneAbzugszaehler);
+    }
     return map;
   }
 
@@ -10012,6 +12086,12 @@ class PreisbestandteilZeile extends DataClass
       bezeichnung: Value(bezeichnung),
       art: Value(art),
       betrag: Value(betrag),
+      zaehlwerk: zaehlwerk == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zaehlwerk),
+      ohneAbzugszaehler: ohneAbzugszaehler == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ohneAbzugszaehler),
     );
   }
 
@@ -10027,6 +12107,8 @@ class PreisbestandteilZeile extends DataClass
       bezeichnung: serializer.fromJson<String>(json['bezeichnung']),
       art: serializer.fromJson<String>(json['art']),
       betrag: serializer.fromJson<double>(json['betrag']),
+      zaehlwerk: serializer.fromJson<int?>(json['zaehlwerk']),
+      ohneAbzugszaehler: serializer.fromJson<bool?>(json['ohneAbzugszaehler']),
     );
   }
   @override
@@ -10039,6 +12121,8 @@ class PreisbestandteilZeile extends DataClass
       'bezeichnung': serializer.toJson<String>(bezeichnung),
       'art': serializer.toJson<String>(art),
       'betrag': serializer.toJson<double>(betrag),
+      'zaehlwerk': serializer.toJson<int?>(zaehlwerk),
+      'ohneAbzugszaehler': serializer.toJson<bool?>(ohneAbzugszaehler),
     };
   }
 
@@ -10049,6 +12133,8 @@ class PreisbestandteilZeile extends DataClass
     String? bezeichnung,
     String? art,
     double? betrag,
+    Value<int?> zaehlwerk = const Value.absent(),
+    Value<bool?> ohneAbzugszaehler = const Value.absent(),
   }) => PreisbestandteilZeile(
     id: id ?? this.id,
     preisstandId: preisstandId ?? this.preisstandId,
@@ -10056,6 +12142,10 @@ class PreisbestandteilZeile extends DataClass
     bezeichnung: bezeichnung ?? this.bezeichnung,
     art: art ?? this.art,
     betrag: betrag ?? this.betrag,
+    zaehlwerk: zaehlwerk.present ? zaehlwerk.value : this.zaehlwerk,
+    ohneAbzugszaehler: ohneAbzugszaehler.present
+        ? ohneAbzugszaehler.value
+        : this.ohneAbzugszaehler,
   );
   PreisbestandteilZeile copyWithCompanion(PreisbestandteileCompanion data) {
     return PreisbestandteilZeile(
@@ -10069,6 +12159,10 @@ class PreisbestandteilZeile extends DataClass
           : this.bezeichnung,
       art: data.art.present ? data.art.value : this.art,
       betrag: data.betrag.present ? data.betrag.value : this.betrag,
+      zaehlwerk: data.zaehlwerk.present ? data.zaehlwerk.value : this.zaehlwerk,
+      ohneAbzugszaehler: data.ohneAbzugszaehler.present
+          ? data.ohneAbzugszaehler.value
+          : this.ohneAbzugszaehler,
     );
   }
 
@@ -10080,14 +12174,24 @@ class PreisbestandteilZeile extends DataClass
           ..write('position: $position, ')
           ..write('bezeichnung: $bezeichnung, ')
           ..write('art: $art, ')
-          ..write('betrag: $betrag')
+          ..write('betrag: $betrag, ')
+          ..write('zaehlwerk: $zaehlwerk, ')
+          ..write('ohneAbzugszaehler: $ohneAbzugszaehler')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, preisstandId, position, bezeichnung, art, betrag);
+  int get hashCode => Object.hash(
+    id,
+    preisstandId,
+    position,
+    bezeichnung,
+    art,
+    betrag,
+    zaehlwerk,
+    ohneAbzugszaehler,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -10097,7 +12201,9 @@ class PreisbestandteilZeile extends DataClass
           other.position == this.position &&
           other.bezeichnung == this.bezeichnung &&
           other.art == this.art &&
-          other.betrag == this.betrag);
+          other.betrag == this.betrag &&
+          other.zaehlwerk == this.zaehlwerk &&
+          other.ohneAbzugszaehler == this.ohneAbzugszaehler);
 }
 
 class PreisbestandteileCompanion
@@ -10108,6 +12214,8 @@ class PreisbestandteileCompanion
   final Value<String> bezeichnung;
   final Value<String> art;
   final Value<double> betrag;
+  final Value<int?> zaehlwerk;
+  final Value<bool?> ohneAbzugszaehler;
   const PreisbestandteileCompanion({
     this.id = const Value.absent(),
     this.preisstandId = const Value.absent(),
@@ -10115,6 +12223,8 @@ class PreisbestandteileCompanion
     this.bezeichnung = const Value.absent(),
     this.art = const Value.absent(),
     this.betrag = const Value.absent(),
+    this.zaehlwerk = const Value.absent(),
+    this.ohneAbzugszaehler = const Value.absent(),
   });
   PreisbestandteileCompanion.insert({
     this.id = const Value.absent(),
@@ -10123,6 +12233,8 @@ class PreisbestandteileCompanion
     required String bezeichnung,
     required String art,
     required double betrag,
+    this.zaehlwerk = const Value.absent(),
+    this.ohneAbzugszaehler = const Value.absent(),
   }) : preisstandId = Value(preisstandId),
        position = Value(position),
        bezeichnung = Value(bezeichnung),
@@ -10135,6 +12247,8 @@ class PreisbestandteileCompanion
     Expression<String>? bezeichnung,
     Expression<String>? art,
     Expression<double>? betrag,
+    Expression<int>? zaehlwerk,
+    Expression<bool>? ohneAbzugszaehler,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -10143,6 +12257,8 @@ class PreisbestandteileCompanion
       if (bezeichnung != null) 'bezeichnung': bezeichnung,
       if (art != null) 'art': art,
       if (betrag != null) 'betrag': betrag,
+      if (zaehlwerk != null) 'zaehlwerk': zaehlwerk,
+      if (ohneAbzugszaehler != null) 'ohne_abzugszaehler': ohneAbzugszaehler,
     });
   }
 
@@ -10153,6 +12269,8 @@ class PreisbestandteileCompanion
     Value<String>? bezeichnung,
     Value<String>? art,
     Value<double>? betrag,
+    Value<int?>? zaehlwerk,
+    Value<bool?>? ohneAbzugszaehler,
   }) {
     return PreisbestandteileCompanion(
       id: id ?? this.id,
@@ -10161,6 +12279,8 @@ class PreisbestandteileCompanion
       bezeichnung: bezeichnung ?? this.bezeichnung,
       art: art ?? this.art,
       betrag: betrag ?? this.betrag,
+      zaehlwerk: zaehlwerk ?? this.zaehlwerk,
+      ohneAbzugszaehler: ohneAbzugszaehler ?? this.ohneAbzugszaehler,
     );
   }
 
@@ -10185,6 +12305,12 @@ class PreisbestandteileCompanion
     if (betrag.present) {
       map['betrag'] = Variable<double>(betrag.value);
     }
+    if (zaehlwerk.present) {
+      map['zaehlwerk'] = Variable<int>(zaehlwerk.value);
+    }
+    if (ohneAbzugszaehler.present) {
+      map['ohne_abzugszaehler'] = Variable<bool>(ohneAbzugszaehler.value);
+    }
     return map;
   }
 
@@ -10196,7 +12322,9 @@ class PreisbestandteileCompanion
           ..write('position: $position, ')
           ..write('bezeichnung: $bezeichnung, ')
           ..write('art: $art, ')
-          ..write('betrag: $betrag')
+          ..write('betrag: $betrag, ')
+          ..write('zaehlwerk: $zaehlwerk, ')
+          ..write('ohneAbzugszaehler: $ohneAbzugszaehler')
           ..write(')'))
         .toString();
   }
@@ -10632,6 +12760,37 @@ class $LieferungenTable extends Lieferungen
     defaultValue: const Constant(''),
   );
   @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> rechnungAm =
+      GeneratedColumn<String>(
+        'rechnung_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($LieferungenTable.$converterrechnungAmn);
+  static const VerificationMeta _co2MengeKgMeta = const VerificationMeta(
+    'co2MengeKg',
+  );
+  @override
+  late final GeneratedColumn<double> co2MengeKg = GeneratedColumn<double>(
+    'co2_menge_kg',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _co2KostenMeta = const VerificationMeta(
+    'co2Kosten',
+  );
+  @override
+  late final GeneratedColumn<double> co2Kosten = GeneratedColumn<double>(
+    'co2_kosten',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
   List<GeneratedColumn> get $columns => [
     id,
     zaehlerId,
@@ -10639,6 +12798,9 @@ class $LieferungenTable extends Lieferungen
     menge,
     betrag,
     notiz,
+    rechnungAm,
+    co2MengeKg,
+    co2Kosten,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -10685,6 +12847,21 @@ class $LieferungenTable extends Lieferungen
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('co2_menge_kg')) {
+      context.handle(
+        _co2MengeKgMeta,
+        co2MengeKg.isAcceptableOrUnknown(
+          data['co2_menge_kg']!,
+          _co2MengeKgMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_kosten')) {
+      context.handle(
+        _co2KostenMeta,
+        co2Kosten.isAcceptableOrUnknown(data['co2_kosten']!, _co2KostenMeta),
+      );
+    }
     return context;
   }
 
@@ -10720,6 +12897,20 @@ class $LieferungenTable extends Lieferungen
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      rechnungAm: $LieferungenTable.$converterrechnungAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}rechnung_am'],
+        ),
+      ),
+      co2MengeKg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}co2_menge_kg'],
+      ),
+      co2Kosten: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}co2_kosten'],
+      ),
     );
   }
 
@@ -10730,6 +12921,10 @@ class $LieferungenTable extends Lieferungen
 
   static TypeConverter<DateTime, String> $converterdatum =
       const DatumConverter();
+  static TypeConverter<DateTime, String> $converterrechnungAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterrechnungAmn =
+      NullAwareTypeConverter.wrap($converterrechnungAm);
 }
 
 class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
@@ -10741,6 +12936,14 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
   /// Bezahlter Betrag der ganzen Lieferung.
   final double betrag;
   final String notiz;
+
+  /// Datum der Rechnung; `NULL` heißt „nicht eingetragen“.
+  final DateTime? rechnungAm;
+
+  /// CO₂-Menge und CO₂-Kosten laut Rechnung; `NULL` heißt „nicht
+  /// eingetragen“.
+  final double? co2MengeKg;
+  final double? co2Kosten;
   const LieferungZeile({
     required this.id,
     required this.zaehlerId,
@@ -10748,6 +12951,9 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
     required this.menge,
     required this.betrag,
     required this.notiz,
+    this.rechnungAm,
+    this.co2MengeKg,
+    this.co2Kosten,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -10762,6 +12968,17 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
     map['menge'] = Variable<double>(menge);
     map['betrag'] = Variable<double>(betrag);
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || rechnungAm != null) {
+      map['rechnung_am'] = Variable<String>(
+        $LieferungenTable.$converterrechnungAmn.toSql(rechnungAm),
+      );
+    }
+    if (!nullToAbsent || co2MengeKg != null) {
+      map['co2_menge_kg'] = Variable<double>(co2MengeKg);
+    }
+    if (!nullToAbsent || co2Kosten != null) {
+      map['co2_kosten'] = Variable<double>(co2Kosten);
+    }
     return map;
   }
 
@@ -10773,6 +12990,15 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
       menge: Value(menge),
       betrag: Value(betrag),
       notiz: Value(notiz),
+      rechnungAm: rechnungAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(rechnungAm),
+      co2MengeKg: co2MengeKg == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2MengeKg),
+      co2Kosten: co2Kosten == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2Kosten),
     );
   }
 
@@ -10788,6 +13014,9 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
       menge: serializer.fromJson<double>(json['menge']),
       betrag: serializer.fromJson<double>(json['betrag']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      rechnungAm: serializer.fromJson<DateTime?>(json['rechnungAm']),
+      co2MengeKg: serializer.fromJson<double?>(json['co2MengeKg']),
+      co2Kosten: serializer.fromJson<double?>(json['co2Kosten']),
     );
   }
   @override
@@ -10800,6 +13029,9 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
       'menge': serializer.toJson<double>(menge),
       'betrag': serializer.toJson<double>(betrag),
       'notiz': serializer.toJson<String>(notiz),
+      'rechnungAm': serializer.toJson<DateTime?>(rechnungAm),
+      'co2MengeKg': serializer.toJson<double?>(co2MengeKg),
+      'co2Kosten': serializer.toJson<double?>(co2Kosten),
     };
   }
 
@@ -10810,6 +13042,9 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
     double? menge,
     double? betrag,
     String? notiz,
+    Value<DateTime?> rechnungAm = const Value.absent(),
+    Value<double?> co2MengeKg = const Value.absent(),
+    Value<double?> co2Kosten = const Value.absent(),
   }) => LieferungZeile(
     id: id ?? this.id,
     zaehlerId: zaehlerId ?? this.zaehlerId,
@@ -10817,6 +13052,9 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
     menge: menge ?? this.menge,
     betrag: betrag ?? this.betrag,
     notiz: notiz ?? this.notiz,
+    rechnungAm: rechnungAm.present ? rechnungAm.value : this.rechnungAm,
+    co2MengeKg: co2MengeKg.present ? co2MengeKg.value : this.co2MengeKg,
+    co2Kosten: co2Kosten.present ? co2Kosten.value : this.co2Kosten,
   );
   LieferungZeile copyWithCompanion(LieferungenCompanion data) {
     return LieferungZeile(
@@ -10826,6 +13064,13 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
       menge: data.menge.present ? data.menge.value : this.menge,
       betrag: data.betrag.present ? data.betrag.value : this.betrag,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      rechnungAm: data.rechnungAm.present
+          ? data.rechnungAm.value
+          : this.rechnungAm,
+      co2MengeKg: data.co2MengeKg.present
+          ? data.co2MengeKg.value
+          : this.co2MengeKg,
+      co2Kosten: data.co2Kosten.present ? data.co2Kosten.value : this.co2Kosten,
     );
   }
 
@@ -10837,13 +13082,26 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
           ..write('datum: $datum, ')
           ..write('menge: $menge, ')
           ..write('betrag: $betrag, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('rechnungAm: $rechnungAm, ')
+          ..write('co2MengeKg: $co2MengeKg, ')
+          ..write('co2Kosten: $co2Kosten')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, zaehlerId, datum, menge, betrag, notiz);
+  int get hashCode => Object.hash(
+    id,
+    zaehlerId,
+    datum,
+    menge,
+    betrag,
+    notiz,
+    rechnungAm,
+    co2MengeKg,
+    co2Kosten,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -10853,7 +13111,10 @@ class LieferungZeile extends DataClass implements Insertable<LieferungZeile> {
           other.datum == this.datum &&
           other.menge == this.menge &&
           other.betrag == this.betrag &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.rechnungAm == this.rechnungAm &&
+          other.co2MengeKg == this.co2MengeKg &&
+          other.co2Kosten == this.co2Kosten);
 }
 
 class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
@@ -10863,6 +13124,9 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
   final Value<double> menge;
   final Value<double> betrag;
   final Value<String> notiz;
+  final Value<DateTime?> rechnungAm;
+  final Value<double?> co2MengeKg;
+  final Value<double?> co2Kosten;
   const LieferungenCompanion({
     this.id = const Value.absent(),
     this.zaehlerId = const Value.absent(),
@@ -10870,6 +13134,9 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
     this.menge = const Value.absent(),
     this.betrag = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.rechnungAm = const Value.absent(),
+    this.co2MengeKg = const Value.absent(),
+    this.co2Kosten = const Value.absent(),
   });
   LieferungenCompanion.insert({
     this.id = const Value.absent(),
@@ -10878,6 +13145,9 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
     required double menge,
     required double betrag,
     this.notiz = const Value.absent(),
+    this.rechnungAm = const Value.absent(),
+    this.co2MengeKg = const Value.absent(),
+    this.co2Kosten = const Value.absent(),
   }) : zaehlerId = Value(zaehlerId),
        datum = Value(datum),
        menge = Value(menge),
@@ -10889,6 +13159,9 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
     Expression<double>? menge,
     Expression<double>? betrag,
     Expression<String>? notiz,
+    Expression<String>? rechnungAm,
+    Expression<double>? co2MengeKg,
+    Expression<double>? co2Kosten,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -10897,6 +13170,9 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
       if (menge != null) 'menge': menge,
       if (betrag != null) 'betrag': betrag,
       if (notiz != null) 'notiz': notiz,
+      if (rechnungAm != null) 'rechnung_am': rechnungAm,
+      if (co2MengeKg != null) 'co2_menge_kg': co2MengeKg,
+      if (co2Kosten != null) 'co2_kosten': co2Kosten,
     });
   }
 
@@ -10907,6 +13183,9 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
     Value<double>? menge,
     Value<double>? betrag,
     Value<String>? notiz,
+    Value<DateTime?>? rechnungAm,
+    Value<double?>? co2MengeKg,
+    Value<double?>? co2Kosten,
   }) {
     return LieferungenCompanion(
       id: id ?? this.id,
@@ -10915,6 +13194,9 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
       menge: menge ?? this.menge,
       betrag: betrag ?? this.betrag,
       notiz: notiz ?? this.notiz,
+      rechnungAm: rechnungAm ?? this.rechnungAm,
+      co2MengeKg: co2MengeKg ?? this.co2MengeKg,
+      co2Kosten: co2Kosten ?? this.co2Kosten,
     );
   }
 
@@ -10941,6 +13223,17 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (rechnungAm.present) {
+      map['rechnung_am'] = Variable<String>(
+        $LieferungenTable.$converterrechnungAmn.toSql(rechnungAm.value),
+      );
+    }
+    if (co2MengeKg.present) {
+      map['co2_menge_kg'] = Variable<double>(co2MengeKg.value);
+    }
+    if (co2Kosten.present) {
+      map['co2_kosten'] = Variable<double>(co2Kosten.value);
+    }
     return map;
   }
 
@@ -10952,7 +13245,10 @@ class LieferungenCompanion extends UpdateCompanion<LieferungZeile> {
           ..write('datum: $datum, ')
           ..write('menge: $menge, ')
           ..write('betrag: $betrag, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('rechnungAm: $rechnungAm, ')
+          ..write('co2MengeKg: $co2MengeKg, ')
+          ..write('co2Kosten: $co2Kosten')
           ..write(')'))
         .toString();
   }
@@ -11061,6 +13357,125 @@ class $ZaehlerabrechnungenTable extends Zaehlerabrechnungen
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _quoteMeta = const VerificationMeta('quote');
+  @override
+  late final GeneratedColumn<double> quote = GeneratedColumn<double>(
+    'quote',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> rechnungAm =
+      GeneratedColumn<String>(
+        'rechnung_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $ZaehlerabrechnungenTable.$converterrechnungAmn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> erhaltenAm =
+      GeneratedColumn<String>(
+        'erhalten_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $ZaehlerabrechnungenTable.$convertererhaltenAmn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> zahlungsziel =
+      GeneratedColumn<String>(
+        'zahlungsziel',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $ZaehlerabrechnungenTable.$converterzahlungszieln,
+      );
+  static const VerificationMeta _guthabenVerwendungMeta =
+      const VerificationMeta('guthabenVerwendung');
+  @override
+  late final GeneratedColumn<String> guthabenVerwendung =
+      GeneratedColumn<String>(
+        'guthaben_verwendung',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _co2MengeKgMeta = const VerificationMeta(
+    'co2MengeKg',
+  );
+  @override
+  late final GeneratedColumn<double> co2MengeKg = GeneratedColumn<double>(
+    'co2_menge_kg',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _co2KostenMeta = const VerificationMeta(
+    'co2Kosten',
+  );
+  @override
+  late final GeneratedColumn<double> co2Kosten = GeneratedColumn<double>(
+    'co2_kosten',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _anfangsstand2Meta = const VerificationMeta(
+    'anfangsstand2',
+  );
+  @override
+  late final GeneratedColumn<double> anfangsstand2 = GeneratedColumn<double>(
+    'anfangsstand2',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _endstand2Meta = const VerificationMeta(
+    'endstand2',
+  );
+  @override
+  late final GeneratedColumn<double> endstand2 = GeneratedColumn<double>(
+    'endstand2',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _anfangsstand3Meta = const VerificationMeta(
+    'anfangsstand3',
+  );
+  @override
+  late final GeneratedColumn<double> anfangsstand3 = GeneratedColumn<double>(
+    'anfangsstand3',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _endstand3Meta = const VerificationMeta(
+    'endstand3',
+  );
+  @override
+  late final GeneratedColumn<double> endstand3 = GeneratedColumn<double>(
+    'endstand3',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -11072,6 +13487,17 @@ class $ZaehlerabrechnungenTable extends Zaehlerabrechnungen
     kosten,
     abschlaege,
     notiz,
+    quote,
+    rechnungAm,
+    erhaltenAm,
+    zahlungsziel,
+    guthabenVerwendung,
+    co2MengeKg,
+    co2Kosten,
+    anfangsstand2,
+    endstand2,
+    anfangsstand3,
+    endstand3,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -11133,6 +13559,66 @@ class $ZaehlerabrechnungenTable extends Zaehlerabrechnungen
         notiz.isAcceptableOrUnknown(data['notiz']!, _notizMeta),
       );
     }
+    if (data.containsKey('quote')) {
+      context.handle(
+        _quoteMeta,
+        quote.isAcceptableOrUnknown(data['quote']!, _quoteMeta),
+      );
+    }
+    if (data.containsKey('guthaben_verwendung')) {
+      context.handle(
+        _guthabenVerwendungMeta,
+        guthabenVerwendung.isAcceptableOrUnknown(
+          data['guthaben_verwendung']!,
+          _guthabenVerwendungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_menge_kg')) {
+      context.handle(
+        _co2MengeKgMeta,
+        co2MengeKg.isAcceptableOrUnknown(
+          data['co2_menge_kg']!,
+          _co2MengeKgMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_kosten')) {
+      context.handle(
+        _co2KostenMeta,
+        co2Kosten.isAcceptableOrUnknown(data['co2_kosten']!, _co2KostenMeta),
+      );
+    }
+    if (data.containsKey('anfangsstand2')) {
+      context.handle(
+        _anfangsstand2Meta,
+        anfangsstand2.isAcceptableOrUnknown(
+          data['anfangsstand2']!,
+          _anfangsstand2Meta,
+        ),
+      );
+    }
+    if (data.containsKey('endstand2')) {
+      context.handle(
+        _endstand2Meta,
+        endstand2.isAcceptableOrUnknown(data['endstand2']!, _endstand2Meta),
+      );
+    }
+    if (data.containsKey('anfangsstand3')) {
+      context.handle(
+        _anfangsstand3Meta,
+        anfangsstand3.isAcceptableOrUnknown(
+          data['anfangsstand3']!,
+          _anfangsstand3Meta,
+        ),
+      );
+    }
+    if (data.containsKey('endstand3')) {
+      context.handle(
+        _endstand3Meta,
+        endstand3.isAcceptableOrUnknown(data['endstand3']!, _endstand3Meta),
+      );
+    }
     return context;
   }
 
@@ -11182,6 +13668,56 @@ class $ZaehlerabrechnungenTable extends Zaehlerabrechnungen
         DriftSqlType.string,
         data['${effectivePrefix}notiz'],
       )!,
+      quote: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}quote'],
+      ),
+      rechnungAm: $ZaehlerabrechnungenTable.$converterrechnungAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}rechnung_am'],
+        ),
+      ),
+      erhaltenAm: $ZaehlerabrechnungenTable.$convertererhaltenAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}erhalten_am'],
+        ),
+      ),
+      zahlungsziel: $ZaehlerabrechnungenTable.$converterzahlungszieln.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}zahlungsziel'],
+        ),
+      ),
+      guthabenVerwendung: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}guthaben_verwendung'],
+      ),
+      co2MengeKg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}co2_menge_kg'],
+      ),
+      co2Kosten: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}co2_kosten'],
+      ),
+      anfangsstand2: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}anfangsstand2'],
+      ),
+      endstand2: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}endstand2'],
+      ),
+      anfangsstand3: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}anfangsstand3'],
+      ),
+      endstand3: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}endstand3'],
+      ),
     );
   }
 
@@ -11192,6 +13728,18 @@ class $ZaehlerabrechnungenTable extends Zaehlerabrechnungen
 
   static TypeConverter<DateTime, String> $convertervon = const DatumConverter();
   static TypeConverter<DateTime, String> $converterbis = const DatumConverter();
+  static TypeConverter<DateTime, String> $converterrechnungAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterrechnungAmn =
+      NullAwareTypeConverter.wrap($converterrechnungAm);
+  static TypeConverter<DateTime, String> $convertererhaltenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertererhaltenAmn =
+      NullAwareTypeConverter.wrap($convertererhaltenAm);
+  static TypeConverter<DateTime, String> $converterzahlungsziel =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterzahlungszieln =
+      NullAwareTypeConverter.wrap($converterzahlungsziel);
 }
 
 class ZaehlerabrechnungZeile extends DataClass
@@ -11210,6 +13758,29 @@ class ZaehlerabrechnungZeile extends DataClass
   final double? kosten;
   final double? abschlaege;
   final String notiz;
+
+  /// Anteil des Haushalts beim Festhalten; `NULL` heißt 1.
+  final double? quote;
+
+  /// Datum und Zugang der Rechnung, zahlbar bis; `NULL` heißt „nicht
+  /// eingetragen“.
+  final DateTime? rechnungAm;
+  final DateTime? erhaltenAm;
+  final DateTime? zahlungsziel;
+
+  /// „verrechnet“ oder „ausgezahlt“; `NULL` heißt „nicht gewählt“.
+  final String? guthabenVerwendung;
+
+  /// CO₂-Menge und CO₂-Kosten laut Rechnung; `NULL` heißt „nicht
+  /// eingetragen“.
+  final double? co2MengeKg;
+  final double? co2Kosten;
+
+  /// Zweites und drittes Zählwerk; `NULL` heißt „gibt es nicht“.
+  final double? anfangsstand2;
+  final double? endstand2;
+  final double? anfangsstand3;
+  final double? endstand3;
   const ZaehlerabrechnungZeile({
     required this.id,
     required this.zaehlerId,
@@ -11220,6 +13791,17 @@ class ZaehlerabrechnungZeile extends DataClass
     this.kosten,
     this.abschlaege,
     required this.notiz,
+    this.quote,
+    this.rechnungAm,
+    this.erhaltenAm,
+    this.zahlungsziel,
+    this.guthabenVerwendung,
+    this.co2MengeKg,
+    this.co2Kosten,
+    this.anfangsstand2,
+    this.endstand2,
+    this.anfangsstand3,
+    this.endstand3,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -11245,6 +13827,45 @@ class ZaehlerabrechnungZeile extends DataClass
       map['abschlaege'] = Variable<double>(abschlaege);
     }
     map['notiz'] = Variable<String>(notiz);
+    if (!nullToAbsent || quote != null) {
+      map['quote'] = Variable<double>(quote);
+    }
+    if (!nullToAbsent || rechnungAm != null) {
+      map['rechnung_am'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$converterrechnungAmn.toSql(rechnungAm),
+      );
+    }
+    if (!nullToAbsent || erhaltenAm != null) {
+      map['erhalten_am'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$convertererhaltenAmn.toSql(erhaltenAm),
+      );
+    }
+    if (!nullToAbsent || zahlungsziel != null) {
+      map['zahlungsziel'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$converterzahlungszieln.toSql(zahlungsziel),
+      );
+    }
+    if (!nullToAbsent || guthabenVerwendung != null) {
+      map['guthaben_verwendung'] = Variable<String>(guthabenVerwendung);
+    }
+    if (!nullToAbsent || co2MengeKg != null) {
+      map['co2_menge_kg'] = Variable<double>(co2MengeKg);
+    }
+    if (!nullToAbsent || co2Kosten != null) {
+      map['co2_kosten'] = Variable<double>(co2Kosten);
+    }
+    if (!nullToAbsent || anfangsstand2 != null) {
+      map['anfangsstand2'] = Variable<double>(anfangsstand2);
+    }
+    if (!nullToAbsent || endstand2 != null) {
+      map['endstand2'] = Variable<double>(endstand2);
+    }
+    if (!nullToAbsent || anfangsstand3 != null) {
+      map['anfangsstand3'] = Variable<double>(anfangsstand3);
+    }
+    if (!nullToAbsent || endstand3 != null) {
+      map['endstand3'] = Variable<double>(endstand3);
+    }
     return map;
   }
 
@@ -11263,6 +13884,39 @@ class ZaehlerabrechnungZeile extends DataClass
           ? const Value.absent()
           : Value(abschlaege),
       notiz: Value(notiz),
+      quote: quote == null && nullToAbsent
+          ? const Value.absent()
+          : Value(quote),
+      rechnungAm: rechnungAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(rechnungAm),
+      erhaltenAm: erhaltenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(erhaltenAm),
+      zahlungsziel: zahlungsziel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlungsziel),
+      guthabenVerwendung: guthabenVerwendung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(guthabenVerwendung),
+      co2MengeKg: co2MengeKg == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2MengeKg),
+      co2Kosten: co2Kosten == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2Kosten),
+      anfangsstand2: anfangsstand2 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anfangsstand2),
+      endstand2: endstand2 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(endstand2),
+      anfangsstand3: anfangsstand3 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anfangsstand3),
+      endstand3: endstand3 == null && nullToAbsent
+          ? const Value.absent()
+          : Value(endstand3),
     );
   }
 
@@ -11281,6 +13935,19 @@ class ZaehlerabrechnungZeile extends DataClass
       kosten: serializer.fromJson<double?>(json['kosten']),
       abschlaege: serializer.fromJson<double?>(json['abschlaege']),
       notiz: serializer.fromJson<String>(json['notiz']),
+      quote: serializer.fromJson<double?>(json['quote']),
+      rechnungAm: serializer.fromJson<DateTime?>(json['rechnungAm']),
+      erhaltenAm: serializer.fromJson<DateTime?>(json['erhaltenAm']),
+      zahlungsziel: serializer.fromJson<DateTime?>(json['zahlungsziel']),
+      guthabenVerwendung: serializer.fromJson<String?>(
+        json['guthabenVerwendung'],
+      ),
+      co2MengeKg: serializer.fromJson<double?>(json['co2MengeKg']),
+      co2Kosten: serializer.fromJson<double?>(json['co2Kosten']),
+      anfangsstand2: serializer.fromJson<double?>(json['anfangsstand2']),
+      endstand2: serializer.fromJson<double?>(json['endstand2']),
+      anfangsstand3: serializer.fromJson<double?>(json['anfangsstand3']),
+      endstand3: serializer.fromJson<double?>(json['endstand3']),
     );
   }
   @override
@@ -11296,6 +13963,17 @@ class ZaehlerabrechnungZeile extends DataClass
       'kosten': serializer.toJson<double?>(kosten),
       'abschlaege': serializer.toJson<double?>(abschlaege),
       'notiz': serializer.toJson<String>(notiz),
+      'quote': serializer.toJson<double?>(quote),
+      'rechnungAm': serializer.toJson<DateTime?>(rechnungAm),
+      'erhaltenAm': serializer.toJson<DateTime?>(erhaltenAm),
+      'zahlungsziel': serializer.toJson<DateTime?>(zahlungsziel),
+      'guthabenVerwendung': serializer.toJson<String?>(guthabenVerwendung),
+      'co2MengeKg': serializer.toJson<double?>(co2MengeKg),
+      'co2Kosten': serializer.toJson<double?>(co2Kosten),
+      'anfangsstand2': serializer.toJson<double?>(anfangsstand2),
+      'endstand2': serializer.toJson<double?>(endstand2),
+      'anfangsstand3': serializer.toJson<double?>(anfangsstand3),
+      'endstand3': serializer.toJson<double?>(endstand3),
     };
   }
 
@@ -11309,6 +13987,17 @@ class ZaehlerabrechnungZeile extends DataClass
     Value<double?> kosten = const Value.absent(),
     Value<double?> abschlaege = const Value.absent(),
     String? notiz,
+    Value<double?> quote = const Value.absent(),
+    Value<DateTime?> rechnungAm = const Value.absent(),
+    Value<DateTime?> erhaltenAm = const Value.absent(),
+    Value<DateTime?> zahlungsziel = const Value.absent(),
+    Value<String?> guthabenVerwendung = const Value.absent(),
+    Value<double?> co2MengeKg = const Value.absent(),
+    Value<double?> co2Kosten = const Value.absent(),
+    Value<double?> anfangsstand2 = const Value.absent(),
+    Value<double?> endstand2 = const Value.absent(),
+    Value<double?> anfangsstand3 = const Value.absent(),
+    Value<double?> endstand3 = const Value.absent(),
   }) => ZaehlerabrechnungZeile(
     id: id ?? this.id,
     zaehlerId: zaehlerId ?? this.zaehlerId,
@@ -11319,6 +14008,23 @@ class ZaehlerabrechnungZeile extends DataClass
     kosten: kosten.present ? kosten.value : this.kosten,
     abschlaege: abschlaege.present ? abschlaege.value : this.abschlaege,
     notiz: notiz ?? this.notiz,
+    quote: quote.present ? quote.value : this.quote,
+    rechnungAm: rechnungAm.present ? rechnungAm.value : this.rechnungAm,
+    erhaltenAm: erhaltenAm.present ? erhaltenAm.value : this.erhaltenAm,
+    zahlungsziel: zahlungsziel.present ? zahlungsziel.value : this.zahlungsziel,
+    guthabenVerwendung: guthabenVerwendung.present
+        ? guthabenVerwendung.value
+        : this.guthabenVerwendung,
+    co2MengeKg: co2MengeKg.present ? co2MengeKg.value : this.co2MengeKg,
+    co2Kosten: co2Kosten.present ? co2Kosten.value : this.co2Kosten,
+    anfangsstand2: anfangsstand2.present
+        ? anfangsstand2.value
+        : this.anfangsstand2,
+    endstand2: endstand2.present ? endstand2.value : this.endstand2,
+    anfangsstand3: anfangsstand3.present
+        ? anfangsstand3.value
+        : this.anfangsstand3,
+    endstand3: endstand3.present ? endstand3.value : this.endstand3,
   );
   ZaehlerabrechnungZeile copyWithCompanion(ZaehlerabrechnungenCompanion data) {
     return ZaehlerabrechnungZeile(
@@ -11335,6 +14041,31 @@ class ZaehlerabrechnungZeile extends DataClass
           ? data.abschlaege.value
           : this.abschlaege,
       notiz: data.notiz.present ? data.notiz.value : this.notiz,
+      quote: data.quote.present ? data.quote.value : this.quote,
+      rechnungAm: data.rechnungAm.present
+          ? data.rechnungAm.value
+          : this.rechnungAm,
+      erhaltenAm: data.erhaltenAm.present
+          ? data.erhaltenAm.value
+          : this.erhaltenAm,
+      zahlungsziel: data.zahlungsziel.present
+          ? data.zahlungsziel.value
+          : this.zahlungsziel,
+      guthabenVerwendung: data.guthabenVerwendung.present
+          ? data.guthabenVerwendung.value
+          : this.guthabenVerwendung,
+      co2MengeKg: data.co2MengeKg.present
+          ? data.co2MengeKg.value
+          : this.co2MengeKg,
+      co2Kosten: data.co2Kosten.present ? data.co2Kosten.value : this.co2Kosten,
+      anfangsstand2: data.anfangsstand2.present
+          ? data.anfangsstand2.value
+          : this.anfangsstand2,
+      endstand2: data.endstand2.present ? data.endstand2.value : this.endstand2,
+      anfangsstand3: data.anfangsstand3.present
+          ? data.anfangsstand3.value
+          : this.anfangsstand3,
+      endstand3: data.endstand3.present ? data.endstand3.value : this.endstand3,
     );
   }
 
@@ -11349,7 +14080,18 @@ class ZaehlerabrechnungZeile extends DataClass
           ..write('endstand: $endstand, ')
           ..write('kosten: $kosten, ')
           ..write('abschlaege: $abschlaege, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('quote: $quote, ')
+          ..write('rechnungAm: $rechnungAm, ')
+          ..write('erhaltenAm: $erhaltenAm, ')
+          ..write('zahlungsziel: $zahlungsziel, ')
+          ..write('guthabenVerwendung: $guthabenVerwendung, ')
+          ..write('co2MengeKg: $co2MengeKg, ')
+          ..write('co2Kosten: $co2Kosten, ')
+          ..write('anfangsstand2: $anfangsstand2, ')
+          ..write('endstand2: $endstand2, ')
+          ..write('anfangsstand3: $anfangsstand3, ')
+          ..write('endstand3: $endstand3')
           ..write(')'))
         .toString();
   }
@@ -11365,6 +14107,17 @@ class ZaehlerabrechnungZeile extends DataClass
     kosten,
     abschlaege,
     notiz,
+    quote,
+    rechnungAm,
+    erhaltenAm,
+    zahlungsziel,
+    guthabenVerwendung,
+    co2MengeKg,
+    co2Kosten,
+    anfangsstand2,
+    endstand2,
+    anfangsstand3,
+    endstand3,
   );
   @override
   bool operator ==(Object other) =>
@@ -11378,7 +14131,18 @@ class ZaehlerabrechnungZeile extends DataClass
           other.endstand == this.endstand &&
           other.kosten == this.kosten &&
           other.abschlaege == this.abschlaege &&
-          other.notiz == this.notiz);
+          other.notiz == this.notiz &&
+          other.quote == this.quote &&
+          other.rechnungAm == this.rechnungAm &&
+          other.erhaltenAm == this.erhaltenAm &&
+          other.zahlungsziel == this.zahlungsziel &&
+          other.guthabenVerwendung == this.guthabenVerwendung &&
+          other.co2MengeKg == this.co2MengeKg &&
+          other.co2Kosten == this.co2Kosten &&
+          other.anfangsstand2 == this.anfangsstand2 &&
+          other.endstand2 == this.endstand2 &&
+          other.anfangsstand3 == this.anfangsstand3 &&
+          other.endstand3 == this.endstand3);
 }
 
 class ZaehlerabrechnungenCompanion
@@ -11392,6 +14156,17 @@ class ZaehlerabrechnungenCompanion
   final Value<double?> kosten;
   final Value<double?> abschlaege;
   final Value<String> notiz;
+  final Value<double?> quote;
+  final Value<DateTime?> rechnungAm;
+  final Value<DateTime?> erhaltenAm;
+  final Value<DateTime?> zahlungsziel;
+  final Value<String?> guthabenVerwendung;
+  final Value<double?> co2MengeKg;
+  final Value<double?> co2Kosten;
+  final Value<double?> anfangsstand2;
+  final Value<double?> endstand2;
+  final Value<double?> anfangsstand3;
+  final Value<double?> endstand3;
   const ZaehlerabrechnungenCompanion({
     this.id = const Value.absent(),
     this.zaehlerId = const Value.absent(),
@@ -11402,6 +14177,17 @@ class ZaehlerabrechnungenCompanion
     this.kosten = const Value.absent(),
     this.abschlaege = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.quote = const Value.absent(),
+    this.rechnungAm = const Value.absent(),
+    this.erhaltenAm = const Value.absent(),
+    this.zahlungsziel = const Value.absent(),
+    this.guthabenVerwendung = const Value.absent(),
+    this.co2MengeKg = const Value.absent(),
+    this.co2Kosten = const Value.absent(),
+    this.anfangsstand2 = const Value.absent(),
+    this.endstand2 = const Value.absent(),
+    this.anfangsstand3 = const Value.absent(),
+    this.endstand3 = const Value.absent(),
   });
   ZaehlerabrechnungenCompanion.insert({
     this.id = const Value.absent(),
@@ -11413,6 +14199,17 @@ class ZaehlerabrechnungenCompanion
     this.kosten = const Value.absent(),
     this.abschlaege = const Value.absent(),
     this.notiz = const Value.absent(),
+    this.quote = const Value.absent(),
+    this.rechnungAm = const Value.absent(),
+    this.erhaltenAm = const Value.absent(),
+    this.zahlungsziel = const Value.absent(),
+    this.guthabenVerwendung = const Value.absent(),
+    this.co2MengeKg = const Value.absent(),
+    this.co2Kosten = const Value.absent(),
+    this.anfangsstand2 = const Value.absent(),
+    this.endstand2 = const Value.absent(),
+    this.anfangsstand3 = const Value.absent(),
+    this.endstand3 = const Value.absent(),
   }) : zaehlerId = Value(zaehlerId),
        von = Value(von),
        bis = Value(bis),
@@ -11428,6 +14225,17 @@ class ZaehlerabrechnungenCompanion
     Expression<double>? kosten,
     Expression<double>? abschlaege,
     Expression<String>? notiz,
+    Expression<double>? quote,
+    Expression<String>? rechnungAm,
+    Expression<String>? erhaltenAm,
+    Expression<String>? zahlungsziel,
+    Expression<String>? guthabenVerwendung,
+    Expression<double>? co2MengeKg,
+    Expression<double>? co2Kosten,
+    Expression<double>? anfangsstand2,
+    Expression<double>? endstand2,
+    Expression<double>? anfangsstand3,
+    Expression<double>? endstand3,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -11439,6 +14247,17 @@ class ZaehlerabrechnungenCompanion
       if (kosten != null) 'kosten': kosten,
       if (abschlaege != null) 'abschlaege': abschlaege,
       if (notiz != null) 'notiz': notiz,
+      if (quote != null) 'quote': quote,
+      if (rechnungAm != null) 'rechnung_am': rechnungAm,
+      if (erhaltenAm != null) 'erhalten_am': erhaltenAm,
+      if (zahlungsziel != null) 'zahlungsziel': zahlungsziel,
+      if (guthabenVerwendung != null) 'guthaben_verwendung': guthabenVerwendung,
+      if (co2MengeKg != null) 'co2_menge_kg': co2MengeKg,
+      if (co2Kosten != null) 'co2_kosten': co2Kosten,
+      if (anfangsstand2 != null) 'anfangsstand2': anfangsstand2,
+      if (endstand2 != null) 'endstand2': endstand2,
+      if (anfangsstand3 != null) 'anfangsstand3': anfangsstand3,
+      if (endstand3 != null) 'endstand3': endstand3,
     });
   }
 
@@ -11452,6 +14271,17 @@ class ZaehlerabrechnungenCompanion
     Value<double?>? kosten,
     Value<double?>? abschlaege,
     Value<String>? notiz,
+    Value<double?>? quote,
+    Value<DateTime?>? rechnungAm,
+    Value<DateTime?>? erhaltenAm,
+    Value<DateTime?>? zahlungsziel,
+    Value<String?>? guthabenVerwendung,
+    Value<double?>? co2MengeKg,
+    Value<double?>? co2Kosten,
+    Value<double?>? anfangsstand2,
+    Value<double?>? endstand2,
+    Value<double?>? anfangsstand3,
+    Value<double?>? endstand3,
   }) {
     return ZaehlerabrechnungenCompanion(
       id: id ?? this.id,
@@ -11463,6 +14293,17 @@ class ZaehlerabrechnungenCompanion
       kosten: kosten ?? this.kosten,
       abschlaege: abschlaege ?? this.abschlaege,
       notiz: notiz ?? this.notiz,
+      quote: quote ?? this.quote,
+      rechnungAm: rechnungAm ?? this.rechnungAm,
+      erhaltenAm: erhaltenAm ?? this.erhaltenAm,
+      zahlungsziel: zahlungsziel ?? this.zahlungsziel,
+      guthabenVerwendung: guthabenVerwendung ?? this.guthabenVerwendung,
+      co2MengeKg: co2MengeKg ?? this.co2MengeKg,
+      co2Kosten: co2Kosten ?? this.co2Kosten,
+      anfangsstand2: anfangsstand2 ?? this.anfangsstand2,
+      endstand2: endstand2 ?? this.endstand2,
+      anfangsstand3: anfangsstand3 ?? this.anfangsstand3,
+      endstand3: endstand3 ?? this.endstand3,
     );
   }
 
@@ -11500,6 +14341,47 @@ class ZaehlerabrechnungenCompanion
     if (notiz.present) {
       map['notiz'] = Variable<String>(notiz.value);
     }
+    if (quote.present) {
+      map['quote'] = Variable<double>(quote.value);
+    }
+    if (rechnungAm.present) {
+      map['rechnung_am'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$converterrechnungAmn.toSql(rechnungAm.value),
+      );
+    }
+    if (erhaltenAm.present) {
+      map['erhalten_am'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$convertererhaltenAmn.toSql(erhaltenAm.value),
+      );
+    }
+    if (zahlungsziel.present) {
+      map['zahlungsziel'] = Variable<String>(
+        $ZaehlerabrechnungenTable.$converterzahlungszieln.toSql(
+          zahlungsziel.value,
+        ),
+      );
+    }
+    if (guthabenVerwendung.present) {
+      map['guthaben_verwendung'] = Variable<String>(guthabenVerwendung.value);
+    }
+    if (co2MengeKg.present) {
+      map['co2_menge_kg'] = Variable<double>(co2MengeKg.value);
+    }
+    if (co2Kosten.present) {
+      map['co2_kosten'] = Variable<double>(co2Kosten.value);
+    }
+    if (anfangsstand2.present) {
+      map['anfangsstand2'] = Variable<double>(anfangsstand2.value);
+    }
+    if (endstand2.present) {
+      map['endstand2'] = Variable<double>(endstand2.value);
+    }
+    if (anfangsstand3.present) {
+      map['anfangsstand3'] = Variable<double>(anfangsstand3.value);
+    }
+    if (endstand3.present) {
+      map['endstand3'] = Variable<double>(endstand3.value);
+    }
     return map;
   }
 
@@ -11514,7 +14396,18 @@ class ZaehlerabrechnungenCompanion
           ..write('endstand: $endstand, ')
           ..write('kosten: $kosten, ')
           ..write('abschlaege: $abschlaege, ')
-          ..write('notiz: $notiz')
+          ..write('notiz: $notiz, ')
+          ..write('quote: $quote, ')
+          ..write('rechnungAm: $rechnungAm, ')
+          ..write('erhaltenAm: $erhaltenAm, ')
+          ..write('zahlungsziel: $zahlungsziel, ')
+          ..write('guthabenVerwendung: $guthabenVerwendung, ')
+          ..write('co2MengeKg: $co2MengeKg, ')
+          ..write('co2Kosten: $co2Kosten, ')
+          ..write('anfangsstand2: $anfangsstand2, ')
+          ..write('endstand2: $endstand2, ')
+          ..write('anfangsstand3: $anfangsstand3, ')
+          ..write('endstand3: $endstand3')
           ..write(')'))
         .toString();
   }
@@ -11683,6 +14576,445 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
       ).withConverter<DateTime?>(
         $NebenkosteneckdatenTable.$converterparagraf35aFestgehaltenAmn,
       );
+  static const VerificationMeta _objektIdMeta = const VerificationMeta(
+    'objektId',
+  );
+  @override
+  late final GeneratedColumn<int> objektId = GeneratedColumn<int>(
+    'objekt_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _artMeta = const VerificationMeta('art');
+  @override
+  late final GeneratedColumn<String> art = GeneratedColumn<String>(
+    'art',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _berichtigtIdMeta = const VerificationMeta(
+    'berichtigtId',
+  );
+  @override
+  late final GeneratedColumn<int> berichtigtId = GeneratedColumn<int>(
+    'berichtigt_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> abrechnungVom =
+      GeneratedColumn<String>(
+        'abrechnung_vom',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converterabrechnungVomn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> zahlungsziel =
+      GeneratedColumn<String>(
+        'zahlungsziel',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converterzahlungszieln,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> beglichenAm =
+      GeneratedColumn<String>(
+        'beglichen_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converterbeglichenAmn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> beschlussAm =
+      GeneratedColumn<String>(
+        'beschluss_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converterbeschlussAmn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  faelligLautBeschluss =
+      GeneratedColumn<String>(
+        'faellig_laut_beschluss',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converterfaelligLautBeschlussn,
+      );
+  static const VerificationMeta _vorauszahlungSummeMeta =
+      const VerificationMeta('vorauszahlungSumme');
+  @override
+  late final GeneratedColumn<double> vorauszahlungSumme =
+      GeneratedColumn<double>(
+        'vorauszahlung_summe',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _vorauszahlungAngerechnetMeta =
+      const VerificationMeta('vorauszahlungAngerechnet');
+  @override
+  late final GeneratedColumn<double> vorauszahlungAngerechnet =
+      GeneratedColumn<double>(
+        'vorauszahlung_angerechnet',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _vorauszahlungRuecklageMeta =
+      const VerificationMeta('vorauszahlungRuecklage');
+  @override
+  late final GeneratedColumn<double> vorauszahlungRuecklage =
+      GeneratedColumn<double>(
+        'vorauszahlung_ruecklage',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _ergebnisLautAbrechnungMeta =
+      const VerificationMeta('ergebnisLautAbrechnung');
+  @override
+  late final GeneratedColumn<double> ergebnisLautAbrechnung =
+      GeneratedColumn<double>(
+        'ergebnis_laut_abrechnung',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _quoteMeta = const VerificationMeta('quote');
+  @override
+  late final GeneratedColumn<double> quote = GeneratedColumn<double>(
+    'quote',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _mitQuoteMeta = const VerificationMeta(
+    'mitQuote',
+  );
+  @override
+  late final GeneratedColumn<bool> mitQuote = GeneratedColumn<bool>(
+    'mit_quote',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("mit_quote" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _meaEigenMeta = const VerificationMeta(
+    'meaEigen',
+  );
+  @override
+  late final GeneratedColumn<double> meaEigen = GeneratedColumn<double>(
+    'mea_eigen',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _meaGesamtMeta = const VerificationMeta(
+    'meaGesamt',
+  );
+  @override
+  late final GeneratedColumn<double> meaGesamt = GeneratedColumn<double>(
+    'mea_gesamt',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> nutzungVon =
+      GeneratedColumn<String>(
+        'nutzung_von',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converternutzungVonn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> nutzungBis =
+      GeneratedColumn<String>(
+        'nutzung_bis',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$converternutzungBisn,
+      );
+  static const VerificationMeta _zeitanteilArtMeta = const VerificationMeta(
+    'zeitanteilArt',
+  );
+  @override
+  late final GeneratedColumn<String> zeitanteilArt = GeneratedColumn<String>(
+    'zeitanteil_art',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _paragraf35aGetragenHaushaltsnahMeta =
+      const VerificationMeta('paragraf35aGetragenHaushaltsnah');
+  @override
+  late final GeneratedColumn<double> paragraf35aGetragenHaushaltsnah =
+      GeneratedColumn<double>(
+        'paragraf35a_getragen_haushaltsnah',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _paragraf35aGetragenHandwerkerMeta =
+      const VerificationMeta('paragraf35aGetragenHandwerker');
+  @override
+  late final GeneratedColumn<double> paragraf35aGetragenHandwerker =
+      GeneratedColumn<double>(
+        'paragraf35a_getragen_handwerker',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> einwendungAm =
+      GeneratedColumn<String>(
+        'einwendung_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$convertereinwendungAmn,
+      );
+  static const VerificationMeta _einwendungNotizMeta = const VerificationMeta(
+    'einwendungNotiz',
+  );
+  @override
+  late final GeneratedColumn<String> einwendungNotiz = GeneratedColumn<String>(
+    'einwendung_notiz',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> erledigtAm =
+      GeneratedColumn<String>(
+        'erledigt_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$convertererledigtAmn,
+      );
+  static const VerificationMeta _erledigtNotizMeta = const VerificationMeta(
+    'erledigtNotiz',
+  );
+  @override
+  late final GeneratedColumn<String> erledigtNotiz = GeneratedColumn<String>(
+    'erledigt_notiz',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  einsichtVerlangtAm =
+      GeneratedColumn<String>(
+        'einsicht_verlangt_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$convertereinsichtVerlangtAmn,
+      );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String>
+  einsichtGenommenAm =
+      GeneratedColumn<String>(
+        'einsicht_genommen_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>(
+        $NebenkosteneckdatenTable.$convertereinsichtGenommenAmn,
+      );
+  static const VerificationMeta _verbrauchsanteilHeizungMeta =
+      const VerificationMeta('verbrauchsanteilHeizung');
+  @override
+  late final GeneratedColumn<double> verbrauchsanteilHeizung =
+      GeneratedColumn<double>(
+        'verbrauchsanteil_heizung',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _verbrauchsanteilWarmwasserMeta =
+      const VerificationMeta('verbrauchsanteilWarmwasser');
+  @override
+  late final GeneratedColumn<double> verbrauchsanteilWarmwasser =
+      GeneratedColumn<double>(
+        'verbrauchsanteil_warmwasser',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _verbrauchGeschaetztMeta =
+      const VerificationMeta('verbrauchGeschaetzt');
+  @override
+  late final GeneratedColumn<bool> verbrauchGeschaetzt = GeneratedColumn<bool>(
+    'verbrauch_geschaetzt',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("verbrauch_geschaetzt" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _kuerzungNichtNachVerbrauchMeta =
+      const VerificationMeta('kuerzungNichtNachVerbrauch');
+  @override
+  late final GeneratedColumn<bool> kuerzungNichtNachVerbrauch =
+      GeneratedColumn<bool>(
+        'kuerzung_nicht_nach_verbrauch',
+        aliasedName,
+        true,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("kuerzung_nicht_nach_verbrauch" IN (0, 1))',
+        ),
+      );
+  static const VerificationMeta _kuerzungNichtFernablesbarMeta =
+      const VerificationMeta('kuerzungNichtFernablesbar');
+  @override
+  late final GeneratedColumn<bool> kuerzungNichtFernablesbar =
+      GeneratedColumn<bool>(
+        'kuerzung_nicht_fernablesbar',
+        aliasedName,
+        true,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("kuerzung_nicht_fernablesbar" IN (0, 1))',
+        ),
+      );
+  static const VerificationMeta _kuerzungOhneInformationMeta =
+      const VerificationMeta('kuerzungOhneInformation');
+  @override
+  late final GeneratedColumn<bool> kuerzungOhneInformation =
+      GeneratedColumn<bool>(
+        'kuerzung_ohne_information',
+        aliasedName,
+        true,
+        type: DriftSqlType.bool,
+        requiredDuringInsert: false,
+        defaultConstraints: GeneratedColumn.constraintIsAlways(
+          'CHECK ("kuerzung_ohne_information" IN (0, 1))',
+        ),
+      );
+  static const VerificationMeta _co2MengeKgMeta = const VerificationMeta(
+    'co2MengeKg',
+  );
+  @override
+  late final GeneratedColumn<double> co2MengeKg = GeneratedColumn<double>(
+    'co2_menge_kg',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _co2KostenMeta = const VerificationMeta(
+    'co2Kosten',
+  );
+  @override
+  late final GeneratedColumn<double> co2Kosten = GeneratedColumn<double>(
+    'co2_kosten',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _co2AnteilGenanntMeta = const VerificationMeta(
+    'co2AnteilGenannt',
+  );
+  @override
+  late final GeneratedColumn<bool> co2AnteilGenannt = GeneratedColumn<bool>(
+    'co2_anteil_genannt',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("co2_anteil_genannt" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _co2StufeGenanntMeta = const VerificationMeta(
+    'co2StufeGenannt',
+  );
+  @override
+  late final GeneratedColumn<bool> co2StufeGenannt = GeneratedColumn<bool>(
+    'co2_stufe_genannt',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("co2_stufe_genannt" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _co2GrundlagenGenanntMeta =
+      const VerificationMeta('co2GrundlagenGenannt');
+  @override
+  late final GeneratedColumn<bool> co2GrundlagenGenannt = GeneratedColumn<bool>(
+    'co2_grundlagen_genannt',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("co2_grundlagen_genannt" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -11699,6 +15031,44 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
     vergleichswert,
     abrechnungNr,
     paragraf35aFestgehaltenAm,
+    objektId,
+    art,
+    berichtigtId,
+    abrechnungVom,
+    zahlungsziel,
+    beglichenAm,
+    beschlussAm,
+    faelligLautBeschluss,
+    vorauszahlungSumme,
+    vorauszahlungAngerechnet,
+    vorauszahlungRuecklage,
+    ergebnisLautAbrechnung,
+    quote,
+    mitQuote,
+    meaEigen,
+    meaGesamt,
+    nutzungVon,
+    nutzungBis,
+    zeitanteilArt,
+    paragraf35aGetragenHaushaltsnah,
+    paragraf35aGetragenHandwerker,
+    einwendungAm,
+    einwendungNotiz,
+    erledigtAm,
+    erledigtNotiz,
+    einsichtVerlangtAm,
+    einsichtGenommenAm,
+    verbrauchsanteilHeizung,
+    verbrauchsanteilWarmwasser,
+    verbrauchGeschaetzt,
+    kuerzungNichtNachVerbrauch,
+    kuerzungNichtFernablesbar,
+    kuerzungOhneInformation,
+    co2MengeKg,
+    co2Kosten,
+    co2AnteilGenannt,
+    co2StufeGenannt,
+    co2GrundlagenGenannt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -11787,6 +15157,228 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
         ),
       );
     }
+    if (data.containsKey('objekt_id')) {
+      context.handle(
+        _objektIdMeta,
+        objektId.isAcceptableOrUnknown(data['objekt_id']!, _objektIdMeta),
+      );
+    }
+    if (data.containsKey('art')) {
+      context.handle(
+        _artMeta,
+        art.isAcceptableOrUnknown(data['art']!, _artMeta),
+      );
+    }
+    if (data.containsKey('berichtigt_id')) {
+      context.handle(
+        _berichtigtIdMeta,
+        berichtigtId.isAcceptableOrUnknown(
+          data['berichtigt_id']!,
+          _berichtigtIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('vorauszahlung_summe')) {
+      context.handle(
+        _vorauszahlungSummeMeta,
+        vorauszahlungSumme.isAcceptableOrUnknown(
+          data['vorauszahlung_summe']!,
+          _vorauszahlungSummeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('vorauszahlung_angerechnet')) {
+      context.handle(
+        _vorauszahlungAngerechnetMeta,
+        vorauszahlungAngerechnet.isAcceptableOrUnknown(
+          data['vorauszahlung_angerechnet']!,
+          _vorauszahlungAngerechnetMeta,
+        ),
+      );
+    }
+    if (data.containsKey('vorauszahlung_ruecklage')) {
+      context.handle(
+        _vorauszahlungRuecklageMeta,
+        vorauszahlungRuecklage.isAcceptableOrUnknown(
+          data['vorauszahlung_ruecklage']!,
+          _vorauszahlungRuecklageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('ergebnis_laut_abrechnung')) {
+      context.handle(
+        _ergebnisLautAbrechnungMeta,
+        ergebnisLautAbrechnung.isAcceptableOrUnknown(
+          data['ergebnis_laut_abrechnung']!,
+          _ergebnisLautAbrechnungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('quote')) {
+      context.handle(
+        _quoteMeta,
+        quote.isAcceptableOrUnknown(data['quote']!, _quoteMeta),
+      );
+    }
+    if (data.containsKey('mit_quote')) {
+      context.handle(
+        _mitQuoteMeta,
+        mitQuote.isAcceptableOrUnknown(data['mit_quote']!, _mitQuoteMeta),
+      );
+    }
+    if (data.containsKey('mea_eigen')) {
+      context.handle(
+        _meaEigenMeta,
+        meaEigen.isAcceptableOrUnknown(data['mea_eigen']!, _meaEigenMeta),
+      );
+    }
+    if (data.containsKey('mea_gesamt')) {
+      context.handle(
+        _meaGesamtMeta,
+        meaGesamt.isAcceptableOrUnknown(data['mea_gesamt']!, _meaGesamtMeta),
+      );
+    }
+    if (data.containsKey('zeitanteil_art')) {
+      context.handle(
+        _zeitanteilArtMeta,
+        zeitanteilArt.isAcceptableOrUnknown(
+          data['zeitanteil_art']!,
+          _zeitanteilArtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('paragraf35a_getragen_haushaltsnah')) {
+      context.handle(
+        _paragraf35aGetragenHaushaltsnahMeta,
+        paragraf35aGetragenHaushaltsnah.isAcceptableOrUnknown(
+          data['paragraf35a_getragen_haushaltsnah']!,
+          _paragraf35aGetragenHaushaltsnahMeta,
+        ),
+      );
+    }
+    if (data.containsKey('paragraf35a_getragen_handwerker')) {
+      context.handle(
+        _paragraf35aGetragenHandwerkerMeta,
+        paragraf35aGetragenHandwerker.isAcceptableOrUnknown(
+          data['paragraf35a_getragen_handwerker']!,
+          _paragraf35aGetragenHandwerkerMeta,
+        ),
+      );
+    }
+    if (data.containsKey('einwendung_notiz')) {
+      context.handle(
+        _einwendungNotizMeta,
+        einwendungNotiz.isAcceptableOrUnknown(
+          data['einwendung_notiz']!,
+          _einwendungNotizMeta,
+        ),
+      );
+    }
+    if (data.containsKey('erledigt_notiz')) {
+      context.handle(
+        _erledigtNotizMeta,
+        erledigtNotiz.isAcceptableOrUnknown(
+          data['erledigt_notiz']!,
+          _erledigtNotizMeta,
+        ),
+      );
+    }
+    if (data.containsKey('verbrauchsanteil_heizung')) {
+      context.handle(
+        _verbrauchsanteilHeizungMeta,
+        verbrauchsanteilHeizung.isAcceptableOrUnknown(
+          data['verbrauchsanteil_heizung']!,
+          _verbrauchsanteilHeizungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('verbrauchsanteil_warmwasser')) {
+      context.handle(
+        _verbrauchsanteilWarmwasserMeta,
+        verbrauchsanteilWarmwasser.isAcceptableOrUnknown(
+          data['verbrauchsanteil_warmwasser']!,
+          _verbrauchsanteilWarmwasserMeta,
+        ),
+      );
+    }
+    if (data.containsKey('verbrauch_geschaetzt')) {
+      context.handle(
+        _verbrauchGeschaetztMeta,
+        verbrauchGeschaetzt.isAcceptableOrUnknown(
+          data['verbrauch_geschaetzt']!,
+          _verbrauchGeschaetztMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kuerzung_nicht_nach_verbrauch')) {
+      context.handle(
+        _kuerzungNichtNachVerbrauchMeta,
+        kuerzungNichtNachVerbrauch.isAcceptableOrUnknown(
+          data['kuerzung_nicht_nach_verbrauch']!,
+          _kuerzungNichtNachVerbrauchMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kuerzung_nicht_fernablesbar')) {
+      context.handle(
+        _kuerzungNichtFernablesbarMeta,
+        kuerzungNichtFernablesbar.isAcceptableOrUnknown(
+          data['kuerzung_nicht_fernablesbar']!,
+          _kuerzungNichtFernablesbarMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kuerzung_ohne_information')) {
+      context.handle(
+        _kuerzungOhneInformationMeta,
+        kuerzungOhneInformation.isAcceptableOrUnknown(
+          data['kuerzung_ohne_information']!,
+          _kuerzungOhneInformationMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_menge_kg')) {
+      context.handle(
+        _co2MengeKgMeta,
+        co2MengeKg.isAcceptableOrUnknown(
+          data['co2_menge_kg']!,
+          _co2MengeKgMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_kosten')) {
+      context.handle(
+        _co2KostenMeta,
+        co2Kosten.isAcceptableOrUnknown(data['co2_kosten']!, _co2KostenMeta),
+      );
+    }
+    if (data.containsKey('co2_anteil_genannt')) {
+      context.handle(
+        _co2AnteilGenanntMeta,
+        co2AnteilGenannt.isAcceptableOrUnknown(
+          data['co2_anteil_genannt']!,
+          _co2AnteilGenanntMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_stufe_genannt')) {
+      context.handle(
+        _co2StufeGenanntMeta,
+        co2StufeGenannt.isAcceptableOrUnknown(
+          data['co2_stufe_genannt']!,
+          _co2StufeGenanntMeta,
+        ),
+      );
+    }
+    if (data.containsKey('co2_grundlagen_genannt')) {
+      context.handle(
+        _co2GrundlagenGenanntMeta,
+        co2GrundlagenGenannt.isAcceptableOrUnknown(
+          data['co2_grundlagen_genannt']!,
+          _co2GrundlagenGenanntMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -11865,6 +15457,186 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
               data['${effectivePrefix}paragraf35a_festgehalten_am'],
             ),
           ),
+      objektId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}objekt_id'],
+      ),
+      art: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}art'],
+      ),
+      berichtigtId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}berichtigt_id'],
+      ),
+      abrechnungVom: $NebenkosteneckdatenTable.$converterabrechnungVomn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}abrechnung_vom'],
+        ),
+      ),
+      zahlungsziel: $NebenkosteneckdatenTable.$converterzahlungszieln.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}zahlungsziel'],
+        ),
+      ),
+      beglichenAm: $NebenkosteneckdatenTable.$converterbeglichenAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}beglichen_am'],
+        ),
+      ),
+      beschlussAm: $NebenkosteneckdatenTable.$converterbeschlussAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}beschluss_am'],
+        ),
+      ),
+      faelligLautBeschluss: $NebenkosteneckdatenTable
+          .$converterfaelligLautBeschlussn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}faellig_laut_beschluss'],
+            ),
+          ),
+      vorauszahlungSumme: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}vorauszahlung_summe'],
+      ),
+      vorauszahlungAngerechnet: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}vorauszahlung_angerechnet'],
+      ),
+      vorauszahlungRuecklage: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}vorauszahlung_ruecklage'],
+      ),
+      ergebnisLautAbrechnung: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}ergebnis_laut_abrechnung'],
+      ),
+      quote: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}quote'],
+      ),
+      mitQuote: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}mit_quote'],
+      ),
+      meaEigen: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}mea_eigen'],
+      ),
+      meaGesamt: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}mea_gesamt'],
+      ),
+      nutzungVon: $NebenkosteneckdatenTable.$converternutzungVonn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}nutzung_von'],
+        ),
+      ),
+      nutzungBis: $NebenkosteneckdatenTable.$converternutzungBisn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}nutzung_bis'],
+        ),
+      ),
+      zeitanteilArt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}zeitanteil_art'],
+      ),
+      paragraf35aGetragenHaushaltsnah: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}paragraf35a_getragen_haushaltsnah'],
+      ),
+      paragraf35aGetragenHandwerker: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}paragraf35a_getragen_handwerker'],
+      ),
+      einwendungAm: $NebenkosteneckdatenTable.$convertereinwendungAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}einwendung_am'],
+        ),
+      ),
+      einwendungNotiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}einwendung_notiz'],
+      ),
+      erledigtAm: $NebenkosteneckdatenTable.$convertererledigtAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}erledigt_am'],
+        ),
+      ),
+      erledigtNotiz: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}erledigt_notiz'],
+      ),
+      einsichtVerlangtAm: $NebenkosteneckdatenTable
+          .$convertereinsichtVerlangtAmn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}einsicht_verlangt_am'],
+            ),
+          ),
+      einsichtGenommenAm: $NebenkosteneckdatenTable
+          .$convertereinsichtGenommenAmn
+          .fromSql(
+            attachedDatabase.typeMapping.read(
+              DriftSqlType.string,
+              data['${effectivePrefix}einsicht_genommen_am'],
+            ),
+          ),
+      verbrauchsanteilHeizung: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}verbrauchsanteil_heizung'],
+      ),
+      verbrauchsanteilWarmwasser: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}verbrauchsanteil_warmwasser'],
+      ),
+      verbrauchGeschaetzt: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}verbrauch_geschaetzt'],
+      ),
+      kuerzungNichtNachVerbrauch: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}kuerzung_nicht_nach_verbrauch'],
+      ),
+      kuerzungNichtFernablesbar: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}kuerzung_nicht_fernablesbar'],
+      ),
+      kuerzungOhneInformation: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}kuerzung_ohne_information'],
+      ),
+      co2MengeKg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}co2_menge_kg'],
+      ),
+      co2Kosten: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}co2_kosten'],
+      ),
+      co2AnteilGenannt: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}co2_anteil_genannt'],
+      ),
+      co2StufeGenannt: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}co2_stufe_genannt'],
+      ),
+      co2GrundlagenGenannt: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}co2_grundlagen_genannt'],
+      ),
     );
   }
 
@@ -11889,13 +15661,57 @@ class $NebenkosteneckdatenTable extends Nebenkosteneckdaten
   $converterparagraf35aFestgehaltenAmn = NullAwareTypeConverter.wrap(
     $converterparagraf35aFestgehaltenAm,
   );
+  static TypeConverter<DateTime, String> $converterabrechnungVom =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterabrechnungVomn =
+      NullAwareTypeConverter.wrap($converterabrechnungVom);
+  static TypeConverter<DateTime, String> $converterzahlungsziel =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterzahlungszieln =
+      NullAwareTypeConverter.wrap($converterzahlungsziel);
+  static TypeConverter<DateTime, String> $converterbeglichenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbeglichenAmn =
+      NullAwareTypeConverter.wrap($converterbeglichenAm);
+  static TypeConverter<DateTime, String> $converterbeschlussAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbeschlussAmn =
+      NullAwareTypeConverter.wrap($converterbeschlussAm);
+  static TypeConverter<DateTime, String> $converterfaelligLautBeschluss =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterfaelligLautBeschlussn =
+      NullAwareTypeConverter.wrap($converterfaelligLautBeschluss);
+  static TypeConverter<DateTime, String> $converternutzungVon =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converternutzungVonn =
+      NullAwareTypeConverter.wrap($converternutzungVon);
+  static TypeConverter<DateTime, String> $converternutzungBis =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converternutzungBisn =
+      NullAwareTypeConverter.wrap($converternutzungBis);
+  static TypeConverter<DateTime, String> $convertereinwendungAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertereinwendungAmn =
+      NullAwareTypeConverter.wrap($convertereinwendungAm);
+  static TypeConverter<DateTime, String> $convertererledigtAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertererledigtAmn =
+      NullAwareTypeConverter.wrap($convertererledigtAm);
+  static TypeConverter<DateTime, String> $convertereinsichtVerlangtAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertereinsichtVerlangtAmn =
+      NullAwareTypeConverter.wrap($convertereinsichtVerlangtAm);
+  static TypeConverter<DateTime, String> $convertereinsichtGenommenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertereinsichtGenommenAmn =
+      NullAwareTypeConverter.wrap($convertereinsichtGenommenAm);
 }
 
 class NebenkosteneckdatenZeile extends DataClass
     implements Insertable<NebenkosteneckdatenZeile> {
   final int id;
 
-  /// „Miete“ oder „Eigenheim“.
+  /// „Miete“, „Eigenheim“ oder „Eigentumswohnung“.
   final String wohnform;
   final DateTime? von;
   final DateTime? bis;
@@ -11905,17 +15721,126 @@ class NebenkosteneckdatenZeile extends DataClass
   final int personen;
   final int personenHaus;
   final int einheiten;
+
+  /// Gilt, solange [vorauszahlungSumme] leer ist.
   final double vorauszahlungMonat;
 
   /// Eigener Richtwert in Euro pro m² und Monat.
   final double vergleichswert;
 
-  /// Laufende Nummer der Abrechnung; `NULL` heißt 1.
+  /// Nummer, unter der die Steuerbelege nach § 35a stehen; `NULL` heißt 1.
+  /// Nicht dasselbe wie [id].
   final int? abrechnungNr;
 
   /// Tag, an dem die Beträge nach § 35a als Steuerbelege festgehalten wurden;
   /// `NULL` heißt „nicht festgehalten“.
   final DateTime? paragraf35aFestgehaltenAm;
+
+  /// Wohnung in [Objekte]. `NULL` ist ein Fehler, den „Daten prüfen“ meldet.
+  final int? objektId;
+
+  /// „betriebskosten“, „heizkosten“, „beides“, „hausgeld“ oder
+  /// „hauskosten“; `NULL` oder etwas, das nicht zur [wohnform] passt: nach
+  /// der Wohnform – Miete „beides“, Eigenheim „hauskosten“,
+  /// Eigentumswohnung „hausgeld“.
+  final String? art;
+
+  /// Abrechnung, die diese berichtigt; `NULL` heißt „keine Berichtigung“,
+  /// ebenso, wenn es die andere nicht mehr gibt.
+  final int? berichtigtId;
+
+  /// Datum der Abrechnung; `NULL` heißt „nicht eingetragen“.
+  final DateTime? abrechnungVom;
+
+  /// Zahlbar bis; `NULL` heißt „keines eingetragen“.
+  final DateTime? zahlungsziel;
+
+  /// Bezahlt oder gutgeschrieben am; `NULL` heißt „noch offen“.
+  final DateTime? beglichenAm;
+
+  /// Hausgeld: Tag des Beschlusses; `NULL` heißt „nicht eingetragen“ – das
+  /// Ergebnis ist dann vorläufig, eine Klagefrist gibt es nicht.
+  final DateTime? beschlussAm;
+
+  /// Hausgeld: Fälligkeit laut Beschluss; `NULL` heißt „nennt keinen Tag“.
+  final DateTime? faelligLautBeschluss;
+
+  /// Vereinbarte oder beschlossene Vorauszahlungen des Zeitraums; `NULL`
+  /// heißt „[vorauszahlungMonat] × Monate“, 0 „nichts vereinbart“.
+  final double? vorauszahlungSumme;
+
+  /// Laut Abrechnung angerechnet oder gezahlt; `NULL` heißt „wie
+  /// vereinbart“, 0 „nichts“.
+  final double? vorauszahlungAngerechnet;
+
+  /// Hausgeld: Teil der Vorschüsse für die Rücklage; `NULL` heißt „nicht
+  /// bekannt“.
+  final double? vorauszahlungRuecklage;
+
+  /// Ergebnis laut Abrechnung: Guthaben +, Nachzahlung −; 0 heißt
+  /// „ausgeglichen“, `NULL` „nicht eingetragen“.
+  final double? ergebnisLautAbrechnung;
+
+  /// Anteil des Haushalts am Eigentum für diese Abrechnung; `NULL` heißt 1.
+  final double? quote;
+
+  /// Ob [quote] gilt. `NULL` heißt hier „ja“ – am Zähler heißt es „nein“
+  /// (siehe [Zaehler.mitQuote]).
+  final bool? mitQuote;
+
+  /// Eigene und gesamte Miteigentumsanteile; `NULL` heißt „nicht
+  /// eingetragen“.
+  final double? meaEigen;
+  final double? meaGesamt;
+
+  /// Eigene Nutzung innerhalb des Zeitraums, beide Tage eingeschlossen;
+  /// `NULL` heißt „bis an den Rand des Zeitraums“.
+  final DateTime? nutzungVon;
+  final DateTime? nutzungBis;
+
+  /// „monate“; `NULL` heißt „nach Tagen“.
+  final String? zeitanteilArt;
+
+  /// Selbst getragene Beträge nach § 35a; `NULL` heißt „aus den Positionen
+  /// vorbelegt“, 0 „ausdrücklich nichts“.
+  final double? paragraf35aGetragenHaushaltsnah;
+  final double? paragraf35aGetragenHandwerker;
+
+  /// Einwendung erhoben am; `NULL` heißt „keine“.
+  final DateTime? einwendungAm;
+  final String? einwendungNotiz;
+
+  /// Prüfung abgeschlossen am; `NULL` heißt „noch nicht“.
+  final DateTime? erledigtAm;
+  final String? erledigtNotiz;
+
+  /// Einsicht in die Belege; `NULL` heißt „nicht eingetragen“.
+  final DateTime? einsichtVerlangtAm;
+  final DateTime? einsichtGenommenAm;
+
+  /// Nach Verbrauch verteilter Teil in Prozent, 0 bis 100; `NULL` heißt
+  /// „nicht eingetragen“.
+  final double? verbrauchsanteilHeizung;
+  final double? verbrauchsanteilWarmwasser;
+
+  /// Verbrauch geschätzt; `NULL` heißt „nicht angegeben“.
+  final bool? verbrauchGeschaetzt;
+
+  /// Fälle nach § 12 HeizkostenV; `NULL` heißt „nicht angekreuzt“.
+  final bool? kuerzungNichtNachVerbrauch;
+  final bool? kuerzungNichtFernablesbar;
+  final bool? kuerzungOhneInformation;
+
+  /// CO₂-Menge und CO₂-Kosten des ganzen Hauses; `NULL` heißt „nicht
+  /// eingetragen“.
+  final double? co2MengeKg;
+  final double? co2Kosten;
+
+  /// Ob die Abrechnung Anteil, Stufe und Grundlagen nennt; `NULL` heißt
+  /// „nicht angegeben“ und ist etwas anderes als „nein“.
+  final bool? co2AnteilGenannt;
+  final bool? co2StufeGenannt;
+  final bool? co2GrundlagenGenannt;
   const NebenkosteneckdatenZeile({
     required this.id,
     required this.wohnform,
@@ -11931,6 +15856,44 @@ class NebenkosteneckdatenZeile extends DataClass
     required this.vergleichswert,
     this.abrechnungNr,
     this.paragraf35aFestgehaltenAm,
+    this.objektId,
+    this.art,
+    this.berichtigtId,
+    this.abrechnungVom,
+    this.zahlungsziel,
+    this.beglichenAm,
+    this.beschlussAm,
+    this.faelligLautBeschluss,
+    this.vorauszahlungSumme,
+    this.vorauszahlungAngerechnet,
+    this.vorauszahlungRuecklage,
+    this.ergebnisLautAbrechnung,
+    this.quote,
+    this.mitQuote,
+    this.meaEigen,
+    this.meaGesamt,
+    this.nutzungVon,
+    this.nutzungBis,
+    this.zeitanteilArt,
+    this.paragraf35aGetragenHaushaltsnah,
+    this.paragraf35aGetragenHandwerker,
+    this.einwendungAm,
+    this.einwendungNotiz,
+    this.erledigtAm,
+    this.erledigtNotiz,
+    this.einsichtVerlangtAm,
+    this.einsichtGenommenAm,
+    this.verbrauchsanteilHeizung,
+    this.verbrauchsanteilWarmwasser,
+    this.verbrauchGeschaetzt,
+    this.kuerzungNichtNachVerbrauch,
+    this.kuerzungNichtFernablesbar,
+    this.kuerzungOhneInformation,
+    this.co2MengeKg,
+    this.co2Kosten,
+    this.co2AnteilGenannt,
+    this.co2StufeGenannt,
+    this.co2GrundlagenGenannt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -11969,6 +15932,166 @@ class NebenkosteneckdatenZeile extends DataClass
         ),
       );
     }
+    if (!nullToAbsent || objektId != null) {
+      map['objekt_id'] = Variable<int>(objektId);
+    }
+    if (!nullToAbsent || art != null) {
+      map['art'] = Variable<String>(art);
+    }
+    if (!nullToAbsent || berichtigtId != null) {
+      map['berichtigt_id'] = Variable<int>(berichtigtId);
+    }
+    if (!nullToAbsent || abrechnungVom != null) {
+      map['abrechnung_vom'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterabrechnungVomn.toSql(abrechnungVom),
+      );
+    }
+    if (!nullToAbsent || zahlungsziel != null) {
+      map['zahlungsziel'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterzahlungszieln.toSql(zahlungsziel),
+      );
+    }
+    if (!nullToAbsent || beglichenAm != null) {
+      map['beglichen_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterbeglichenAmn.toSql(beglichenAm),
+      );
+    }
+    if (!nullToAbsent || beschlussAm != null) {
+      map['beschluss_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterbeschlussAmn.toSql(beschlussAm),
+      );
+    }
+    if (!nullToAbsent || faelligLautBeschluss != null) {
+      map['faellig_laut_beschluss'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterfaelligLautBeschlussn.toSql(
+          faelligLautBeschluss,
+        ),
+      );
+    }
+    if (!nullToAbsent || vorauszahlungSumme != null) {
+      map['vorauszahlung_summe'] = Variable<double>(vorauszahlungSumme);
+    }
+    if (!nullToAbsent || vorauszahlungAngerechnet != null) {
+      map['vorauszahlung_angerechnet'] = Variable<double>(
+        vorauszahlungAngerechnet,
+      );
+    }
+    if (!nullToAbsent || vorauszahlungRuecklage != null) {
+      map['vorauszahlung_ruecklage'] = Variable<double>(vorauszahlungRuecklage);
+    }
+    if (!nullToAbsent || ergebnisLautAbrechnung != null) {
+      map['ergebnis_laut_abrechnung'] = Variable<double>(
+        ergebnisLautAbrechnung,
+      );
+    }
+    if (!nullToAbsent || quote != null) {
+      map['quote'] = Variable<double>(quote);
+    }
+    if (!nullToAbsent || mitQuote != null) {
+      map['mit_quote'] = Variable<bool>(mitQuote);
+    }
+    if (!nullToAbsent || meaEigen != null) {
+      map['mea_eigen'] = Variable<double>(meaEigen);
+    }
+    if (!nullToAbsent || meaGesamt != null) {
+      map['mea_gesamt'] = Variable<double>(meaGesamt);
+    }
+    if (!nullToAbsent || nutzungVon != null) {
+      map['nutzung_von'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converternutzungVonn.toSql(nutzungVon),
+      );
+    }
+    if (!nullToAbsent || nutzungBis != null) {
+      map['nutzung_bis'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converternutzungBisn.toSql(nutzungBis),
+      );
+    }
+    if (!nullToAbsent || zeitanteilArt != null) {
+      map['zeitanteil_art'] = Variable<String>(zeitanteilArt);
+    }
+    if (!nullToAbsent || paragraf35aGetragenHaushaltsnah != null) {
+      map['paragraf35a_getragen_haushaltsnah'] = Variable<double>(
+        paragraf35aGetragenHaushaltsnah,
+      );
+    }
+    if (!nullToAbsent || paragraf35aGetragenHandwerker != null) {
+      map['paragraf35a_getragen_handwerker'] = Variable<double>(
+        paragraf35aGetragenHandwerker,
+      );
+    }
+    if (!nullToAbsent || einwendungAm != null) {
+      map['einwendung_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertereinwendungAmn.toSql(einwendungAm),
+      );
+    }
+    if (!nullToAbsent || einwendungNotiz != null) {
+      map['einwendung_notiz'] = Variable<String>(einwendungNotiz);
+    }
+    if (!nullToAbsent || erledigtAm != null) {
+      map['erledigt_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertererledigtAmn.toSql(erledigtAm),
+      );
+    }
+    if (!nullToAbsent || erledigtNotiz != null) {
+      map['erledigt_notiz'] = Variable<String>(erledigtNotiz);
+    }
+    if (!nullToAbsent || einsichtVerlangtAm != null) {
+      map['einsicht_verlangt_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertereinsichtVerlangtAmn.toSql(
+          einsichtVerlangtAm,
+        ),
+      );
+    }
+    if (!nullToAbsent || einsichtGenommenAm != null) {
+      map['einsicht_genommen_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertereinsichtGenommenAmn.toSql(
+          einsichtGenommenAm,
+        ),
+      );
+    }
+    if (!nullToAbsent || verbrauchsanteilHeizung != null) {
+      map['verbrauchsanteil_heizung'] = Variable<double>(
+        verbrauchsanteilHeizung,
+      );
+    }
+    if (!nullToAbsent || verbrauchsanteilWarmwasser != null) {
+      map['verbrauchsanteil_warmwasser'] = Variable<double>(
+        verbrauchsanteilWarmwasser,
+      );
+    }
+    if (!nullToAbsent || verbrauchGeschaetzt != null) {
+      map['verbrauch_geschaetzt'] = Variable<bool>(verbrauchGeschaetzt);
+    }
+    if (!nullToAbsent || kuerzungNichtNachVerbrauch != null) {
+      map['kuerzung_nicht_nach_verbrauch'] = Variable<bool>(
+        kuerzungNichtNachVerbrauch,
+      );
+    }
+    if (!nullToAbsent || kuerzungNichtFernablesbar != null) {
+      map['kuerzung_nicht_fernablesbar'] = Variable<bool>(
+        kuerzungNichtFernablesbar,
+      );
+    }
+    if (!nullToAbsent || kuerzungOhneInformation != null) {
+      map['kuerzung_ohne_information'] = Variable<bool>(
+        kuerzungOhneInformation,
+      );
+    }
+    if (!nullToAbsent || co2MengeKg != null) {
+      map['co2_menge_kg'] = Variable<double>(co2MengeKg);
+    }
+    if (!nullToAbsent || co2Kosten != null) {
+      map['co2_kosten'] = Variable<double>(co2Kosten);
+    }
+    if (!nullToAbsent || co2AnteilGenannt != null) {
+      map['co2_anteil_genannt'] = Variable<bool>(co2AnteilGenannt);
+    }
+    if (!nullToAbsent || co2StufeGenannt != null) {
+      map['co2_stufe_genannt'] = Variable<bool>(co2StufeGenannt);
+    }
+    if (!nullToAbsent || co2GrundlagenGenannt != null) {
+      map['co2_grundlagen_genannt'] = Variable<bool>(co2GrundlagenGenannt);
+    }
     return map;
   }
 
@@ -11995,6 +16118,123 @@ class NebenkosteneckdatenZeile extends DataClass
           paragraf35aFestgehaltenAm == null && nullToAbsent
           ? const Value.absent()
           : Value(paragraf35aFestgehaltenAm),
+      objektId: objektId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(objektId),
+      art: art == null && nullToAbsent ? const Value.absent() : Value(art),
+      berichtigtId: berichtigtId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(berichtigtId),
+      abrechnungVom: abrechnungVom == null && nullToAbsent
+          ? const Value.absent()
+          : Value(abrechnungVom),
+      zahlungsziel: zahlungsziel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlungsziel),
+      beglichenAm: beglichenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(beglichenAm),
+      beschlussAm: beschlussAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(beschlussAm),
+      faelligLautBeschluss: faelligLautBeschluss == null && nullToAbsent
+          ? const Value.absent()
+          : Value(faelligLautBeschluss),
+      vorauszahlungSumme: vorauszahlungSumme == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vorauszahlungSumme),
+      vorauszahlungAngerechnet: vorauszahlungAngerechnet == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vorauszahlungAngerechnet),
+      vorauszahlungRuecklage: vorauszahlungRuecklage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(vorauszahlungRuecklage),
+      ergebnisLautAbrechnung: ergebnisLautAbrechnung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ergebnisLautAbrechnung),
+      quote: quote == null && nullToAbsent
+          ? const Value.absent()
+          : Value(quote),
+      mitQuote: mitQuote == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mitQuote),
+      meaEigen: meaEigen == null && nullToAbsent
+          ? const Value.absent()
+          : Value(meaEigen),
+      meaGesamt: meaGesamt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(meaGesamt),
+      nutzungVon: nutzungVon == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nutzungVon),
+      nutzungBis: nutzungBis == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nutzungBis),
+      zeitanteilArt: zeitanteilArt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zeitanteilArt),
+      paragraf35aGetragenHaushaltsnah:
+          paragraf35aGetragenHaushaltsnah == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paragraf35aGetragenHaushaltsnah),
+      paragraf35aGetragenHandwerker:
+          paragraf35aGetragenHandwerker == null && nullToAbsent
+          ? const Value.absent()
+          : Value(paragraf35aGetragenHandwerker),
+      einwendungAm: einwendungAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(einwendungAm),
+      einwendungNotiz: einwendungNotiz == null && nullToAbsent
+          ? const Value.absent()
+          : Value(einwendungNotiz),
+      erledigtAm: erledigtAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(erledigtAm),
+      erledigtNotiz: erledigtNotiz == null && nullToAbsent
+          ? const Value.absent()
+          : Value(erledigtNotiz),
+      einsichtVerlangtAm: einsichtVerlangtAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(einsichtVerlangtAm),
+      einsichtGenommenAm: einsichtGenommenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(einsichtGenommenAm),
+      verbrauchsanteilHeizung: verbrauchsanteilHeizung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(verbrauchsanteilHeizung),
+      verbrauchsanteilWarmwasser:
+          verbrauchsanteilWarmwasser == null && nullToAbsent
+          ? const Value.absent()
+          : Value(verbrauchsanteilWarmwasser),
+      verbrauchGeschaetzt: verbrauchGeschaetzt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(verbrauchGeschaetzt),
+      kuerzungNichtNachVerbrauch:
+          kuerzungNichtNachVerbrauch == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kuerzungNichtNachVerbrauch),
+      kuerzungNichtFernablesbar:
+          kuerzungNichtFernablesbar == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kuerzungNichtFernablesbar),
+      kuerzungOhneInformation: kuerzungOhneInformation == null && nullToAbsent
+          ? const Value.absent()
+          : Value(kuerzungOhneInformation),
+      co2MengeKg: co2MengeKg == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2MengeKg),
+      co2Kosten: co2Kosten == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2Kosten),
+      co2AnteilGenannt: co2AnteilGenannt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2AnteilGenannt),
+      co2StufeGenannt: co2StufeGenannt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2StufeGenannt),
+      co2GrundlagenGenannt: co2GrundlagenGenannt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(co2GrundlagenGenannt),
     );
   }
 
@@ -12022,6 +16262,76 @@ class NebenkosteneckdatenZeile extends DataClass
       paragraf35aFestgehaltenAm: serializer.fromJson<DateTime?>(
         json['paragraf35aFestgehaltenAm'],
       ),
+      objektId: serializer.fromJson<int?>(json['objektId']),
+      art: serializer.fromJson<String?>(json['art']),
+      berichtigtId: serializer.fromJson<int?>(json['berichtigtId']),
+      abrechnungVom: serializer.fromJson<DateTime?>(json['abrechnungVom']),
+      zahlungsziel: serializer.fromJson<DateTime?>(json['zahlungsziel']),
+      beglichenAm: serializer.fromJson<DateTime?>(json['beglichenAm']),
+      beschlussAm: serializer.fromJson<DateTime?>(json['beschlussAm']),
+      faelligLautBeschluss: serializer.fromJson<DateTime?>(
+        json['faelligLautBeschluss'],
+      ),
+      vorauszahlungSumme: serializer.fromJson<double?>(
+        json['vorauszahlungSumme'],
+      ),
+      vorauszahlungAngerechnet: serializer.fromJson<double?>(
+        json['vorauszahlungAngerechnet'],
+      ),
+      vorauszahlungRuecklage: serializer.fromJson<double?>(
+        json['vorauszahlungRuecklage'],
+      ),
+      ergebnisLautAbrechnung: serializer.fromJson<double?>(
+        json['ergebnisLautAbrechnung'],
+      ),
+      quote: serializer.fromJson<double?>(json['quote']),
+      mitQuote: serializer.fromJson<bool?>(json['mitQuote']),
+      meaEigen: serializer.fromJson<double?>(json['meaEigen']),
+      meaGesamt: serializer.fromJson<double?>(json['meaGesamt']),
+      nutzungVon: serializer.fromJson<DateTime?>(json['nutzungVon']),
+      nutzungBis: serializer.fromJson<DateTime?>(json['nutzungBis']),
+      zeitanteilArt: serializer.fromJson<String?>(json['zeitanteilArt']),
+      paragraf35aGetragenHaushaltsnah: serializer.fromJson<double?>(
+        json['paragraf35aGetragenHaushaltsnah'],
+      ),
+      paragraf35aGetragenHandwerker: serializer.fromJson<double?>(
+        json['paragraf35aGetragenHandwerker'],
+      ),
+      einwendungAm: serializer.fromJson<DateTime?>(json['einwendungAm']),
+      einwendungNotiz: serializer.fromJson<String?>(json['einwendungNotiz']),
+      erledigtAm: serializer.fromJson<DateTime?>(json['erledigtAm']),
+      erledigtNotiz: serializer.fromJson<String?>(json['erledigtNotiz']),
+      einsichtVerlangtAm: serializer.fromJson<DateTime?>(
+        json['einsichtVerlangtAm'],
+      ),
+      einsichtGenommenAm: serializer.fromJson<DateTime?>(
+        json['einsichtGenommenAm'],
+      ),
+      verbrauchsanteilHeizung: serializer.fromJson<double?>(
+        json['verbrauchsanteilHeizung'],
+      ),
+      verbrauchsanteilWarmwasser: serializer.fromJson<double?>(
+        json['verbrauchsanteilWarmwasser'],
+      ),
+      verbrauchGeschaetzt: serializer.fromJson<bool?>(
+        json['verbrauchGeschaetzt'],
+      ),
+      kuerzungNichtNachVerbrauch: serializer.fromJson<bool?>(
+        json['kuerzungNichtNachVerbrauch'],
+      ),
+      kuerzungNichtFernablesbar: serializer.fromJson<bool?>(
+        json['kuerzungNichtFernablesbar'],
+      ),
+      kuerzungOhneInformation: serializer.fromJson<bool?>(
+        json['kuerzungOhneInformation'],
+      ),
+      co2MengeKg: serializer.fromJson<double?>(json['co2MengeKg']),
+      co2Kosten: serializer.fromJson<double?>(json['co2Kosten']),
+      co2AnteilGenannt: serializer.fromJson<bool?>(json['co2AnteilGenannt']),
+      co2StufeGenannt: serializer.fromJson<bool?>(json['co2StufeGenannt']),
+      co2GrundlagenGenannt: serializer.fromJson<bool?>(
+        json['co2GrundlagenGenannt'],
+      ),
     );
   }
   @override
@@ -12044,6 +16354,66 @@ class NebenkosteneckdatenZeile extends DataClass
       'paragraf35aFestgehaltenAm': serializer.toJson<DateTime?>(
         paragraf35aFestgehaltenAm,
       ),
+      'objektId': serializer.toJson<int?>(objektId),
+      'art': serializer.toJson<String?>(art),
+      'berichtigtId': serializer.toJson<int?>(berichtigtId),
+      'abrechnungVom': serializer.toJson<DateTime?>(abrechnungVom),
+      'zahlungsziel': serializer.toJson<DateTime?>(zahlungsziel),
+      'beglichenAm': serializer.toJson<DateTime?>(beglichenAm),
+      'beschlussAm': serializer.toJson<DateTime?>(beschlussAm),
+      'faelligLautBeschluss': serializer.toJson<DateTime?>(
+        faelligLautBeschluss,
+      ),
+      'vorauszahlungSumme': serializer.toJson<double?>(vorauszahlungSumme),
+      'vorauszahlungAngerechnet': serializer.toJson<double?>(
+        vorauszahlungAngerechnet,
+      ),
+      'vorauszahlungRuecklage': serializer.toJson<double?>(
+        vorauszahlungRuecklage,
+      ),
+      'ergebnisLautAbrechnung': serializer.toJson<double?>(
+        ergebnisLautAbrechnung,
+      ),
+      'quote': serializer.toJson<double?>(quote),
+      'mitQuote': serializer.toJson<bool?>(mitQuote),
+      'meaEigen': serializer.toJson<double?>(meaEigen),
+      'meaGesamt': serializer.toJson<double?>(meaGesamt),
+      'nutzungVon': serializer.toJson<DateTime?>(nutzungVon),
+      'nutzungBis': serializer.toJson<DateTime?>(nutzungBis),
+      'zeitanteilArt': serializer.toJson<String?>(zeitanteilArt),
+      'paragraf35aGetragenHaushaltsnah': serializer.toJson<double?>(
+        paragraf35aGetragenHaushaltsnah,
+      ),
+      'paragraf35aGetragenHandwerker': serializer.toJson<double?>(
+        paragraf35aGetragenHandwerker,
+      ),
+      'einwendungAm': serializer.toJson<DateTime?>(einwendungAm),
+      'einwendungNotiz': serializer.toJson<String?>(einwendungNotiz),
+      'erledigtAm': serializer.toJson<DateTime?>(erledigtAm),
+      'erledigtNotiz': serializer.toJson<String?>(erledigtNotiz),
+      'einsichtVerlangtAm': serializer.toJson<DateTime?>(einsichtVerlangtAm),
+      'einsichtGenommenAm': serializer.toJson<DateTime?>(einsichtGenommenAm),
+      'verbrauchsanteilHeizung': serializer.toJson<double?>(
+        verbrauchsanteilHeizung,
+      ),
+      'verbrauchsanteilWarmwasser': serializer.toJson<double?>(
+        verbrauchsanteilWarmwasser,
+      ),
+      'verbrauchGeschaetzt': serializer.toJson<bool?>(verbrauchGeschaetzt),
+      'kuerzungNichtNachVerbrauch': serializer.toJson<bool?>(
+        kuerzungNichtNachVerbrauch,
+      ),
+      'kuerzungNichtFernablesbar': serializer.toJson<bool?>(
+        kuerzungNichtFernablesbar,
+      ),
+      'kuerzungOhneInformation': serializer.toJson<bool?>(
+        kuerzungOhneInformation,
+      ),
+      'co2MengeKg': serializer.toJson<double?>(co2MengeKg),
+      'co2Kosten': serializer.toJson<double?>(co2Kosten),
+      'co2AnteilGenannt': serializer.toJson<bool?>(co2AnteilGenannt),
+      'co2StufeGenannt': serializer.toJson<bool?>(co2StufeGenannt),
+      'co2GrundlagenGenannt': serializer.toJson<bool?>(co2GrundlagenGenannt),
     };
   }
 
@@ -12062,6 +16432,44 @@ class NebenkosteneckdatenZeile extends DataClass
     double? vergleichswert,
     Value<int?> abrechnungNr = const Value.absent(),
     Value<DateTime?> paragraf35aFestgehaltenAm = const Value.absent(),
+    Value<int?> objektId = const Value.absent(),
+    Value<String?> art = const Value.absent(),
+    Value<int?> berichtigtId = const Value.absent(),
+    Value<DateTime?> abrechnungVom = const Value.absent(),
+    Value<DateTime?> zahlungsziel = const Value.absent(),
+    Value<DateTime?> beglichenAm = const Value.absent(),
+    Value<DateTime?> beschlussAm = const Value.absent(),
+    Value<DateTime?> faelligLautBeschluss = const Value.absent(),
+    Value<double?> vorauszahlungSumme = const Value.absent(),
+    Value<double?> vorauszahlungAngerechnet = const Value.absent(),
+    Value<double?> vorauszahlungRuecklage = const Value.absent(),
+    Value<double?> ergebnisLautAbrechnung = const Value.absent(),
+    Value<double?> quote = const Value.absent(),
+    Value<bool?> mitQuote = const Value.absent(),
+    Value<double?> meaEigen = const Value.absent(),
+    Value<double?> meaGesamt = const Value.absent(),
+    Value<DateTime?> nutzungVon = const Value.absent(),
+    Value<DateTime?> nutzungBis = const Value.absent(),
+    Value<String?> zeitanteilArt = const Value.absent(),
+    Value<double?> paragraf35aGetragenHaushaltsnah = const Value.absent(),
+    Value<double?> paragraf35aGetragenHandwerker = const Value.absent(),
+    Value<DateTime?> einwendungAm = const Value.absent(),
+    Value<String?> einwendungNotiz = const Value.absent(),
+    Value<DateTime?> erledigtAm = const Value.absent(),
+    Value<String?> erledigtNotiz = const Value.absent(),
+    Value<DateTime?> einsichtVerlangtAm = const Value.absent(),
+    Value<DateTime?> einsichtGenommenAm = const Value.absent(),
+    Value<double?> verbrauchsanteilHeizung = const Value.absent(),
+    Value<double?> verbrauchsanteilWarmwasser = const Value.absent(),
+    Value<bool?> verbrauchGeschaetzt = const Value.absent(),
+    Value<bool?> kuerzungNichtNachVerbrauch = const Value.absent(),
+    Value<bool?> kuerzungNichtFernablesbar = const Value.absent(),
+    Value<bool?> kuerzungOhneInformation = const Value.absent(),
+    Value<double?> co2MengeKg = const Value.absent(),
+    Value<double?> co2Kosten = const Value.absent(),
+    Value<bool?> co2AnteilGenannt = const Value.absent(),
+    Value<bool?> co2StufeGenannt = const Value.absent(),
+    Value<bool?> co2GrundlagenGenannt = const Value.absent(),
   }) => NebenkosteneckdatenZeile(
     id: id ?? this.id,
     wohnform: wohnform ?? this.wohnform,
@@ -12079,6 +16487,88 @@ class NebenkosteneckdatenZeile extends DataClass
     paragraf35aFestgehaltenAm: paragraf35aFestgehaltenAm.present
         ? paragraf35aFestgehaltenAm.value
         : this.paragraf35aFestgehaltenAm,
+    objektId: objektId.present ? objektId.value : this.objektId,
+    art: art.present ? art.value : this.art,
+    berichtigtId: berichtigtId.present ? berichtigtId.value : this.berichtigtId,
+    abrechnungVom: abrechnungVom.present
+        ? abrechnungVom.value
+        : this.abrechnungVom,
+    zahlungsziel: zahlungsziel.present ? zahlungsziel.value : this.zahlungsziel,
+    beglichenAm: beglichenAm.present ? beglichenAm.value : this.beglichenAm,
+    beschlussAm: beschlussAm.present ? beschlussAm.value : this.beschlussAm,
+    faelligLautBeschluss: faelligLautBeschluss.present
+        ? faelligLautBeschluss.value
+        : this.faelligLautBeschluss,
+    vorauszahlungSumme: vorauszahlungSumme.present
+        ? vorauszahlungSumme.value
+        : this.vorauszahlungSumme,
+    vorauszahlungAngerechnet: vorauszahlungAngerechnet.present
+        ? vorauszahlungAngerechnet.value
+        : this.vorauszahlungAngerechnet,
+    vorauszahlungRuecklage: vorauszahlungRuecklage.present
+        ? vorauszahlungRuecklage.value
+        : this.vorauszahlungRuecklage,
+    ergebnisLautAbrechnung: ergebnisLautAbrechnung.present
+        ? ergebnisLautAbrechnung.value
+        : this.ergebnisLautAbrechnung,
+    quote: quote.present ? quote.value : this.quote,
+    mitQuote: mitQuote.present ? mitQuote.value : this.mitQuote,
+    meaEigen: meaEigen.present ? meaEigen.value : this.meaEigen,
+    meaGesamt: meaGesamt.present ? meaGesamt.value : this.meaGesamt,
+    nutzungVon: nutzungVon.present ? nutzungVon.value : this.nutzungVon,
+    nutzungBis: nutzungBis.present ? nutzungBis.value : this.nutzungBis,
+    zeitanteilArt: zeitanteilArt.present
+        ? zeitanteilArt.value
+        : this.zeitanteilArt,
+    paragraf35aGetragenHaushaltsnah: paragraf35aGetragenHaushaltsnah.present
+        ? paragraf35aGetragenHaushaltsnah.value
+        : this.paragraf35aGetragenHaushaltsnah,
+    paragraf35aGetragenHandwerker: paragraf35aGetragenHandwerker.present
+        ? paragraf35aGetragenHandwerker.value
+        : this.paragraf35aGetragenHandwerker,
+    einwendungAm: einwendungAm.present ? einwendungAm.value : this.einwendungAm,
+    einwendungNotiz: einwendungNotiz.present
+        ? einwendungNotiz.value
+        : this.einwendungNotiz,
+    erledigtAm: erledigtAm.present ? erledigtAm.value : this.erledigtAm,
+    erledigtNotiz: erledigtNotiz.present
+        ? erledigtNotiz.value
+        : this.erledigtNotiz,
+    einsichtVerlangtAm: einsichtVerlangtAm.present
+        ? einsichtVerlangtAm.value
+        : this.einsichtVerlangtAm,
+    einsichtGenommenAm: einsichtGenommenAm.present
+        ? einsichtGenommenAm.value
+        : this.einsichtGenommenAm,
+    verbrauchsanteilHeizung: verbrauchsanteilHeizung.present
+        ? verbrauchsanteilHeizung.value
+        : this.verbrauchsanteilHeizung,
+    verbrauchsanteilWarmwasser: verbrauchsanteilWarmwasser.present
+        ? verbrauchsanteilWarmwasser.value
+        : this.verbrauchsanteilWarmwasser,
+    verbrauchGeschaetzt: verbrauchGeschaetzt.present
+        ? verbrauchGeschaetzt.value
+        : this.verbrauchGeschaetzt,
+    kuerzungNichtNachVerbrauch: kuerzungNichtNachVerbrauch.present
+        ? kuerzungNichtNachVerbrauch.value
+        : this.kuerzungNichtNachVerbrauch,
+    kuerzungNichtFernablesbar: kuerzungNichtFernablesbar.present
+        ? kuerzungNichtFernablesbar.value
+        : this.kuerzungNichtFernablesbar,
+    kuerzungOhneInformation: kuerzungOhneInformation.present
+        ? kuerzungOhneInformation.value
+        : this.kuerzungOhneInformation,
+    co2MengeKg: co2MengeKg.present ? co2MengeKg.value : this.co2MengeKg,
+    co2Kosten: co2Kosten.present ? co2Kosten.value : this.co2Kosten,
+    co2AnteilGenannt: co2AnteilGenannt.present
+        ? co2AnteilGenannt.value
+        : this.co2AnteilGenannt,
+    co2StufeGenannt: co2StufeGenannt.present
+        ? co2StufeGenannt.value
+        : this.co2StufeGenannt,
+    co2GrundlagenGenannt: co2GrundlagenGenannt.present
+        ? co2GrundlagenGenannt.value
+        : this.co2GrundlagenGenannt,
   );
   NebenkosteneckdatenZeile copyWithCompanion(
     NebenkosteneckdatenCompanion data,
@@ -12114,6 +16604,107 @@ class NebenkosteneckdatenZeile extends DataClass
       paragraf35aFestgehaltenAm: data.paragraf35aFestgehaltenAm.present
           ? data.paragraf35aFestgehaltenAm.value
           : this.paragraf35aFestgehaltenAm,
+      objektId: data.objektId.present ? data.objektId.value : this.objektId,
+      art: data.art.present ? data.art.value : this.art,
+      berichtigtId: data.berichtigtId.present
+          ? data.berichtigtId.value
+          : this.berichtigtId,
+      abrechnungVom: data.abrechnungVom.present
+          ? data.abrechnungVom.value
+          : this.abrechnungVom,
+      zahlungsziel: data.zahlungsziel.present
+          ? data.zahlungsziel.value
+          : this.zahlungsziel,
+      beglichenAm: data.beglichenAm.present
+          ? data.beglichenAm.value
+          : this.beglichenAm,
+      beschlussAm: data.beschlussAm.present
+          ? data.beschlussAm.value
+          : this.beschlussAm,
+      faelligLautBeschluss: data.faelligLautBeschluss.present
+          ? data.faelligLautBeschluss.value
+          : this.faelligLautBeschluss,
+      vorauszahlungSumme: data.vorauszahlungSumme.present
+          ? data.vorauszahlungSumme.value
+          : this.vorauszahlungSumme,
+      vorauszahlungAngerechnet: data.vorauszahlungAngerechnet.present
+          ? data.vorauszahlungAngerechnet.value
+          : this.vorauszahlungAngerechnet,
+      vorauszahlungRuecklage: data.vorauszahlungRuecklage.present
+          ? data.vorauszahlungRuecklage.value
+          : this.vorauszahlungRuecklage,
+      ergebnisLautAbrechnung: data.ergebnisLautAbrechnung.present
+          ? data.ergebnisLautAbrechnung.value
+          : this.ergebnisLautAbrechnung,
+      quote: data.quote.present ? data.quote.value : this.quote,
+      mitQuote: data.mitQuote.present ? data.mitQuote.value : this.mitQuote,
+      meaEigen: data.meaEigen.present ? data.meaEigen.value : this.meaEigen,
+      meaGesamt: data.meaGesamt.present ? data.meaGesamt.value : this.meaGesamt,
+      nutzungVon: data.nutzungVon.present
+          ? data.nutzungVon.value
+          : this.nutzungVon,
+      nutzungBis: data.nutzungBis.present
+          ? data.nutzungBis.value
+          : this.nutzungBis,
+      zeitanteilArt: data.zeitanteilArt.present
+          ? data.zeitanteilArt.value
+          : this.zeitanteilArt,
+      paragraf35aGetragenHaushaltsnah:
+          data.paragraf35aGetragenHaushaltsnah.present
+          ? data.paragraf35aGetragenHaushaltsnah.value
+          : this.paragraf35aGetragenHaushaltsnah,
+      paragraf35aGetragenHandwerker: data.paragraf35aGetragenHandwerker.present
+          ? data.paragraf35aGetragenHandwerker.value
+          : this.paragraf35aGetragenHandwerker,
+      einwendungAm: data.einwendungAm.present
+          ? data.einwendungAm.value
+          : this.einwendungAm,
+      einwendungNotiz: data.einwendungNotiz.present
+          ? data.einwendungNotiz.value
+          : this.einwendungNotiz,
+      erledigtAm: data.erledigtAm.present
+          ? data.erledigtAm.value
+          : this.erledigtAm,
+      erledigtNotiz: data.erledigtNotiz.present
+          ? data.erledigtNotiz.value
+          : this.erledigtNotiz,
+      einsichtVerlangtAm: data.einsichtVerlangtAm.present
+          ? data.einsichtVerlangtAm.value
+          : this.einsichtVerlangtAm,
+      einsichtGenommenAm: data.einsichtGenommenAm.present
+          ? data.einsichtGenommenAm.value
+          : this.einsichtGenommenAm,
+      verbrauchsanteilHeizung: data.verbrauchsanteilHeizung.present
+          ? data.verbrauchsanteilHeizung.value
+          : this.verbrauchsanteilHeizung,
+      verbrauchsanteilWarmwasser: data.verbrauchsanteilWarmwasser.present
+          ? data.verbrauchsanteilWarmwasser.value
+          : this.verbrauchsanteilWarmwasser,
+      verbrauchGeschaetzt: data.verbrauchGeschaetzt.present
+          ? data.verbrauchGeschaetzt.value
+          : this.verbrauchGeschaetzt,
+      kuerzungNichtNachVerbrauch: data.kuerzungNichtNachVerbrauch.present
+          ? data.kuerzungNichtNachVerbrauch.value
+          : this.kuerzungNichtNachVerbrauch,
+      kuerzungNichtFernablesbar: data.kuerzungNichtFernablesbar.present
+          ? data.kuerzungNichtFernablesbar.value
+          : this.kuerzungNichtFernablesbar,
+      kuerzungOhneInformation: data.kuerzungOhneInformation.present
+          ? data.kuerzungOhneInformation.value
+          : this.kuerzungOhneInformation,
+      co2MengeKg: data.co2MengeKg.present
+          ? data.co2MengeKg.value
+          : this.co2MengeKg,
+      co2Kosten: data.co2Kosten.present ? data.co2Kosten.value : this.co2Kosten,
+      co2AnteilGenannt: data.co2AnteilGenannt.present
+          ? data.co2AnteilGenannt.value
+          : this.co2AnteilGenannt,
+      co2StufeGenannt: data.co2StufeGenannt.present
+          ? data.co2StufeGenannt.value
+          : this.co2StufeGenannt,
+      co2GrundlagenGenannt: data.co2GrundlagenGenannt.present
+          ? data.co2GrundlagenGenannt.value
+          : this.co2GrundlagenGenannt,
     );
   }
 
@@ -12133,13 +16724,55 @@ class NebenkosteneckdatenZeile extends DataClass
           ..write('vorauszahlungMonat: $vorauszahlungMonat, ')
           ..write('vergleichswert: $vergleichswert, ')
           ..write('abrechnungNr: $abrechnungNr, ')
-          ..write('paragraf35aFestgehaltenAm: $paragraf35aFestgehaltenAm')
+          ..write('paragraf35aFestgehaltenAm: $paragraf35aFestgehaltenAm, ')
+          ..write('objektId: $objektId, ')
+          ..write('art: $art, ')
+          ..write('berichtigtId: $berichtigtId, ')
+          ..write('abrechnungVom: $abrechnungVom, ')
+          ..write('zahlungsziel: $zahlungsziel, ')
+          ..write('beglichenAm: $beglichenAm, ')
+          ..write('beschlussAm: $beschlussAm, ')
+          ..write('faelligLautBeschluss: $faelligLautBeschluss, ')
+          ..write('vorauszahlungSumme: $vorauszahlungSumme, ')
+          ..write('vorauszahlungAngerechnet: $vorauszahlungAngerechnet, ')
+          ..write('vorauszahlungRuecklage: $vorauszahlungRuecklage, ')
+          ..write('ergebnisLautAbrechnung: $ergebnisLautAbrechnung, ')
+          ..write('quote: $quote, ')
+          ..write('mitQuote: $mitQuote, ')
+          ..write('meaEigen: $meaEigen, ')
+          ..write('meaGesamt: $meaGesamt, ')
+          ..write('nutzungVon: $nutzungVon, ')
+          ..write('nutzungBis: $nutzungBis, ')
+          ..write('zeitanteilArt: $zeitanteilArt, ')
+          ..write(
+            'paragraf35aGetragenHaushaltsnah: $paragraf35aGetragenHaushaltsnah, ',
+          )
+          ..write(
+            'paragraf35aGetragenHandwerker: $paragraf35aGetragenHandwerker, ',
+          )
+          ..write('einwendungAm: $einwendungAm, ')
+          ..write('einwendungNotiz: $einwendungNotiz, ')
+          ..write('erledigtAm: $erledigtAm, ')
+          ..write('erledigtNotiz: $erledigtNotiz, ')
+          ..write('einsichtVerlangtAm: $einsichtVerlangtAm, ')
+          ..write('einsichtGenommenAm: $einsichtGenommenAm, ')
+          ..write('verbrauchsanteilHeizung: $verbrauchsanteilHeizung, ')
+          ..write('verbrauchsanteilWarmwasser: $verbrauchsanteilWarmwasser, ')
+          ..write('verbrauchGeschaetzt: $verbrauchGeschaetzt, ')
+          ..write('kuerzungNichtNachVerbrauch: $kuerzungNichtNachVerbrauch, ')
+          ..write('kuerzungNichtFernablesbar: $kuerzungNichtFernablesbar, ')
+          ..write('kuerzungOhneInformation: $kuerzungOhneInformation, ')
+          ..write('co2MengeKg: $co2MengeKg, ')
+          ..write('co2Kosten: $co2Kosten, ')
+          ..write('co2AnteilGenannt: $co2AnteilGenannt, ')
+          ..write('co2StufeGenannt: $co2StufeGenannt, ')
+          ..write('co2GrundlagenGenannt: $co2GrundlagenGenannt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     wohnform,
     von,
@@ -12154,7 +16787,45 @@ class NebenkosteneckdatenZeile extends DataClass
     vergleichswert,
     abrechnungNr,
     paragraf35aFestgehaltenAm,
-  );
+    objektId,
+    art,
+    berichtigtId,
+    abrechnungVom,
+    zahlungsziel,
+    beglichenAm,
+    beschlussAm,
+    faelligLautBeschluss,
+    vorauszahlungSumme,
+    vorauszahlungAngerechnet,
+    vorauszahlungRuecklage,
+    ergebnisLautAbrechnung,
+    quote,
+    mitQuote,
+    meaEigen,
+    meaGesamt,
+    nutzungVon,
+    nutzungBis,
+    zeitanteilArt,
+    paragraf35aGetragenHaushaltsnah,
+    paragraf35aGetragenHandwerker,
+    einwendungAm,
+    einwendungNotiz,
+    erledigtAm,
+    erledigtNotiz,
+    einsichtVerlangtAm,
+    einsichtGenommenAm,
+    verbrauchsanteilHeizung,
+    verbrauchsanteilWarmwasser,
+    verbrauchGeschaetzt,
+    kuerzungNichtNachVerbrauch,
+    kuerzungNichtFernablesbar,
+    kuerzungOhneInformation,
+    co2MengeKg,
+    co2Kosten,
+    co2AnteilGenannt,
+    co2StufeGenannt,
+    co2GrundlagenGenannt,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -12172,7 +16843,47 @@ class NebenkosteneckdatenZeile extends DataClass
           other.vorauszahlungMonat == this.vorauszahlungMonat &&
           other.vergleichswert == this.vergleichswert &&
           other.abrechnungNr == this.abrechnungNr &&
-          other.paragraf35aFestgehaltenAm == this.paragraf35aFestgehaltenAm);
+          other.paragraf35aFestgehaltenAm == this.paragraf35aFestgehaltenAm &&
+          other.objektId == this.objektId &&
+          other.art == this.art &&
+          other.berichtigtId == this.berichtigtId &&
+          other.abrechnungVom == this.abrechnungVom &&
+          other.zahlungsziel == this.zahlungsziel &&
+          other.beglichenAm == this.beglichenAm &&
+          other.beschlussAm == this.beschlussAm &&
+          other.faelligLautBeschluss == this.faelligLautBeschluss &&
+          other.vorauszahlungSumme == this.vorauszahlungSumme &&
+          other.vorauszahlungAngerechnet == this.vorauszahlungAngerechnet &&
+          other.vorauszahlungRuecklage == this.vorauszahlungRuecklage &&
+          other.ergebnisLautAbrechnung == this.ergebnisLautAbrechnung &&
+          other.quote == this.quote &&
+          other.mitQuote == this.mitQuote &&
+          other.meaEigen == this.meaEigen &&
+          other.meaGesamt == this.meaGesamt &&
+          other.nutzungVon == this.nutzungVon &&
+          other.nutzungBis == this.nutzungBis &&
+          other.zeitanteilArt == this.zeitanteilArt &&
+          other.paragraf35aGetragenHaushaltsnah ==
+              this.paragraf35aGetragenHaushaltsnah &&
+          other.paragraf35aGetragenHandwerker ==
+              this.paragraf35aGetragenHandwerker &&
+          other.einwendungAm == this.einwendungAm &&
+          other.einwendungNotiz == this.einwendungNotiz &&
+          other.erledigtAm == this.erledigtAm &&
+          other.erledigtNotiz == this.erledigtNotiz &&
+          other.einsichtVerlangtAm == this.einsichtVerlangtAm &&
+          other.einsichtGenommenAm == this.einsichtGenommenAm &&
+          other.verbrauchsanteilHeizung == this.verbrauchsanteilHeizung &&
+          other.verbrauchsanteilWarmwasser == this.verbrauchsanteilWarmwasser &&
+          other.verbrauchGeschaetzt == this.verbrauchGeschaetzt &&
+          other.kuerzungNichtNachVerbrauch == this.kuerzungNichtNachVerbrauch &&
+          other.kuerzungNichtFernablesbar == this.kuerzungNichtFernablesbar &&
+          other.kuerzungOhneInformation == this.kuerzungOhneInformation &&
+          other.co2MengeKg == this.co2MengeKg &&
+          other.co2Kosten == this.co2Kosten &&
+          other.co2AnteilGenannt == this.co2AnteilGenannt &&
+          other.co2StufeGenannt == this.co2StufeGenannt &&
+          other.co2GrundlagenGenannt == this.co2GrundlagenGenannt);
 }
 
 class NebenkosteneckdatenCompanion
@@ -12191,6 +16902,44 @@ class NebenkosteneckdatenCompanion
   final Value<double> vergleichswert;
   final Value<int?> abrechnungNr;
   final Value<DateTime?> paragraf35aFestgehaltenAm;
+  final Value<int?> objektId;
+  final Value<String?> art;
+  final Value<int?> berichtigtId;
+  final Value<DateTime?> abrechnungVom;
+  final Value<DateTime?> zahlungsziel;
+  final Value<DateTime?> beglichenAm;
+  final Value<DateTime?> beschlussAm;
+  final Value<DateTime?> faelligLautBeschluss;
+  final Value<double?> vorauszahlungSumme;
+  final Value<double?> vorauszahlungAngerechnet;
+  final Value<double?> vorauszahlungRuecklage;
+  final Value<double?> ergebnisLautAbrechnung;
+  final Value<double?> quote;
+  final Value<bool?> mitQuote;
+  final Value<double?> meaEigen;
+  final Value<double?> meaGesamt;
+  final Value<DateTime?> nutzungVon;
+  final Value<DateTime?> nutzungBis;
+  final Value<String?> zeitanteilArt;
+  final Value<double?> paragraf35aGetragenHaushaltsnah;
+  final Value<double?> paragraf35aGetragenHandwerker;
+  final Value<DateTime?> einwendungAm;
+  final Value<String?> einwendungNotiz;
+  final Value<DateTime?> erledigtAm;
+  final Value<String?> erledigtNotiz;
+  final Value<DateTime?> einsichtVerlangtAm;
+  final Value<DateTime?> einsichtGenommenAm;
+  final Value<double?> verbrauchsanteilHeizung;
+  final Value<double?> verbrauchsanteilWarmwasser;
+  final Value<bool?> verbrauchGeschaetzt;
+  final Value<bool?> kuerzungNichtNachVerbrauch;
+  final Value<bool?> kuerzungNichtFernablesbar;
+  final Value<bool?> kuerzungOhneInformation;
+  final Value<double?> co2MengeKg;
+  final Value<double?> co2Kosten;
+  final Value<bool?> co2AnteilGenannt;
+  final Value<bool?> co2StufeGenannt;
+  final Value<bool?> co2GrundlagenGenannt;
   const NebenkosteneckdatenCompanion({
     this.id = const Value.absent(),
     this.wohnform = const Value.absent(),
@@ -12206,6 +16955,44 @@ class NebenkosteneckdatenCompanion
     this.vergleichswert = const Value.absent(),
     this.abrechnungNr = const Value.absent(),
     this.paragraf35aFestgehaltenAm = const Value.absent(),
+    this.objektId = const Value.absent(),
+    this.art = const Value.absent(),
+    this.berichtigtId = const Value.absent(),
+    this.abrechnungVom = const Value.absent(),
+    this.zahlungsziel = const Value.absent(),
+    this.beglichenAm = const Value.absent(),
+    this.beschlussAm = const Value.absent(),
+    this.faelligLautBeschluss = const Value.absent(),
+    this.vorauszahlungSumme = const Value.absent(),
+    this.vorauszahlungAngerechnet = const Value.absent(),
+    this.vorauszahlungRuecklage = const Value.absent(),
+    this.ergebnisLautAbrechnung = const Value.absent(),
+    this.quote = const Value.absent(),
+    this.mitQuote = const Value.absent(),
+    this.meaEigen = const Value.absent(),
+    this.meaGesamt = const Value.absent(),
+    this.nutzungVon = const Value.absent(),
+    this.nutzungBis = const Value.absent(),
+    this.zeitanteilArt = const Value.absent(),
+    this.paragraf35aGetragenHaushaltsnah = const Value.absent(),
+    this.paragraf35aGetragenHandwerker = const Value.absent(),
+    this.einwendungAm = const Value.absent(),
+    this.einwendungNotiz = const Value.absent(),
+    this.erledigtAm = const Value.absent(),
+    this.erledigtNotiz = const Value.absent(),
+    this.einsichtVerlangtAm = const Value.absent(),
+    this.einsichtGenommenAm = const Value.absent(),
+    this.verbrauchsanteilHeizung = const Value.absent(),
+    this.verbrauchsanteilWarmwasser = const Value.absent(),
+    this.verbrauchGeschaetzt = const Value.absent(),
+    this.kuerzungNichtNachVerbrauch = const Value.absent(),
+    this.kuerzungNichtFernablesbar = const Value.absent(),
+    this.kuerzungOhneInformation = const Value.absent(),
+    this.co2MengeKg = const Value.absent(),
+    this.co2Kosten = const Value.absent(),
+    this.co2AnteilGenannt = const Value.absent(),
+    this.co2StufeGenannt = const Value.absent(),
+    this.co2GrundlagenGenannt = const Value.absent(),
   });
   NebenkosteneckdatenCompanion.insert({
     this.id = const Value.absent(),
@@ -12222,6 +17009,44 @@ class NebenkosteneckdatenCompanion
     this.vergleichswert = const Value.absent(),
     this.abrechnungNr = const Value.absent(),
     this.paragraf35aFestgehaltenAm = const Value.absent(),
+    this.objektId = const Value.absent(),
+    this.art = const Value.absent(),
+    this.berichtigtId = const Value.absent(),
+    this.abrechnungVom = const Value.absent(),
+    this.zahlungsziel = const Value.absent(),
+    this.beglichenAm = const Value.absent(),
+    this.beschlussAm = const Value.absent(),
+    this.faelligLautBeschluss = const Value.absent(),
+    this.vorauszahlungSumme = const Value.absent(),
+    this.vorauszahlungAngerechnet = const Value.absent(),
+    this.vorauszahlungRuecklage = const Value.absent(),
+    this.ergebnisLautAbrechnung = const Value.absent(),
+    this.quote = const Value.absent(),
+    this.mitQuote = const Value.absent(),
+    this.meaEigen = const Value.absent(),
+    this.meaGesamt = const Value.absent(),
+    this.nutzungVon = const Value.absent(),
+    this.nutzungBis = const Value.absent(),
+    this.zeitanteilArt = const Value.absent(),
+    this.paragraf35aGetragenHaushaltsnah = const Value.absent(),
+    this.paragraf35aGetragenHandwerker = const Value.absent(),
+    this.einwendungAm = const Value.absent(),
+    this.einwendungNotiz = const Value.absent(),
+    this.erledigtAm = const Value.absent(),
+    this.erledigtNotiz = const Value.absent(),
+    this.einsichtVerlangtAm = const Value.absent(),
+    this.einsichtGenommenAm = const Value.absent(),
+    this.verbrauchsanteilHeizung = const Value.absent(),
+    this.verbrauchsanteilWarmwasser = const Value.absent(),
+    this.verbrauchGeschaetzt = const Value.absent(),
+    this.kuerzungNichtNachVerbrauch = const Value.absent(),
+    this.kuerzungNichtFernablesbar = const Value.absent(),
+    this.kuerzungOhneInformation = const Value.absent(),
+    this.co2MengeKg = const Value.absent(),
+    this.co2Kosten = const Value.absent(),
+    this.co2AnteilGenannt = const Value.absent(),
+    this.co2StufeGenannt = const Value.absent(),
+    this.co2GrundlagenGenannt = const Value.absent(),
   });
   static Insertable<NebenkosteneckdatenZeile> custom({
     Expression<int>? id,
@@ -12238,6 +17063,44 @@ class NebenkosteneckdatenCompanion
     Expression<double>? vergleichswert,
     Expression<int>? abrechnungNr,
     Expression<String>? paragraf35aFestgehaltenAm,
+    Expression<int>? objektId,
+    Expression<String>? art,
+    Expression<int>? berichtigtId,
+    Expression<String>? abrechnungVom,
+    Expression<String>? zahlungsziel,
+    Expression<String>? beglichenAm,
+    Expression<String>? beschlussAm,
+    Expression<String>? faelligLautBeschluss,
+    Expression<double>? vorauszahlungSumme,
+    Expression<double>? vorauszahlungAngerechnet,
+    Expression<double>? vorauszahlungRuecklage,
+    Expression<double>? ergebnisLautAbrechnung,
+    Expression<double>? quote,
+    Expression<bool>? mitQuote,
+    Expression<double>? meaEigen,
+    Expression<double>? meaGesamt,
+    Expression<String>? nutzungVon,
+    Expression<String>? nutzungBis,
+    Expression<String>? zeitanteilArt,
+    Expression<double>? paragraf35aGetragenHaushaltsnah,
+    Expression<double>? paragraf35aGetragenHandwerker,
+    Expression<String>? einwendungAm,
+    Expression<String>? einwendungNotiz,
+    Expression<String>? erledigtAm,
+    Expression<String>? erledigtNotiz,
+    Expression<String>? einsichtVerlangtAm,
+    Expression<String>? einsichtGenommenAm,
+    Expression<double>? verbrauchsanteilHeizung,
+    Expression<double>? verbrauchsanteilWarmwasser,
+    Expression<bool>? verbrauchGeschaetzt,
+    Expression<bool>? kuerzungNichtNachVerbrauch,
+    Expression<bool>? kuerzungNichtFernablesbar,
+    Expression<bool>? kuerzungOhneInformation,
+    Expression<double>? co2MengeKg,
+    Expression<double>? co2Kosten,
+    Expression<bool>? co2AnteilGenannt,
+    Expression<bool>? co2StufeGenannt,
+    Expression<bool>? co2GrundlagenGenannt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -12255,6 +17118,59 @@ class NebenkosteneckdatenCompanion
       if (abrechnungNr != null) 'abrechnung_nr': abrechnungNr,
       if (paragraf35aFestgehaltenAm != null)
         'paragraf35a_festgehalten_am': paragraf35aFestgehaltenAm,
+      if (objektId != null) 'objekt_id': objektId,
+      if (art != null) 'art': art,
+      if (berichtigtId != null) 'berichtigt_id': berichtigtId,
+      if (abrechnungVom != null) 'abrechnung_vom': abrechnungVom,
+      if (zahlungsziel != null) 'zahlungsziel': zahlungsziel,
+      if (beglichenAm != null) 'beglichen_am': beglichenAm,
+      if (beschlussAm != null) 'beschluss_am': beschlussAm,
+      if (faelligLautBeschluss != null)
+        'faellig_laut_beschluss': faelligLautBeschluss,
+      if (vorauszahlungSumme != null) 'vorauszahlung_summe': vorauszahlungSumme,
+      if (vorauszahlungAngerechnet != null)
+        'vorauszahlung_angerechnet': vorauszahlungAngerechnet,
+      if (vorauszahlungRuecklage != null)
+        'vorauszahlung_ruecklage': vorauszahlungRuecklage,
+      if (ergebnisLautAbrechnung != null)
+        'ergebnis_laut_abrechnung': ergebnisLautAbrechnung,
+      if (quote != null) 'quote': quote,
+      if (mitQuote != null) 'mit_quote': mitQuote,
+      if (meaEigen != null) 'mea_eigen': meaEigen,
+      if (meaGesamt != null) 'mea_gesamt': meaGesamt,
+      if (nutzungVon != null) 'nutzung_von': nutzungVon,
+      if (nutzungBis != null) 'nutzung_bis': nutzungBis,
+      if (zeitanteilArt != null) 'zeitanteil_art': zeitanteilArt,
+      if (paragraf35aGetragenHaushaltsnah != null)
+        'paragraf35a_getragen_haushaltsnah': paragraf35aGetragenHaushaltsnah,
+      if (paragraf35aGetragenHandwerker != null)
+        'paragraf35a_getragen_handwerker': paragraf35aGetragenHandwerker,
+      if (einwendungAm != null) 'einwendung_am': einwendungAm,
+      if (einwendungNotiz != null) 'einwendung_notiz': einwendungNotiz,
+      if (erledigtAm != null) 'erledigt_am': erledigtAm,
+      if (erledigtNotiz != null) 'erledigt_notiz': erledigtNotiz,
+      if (einsichtVerlangtAm != null)
+        'einsicht_verlangt_am': einsichtVerlangtAm,
+      if (einsichtGenommenAm != null)
+        'einsicht_genommen_am': einsichtGenommenAm,
+      if (verbrauchsanteilHeizung != null)
+        'verbrauchsanteil_heizung': verbrauchsanteilHeizung,
+      if (verbrauchsanteilWarmwasser != null)
+        'verbrauchsanteil_warmwasser': verbrauchsanteilWarmwasser,
+      if (verbrauchGeschaetzt != null)
+        'verbrauch_geschaetzt': verbrauchGeschaetzt,
+      if (kuerzungNichtNachVerbrauch != null)
+        'kuerzung_nicht_nach_verbrauch': kuerzungNichtNachVerbrauch,
+      if (kuerzungNichtFernablesbar != null)
+        'kuerzung_nicht_fernablesbar': kuerzungNichtFernablesbar,
+      if (kuerzungOhneInformation != null)
+        'kuerzung_ohne_information': kuerzungOhneInformation,
+      if (co2MengeKg != null) 'co2_menge_kg': co2MengeKg,
+      if (co2Kosten != null) 'co2_kosten': co2Kosten,
+      if (co2AnteilGenannt != null) 'co2_anteil_genannt': co2AnteilGenannt,
+      if (co2StufeGenannt != null) 'co2_stufe_genannt': co2StufeGenannt,
+      if (co2GrundlagenGenannt != null)
+        'co2_grundlagen_genannt': co2GrundlagenGenannt,
     });
   }
 
@@ -12273,6 +17189,44 @@ class NebenkosteneckdatenCompanion
     Value<double>? vergleichswert,
     Value<int?>? abrechnungNr,
     Value<DateTime?>? paragraf35aFestgehaltenAm,
+    Value<int?>? objektId,
+    Value<String?>? art,
+    Value<int?>? berichtigtId,
+    Value<DateTime?>? abrechnungVom,
+    Value<DateTime?>? zahlungsziel,
+    Value<DateTime?>? beglichenAm,
+    Value<DateTime?>? beschlussAm,
+    Value<DateTime?>? faelligLautBeschluss,
+    Value<double?>? vorauszahlungSumme,
+    Value<double?>? vorauszahlungAngerechnet,
+    Value<double?>? vorauszahlungRuecklage,
+    Value<double?>? ergebnisLautAbrechnung,
+    Value<double?>? quote,
+    Value<bool?>? mitQuote,
+    Value<double?>? meaEigen,
+    Value<double?>? meaGesamt,
+    Value<DateTime?>? nutzungVon,
+    Value<DateTime?>? nutzungBis,
+    Value<String?>? zeitanteilArt,
+    Value<double?>? paragraf35aGetragenHaushaltsnah,
+    Value<double?>? paragraf35aGetragenHandwerker,
+    Value<DateTime?>? einwendungAm,
+    Value<String?>? einwendungNotiz,
+    Value<DateTime?>? erledigtAm,
+    Value<String?>? erledigtNotiz,
+    Value<DateTime?>? einsichtVerlangtAm,
+    Value<DateTime?>? einsichtGenommenAm,
+    Value<double?>? verbrauchsanteilHeizung,
+    Value<double?>? verbrauchsanteilWarmwasser,
+    Value<bool?>? verbrauchGeschaetzt,
+    Value<bool?>? kuerzungNichtNachVerbrauch,
+    Value<bool?>? kuerzungNichtFernablesbar,
+    Value<bool?>? kuerzungOhneInformation,
+    Value<double?>? co2MengeKg,
+    Value<double?>? co2Kosten,
+    Value<bool?>? co2AnteilGenannt,
+    Value<bool?>? co2StufeGenannt,
+    Value<bool?>? co2GrundlagenGenannt,
   }) {
     return NebenkosteneckdatenCompanion(
       id: id ?? this.id,
@@ -12290,6 +17244,55 @@ class NebenkosteneckdatenCompanion
       abrechnungNr: abrechnungNr ?? this.abrechnungNr,
       paragraf35aFestgehaltenAm:
           paragraf35aFestgehaltenAm ?? this.paragraf35aFestgehaltenAm,
+      objektId: objektId ?? this.objektId,
+      art: art ?? this.art,
+      berichtigtId: berichtigtId ?? this.berichtigtId,
+      abrechnungVom: abrechnungVom ?? this.abrechnungVom,
+      zahlungsziel: zahlungsziel ?? this.zahlungsziel,
+      beglichenAm: beglichenAm ?? this.beglichenAm,
+      beschlussAm: beschlussAm ?? this.beschlussAm,
+      faelligLautBeschluss: faelligLautBeschluss ?? this.faelligLautBeschluss,
+      vorauszahlungSumme: vorauszahlungSumme ?? this.vorauszahlungSumme,
+      vorauszahlungAngerechnet:
+          vorauszahlungAngerechnet ?? this.vorauszahlungAngerechnet,
+      vorauszahlungRuecklage:
+          vorauszahlungRuecklage ?? this.vorauszahlungRuecklage,
+      ergebnisLautAbrechnung:
+          ergebnisLautAbrechnung ?? this.ergebnisLautAbrechnung,
+      quote: quote ?? this.quote,
+      mitQuote: mitQuote ?? this.mitQuote,
+      meaEigen: meaEigen ?? this.meaEigen,
+      meaGesamt: meaGesamt ?? this.meaGesamt,
+      nutzungVon: nutzungVon ?? this.nutzungVon,
+      nutzungBis: nutzungBis ?? this.nutzungBis,
+      zeitanteilArt: zeitanteilArt ?? this.zeitanteilArt,
+      paragraf35aGetragenHaushaltsnah:
+          paragraf35aGetragenHaushaltsnah ??
+          this.paragraf35aGetragenHaushaltsnah,
+      paragraf35aGetragenHandwerker:
+          paragraf35aGetragenHandwerker ?? this.paragraf35aGetragenHandwerker,
+      einwendungAm: einwendungAm ?? this.einwendungAm,
+      einwendungNotiz: einwendungNotiz ?? this.einwendungNotiz,
+      erledigtAm: erledigtAm ?? this.erledigtAm,
+      erledigtNotiz: erledigtNotiz ?? this.erledigtNotiz,
+      einsichtVerlangtAm: einsichtVerlangtAm ?? this.einsichtVerlangtAm,
+      einsichtGenommenAm: einsichtGenommenAm ?? this.einsichtGenommenAm,
+      verbrauchsanteilHeizung:
+          verbrauchsanteilHeizung ?? this.verbrauchsanteilHeizung,
+      verbrauchsanteilWarmwasser:
+          verbrauchsanteilWarmwasser ?? this.verbrauchsanteilWarmwasser,
+      verbrauchGeschaetzt: verbrauchGeschaetzt ?? this.verbrauchGeschaetzt,
+      kuerzungNichtNachVerbrauch:
+          kuerzungNichtNachVerbrauch ?? this.kuerzungNichtNachVerbrauch,
+      kuerzungNichtFernablesbar:
+          kuerzungNichtFernablesbar ?? this.kuerzungNichtFernablesbar,
+      kuerzungOhneInformation:
+          kuerzungOhneInformation ?? this.kuerzungOhneInformation,
+      co2MengeKg: co2MengeKg ?? this.co2MengeKg,
+      co2Kosten: co2Kosten ?? this.co2Kosten,
+      co2AnteilGenannt: co2AnteilGenannt ?? this.co2AnteilGenannt,
+      co2StufeGenannt: co2StufeGenannt ?? this.co2StufeGenannt,
+      co2GrundlagenGenannt: co2GrundlagenGenannt ?? this.co2GrundlagenGenannt,
     );
   }
 
@@ -12348,6 +17351,180 @@ class NebenkosteneckdatenCompanion
         ),
       );
     }
+    if (objektId.present) {
+      map['objekt_id'] = Variable<int>(objektId.value);
+    }
+    if (art.present) {
+      map['art'] = Variable<String>(art.value);
+    }
+    if (berichtigtId.present) {
+      map['berichtigt_id'] = Variable<int>(berichtigtId.value);
+    }
+    if (abrechnungVom.present) {
+      map['abrechnung_vom'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterabrechnungVomn.toSql(
+          abrechnungVom.value,
+        ),
+      );
+    }
+    if (zahlungsziel.present) {
+      map['zahlungsziel'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterzahlungszieln.toSql(
+          zahlungsziel.value,
+        ),
+      );
+    }
+    if (beglichenAm.present) {
+      map['beglichen_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterbeglichenAmn.toSql(
+          beglichenAm.value,
+        ),
+      );
+    }
+    if (beschlussAm.present) {
+      map['beschluss_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterbeschlussAmn.toSql(
+          beschlussAm.value,
+        ),
+      );
+    }
+    if (faelligLautBeschluss.present) {
+      map['faellig_laut_beschluss'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converterfaelligLautBeschlussn.toSql(
+          faelligLautBeschluss.value,
+        ),
+      );
+    }
+    if (vorauszahlungSumme.present) {
+      map['vorauszahlung_summe'] = Variable<double>(vorauszahlungSumme.value);
+    }
+    if (vorauszahlungAngerechnet.present) {
+      map['vorauszahlung_angerechnet'] = Variable<double>(
+        vorauszahlungAngerechnet.value,
+      );
+    }
+    if (vorauszahlungRuecklage.present) {
+      map['vorauszahlung_ruecklage'] = Variable<double>(
+        vorauszahlungRuecklage.value,
+      );
+    }
+    if (ergebnisLautAbrechnung.present) {
+      map['ergebnis_laut_abrechnung'] = Variable<double>(
+        ergebnisLautAbrechnung.value,
+      );
+    }
+    if (quote.present) {
+      map['quote'] = Variable<double>(quote.value);
+    }
+    if (mitQuote.present) {
+      map['mit_quote'] = Variable<bool>(mitQuote.value);
+    }
+    if (meaEigen.present) {
+      map['mea_eigen'] = Variable<double>(meaEigen.value);
+    }
+    if (meaGesamt.present) {
+      map['mea_gesamt'] = Variable<double>(meaGesamt.value);
+    }
+    if (nutzungVon.present) {
+      map['nutzung_von'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converternutzungVonn.toSql(nutzungVon.value),
+      );
+    }
+    if (nutzungBis.present) {
+      map['nutzung_bis'] = Variable<String>(
+        $NebenkosteneckdatenTable.$converternutzungBisn.toSql(nutzungBis.value),
+      );
+    }
+    if (zeitanteilArt.present) {
+      map['zeitanteil_art'] = Variable<String>(zeitanteilArt.value);
+    }
+    if (paragraf35aGetragenHaushaltsnah.present) {
+      map['paragraf35a_getragen_haushaltsnah'] = Variable<double>(
+        paragraf35aGetragenHaushaltsnah.value,
+      );
+    }
+    if (paragraf35aGetragenHandwerker.present) {
+      map['paragraf35a_getragen_handwerker'] = Variable<double>(
+        paragraf35aGetragenHandwerker.value,
+      );
+    }
+    if (einwendungAm.present) {
+      map['einwendung_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertereinwendungAmn.toSql(
+          einwendungAm.value,
+        ),
+      );
+    }
+    if (einwendungNotiz.present) {
+      map['einwendung_notiz'] = Variable<String>(einwendungNotiz.value);
+    }
+    if (erledigtAm.present) {
+      map['erledigt_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertererledigtAmn.toSql(erledigtAm.value),
+      );
+    }
+    if (erledigtNotiz.present) {
+      map['erledigt_notiz'] = Variable<String>(erledigtNotiz.value);
+    }
+    if (einsichtVerlangtAm.present) {
+      map['einsicht_verlangt_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertereinsichtVerlangtAmn.toSql(
+          einsichtVerlangtAm.value,
+        ),
+      );
+    }
+    if (einsichtGenommenAm.present) {
+      map['einsicht_genommen_am'] = Variable<String>(
+        $NebenkosteneckdatenTable.$convertereinsichtGenommenAmn.toSql(
+          einsichtGenommenAm.value,
+        ),
+      );
+    }
+    if (verbrauchsanteilHeizung.present) {
+      map['verbrauchsanteil_heizung'] = Variable<double>(
+        verbrauchsanteilHeizung.value,
+      );
+    }
+    if (verbrauchsanteilWarmwasser.present) {
+      map['verbrauchsanteil_warmwasser'] = Variable<double>(
+        verbrauchsanteilWarmwasser.value,
+      );
+    }
+    if (verbrauchGeschaetzt.present) {
+      map['verbrauch_geschaetzt'] = Variable<bool>(verbrauchGeschaetzt.value);
+    }
+    if (kuerzungNichtNachVerbrauch.present) {
+      map['kuerzung_nicht_nach_verbrauch'] = Variable<bool>(
+        kuerzungNichtNachVerbrauch.value,
+      );
+    }
+    if (kuerzungNichtFernablesbar.present) {
+      map['kuerzung_nicht_fernablesbar'] = Variable<bool>(
+        kuerzungNichtFernablesbar.value,
+      );
+    }
+    if (kuerzungOhneInformation.present) {
+      map['kuerzung_ohne_information'] = Variable<bool>(
+        kuerzungOhneInformation.value,
+      );
+    }
+    if (co2MengeKg.present) {
+      map['co2_menge_kg'] = Variable<double>(co2MengeKg.value);
+    }
+    if (co2Kosten.present) {
+      map['co2_kosten'] = Variable<double>(co2Kosten.value);
+    }
+    if (co2AnteilGenannt.present) {
+      map['co2_anteil_genannt'] = Variable<bool>(co2AnteilGenannt.value);
+    }
+    if (co2StufeGenannt.present) {
+      map['co2_stufe_genannt'] = Variable<bool>(co2StufeGenannt.value);
+    }
+    if (co2GrundlagenGenannt.present) {
+      map['co2_grundlagen_genannt'] = Variable<bool>(
+        co2GrundlagenGenannt.value,
+      );
+    }
     return map;
   }
 
@@ -12367,7 +17544,49 @@ class NebenkosteneckdatenCompanion
           ..write('vorauszahlungMonat: $vorauszahlungMonat, ')
           ..write('vergleichswert: $vergleichswert, ')
           ..write('abrechnungNr: $abrechnungNr, ')
-          ..write('paragraf35aFestgehaltenAm: $paragraf35aFestgehaltenAm')
+          ..write('paragraf35aFestgehaltenAm: $paragraf35aFestgehaltenAm, ')
+          ..write('objektId: $objektId, ')
+          ..write('art: $art, ')
+          ..write('berichtigtId: $berichtigtId, ')
+          ..write('abrechnungVom: $abrechnungVom, ')
+          ..write('zahlungsziel: $zahlungsziel, ')
+          ..write('beglichenAm: $beglichenAm, ')
+          ..write('beschlussAm: $beschlussAm, ')
+          ..write('faelligLautBeschluss: $faelligLautBeschluss, ')
+          ..write('vorauszahlungSumme: $vorauszahlungSumme, ')
+          ..write('vorauszahlungAngerechnet: $vorauszahlungAngerechnet, ')
+          ..write('vorauszahlungRuecklage: $vorauszahlungRuecklage, ')
+          ..write('ergebnisLautAbrechnung: $ergebnisLautAbrechnung, ')
+          ..write('quote: $quote, ')
+          ..write('mitQuote: $mitQuote, ')
+          ..write('meaEigen: $meaEigen, ')
+          ..write('meaGesamt: $meaGesamt, ')
+          ..write('nutzungVon: $nutzungVon, ')
+          ..write('nutzungBis: $nutzungBis, ')
+          ..write('zeitanteilArt: $zeitanteilArt, ')
+          ..write(
+            'paragraf35aGetragenHaushaltsnah: $paragraf35aGetragenHaushaltsnah, ',
+          )
+          ..write(
+            'paragraf35aGetragenHandwerker: $paragraf35aGetragenHandwerker, ',
+          )
+          ..write('einwendungAm: $einwendungAm, ')
+          ..write('einwendungNotiz: $einwendungNotiz, ')
+          ..write('erledigtAm: $erledigtAm, ')
+          ..write('erledigtNotiz: $erledigtNotiz, ')
+          ..write('einsichtVerlangtAm: $einsichtVerlangtAm, ')
+          ..write('einsichtGenommenAm: $einsichtGenommenAm, ')
+          ..write('verbrauchsanteilHeizung: $verbrauchsanteilHeizung, ')
+          ..write('verbrauchsanteilWarmwasser: $verbrauchsanteilWarmwasser, ')
+          ..write('verbrauchGeschaetzt: $verbrauchGeschaetzt, ')
+          ..write('kuerzungNichtNachVerbrauch: $kuerzungNichtNachVerbrauch, ')
+          ..write('kuerzungNichtFernablesbar: $kuerzungNichtFernablesbar, ')
+          ..write('kuerzungOhneInformation: $kuerzungOhneInformation, ')
+          ..write('co2MengeKg: $co2MengeKg, ')
+          ..write('co2Kosten: $co2Kosten, ')
+          ..write('co2AnteilGenannt: $co2AnteilGenannt, ')
+          ..write('co2StufeGenannt: $co2StufeGenannt, ')
+          ..write('co2GrundlagenGenannt: $co2GrundlagenGenannt')
           ..write(')'))
         .toString();
   }
@@ -12484,6 +17703,106 @@ class $NebenkostenpositionenTable extends Nebenkostenpositionen
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _eckdatenIdMeta = const VerificationMeta(
+    'eckdatenId',
+  );
+  @override
+  late final GeneratedColumn<int> eckdatenId = GeneratedColumn<int>(
+    'eckdaten_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _katalogMeta = const VerificationMeta(
+    'katalog',
+  );
+  @override
+  late final GeneratedColumn<String> katalog = GeneratedColumn<String>(
+    'katalog',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _eigenerWertMeta = const VerificationMeta(
+    'eigenerWert',
+  );
+  @override
+  late final GeneratedColumn<double> eigenerWert = GeneratedColumn<double>(
+    'eigener_wert',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _gesamtwertMeta = const VerificationMeta(
+    'gesamtwert',
+  );
+  @override
+  late final GeneratedColumn<double> gesamtwert = GeneratedColumn<double>(
+    'gesamtwert',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _massEinheitMeta = const VerificationMeta(
+    'massEinheit',
+  );
+  @override
+  late final GeneratedColumn<String> massEinheit = GeneratedColumn<String>(
+    'mass_einheit',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _anteilLautAbrechnungMeta =
+      const VerificationMeta('anteilLautAbrechnung');
+  @override
+  late final GeneratedColumn<double> anteilLautAbrechnung =
+      GeneratedColumn<double>(
+        'anteil_laut_abrechnung',
+        aliasedName,
+        true,
+        type: DriftSqlType.double,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _teilMeta = const VerificationMeta('teil');
+  @override
+  late final GeneratedColumn<String> teil = GeneratedColumn<String>(
+    'teil',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zeitanteilMeta = const VerificationMeta(
+    'zeitanteil',
+  );
+  @override
+  late final GeneratedColumn<String> zeitanteil = GeneratedColumn<String>(
+    'zeitanteil',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _heizkostenMeta = const VerificationMeta(
+    'heizkosten',
+  );
+  @override
+  late final GeneratedColumn<bool> heizkosten = GeneratedColumn<bool>(
+    'heizkosten',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("heizkosten" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -12495,6 +17814,15 @@ class $NebenkostenpositionenTable extends Nebenkostenpositionen
     vorjahrAnteil,
     art35a,
     anteil35a,
+    eckdatenId,
+    katalog,
+    eigenerWert,
+    gesamtwert,
+    massEinheit,
+    anteilLautAbrechnung,
+    teil,
+    zeitanteil,
+    heizkosten,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -12569,6 +17897,69 @@ class $NebenkostenpositionenTable extends Nebenkostenpositionen
         anteil35a.isAcceptableOrUnknown(data['anteil35a']!, _anteil35aMeta),
       );
     }
+    if (data.containsKey('eckdaten_id')) {
+      context.handle(
+        _eckdatenIdMeta,
+        eckdatenId.isAcceptableOrUnknown(data['eckdaten_id']!, _eckdatenIdMeta),
+      );
+    }
+    if (data.containsKey('katalog')) {
+      context.handle(
+        _katalogMeta,
+        katalog.isAcceptableOrUnknown(data['katalog']!, _katalogMeta),
+      );
+    }
+    if (data.containsKey('eigener_wert')) {
+      context.handle(
+        _eigenerWertMeta,
+        eigenerWert.isAcceptableOrUnknown(
+          data['eigener_wert']!,
+          _eigenerWertMeta,
+        ),
+      );
+    }
+    if (data.containsKey('gesamtwert')) {
+      context.handle(
+        _gesamtwertMeta,
+        gesamtwert.isAcceptableOrUnknown(data['gesamtwert']!, _gesamtwertMeta),
+      );
+    }
+    if (data.containsKey('mass_einheit')) {
+      context.handle(
+        _massEinheitMeta,
+        massEinheit.isAcceptableOrUnknown(
+          data['mass_einheit']!,
+          _massEinheitMeta,
+        ),
+      );
+    }
+    if (data.containsKey('anteil_laut_abrechnung')) {
+      context.handle(
+        _anteilLautAbrechnungMeta,
+        anteilLautAbrechnung.isAcceptableOrUnknown(
+          data['anteil_laut_abrechnung']!,
+          _anteilLautAbrechnungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('teil')) {
+      context.handle(
+        _teilMeta,
+        teil.isAcceptableOrUnknown(data['teil']!, _teilMeta),
+      );
+    }
+    if (data.containsKey('zeitanteil')) {
+      context.handle(
+        _zeitanteilMeta,
+        zeitanteil.isAcceptableOrUnknown(data['zeitanteil']!, _zeitanteilMeta),
+      );
+    }
+    if (data.containsKey('heizkosten')) {
+      context.handle(
+        _heizkostenMeta,
+        heizkosten.isAcceptableOrUnknown(data['heizkosten']!, _heizkostenMeta),
+      );
+    }
     return context;
   }
 
@@ -12617,6 +18008,42 @@ class $NebenkostenpositionenTable extends Nebenkostenpositionen
         DriftSqlType.double,
         data['${effectivePrefix}anteil35a'],
       )!,
+      eckdatenId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}eckdaten_id'],
+      ),
+      katalog: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}katalog'],
+      ),
+      eigenerWert: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}eigener_wert'],
+      ),
+      gesamtwert: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}gesamtwert'],
+      ),
+      massEinheit: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mass_einheit'],
+      ),
+      anteilLautAbrechnung: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}anteil_laut_abrechnung'],
+      ),
+      teil: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}teil'],
+      ),
+      zeitanteil: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}zeitanteil'],
+      ),
+      heizkosten: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}heizkosten'],
+      ),
     );
   }
 
@@ -12633,9 +18060,12 @@ class NebenkostenpositionZeile extends DataClass
 
   /// Fundstelle in der Betriebskostenverordnung, z. B. „§ 2 Nr. 1“.
   final String betrkv;
+
+  /// Ob die Position beim Nachrechnen mitzählt.
   final bool umlagefaehig;
 
-  /// Umlageschlüssel: „Wohnfläche“, „Personen“, „Einheiten“ oder „Direkt / Verbrauch“.
+  /// Umlageschlüssel: „Wohnfläche“, „Personen“, „Einheiten“, „Direkt /
+  /// Verbrauch“, „Miteigentumsanteile“ oder „Eigener Schlüssel“.
   final String schluessel;
   final double kostenHaus;
   final double? vorjahrAnteil;
@@ -12643,6 +18073,37 @@ class NebenkostenpositionZeile extends DataClass
   /// „–“, „Haushaltsnah“ oder „Handwerker“.
   final String art35a;
   final double anteil35a;
+
+  /// Abrechnung in [Nebenkosteneckdaten]. `NULL` ist ein Fehler, den „Daten
+  /// prüfen“ meldet.
+  final int? eckdatenId;
+
+  /// Kostenart im Katalog, z. B. „nr1“ oder „verwaltung“; `NULL` heißt
+  /// „nicht zugeordnet“.
+  final String? katalog;
+
+  /// Eigener und gesamter Wert zum Schlüssel „Eigener Schlüssel“; fehlt
+  /// einer, ist der Anteil 0.
+  final double? eigenerWert;
+  final double? gesamtwert;
+
+  /// Einheit der beiden Werte; `NULL` heißt „ohne Einheit“.
+  final String? massEinheit;
+
+  /// Eigener Anteil, wie ihn die Abrechnung nennt; `NULL` heißt „nicht
+  /// eingetragen“.
+  final double? anteilLautAbrechnung;
+
+  /// „aus_ruecklage“; `NULL` heißt „gewöhnliche Kosten“.
+  final String? teil;
+
+  /// „anteilig“, „voll“ oder „monatsanteile“; `NULL` heißt „nach dem
+  /// Schlüssel“.
+  final String? zeitanteil;
+
+  /// Ob die Position zu den Heizkosten gehört; `NULL` heißt „nicht
+  /// gekennzeichnet“.
+  final bool? heizkosten;
   const NebenkostenpositionZeile({
     required this.id,
     required this.kostenart,
@@ -12653,6 +18114,15 @@ class NebenkostenpositionZeile extends DataClass
     this.vorjahrAnteil,
     required this.art35a,
     required this.anteil35a,
+    this.eckdatenId,
+    this.katalog,
+    this.eigenerWert,
+    this.gesamtwert,
+    this.massEinheit,
+    this.anteilLautAbrechnung,
+    this.teil,
+    this.zeitanteil,
+    this.heizkosten,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -12668,6 +18138,33 @@ class NebenkostenpositionZeile extends DataClass
     }
     map['art35a'] = Variable<String>(art35a);
     map['anteil35a'] = Variable<double>(anteil35a);
+    if (!nullToAbsent || eckdatenId != null) {
+      map['eckdaten_id'] = Variable<int>(eckdatenId);
+    }
+    if (!nullToAbsent || katalog != null) {
+      map['katalog'] = Variable<String>(katalog);
+    }
+    if (!nullToAbsent || eigenerWert != null) {
+      map['eigener_wert'] = Variable<double>(eigenerWert);
+    }
+    if (!nullToAbsent || gesamtwert != null) {
+      map['gesamtwert'] = Variable<double>(gesamtwert);
+    }
+    if (!nullToAbsent || massEinheit != null) {
+      map['mass_einheit'] = Variable<String>(massEinheit);
+    }
+    if (!nullToAbsent || anteilLautAbrechnung != null) {
+      map['anteil_laut_abrechnung'] = Variable<double>(anteilLautAbrechnung);
+    }
+    if (!nullToAbsent || teil != null) {
+      map['teil'] = Variable<String>(teil);
+    }
+    if (!nullToAbsent || zeitanteil != null) {
+      map['zeitanteil'] = Variable<String>(zeitanteil);
+    }
+    if (!nullToAbsent || heizkosten != null) {
+      map['heizkosten'] = Variable<bool>(heizkosten);
+    }
     return map;
   }
 
@@ -12684,6 +18181,31 @@ class NebenkostenpositionZeile extends DataClass
           : Value(vorjahrAnteil),
       art35a: Value(art35a),
       anteil35a: Value(anteil35a),
+      eckdatenId: eckdatenId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(eckdatenId),
+      katalog: katalog == null && nullToAbsent
+          ? const Value.absent()
+          : Value(katalog),
+      eigenerWert: eigenerWert == null && nullToAbsent
+          ? const Value.absent()
+          : Value(eigenerWert),
+      gesamtwert: gesamtwert == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gesamtwert),
+      massEinheit: massEinheit == null && nullToAbsent
+          ? const Value.absent()
+          : Value(massEinheit),
+      anteilLautAbrechnung: anteilLautAbrechnung == null && nullToAbsent
+          ? const Value.absent()
+          : Value(anteilLautAbrechnung),
+      teil: teil == null && nullToAbsent ? const Value.absent() : Value(teil),
+      zeitanteil: zeitanteil == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zeitanteil),
+      heizkosten: heizkosten == null && nullToAbsent
+          ? const Value.absent()
+          : Value(heizkosten),
     );
   }
 
@@ -12702,6 +18224,17 @@ class NebenkostenpositionZeile extends DataClass
       vorjahrAnteil: serializer.fromJson<double?>(json['vorjahrAnteil']),
       art35a: serializer.fromJson<String>(json['art35a']),
       anteil35a: serializer.fromJson<double>(json['anteil35a']),
+      eckdatenId: serializer.fromJson<int?>(json['eckdatenId']),
+      katalog: serializer.fromJson<String?>(json['katalog']),
+      eigenerWert: serializer.fromJson<double?>(json['eigenerWert']),
+      gesamtwert: serializer.fromJson<double?>(json['gesamtwert']),
+      massEinheit: serializer.fromJson<String?>(json['massEinheit']),
+      anteilLautAbrechnung: serializer.fromJson<double?>(
+        json['anteilLautAbrechnung'],
+      ),
+      teil: serializer.fromJson<String?>(json['teil']),
+      zeitanteil: serializer.fromJson<String?>(json['zeitanteil']),
+      heizkosten: serializer.fromJson<bool?>(json['heizkosten']),
     );
   }
   @override
@@ -12717,6 +18250,15 @@ class NebenkostenpositionZeile extends DataClass
       'vorjahrAnteil': serializer.toJson<double?>(vorjahrAnteil),
       'art35a': serializer.toJson<String>(art35a),
       'anteil35a': serializer.toJson<double>(anteil35a),
+      'eckdatenId': serializer.toJson<int?>(eckdatenId),
+      'katalog': serializer.toJson<String?>(katalog),
+      'eigenerWert': serializer.toJson<double?>(eigenerWert),
+      'gesamtwert': serializer.toJson<double?>(gesamtwert),
+      'massEinheit': serializer.toJson<String?>(massEinheit),
+      'anteilLautAbrechnung': serializer.toJson<double?>(anteilLautAbrechnung),
+      'teil': serializer.toJson<String?>(teil),
+      'zeitanteil': serializer.toJson<String?>(zeitanteil),
+      'heizkosten': serializer.toJson<bool?>(heizkosten),
     };
   }
 
@@ -12730,6 +18272,15 @@ class NebenkostenpositionZeile extends DataClass
     Value<double?> vorjahrAnteil = const Value.absent(),
     String? art35a,
     double? anteil35a,
+    Value<int?> eckdatenId = const Value.absent(),
+    Value<String?> katalog = const Value.absent(),
+    Value<double?> eigenerWert = const Value.absent(),
+    Value<double?> gesamtwert = const Value.absent(),
+    Value<String?> massEinheit = const Value.absent(),
+    Value<double?> anteilLautAbrechnung = const Value.absent(),
+    Value<String?> teil = const Value.absent(),
+    Value<String?> zeitanteil = const Value.absent(),
+    Value<bool?> heizkosten = const Value.absent(),
   }) => NebenkostenpositionZeile(
     id: id ?? this.id,
     kostenart: kostenart ?? this.kostenart,
@@ -12742,6 +18293,17 @@ class NebenkostenpositionZeile extends DataClass
         : this.vorjahrAnteil,
     art35a: art35a ?? this.art35a,
     anteil35a: anteil35a ?? this.anteil35a,
+    eckdatenId: eckdatenId.present ? eckdatenId.value : this.eckdatenId,
+    katalog: katalog.present ? katalog.value : this.katalog,
+    eigenerWert: eigenerWert.present ? eigenerWert.value : this.eigenerWert,
+    gesamtwert: gesamtwert.present ? gesamtwert.value : this.gesamtwert,
+    massEinheit: massEinheit.present ? massEinheit.value : this.massEinheit,
+    anteilLautAbrechnung: anteilLautAbrechnung.present
+        ? anteilLautAbrechnung.value
+        : this.anteilLautAbrechnung,
+    teil: teil.present ? teil.value : this.teil,
+    zeitanteil: zeitanteil.present ? zeitanteil.value : this.zeitanteil,
+    heizkosten: heizkosten.present ? heizkosten.value : this.heizkosten,
   );
   NebenkostenpositionZeile copyWithCompanion(
     NebenkostenpositionenCompanion data,
@@ -12764,6 +18326,29 @@ class NebenkostenpositionZeile extends DataClass
           : this.vorjahrAnteil,
       art35a: data.art35a.present ? data.art35a.value : this.art35a,
       anteil35a: data.anteil35a.present ? data.anteil35a.value : this.anteil35a,
+      eckdatenId: data.eckdatenId.present
+          ? data.eckdatenId.value
+          : this.eckdatenId,
+      katalog: data.katalog.present ? data.katalog.value : this.katalog,
+      eigenerWert: data.eigenerWert.present
+          ? data.eigenerWert.value
+          : this.eigenerWert,
+      gesamtwert: data.gesamtwert.present
+          ? data.gesamtwert.value
+          : this.gesamtwert,
+      massEinheit: data.massEinheit.present
+          ? data.massEinheit.value
+          : this.massEinheit,
+      anteilLautAbrechnung: data.anteilLautAbrechnung.present
+          ? data.anteilLautAbrechnung.value
+          : this.anteilLautAbrechnung,
+      teil: data.teil.present ? data.teil.value : this.teil,
+      zeitanteil: data.zeitanteil.present
+          ? data.zeitanteil.value
+          : this.zeitanteil,
+      heizkosten: data.heizkosten.present
+          ? data.heizkosten.value
+          : this.heizkosten,
     );
   }
 
@@ -12778,7 +18363,16 @@ class NebenkostenpositionZeile extends DataClass
           ..write('kostenHaus: $kostenHaus, ')
           ..write('vorjahrAnteil: $vorjahrAnteil, ')
           ..write('art35a: $art35a, ')
-          ..write('anteil35a: $anteil35a')
+          ..write('anteil35a: $anteil35a, ')
+          ..write('eckdatenId: $eckdatenId, ')
+          ..write('katalog: $katalog, ')
+          ..write('eigenerWert: $eigenerWert, ')
+          ..write('gesamtwert: $gesamtwert, ')
+          ..write('massEinheit: $massEinheit, ')
+          ..write('anteilLautAbrechnung: $anteilLautAbrechnung, ')
+          ..write('teil: $teil, ')
+          ..write('zeitanteil: $zeitanteil, ')
+          ..write('heizkosten: $heizkosten')
           ..write(')'))
         .toString();
   }
@@ -12794,6 +18388,15 @@ class NebenkostenpositionZeile extends DataClass
     vorjahrAnteil,
     art35a,
     anteil35a,
+    eckdatenId,
+    katalog,
+    eigenerWert,
+    gesamtwert,
+    massEinheit,
+    anteilLautAbrechnung,
+    teil,
+    zeitanteil,
+    heizkosten,
   );
   @override
   bool operator ==(Object other) =>
@@ -12807,7 +18410,16 @@ class NebenkostenpositionZeile extends DataClass
           other.kostenHaus == this.kostenHaus &&
           other.vorjahrAnteil == this.vorjahrAnteil &&
           other.art35a == this.art35a &&
-          other.anteil35a == this.anteil35a);
+          other.anteil35a == this.anteil35a &&
+          other.eckdatenId == this.eckdatenId &&
+          other.katalog == this.katalog &&
+          other.eigenerWert == this.eigenerWert &&
+          other.gesamtwert == this.gesamtwert &&
+          other.massEinheit == this.massEinheit &&
+          other.anteilLautAbrechnung == this.anteilLautAbrechnung &&
+          other.teil == this.teil &&
+          other.zeitanteil == this.zeitanteil &&
+          other.heizkosten == this.heizkosten);
 }
 
 class NebenkostenpositionenCompanion
@@ -12821,6 +18433,15 @@ class NebenkostenpositionenCompanion
   final Value<double?> vorjahrAnteil;
   final Value<String> art35a;
   final Value<double> anteil35a;
+  final Value<int?> eckdatenId;
+  final Value<String?> katalog;
+  final Value<double?> eigenerWert;
+  final Value<double?> gesamtwert;
+  final Value<String?> massEinheit;
+  final Value<double?> anteilLautAbrechnung;
+  final Value<String?> teil;
+  final Value<String?> zeitanteil;
+  final Value<bool?> heizkosten;
   const NebenkostenpositionenCompanion({
     this.id = const Value.absent(),
     this.kostenart = const Value.absent(),
@@ -12831,6 +18452,15 @@ class NebenkostenpositionenCompanion
     this.vorjahrAnteil = const Value.absent(),
     this.art35a = const Value.absent(),
     this.anteil35a = const Value.absent(),
+    this.eckdatenId = const Value.absent(),
+    this.katalog = const Value.absent(),
+    this.eigenerWert = const Value.absent(),
+    this.gesamtwert = const Value.absent(),
+    this.massEinheit = const Value.absent(),
+    this.anteilLautAbrechnung = const Value.absent(),
+    this.teil = const Value.absent(),
+    this.zeitanteil = const Value.absent(),
+    this.heizkosten = const Value.absent(),
   });
   NebenkostenpositionenCompanion.insert({
     this.id = const Value.absent(),
@@ -12842,6 +18472,15 @@ class NebenkostenpositionenCompanion
     this.vorjahrAnteil = const Value.absent(),
     this.art35a = const Value.absent(),
     this.anteil35a = const Value.absent(),
+    this.eckdatenId = const Value.absent(),
+    this.katalog = const Value.absent(),
+    this.eigenerWert = const Value.absent(),
+    this.gesamtwert = const Value.absent(),
+    this.massEinheit = const Value.absent(),
+    this.anteilLautAbrechnung = const Value.absent(),
+    this.teil = const Value.absent(),
+    this.zeitanteil = const Value.absent(),
+    this.heizkosten = const Value.absent(),
   }) : kostenart = Value(kostenart),
        schluessel = Value(schluessel);
   static Insertable<NebenkostenpositionZeile> custom({
@@ -12854,6 +18493,15 @@ class NebenkostenpositionenCompanion
     Expression<double>? vorjahrAnteil,
     Expression<String>? art35a,
     Expression<double>? anteil35a,
+    Expression<int>? eckdatenId,
+    Expression<String>? katalog,
+    Expression<double>? eigenerWert,
+    Expression<double>? gesamtwert,
+    Expression<String>? massEinheit,
+    Expression<double>? anteilLautAbrechnung,
+    Expression<String>? teil,
+    Expression<String>? zeitanteil,
+    Expression<bool>? heizkosten,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -12865,6 +18513,16 @@ class NebenkostenpositionenCompanion
       if (vorjahrAnteil != null) 'vorjahr_anteil': vorjahrAnteil,
       if (art35a != null) 'art35a': art35a,
       if (anteil35a != null) 'anteil35a': anteil35a,
+      if (eckdatenId != null) 'eckdaten_id': eckdatenId,
+      if (katalog != null) 'katalog': katalog,
+      if (eigenerWert != null) 'eigener_wert': eigenerWert,
+      if (gesamtwert != null) 'gesamtwert': gesamtwert,
+      if (massEinheit != null) 'mass_einheit': massEinheit,
+      if (anteilLautAbrechnung != null)
+        'anteil_laut_abrechnung': anteilLautAbrechnung,
+      if (teil != null) 'teil': teil,
+      if (zeitanteil != null) 'zeitanteil': zeitanteil,
+      if (heizkosten != null) 'heizkosten': heizkosten,
     });
   }
 
@@ -12878,6 +18536,15 @@ class NebenkostenpositionenCompanion
     Value<double?>? vorjahrAnteil,
     Value<String>? art35a,
     Value<double>? anteil35a,
+    Value<int?>? eckdatenId,
+    Value<String?>? katalog,
+    Value<double?>? eigenerWert,
+    Value<double?>? gesamtwert,
+    Value<String?>? massEinheit,
+    Value<double?>? anteilLautAbrechnung,
+    Value<String?>? teil,
+    Value<String?>? zeitanteil,
+    Value<bool?>? heizkosten,
   }) {
     return NebenkostenpositionenCompanion(
       id: id ?? this.id,
@@ -12889,6 +18556,15 @@ class NebenkostenpositionenCompanion
       vorjahrAnteil: vorjahrAnteil ?? this.vorjahrAnteil,
       art35a: art35a ?? this.art35a,
       anteil35a: anteil35a ?? this.anteil35a,
+      eckdatenId: eckdatenId ?? this.eckdatenId,
+      katalog: katalog ?? this.katalog,
+      eigenerWert: eigenerWert ?? this.eigenerWert,
+      gesamtwert: gesamtwert ?? this.gesamtwert,
+      massEinheit: massEinheit ?? this.massEinheit,
+      anteilLautAbrechnung: anteilLautAbrechnung ?? this.anteilLautAbrechnung,
+      teil: teil ?? this.teil,
+      zeitanteil: zeitanteil ?? this.zeitanteil,
+      heizkosten: heizkosten ?? this.heizkosten,
     );
   }
 
@@ -12922,6 +18598,35 @@ class NebenkostenpositionenCompanion
     if (anteil35a.present) {
       map['anteil35a'] = Variable<double>(anteil35a.value);
     }
+    if (eckdatenId.present) {
+      map['eckdaten_id'] = Variable<int>(eckdatenId.value);
+    }
+    if (katalog.present) {
+      map['katalog'] = Variable<String>(katalog.value);
+    }
+    if (eigenerWert.present) {
+      map['eigener_wert'] = Variable<double>(eigenerWert.value);
+    }
+    if (gesamtwert.present) {
+      map['gesamtwert'] = Variable<double>(gesamtwert.value);
+    }
+    if (massEinheit.present) {
+      map['mass_einheit'] = Variable<String>(massEinheit.value);
+    }
+    if (anteilLautAbrechnung.present) {
+      map['anteil_laut_abrechnung'] = Variable<double>(
+        anteilLautAbrechnung.value,
+      );
+    }
+    if (teil.present) {
+      map['teil'] = Variable<String>(teil.value);
+    }
+    if (zeitanteil.present) {
+      map['zeitanteil'] = Variable<String>(zeitanteil.value);
+    }
+    if (heizkosten.present) {
+      map['heizkosten'] = Variable<bool>(heizkosten.value);
+    }
     return map;
   }
 
@@ -12936,7 +18641,16 @@ class NebenkostenpositionenCompanion
           ..write('kostenHaus: $kostenHaus, ')
           ..write('vorjahrAnteil: $vorjahrAnteil, ')
           ..write('art35a: $art35a, ')
-          ..write('anteil35a: $anteil35a')
+          ..write('anteil35a: $anteil35a, ')
+          ..write('eckdatenId: $eckdatenId, ')
+          ..write('katalog: $katalog, ')
+          ..write('eigenerWert: $eigenerWert, ')
+          ..write('gesamtwert: $gesamtwert, ')
+          ..write('massEinheit: $massEinheit, ')
+          ..write('anteilLautAbrechnung: $anteilLautAbrechnung, ')
+          ..write('teil: $teil, ')
+          ..write('zeitanteil: $zeitanteil, ')
+          ..write('heizkosten: $heizkosten')
           ..write(')'))
         .toString();
   }
@@ -17941,6 +23655,37 @@ class $RentenangabenTable extends Rentenangaben
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _gesetzlicheEinnahmeIdMeta =
+      const VerificationMeta('gesetzlicheEinnahmeId');
+  @override
+  late final GeneratedColumn<int> gesetzlicheEinnahmeId = GeneratedColumn<int>(
+    'gesetzliche_einnahme_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _betriebsEinnahmeIdMeta =
+      const VerificationMeta('betriebsEinnahmeId');
+  @override
+  late final GeneratedColumn<int> betriebsEinnahmeId = GeneratedColumn<int>(
+    'betriebs_einnahme_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _privateEinnahmeIdMeta = const VerificationMeta(
+    'privateEinnahmeId',
+  );
+  @override
+  late final GeneratedColumn<int> privateEinnahmeId = GeneratedColumn<int>(
+    'private_einnahme_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     person,
@@ -17954,6 +23699,9 @@ class $RentenangabenTable extends Rentenangaben
     rentendauerJahre,
     rendite,
     angespart,
+    gesetzlicheEinnahmeId,
+    betriebsEinnahmeId,
+    privateEinnahmeId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -18050,6 +23798,33 @@ class $RentenangabenTable extends Rentenangaben
         angespart.isAcceptableOrUnknown(data['angespart']!, _angespartMeta),
       );
     }
+    if (data.containsKey('gesetzliche_einnahme_id')) {
+      context.handle(
+        _gesetzlicheEinnahmeIdMeta,
+        gesetzlicheEinnahmeId.isAcceptableOrUnknown(
+          data['gesetzliche_einnahme_id']!,
+          _gesetzlicheEinnahmeIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('betriebs_einnahme_id')) {
+      context.handle(
+        _betriebsEinnahmeIdMeta,
+        betriebsEinnahmeId.isAcceptableOrUnknown(
+          data['betriebs_einnahme_id']!,
+          _betriebsEinnahmeIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('private_einnahme_id')) {
+      context.handle(
+        _privateEinnahmeIdMeta,
+        privateEinnahmeId.isAcceptableOrUnknown(
+          data['private_einnahme_id']!,
+          _privateEinnahmeIdMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -18105,6 +23880,18 @@ class $RentenangabenTable extends Rentenangaben
         DriftSqlType.double,
         data['${effectivePrefix}angespart'],
       )!,
+      gesetzlicheEinnahmeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}gesetzliche_einnahme_id'],
+      ),
+      betriebsEinnahmeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}betriebs_einnahme_id'],
+      ),
+      privateEinnahmeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}private_einnahme_id'],
+      ),
     );
   }
 
@@ -18149,6 +23936,12 @@ class RentenangabenZeile extends DataClass
 
   /// Bereits für die Rente angespart, Wert heute.
   final double angespart;
+
+  /// Verbundene Einnahmen der drei Renten; `NULL` heißt „nicht verbunden“.
+  /// Mehrere dürfen dieselbe nennen.
+  final int? gesetzlicheEinnahmeId;
+  final int? betriebsEinnahmeId;
+  final int? privateEinnahmeId;
   const RentenangabenZeile({
     required this.person,
     this.rentenbeginn,
@@ -18161,6 +23954,9 @@ class RentenangabenZeile extends DataClass
     required this.rentendauerJahre,
     required this.rendite,
     required this.angespart,
+    this.gesetzlicheEinnahmeId,
+    this.betriebsEinnahmeId,
+    this.privateEinnahmeId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -18182,6 +23978,15 @@ class RentenangabenZeile extends DataClass
     map['rentendauer_jahre'] = Variable<int>(rentendauerJahre);
     map['rendite'] = Variable<double>(rendite);
     map['angespart'] = Variable<double>(angespart);
+    if (!nullToAbsent || gesetzlicheEinnahmeId != null) {
+      map['gesetzliche_einnahme_id'] = Variable<int>(gesetzlicheEinnahmeId);
+    }
+    if (!nullToAbsent || betriebsEinnahmeId != null) {
+      map['betriebs_einnahme_id'] = Variable<int>(betriebsEinnahmeId);
+    }
+    if (!nullToAbsent || privateEinnahmeId != null) {
+      map['private_einnahme_id'] = Variable<int>(privateEinnahmeId);
+    }
     return map;
   }
 
@@ -18202,6 +24007,15 @@ class RentenangabenZeile extends DataClass
       rentendauerJahre: Value(rentendauerJahre),
       rendite: Value(rendite),
       angespart: Value(angespart),
+      gesetzlicheEinnahmeId: gesetzlicheEinnahmeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gesetzlicheEinnahmeId),
+      betriebsEinnahmeId: betriebsEinnahmeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(betriebsEinnahmeId),
+      privateEinnahmeId: privateEinnahmeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(privateEinnahmeId),
     );
   }
 
@@ -18222,6 +24036,11 @@ class RentenangabenZeile extends DataClass
       rentendauerJahre: serializer.fromJson<int>(json['rentendauerJahre']),
       rendite: serializer.fromJson<double>(json['rendite']),
       angespart: serializer.fromJson<double>(json['angespart']),
+      gesetzlicheEinnahmeId: serializer.fromJson<int?>(
+        json['gesetzlicheEinnahmeId'],
+      ),
+      betriebsEinnahmeId: serializer.fromJson<int?>(json['betriebsEinnahmeId']),
+      privateEinnahmeId: serializer.fromJson<int?>(json['privateEinnahmeId']),
     );
   }
   @override
@@ -18239,6 +24058,9 @@ class RentenangabenZeile extends DataClass
       'rentendauerJahre': serializer.toJson<int>(rentendauerJahre),
       'rendite': serializer.toJson<double>(rendite),
       'angespart': serializer.toJson<double>(angespart),
+      'gesetzlicheEinnahmeId': serializer.toJson<int?>(gesetzlicheEinnahmeId),
+      'betriebsEinnahmeId': serializer.toJson<int?>(betriebsEinnahmeId),
+      'privateEinnahmeId': serializer.toJson<int?>(privateEinnahmeId),
     };
   }
 
@@ -18254,6 +24076,9 @@ class RentenangabenZeile extends DataClass
     int? rentendauerJahre,
     double? rendite,
     double? angespart,
+    Value<int?> gesetzlicheEinnahmeId = const Value.absent(),
+    Value<int?> betriebsEinnahmeId = const Value.absent(),
+    Value<int?> privateEinnahmeId = const Value.absent(),
   }) => RentenangabenZeile(
     person: person ?? this.person,
     rentenbeginn: rentenbeginn.present ? rentenbeginn.value : this.rentenbeginn,
@@ -18268,6 +24093,15 @@ class RentenangabenZeile extends DataClass
     rentendauerJahre: rentendauerJahre ?? this.rentendauerJahre,
     rendite: rendite ?? this.rendite,
     angespart: angespart ?? this.angespart,
+    gesetzlicheEinnahmeId: gesetzlicheEinnahmeId.present
+        ? gesetzlicheEinnahmeId.value
+        : this.gesetzlicheEinnahmeId,
+    betriebsEinnahmeId: betriebsEinnahmeId.present
+        ? betriebsEinnahmeId.value
+        : this.betriebsEinnahmeId,
+    privateEinnahmeId: privateEinnahmeId.present
+        ? privateEinnahmeId.value
+        : this.privateEinnahmeId,
   );
   RentenangabenZeile copyWithCompanion(RentenangabenCompanion data) {
     return RentenangabenZeile(
@@ -18298,6 +24132,15 @@ class RentenangabenZeile extends DataClass
           : this.rentendauerJahre,
       rendite: data.rendite.present ? data.rendite.value : this.rendite,
       angespart: data.angespart.present ? data.angespart.value : this.angespart,
+      gesetzlicheEinnahmeId: data.gesetzlicheEinnahmeId.present
+          ? data.gesetzlicheEinnahmeId.value
+          : this.gesetzlicheEinnahmeId,
+      betriebsEinnahmeId: data.betriebsEinnahmeId.present
+          ? data.betriebsEinnahmeId.value
+          : this.betriebsEinnahmeId,
+      privateEinnahmeId: data.privateEinnahmeId.present
+          ? data.privateEinnahmeId.value
+          : this.privateEinnahmeId,
     );
   }
 
@@ -18314,7 +24157,10 @@ class RentenangabenZeile extends DataClass
           ..write('wunscheinkommen: $wunscheinkommen, ')
           ..write('rentendauerJahre: $rentendauerJahre, ')
           ..write('rendite: $rendite, ')
-          ..write('angespart: $angespart')
+          ..write('angespart: $angespart, ')
+          ..write('gesetzlicheEinnahmeId: $gesetzlicheEinnahmeId, ')
+          ..write('betriebsEinnahmeId: $betriebsEinnahmeId, ')
+          ..write('privateEinnahmeId: $privateEinnahmeId')
           ..write(')'))
         .toString();
   }
@@ -18332,6 +24178,9 @@ class RentenangabenZeile extends DataClass
     rentendauerJahre,
     rendite,
     angespart,
+    gesetzlicheEinnahmeId,
+    betriebsEinnahmeId,
+    privateEinnahmeId,
   );
   @override
   bool operator ==(Object other) =>
@@ -18347,7 +24196,10 @@ class RentenangabenZeile extends DataClass
           other.wunscheinkommen == this.wunscheinkommen &&
           other.rentendauerJahre == this.rentendauerJahre &&
           other.rendite == this.rendite &&
-          other.angespart == this.angespart);
+          other.angespart == this.angespart &&
+          other.gesetzlicheEinnahmeId == this.gesetzlicheEinnahmeId &&
+          other.betriebsEinnahmeId == this.betriebsEinnahmeId &&
+          other.privateEinnahmeId == this.privateEinnahmeId);
 }
 
 class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
@@ -18362,6 +24214,9 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
   final Value<int> rentendauerJahre;
   final Value<double> rendite;
   final Value<double> angespart;
+  final Value<int?> gesetzlicheEinnahmeId;
+  final Value<int?> betriebsEinnahmeId;
+  final Value<int?> privateEinnahmeId;
   final Value<int> rowid;
   const RentenangabenCompanion({
     this.person = const Value.absent(),
@@ -18375,6 +24230,9 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
     this.rentendauerJahre = const Value.absent(),
     this.rendite = const Value.absent(),
     this.angespart = const Value.absent(),
+    this.gesetzlicheEinnahmeId = const Value.absent(),
+    this.betriebsEinnahmeId = const Value.absent(),
+    this.privateEinnahmeId = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   RentenangabenCompanion.insert({
@@ -18389,6 +24247,9 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
     this.rentendauerJahre = const Value.absent(),
     this.rendite = const Value.absent(),
     this.angespart = const Value.absent(),
+    this.gesetzlicheEinnahmeId = const Value.absent(),
+    this.betriebsEinnahmeId = const Value.absent(),
+    this.privateEinnahmeId = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : person = Value(person);
   static Insertable<RentenangabenZeile> custom({
@@ -18403,6 +24264,9 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
     Expression<int>? rentendauerJahre,
     Expression<double>? rendite,
     Expression<double>? angespart,
+    Expression<int>? gesetzlicheEinnahmeId,
+    Expression<int>? betriebsEinnahmeId,
+    Expression<int>? privateEinnahmeId,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -18417,6 +24281,11 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
       if (rentendauerJahre != null) 'rentendauer_jahre': rentendauerJahre,
       if (rendite != null) 'rendite': rendite,
       if (angespart != null) 'angespart': angespart,
+      if (gesetzlicheEinnahmeId != null)
+        'gesetzliche_einnahme_id': gesetzlicheEinnahmeId,
+      if (betriebsEinnahmeId != null)
+        'betriebs_einnahme_id': betriebsEinnahmeId,
+      if (privateEinnahmeId != null) 'private_einnahme_id': privateEinnahmeId,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -18433,6 +24302,9 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
     Value<int>? rentendauerJahre,
     Value<double>? rendite,
     Value<double>? angespart,
+    Value<int?>? gesetzlicheEinnahmeId,
+    Value<int?>? betriebsEinnahmeId,
+    Value<int?>? privateEinnahmeId,
     Value<int>? rowid,
   }) {
     return RentenangabenCompanion(
@@ -18447,6 +24319,10 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
       rentendauerJahre: rentendauerJahre ?? this.rentendauerJahre,
       rendite: rendite ?? this.rendite,
       angespart: angespart ?? this.angespart,
+      gesetzlicheEinnahmeId:
+          gesetzlicheEinnahmeId ?? this.gesetzlicheEinnahmeId,
+      betriebsEinnahmeId: betriebsEinnahmeId ?? this.betriebsEinnahmeId,
+      privateEinnahmeId: privateEinnahmeId ?? this.privateEinnahmeId,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -18489,6 +24365,17 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
     if (angespart.present) {
       map['angespart'] = Variable<double>(angespart.value);
     }
+    if (gesetzlicheEinnahmeId.present) {
+      map['gesetzliche_einnahme_id'] = Variable<int>(
+        gesetzlicheEinnahmeId.value,
+      );
+    }
+    if (betriebsEinnahmeId.present) {
+      map['betriebs_einnahme_id'] = Variable<int>(betriebsEinnahmeId.value);
+    }
+    if (privateEinnahmeId.present) {
+      map['private_einnahme_id'] = Variable<int>(privateEinnahmeId.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -18509,6 +24396,9 @@ class RentenangabenCompanion extends UpdateCompanion<RentenangabenZeile> {
           ..write('rentendauerJahre: $rentendauerJahre, ')
           ..write('rendite: $rendite, ')
           ..write('angespart: $angespart, ')
+          ..write('gesetzlicheEinnahmeId: $gesetzlicheEinnahmeId, ')
+          ..write('betriebsEinnahmeId: $betriebsEinnahmeId, ')
+          ..write('privateEinnahmeId: $privateEinnahmeId, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -31375,6 +37265,979 @@ class BewilligungenCompanion extends UpdateCompanion<BewilligungZeile> {
   }
 }
 
+class $ObjekteTable extends Objekte with TableInfo<$ObjekteTable, ObjektZeile> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ObjekteTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _wohnformMeta = const VerificationMeta(
+    'wohnform',
+  );
+  @override
+  late final GeneratedColumn<String> wohnform = GeneratedColumn<String>(
+    'wohnform',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('Miete'),
+  );
+  static const VerificationMeta _wohnflaecheMeta = const VerificationMeta(
+    'wohnflaeche',
+  );
+  @override
+  late final GeneratedColumn<double> wohnflaeche = GeneratedColumn<double>(
+    'wohnflaeche',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _personenMeta = const VerificationMeta(
+    'personen',
+  );
+  @override
+  late final GeneratedColumn<int> personen = GeneratedColumn<int>(
+    'personen',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _quoteMeta = const VerificationMeta('quote');
+  @override
+  late final GeneratedColumn<double> quote = GeneratedColumn<double>(
+    'quote',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _meaEigenMeta = const VerificationMeta(
+    'meaEigen',
+  );
+  @override
+  late final GeneratedColumn<double> meaEigen = GeneratedColumn<double>(
+    'mea_eigen',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _meaGesamtMeta = const VerificationMeta(
+    'meaGesamt',
+  );
+  @override
+  late final GeneratedColumn<double> meaGesamt = GeneratedColumn<double>(
+    'mea_gesamt',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _selbstBewohntMeta = const VerificationMeta(
+    'selbstBewohnt',
+  );
+  @override
+  late final GeneratedColumn<bool> selbstBewohnt = GeneratedColumn<bool>(
+    'selbst_bewohnt',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("selbst_bewohnt" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _hauptwohnungMeta = const VerificationMeta(
+    'hauptwohnung',
+  );
+  @override
+  late final GeneratedColumn<bool> hauptwohnung = GeneratedColumn<bool>(
+    'hauptwohnung',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("hauptwohnung" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _nebenkostenPauschaleMeta =
+      const VerificationMeta('nebenkostenPauschale');
+  @override
+  late final GeneratedColumn<bool> nebenkostenPauschale = GeneratedColumn<bool>(
+    'nebenkosten_pauschale',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("nebenkosten_pauschale" IN (0, 1))',
+    ),
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> eingezogenAm =
+      GeneratedColumn<String>(
+        'eingezogen_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($ObjekteTable.$convertereingezogenAmn);
+  @override
+  late final GeneratedColumnWithTypeConverter<DateTime?, String> beendetAm =
+      GeneratedColumn<String>(
+        'beendet_am',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<DateTime?>($ObjekteTable.$converterbeendetAmn);
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _zahlungVertragIdMeta = const VerificationMeta(
+    'zahlungVertragId',
+  );
+  @override
+  late final GeneratedColumn<int> zahlungVertragId = GeneratedColumn<int>(
+    'zahlung_vertrag_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _zahlungAusgabeIdMeta = const VerificationMeta(
+    'zahlungAusgabeId',
+  );
+  @override
+  late final GeneratedColumn<int> zahlungAusgabeId = GeneratedColumn<int>(
+    'zahlung_ausgabe_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    wohnform,
+    wohnflaeche,
+    personen,
+    quote,
+    meaEigen,
+    meaGesamt,
+    selbstBewohnt,
+    hauptwohnung,
+    nebenkostenPauschale,
+    eingezogenAm,
+    beendetAm,
+    position,
+    zahlungVertragId,
+    zahlungAusgabeId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'objekte';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ObjektZeile> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('wohnform')) {
+      context.handle(
+        _wohnformMeta,
+        wohnform.isAcceptableOrUnknown(data['wohnform']!, _wohnformMeta),
+      );
+    }
+    if (data.containsKey('wohnflaeche')) {
+      context.handle(
+        _wohnflaecheMeta,
+        wohnflaeche.isAcceptableOrUnknown(
+          data['wohnflaeche']!,
+          _wohnflaecheMeta,
+        ),
+      );
+    }
+    if (data.containsKey('personen')) {
+      context.handle(
+        _personenMeta,
+        personen.isAcceptableOrUnknown(data['personen']!, _personenMeta),
+      );
+    }
+    if (data.containsKey('quote')) {
+      context.handle(
+        _quoteMeta,
+        quote.isAcceptableOrUnknown(data['quote']!, _quoteMeta),
+      );
+    }
+    if (data.containsKey('mea_eigen')) {
+      context.handle(
+        _meaEigenMeta,
+        meaEigen.isAcceptableOrUnknown(data['mea_eigen']!, _meaEigenMeta),
+      );
+    }
+    if (data.containsKey('mea_gesamt')) {
+      context.handle(
+        _meaGesamtMeta,
+        meaGesamt.isAcceptableOrUnknown(data['mea_gesamt']!, _meaGesamtMeta),
+      );
+    }
+    if (data.containsKey('selbst_bewohnt')) {
+      context.handle(
+        _selbstBewohntMeta,
+        selbstBewohnt.isAcceptableOrUnknown(
+          data['selbst_bewohnt']!,
+          _selbstBewohntMeta,
+        ),
+      );
+    }
+    if (data.containsKey('hauptwohnung')) {
+      context.handle(
+        _hauptwohnungMeta,
+        hauptwohnung.isAcceptableOrUnknown(
+          data['hauptwohnung']!,
+          _hauptwohnungMeta,
+        ),
+      );
+    }
+    if (data.containsKey('nebenkosten_pauschale')) {
+      context.handle(
+        _nebenkostenPauschaleMeta,
+        nebenkostenPauschale.isAcceptableOrUnknown(
+          data['nebenkosten_pauschale']!,
+          _nebenkostenPauschaleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    }
+    if (data.containsKey('zahlung_vertrag_id')) {
+      context.handle(
+        _zahlungVertragIdMeta,
+        zahlungVertragId.isAcceptableOrUnknown(
+          data['zahlung_vertrag_id']!,
+          _zahlungVertragIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('zahlung_ausgabe_id')) {
+      context.handle(
+        _zahlungAusgabeIdMeta,
+        zahlungAusgabeId.isAcceptableOrUnknown(
+          data['zahlung_ausgabe_id']!,
+          _zahlungAusgabeIdMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ObjektZeile map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ObjektZeile(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      wohnform: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}wohnform'],
+      )!,
+      wohnflaeche: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}wohnflaeche'],
+      ),
+      personen: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}personen'],
+      ),
+      quote: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}quote'],
+      ),
+      meaEigen: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}mea_eigen'],
+      ),
+      meaGesamt: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}mea_gesamt'],
+      ),
+      selbstBewohnt: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}selbst_bewohnt'],
+      ),
+      hauptwohnung: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}hauptwohnung'],
+      )!,
+      nebenkostenPauschale: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}nebenkosten_pauschale'],
+      ),
+      eingezogenAm: $ObjekteTable.$convertereingezogenAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}eingezogen_am'],
+        ),
+      ),
+      beendetAm: $ObjekteTable.$converterbeendetAmn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}beendet_am'],
+        ),
+      ),
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      zahlungVertragId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zahlung_vertrag_id'],
+      ),
+      zahlungAusgabeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}zahlung_ausgabe_id'],
+      ),
+    );
+  }
+
+  @override
+  $ObjekteTable createAlias(String alias) {
+    return $ObjekteTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<DateTime, String> $convertereingezogenAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $convertereingezogenAmn =
+      NullAwareTypeConverter.wrap($convertereingezogenAm);
+  static TypeConverter<DateTime, String> $converterbeendetAm =
+      const DatumConverter();
+  static TypeConverter<DateTime?, String?> $converterbeendetAmn =
+      NullAwareTypeConverter.wrap($converterbeendetAm);
+}
+
+class ObjektZeile extends DataClass implements Insertable<ObjektZeile> {
+  final int id;
+
+  /// Anzeigename. Ob es ihn schon gibt, prüft der Dialog.
+  final String name;
+
+  /// „Miete“, „Eigenheim“ oder „Eigentumswohnung“. Unbekanntes zählt als
+  /// Miete.
+  final String wohnform;
+
+  /// Quadratmeter; `NULL` heißt „nicht angegeben“.
+  final double? wohnflaeche;
+
+  /// Alle Personen in der Wohnung; `NULL` heißt „nicht angegeben“.
+  final int? personen;
+
+  /// Anteil des Haushalts am Eigentum, über 0 bis 1; `NULL` heißt „gehört
+  /// ganz dem Haushalt“. Nur bei Eigentum.
+  final double? quote;
+
+  /// Eigene und gesamte Miteigentumsanteile; `NULL` heißt „nicht
+  /// hinterlegt“. Vorgabe für neue Abrechnungen.
+  final double? meaEigen;
+  final double? meaGesamt;
+
+  /// Ob der Haushalt selbst darin wohnt; `NULL` heißt „ja“.
+  final bool? selbstBewohnt;
+
+  /// Die hauptsächlich bewohnte Wohnung; höchstens eine Zeile trägt „ja“.
+  final bool hauptwohnung;
+
+  /// Miete mit Pauschale; `NULL` heißt „Vorauszahlung mit Abrechnung“.
+  final bool? nebenkostenPauschale;
+
+  /// Erster Tag; `NULL` heißt „nicht eingetragen“.
+  final DateTime? eingezogenAm;
+
+  /// Letzter Tag (Auszug, Verkauf); `NULL` heißt „läuft“.
+  final DateTime? beendetAm;
+
+  /// Reihenfolge, geordnet nach (position, id).
+  final int position;
+
+  /// Vertrag, der Miete oder Hausgeld trägt; `NULL` heißt „nicht verbunden“.
+  final int? zahlungVertragId;
+
+  /// Ausgabe, die Miete oder Hausgeld trägt; `NULL` heißt „nicht verbunden“.
+  final int? zahlungAusgabeId;
+  const ObjektZeile({
+    required this.id,
+    required this.name,
+    required this.wohnform,
+    this.wohnflaeche,
+    this.personen,
+    this.quote,
+    this.meaEigen,
+    this.meaGesamt,
+    this.selbstBewohnt,
+    required this.hauptwohnung,
+    this.nebenkostenPauschale,
+    this.eingezogenAm,
+    this.beendetAm,
+    required this.position,
+    this.zahlungVertragId,
+    this.zahlungAusgabeId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['name'] = Variable<String>(name);
+    map['wohnform'] = Variable<String>(wohnform);
+    if (!nullToAbsent || wohnflaeche != null) {
+      map['wohnflaeche'] = Variable<double>(wohnflaeche);
+    }
+    if (!nullToAbsent || personen != null) {
+      map['personen'] = Variable<int>(personen);
+    }
+    if (!nullToAbsent || quote != null) {
+      map['quote'] = Variable<double>(quote);
+    }
+    if (!nullToAbsent || meaEigen != null) {
+      map['mea_eigen'] = Variable<double>(meaEigen);
+    }
+    if (!nullToAbsent || meaGesamt != null) {
+      map['mea_gesamt'] = Variable<double>(meaGesamt);
+    }
+    if (!nullToAbsent || selbstBewohnt != null) {
+      map['selbst_bewohnt'] = Variable<bool>(selbstBewohnt);
+    }
+    map['hauptwohnung'] = Variable<bool>(hauptwohnung);
+    if (!nullToAbsent || nebenkostenPauschale != null) {
+      map['nebenkosten_pauschale'] = Variable<bool>(nebenkostenPauschale);
+    }
+    if (!nullToAbsent || eingezogenAm != null) {
+      map['eingezogen_am'] = Variable<String>(
+        $ObjekteTable.$convertereingezogenAmn.toSql(eingezogenAm),
+      );
+    }
+    if (!nullToAbsent || beendetAm != null) {
+      map['beendet_am'] = Variable<String>(
+        $ObjekteTable.$converterbeendetAmn.toSql(beendetAm),
+      );
+    }
+    map['position'] = Variable<int>(position);
+    if (!nullToAbsent || zahlungVertragId != null) {
+      map['zahlung_vertrag_id'] = Variable<int>(zahlungVertragId);
+    }
+    if (!nullToAbsent || zahlungAusgabeId != null) {
+      map['zahlung_ausgabe_id'] = Variable<int>(zahlungAusgabeId);
+    }
+    return map;
+  }
+
+  ObjekteCompanion toCompanion(bool nullToAbsent) {
+    return ObjekteCompanion(
+      id: Value(id),
+      name: Value(name),
+      wohnform: Value(wohnform),
+      wohnflaeche: wohnflaeche == null && nullToAbsent
+          ? const Value.absent()
+          : Value(wohnflaeche),
+      personen: personen == null && nullToAbsent
+          ? const Value.absent()
+          : Value(personen),
+      quote: quote == null && nullToAbsent
+          ? const Value.absent()
+          : Value(quote),
+      meaEigen: meaEigen == null && nullToAbsent
+          ? const Value.absent()
+          : Value(meaEigen),
+      meaGesamt: meaGesamt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(meaGesamt),
+      selbstBewohnt: selbstBewohnt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(selbstBewohnt),
+      hauptwohnung: Value(hauptwohnung),
+      nebenkostenPauschale: nebenkostenPauschale == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nebenkostenPauschale),
+      eingezogenAm: eingezogenAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(eingezogenAm),
+      beendetAm: beendetAm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(beendetAm),
+      position: Value(position),
+      zahlungVertragId: zahlungVertragId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlungVertragId),
+      zahlungAusgabeId: zahlungAusgabeId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(zahlungAusgabeId),
+    );
+  }
+
+  factory ObjektZeile.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ObjektZeile(
+      id: serializer.fromJson<int>(json['id']),
+      name: serializer.fromJson<String>(json['name']),
+      wohnform: serializer.fromJson<String>(json['wohnform']),
+      wohnflaeche: serializer.fromJson<double?>(json['wohnflaeche']),
+      personen: serializer.fromJson<int?>(json['personen']),
+      quote: serializer.fromJson<double?>(json['quote']),
+      meaEigen: serializer.fromJson<double?>(json['meaEigen']),
+      meaGesamt: serializer.fromJson<double?>(json['meaGesamt']),
+      selbstBewohnt: serializer.fromJson<bool?>(json['selbstBewohnt']),
+      hauptwohnung: serializer.fromJson<bool>(json['hauptwohnung']),
+      nebenkostenPauschale: serializer.fromJson<bool?>(
+        json['nebenkostenPauschale'],
+      ),
+      eingezogenAm: serializer.fromJson<DateTime?>(json['eingezogenAm']),
+      beendetAm: serializer.fromJson<DateTime?>(json['beendetAm']),
+      position: serializer.fromJson<int>(json['position']),
+      zahlungVertragId: serializer.fromJson<int?>(json['zahlungVertragId']),
+      zahlungAusgabeId: serializer.fromJson<int?>(json['zahlungAusgabeId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'name': serializer.toJson<String>(name),
+      'wohnform': serializer.toJson<String>(wohnform),
+      'wohnflaeche': serializer.toJson<double?>(wohnflaeche),
+      'personen': serializer.toJson<int?>(personen),
+      'quote': serializer.toJson<double?>(quote),
+      'meaEigen': serializer.toJson<double?>(meaEigen),
+      'meaGesamt': serializer.toJson<double?>(meaGesamt),
+      'selbstBewohnt': serializer.toJson<bool?>(selbstBewohnt),
+      'hauptwohnung': serializer.toJson<bool>(hauptwohnung),
+      'nebenkostenPauschale': serializer.toJson<bool?>(nebenkostenPauschale),
+      'eingezogenAm': serializer.toJson<DateTime?>(eingezogenAm),
+      'beendetAm': serializer.toJson<DateTime?>(beendetAm),
+      'position': serializer.toJson<int>(position),
+      'zahlungVertragId': serializer.toJson<int?>(zahlungVertragId),
+      'zahlungAusgabeId': serializer.toJson<int?>(zahlungAusgabeId),
+    };
+  }
+
+  ObjektZeile copyWith({
+    int? id,
+    String? name,
+    String? wohnform,
+    Value<double?> wohnflaeche = const Value.absent(),
+    Value<int?> personen = const Value.absent(),
+    Value<double?> quote = const Value.absent(),
+    Value<double?> meaEigen = const Value.absent(),
+    Value<double?> meaGesamt = const Value.absent(),
+    Value<bool?> selbstBewohnt = const Value.absent(),
+    bool? hauptwohnung,
+    Value<bool?> nebenkostenPauschale = const Value.absent(),
+    Value<DateTime?> eingezogenAm = const Value.absent(),
+    Value<DateTime?> beendetAm = const Value.absent(),
+    int? position,
+    Value<int?> zahlungVertragId = const Value.absent(),
+    Value<int?> zahlungAusgabeId = const Value.absent(),
+  }) => ObjektZeile(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    wohnform: wohnform ?? this.wohnform,
+    wohnflaeche: wohnflaeche.present ? wohnflaeche.value : this.wohnflaeche,
+    personen: personen.present ? personen.value : this.personen,
+    quote: quote.present ? quote.value : this.quote,
+    meaEigen: meaEigen.present ? meaEigen.value : this.meaEigen,
+    meaGesamt: meaGesamt.present ? meaGesamt.value : this.meaGesamt,
+    selbstBewohnt: selbstBewohnt.present
+        ? selbstBewohnt.value
+        : this.selbstBewohnt,
+    hauptwohnung: hauptwohnung ?? this.hauptwohnung,
+    nebenkostenPauschale: nebenkostenPauschale.present
+        ? nebenkostenPauschale.value
+        : this.nebenkostenPauschale,
+    eingezogenAm: eingezogenAm.present ? eingezogenAm.value : this.eingezogenAm,
+    beendetAm: beendetAm.present ? beendetAm.value : this.beendetAm,
+    position: position ?? this.position,
+    zahlungVertragId: zahlungVertragId.present
+        ? zahlungVertragId.value
+        : this.zahlungVertragId,
+    zahlungAusgabeId: zahlungAusgabeId.present
+        ? zahlungAusgabeId.value
+        : this.zahlungAusgabeId,
+  );
+  ObjektZeile copyWithCompanion(ObjekteCompanion data) {
+    return ObjektZeile(
+      id: data.id.present ? data.id.value : this.id,
+      name: data.name.present ? data.name.value : this.name,
+      wohnform: data.wohnform.present ? data.wohnform.value : this.wohnform,
+      wohnflaeche: data.wohnflaeche.present
+          ? data.wohnflaeche.value
+          : this.wohnflaeche,
+      personen: data.personen.present ? data.personen.value : this.personen,
+      quote: data.quote.present ? data.quote.value : this.quote,
+      meaEigen: data.meaEigen.present ? data.meaEigen.value : this.meaEigen,
+      meaGesamt: data.meaGesamt.present ? data.meaGesamt.value : this.meaGesamt,
+      selbstBewohnt: data.selbstBewohnt.present
+          ? data.selbstBewohnt.value
+          : this.selbstBewohnt,
+      hauptwohnung: data.hauptwohnung.present
+          ? data.hauptwohnung.value
+          : this.hauptwohnung,
+      nebenkostenPauschale: data.nebenkostenPauschale.present
+          ? data.nebenkostenPauschale.value
+          : this.nebenkostenPauschale,
+      eingezogenAm: data.eingezogenAm.present
+          ? data.eingezogenAm.value
+          : this.eingezogenAm,
+      beendetAm: data.beendetAm.present ? data.beendetAm.value : this.beendetAm,
+      position: data.position.present ? data.position.value : this.position,
+      zahlungVertragId: data.zahlungVertragId.present
+          ? data.zahlungVertragId.value
+          : this.zahlungVertragId,
+      zahlungAusgabeId: data.zahlungAusgabeId.present
+          ? data.zahlungAusgabeId.value
+          : this.zahlungAusgabeId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ObjektZeile(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('wohnform: $wohnform, ')
+          ..write('wohnflaeche: $wohnflaeche, ')
+          ..write('personen: $personen, ')
+          ..write('quote: $quote, ')
+          ..write('meaEigen: $meaEigen, ')
+          ..write('meaGesamt: $meaGesamt, ')
+          ..write('selbstBewohnt: $selbstBewohnt, ')
+          ..write('hauptwohnung: $hauptwohnung, ')
+          ..write('nebenkostenPauschale: $nebenkostenPauschale, ')
+          ..write('eingezogenAm: $eingezogenAm, ')
+          ..write('beendetAm: $beendetAm, ')
+          ..write('position: $position, ')
+          ..write('zahlungVertragId: $zahlungVertragId, ')
+          ..write('zahlungAusgabeId: $zahlungAusgabeId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    wohnform,
+    wohnflaeche,
+    personen,
+    quote,
+    meaEigen,
+    meaGesamt,
+    selbstBewohnt,
+    hauptwohnung,
+    nebenkostenPauschale,
+    eingezogenAm,
+    beendetAm,
+    position,
+    zahlungVertragId,
+    zahlungAusgabeId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ObjektZeile &&
+          other.id == this.id &&
+          other.name == this.name &&
+          other.wohnform == this.wohnform &&
+          other.wohnflaeche == this.wohnflaeche &&
+          other.personen == this.personen &&
+          other.quote == this.quote &&
+          other.meaEigen == this.meaEigen &&
+          other.meaGesamt == this.meaGesamt &&
+          other.selbstBewohnt == this.selbstBewohnt &&
+          other.hauptwohnung == this.hauptwohnung &&
+          other.nebenkostenPauschale == this.nebenkostenPauschale &&
+          other.eingezogenAm == this.eingezogenAm &&
+          other.beendetAm == this.beendetAm &&
+          other.position == this.position &&
+          other.zahlungVertragId == this.zahlungVertragId &&
+          other.zahlungAusgabeId == this.zahlungAusgabeId);
+}
+
+class ObjekteCompanion extends UpdateCompanion<ObjektZeile> {
+  final Value<int> id;
+  final Value<String> name;
+  final Value<String> wohnform;
+  final Value<double?> wohnflaeche;
+  final Value<int?> personen;
+  final Value<double?> quote;
+  final Value<double?> meaEigen;
+  final Value<double?> meaGesamt;
+  final Value<bool?> selbstBewohnt;
+  final Value<bool> hauptwohnung;
+  final Value<bool?> nebenkostenPauschale;
+  final Value<DateTime?> eingezogenAm;
+  final Value<DateTime?> beendetAm;
+  final Value<int> position;
+  final Value<int?> zahlungVertragId;
+  final Value<int?> zahlungAusgabeId;
+  const ObjekteCompanion({
+    this.id = const Value.absent(),
+    this.name = const Value.absent(),
+    this.wohnform = const Value.absent(),
+    this.wohnflaeche = const Value.absent(),
+    this.personen = const Value.absent(),
+    this.quote = const Value.absent(),
+    this.meaEigen = const Value.absent(),
+    this.meaGesamt = const Value.absent(),
+    this.selbstBewohnt = const Value.absent(),
+    this.hauptwohnung = const Value.absent(),
+    this.nebenkostenPauschale = const Value.absent(),
+    this.eingezogenAm = const Value.absent(),
+    this.beendetAm = const Value.absent(),
+    this.position = const Value.absent(),
+    this.zahlungVertragId = const Value.absent(),
+    this.zahlungAusgabeId = const Value.absent(),
+  });
+  ObjekteCompanion.insert({
+    this.id = const Value.absent(),
+    required String name,
+    this.wohnform = const Value.absent(),
+    this.wohnflaeche = const Value.absent(),
+    this.personen = const Value.absent(),
+    this.quote = const Value.absent(),
+    this.meaEigen = const Value.absent(),
+    this.meaGesamt = const Value.absent(),
+    this.selbstBewohnt = const Value.absent(),
+    this.hauptwohnung = const Value.absent(),
+    this.nebenkostenPauschale = const Value.absent(),
+    this.eingezogenAm = const Value.absent(),
+    this.beendetAm = const Value.absent(),
+    this.position = const Value.absent(),
+    this.zahlungVertragId = const Value.absent(),
+    this.zahlungAusgabeId = const Value.absent(),
+  }) : name = Value(name);
+  static Insertable<ObjektZeile> custom({
+    Expression<int>? id,
+    Expression<String>? name,
+    Expression<String>? wohnform,
+    Expression<double>? wohnflaeche,
+    Expression<int>? personen,
+    Expression<double>? quote,
+    Expression<double>? meaEigen,
+    Expression<double>? meaGesamt,
+    Expression<bool>? selbstBewohnt,
+    Expression<bool>? hauptwohnung,
+    Expression<bool>? nebenkostenPauschale,
+    Expression<String>? eingezogenAm,
+    Expression<String>? beendetAm,
+    Expression<int>? position,
+    Expression<int>? zahlungVertragId,
+    Expression<int>? zahlungAusgabeId,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (name != null) 'name': name,
+      if (wohnform != null) 'wohnform': wohnform,
+      if (wohnflaeche != null) 'wohnflaeche': wohnflaeche,
+      if (personen != null) 'personen': personen,
+      if (quote != null) 'quote': quote,
+      if (meaEigen != null) 'mea_eigen': meaEigen,
+      if (meaGesamt != null) 'mea_gesamt': meaGesamt,
+      if (selbstBewohnt != null) 'selbst_bewohnt': selbstBewohnt,
+      if (hauptwohnung != null) 'hauptwohnung': hauptwohnung,
+      if (nebenkostenPauschale != null)
+        'nebenkosten_pauschale': nebenkostenPauschale,
+      if (eingezogenAm != null) 'eingezogen_am': eingezogenAm,
+      if (beendetAm != null) 'beendet_am': beendetAm,
+      if (position != null) 'position': position,
+      if (zahlungVertragId != null) 'zahlung_vertrag_id': zahlungVertragId,
+      if (zahlungAusgabeId != null) 'zahlung_ausgabe_id': zahlungAusgabeId,
+    });
+  }
+
+  ObjekteCompanion copyWith({
+    Value<int>? id,
+    Value<String>? name,
+    Value<String>? wohnform,
+    Value<double?>? wohnflaeche,
+    Value<int?>? personen,
+    Value<double?>? quote,
+    Value<double?>? meaEigen,
+    Value<double?>? meaGesamt,
+    Value<bool?>? selbstBewohnt,
+    Value<bool>? hauptwohnung,
+    Value<bool?>? nebenkostenPauschale,
+    Value<DateTime?>? eingezogenAm,
+    Value<DateTime?>? beendetAm,
+    Value<int>? position,
+    Value<int?>? zahlungVertragId,
+    Value<int?>? zahlungAusgabeId,
+  }) {
+    return ObjekteCompanion(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      wohnform: wohnform ?? this.wohnform,
+      wohnflaeche: wohnflaeche ?? this.wohnflaeche,
+      personen: personen ?? this.personen,
+      quote: quote ?? this.quote,
+      meaEigen: meaEigen ?? this.meaEigen,
+      meaGesamt: meaGesamt ?? this.meaGesamt,
+      selbstBewohnt: selbstBewohnt ?? this.selbstBewohnt,
+      hauptwohnung: hauptwohnung ?? this.hauptwohnung,
+      nebenkostenPauschale: nebenkostenPauschale ?? this.nebenkostenPauschale,
+      eingezogenAm: eingezogenAm ?? this.eingezogenAm,
+      beendetAm: beendetAm ?? this.beendetAm,
+      position: position ?? this.position,
+      zahlungVertragId: zahlungVertragId ?? this.zahlungVertragId,
+      zahlungAusgabeId: zahlungAusgabeId ?? this.zahlungAusgabeId,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (wohnform.present) {
+      map['wohnform'] = Variable<String>(wohnform.value);
+    }
+    if (wohnflaeche.present) {
+      map['wohnflaeche'] = Variable<double>(wohnflaeche.value);
+    }
+    if (personen.present) {
+      map['personen'] = Variable<int>(personen.value);
+    }
+    if (quote.present) {
+      map['quote'] = Variable<double>(quote.value);
+    }
+    if (meaEigen.present) {
+      map['mea_eigen'] = Variable<double>(meaEigen.value);
+    }
+    if (meaGesamt.present) {
+      map['mea_gesamt'] = Variable<double>(meaGesamt.value);
+    }
+    if (selbstBewohnt.present) {
+      map['selbst_bewohnt'] = Variable<bool>(selbstBewohnt.value);
+    }
+    if (hauptwohnung.present) {
+      map['hauptwohnung'] = Variable<bool>(hauptwohnung.value);
+    }
+    if (nebenkostenPauschale.present) {
+      map['nebenkosten_pauschale'] = Variable<bool>(nebenkostenPauschale.value);
+    }
+    if (eingezogenAm.present) {
+      map['eingezogen_am'] = Variable<String>(
+        $ObjekteTable.$convertereingezogenAmn.toSql(eingezogenAm.value),
+      );
+    }
+    if (beendetAm.present) {
+      map['beendet_am'] = Variable<String>(
+        $ObjekteTable.$converterbeendetAmn.toSql(beendetAm.value),
+      );
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (zahlungVertragId.present) {
+      map['zahlung_vertrag_id'] = Variable<int>(zahlungVertragId.value);
+    }
+    if (zahlungAusgabeId.present) {
+      map['zahlung_ausgabe_id'] = Variable<int>(zahlungAusgabeId.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ObjekteCompanion(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('wohnform: $wohnform, ')
+          ..write('wohnflaeche: $wohnflaeche, ')
+          ..write('personen: $personen, ')
+          ..write('quote: $quote, ')
+          ..write('meaEigen: $meaEigen, ')
+          ..write('meaGesamt: $meaGesamt, ')
+          ..write('selbstBewohnt: $selbstBewohnt, ')
+          ..write('hauptwohnung: $hauptwohnung, ')
+          ..write('nebenkostenPauschale: $nebenkostenPauschale, ')
+          ..write('eingezogenAm: $eingezogenAm, ')
+          ..write('beendetAm: $beendetAm, ')
+          ..write('position: $position, ')
+          ..write('zahlungVertragId: $zahlungVertragId, ')
+          ..write('zahlungAusgabeId: $zahlungAusgabeId')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatenbank extends GeneratedDatabase {
   _$AppDatenbank(QueryExecutor e) : super(e);
   $AppDatenbankManager get managers => $AppDatenbankManager(this);
@@ -31456,6 +38319,7 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
   late final $SteuervorauszahlungenTable steuervorauszahlungen =
       $SteuervorauszahlungenTable(this);
   late final $BewilligungenTable bewilligungen = $BewilligungenTable(this);
+  late final $ObjekteTable objekte = $ObjekteTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -31514,6 +38378,7 @@ abstract class _$AppDatenbank extends GeneratedDatabase {
     steuerpersonen,
     steuervorauszahlungen,
     bewilligungen,
+    objekte,
   ];
 }
 
@@ -31888,6 +38753,7 @@ typedef $$AusgabenTableCreateCompanionBuilder = AusgabenCompanion Function({
   Value<DateTime?> ende,
   Value<String> notiz,
   Value<int?> zielkontoId,
+  Value<int?> objektId,
 });
 typedef $$AusgabenTableUpdateCompanionBuilder = AusgabenCompanion Function({
   Value<int> id,
@@ -31900,6 +38766,7 @@ typedef $$AusgabenTableUpdateCompanionBuilder = AusgabenCompanion Function({
   Value<DateTime?> ende,
   Value<String> notiz,
   Value<int?> zielkontoId,
+  Value<int?> objektId,
 });
 
 final class $$AusgabenTableReferences
@@ -31988,6 +38855,11 @@ class $$AusgabenTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> ausgabenstaendeRefs(
     Expression<bool> Function($$AusgabenstaendeTableFilterComposer f) f,
   ) {
@@ -32072,6 +38944,11 @@ class $$AusgabenTableOrderingComposer
     column: $table.zielkontoId,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AusgabenTableAnnotationComposer
@@ -32116,6 +38993,9 @@ class $$AusgabenTableAnnotationComposer
     column: $table.zielkontoId,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get objektId =>
+      $composableBuilder(column: $table.objektId, builder: (column) => column);
 
   Expression<T> ausgabenstaendeRefs<T extends Object>(
     Expression<T> Function($$AusgabenstaendeTableAnnotationComposer a) f,
@@ -32181,6 +39061,7 @@ class $$AusgabenTableTableManager
                 Value<DateTime?> ende = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
                 Value<int?> zielkontoId = const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
               }) => AusgabenCompanion(
                 id: id,
                 bezeichnung: bezeichnung,
@@ -32192,6 +39073,7 @@ class $$AusgabenTableTableManager
                 ende: ende,
                 notiz: notiz,
                 zielkontoId: zielkontoId,
+                objektId: objektId,
               ),
           createCompanionCallback:
               ({
@@ -32205,6 +39087,7 @@ class $$AusgabenTableTableManager
                 Value<DateTime?> ende = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
                 Value<int?> zielkontoId = const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
               }) => AusgabenCompanion.insert(
                 id: id,
                 bezeichnung: bezeichnung,
@@ -32216,6 +39099,7 @@ class $$AusgabenTableTableManager
                 ende: ende,
                 notiz: notiz,
                 zielkontoId: zielkontoId,
+                objektId: objektId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -32296,6 +39180,7 @@ typedef $$VertraegeTableCreateCompanionBuilder = VertraegeCompanion Function({
   Value<DateTime?> laufzeitAb,
   Value<double?> betragstoleranz,
   Value<int?> zielkontoId,
+  Value<int?> objektId,
 });
 typedef $$VertraegeTableUpdateCompanionBuilder = VertraegeCompanion Function({
   Value<int> id,
@@ -32318,6 +39203,7 @@ typedef $$VertraegeTableUpdateCompanionBuilder = VertraegeCompanion Function({
   Value<DateTime?> laufzeitAb,
   Value<double?> betragstoleranz,
   Value<int?> zielkontoId,
+  Value<int?> objektId,
 });
 
 final class $$VertraegeTableReferences
@@ -32462,6 +39348,11 @@ class $$VertraegeTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> beitragsaenderungenRefs(
     Expression<bool> Function($$BeitragsaenderungenTableFilterComposer f) f,
   ) {
@@ -32596,6 +39487,11 @@ class $$VertraegeTableOrderingComposer
     column: $table.zielkontoId,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$VertraegeTableAnnotationComposer
@@ -32689,6 +39585,9 @@ class $$VertraegeTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get objektId =>
+      $composableBuilder(column: $table.objektId, builder: (column) => column);
+
   Expression<T> beitragsaenderungenRefs<T extends Object>(
     Expression<T> Function($$BeitragsaenderungenTableAnnotationComposer a) f,
   ) {
@@ -32764,6 +39663,7 @@ class $$VertraegeTableTableManager
                 Value<DateTime?> laufzeitAb = const Value.absent(),
                 Value<double?> betragstoleranz = const Value.absent(),
                 Value<int?> zielkontoId = const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
               }) => VertraegeCompanion(
                 id: id,
                 name: name,
@@ -32785,6 +39685,7 @@ class $$VertraegeTableTableManager
                 laufzeitAb: laufzeitAb,
                 betragstoleranz: betragstoleranz,
                 zielkontoId: zielkontoId,
+                objektId: objektId,
               ),
           createCompanionCallback:
               ({
@@ -32808,6 +39709,7 @@ class $$VertraegeTableTableManager
                 Value<DateTime?> laufzeitAb = const Value.absent(),
                 Value<double?> betragstoleranz = const Value.absent(),
                 Value<int?> zielkontoId = const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
               }) => VertraegeCompanion.insert(
                 id: id,
                 name: name,
@@ -32829,6 +39731,7 @@ class $$VertraegeTableTableManager
                 laufzeitAb: laufzeitAb,
                 betragstoleranz: betragstoleranz,
                 zielkontoId: zielkontoId,
+                objektId: objektId,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -34968,6 +41871,10 @@ typedef $$AbrechnungenTableCreateCompanionBuilder =
       Value<bool> beruecksichtigen,
       Value<DateTime?> bezahltAm,
       Value<double?> istBetrag,
+      Value<String?> herkunft,
+      Value<String?> herkunftKennung,
+      Value<double?> herkunftBetrag,
+      Value<DateTime?> herkunftFaelligAm,
     });
 typedef $$AbrechnungenTableUpdateCompanionBuilder =
     AbrechnungenCompanion Function({
@@ -34979,6 +41886,10 @@ typedef $$AbrechnungenTableUpdateCompanionBuilder =
       Value<bool> beruecksichtigen,
       Value<DateTime?> bezahltAm,
       Value<double?> istBetrag,
+      Value<String?> herkunft,
+      Value<String?> herkunftKennung,
+      Value<double?> herkunftBetrag,
+      Value<DateTime?> herkunftFaelligAm,
     });
 
 class $$AbrechnungenTableFilterComposer
@@ -35031,6 +41942,27 @@ class $$AbrechnungenTableFilterComposer
     column: $table.istBetrag,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnFilters<String> get herkunft => $composableBuilder(
+    column: $table.herkunft,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get herkunftKennung => $composableBuilder(
+    column: $table.herkunftKennung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get herkunftBetrag => $composableBuilder(
+    column: $table.herkunftBetrag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get herkunftFaelligAm => $composableBuilder(
+    column: $table.herkunftFaelligAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
 }
 
 class $$AbrechnungenTableOrderingComposer
@@ -35081,6 +42013,26 @@ class $$AbrechnungenTableOrderingComposer
     column: $table.istBetrag,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get herkunft => $composableBuilder(
+    column: $table.herkunft,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get herkunftKennung => $composableBuilder(
+    column: $table.herkunftKennung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get herkunftBetrag => $composableBuilder(
+    column: $table.herkunftBetrag,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get herkunftFaelligAm => $composableBuilder(
+    column: $table.herkunftFaelligAm,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AbrechnungenTableAnnotationComposer
@@ -35117,6 +42069,25 @@ class $$AbrechnungenTableAnnotationComposer
 
   GeneratedColumn<double> get istBetrag =>
       $composableBuilder(column: $table.istBetrag, builder: (column) => column);
+
+  GeneratedColumn<String> get herkunft =>
+      $composableBuilder(column: $table.herkunft, builder: (column) => column);
+
+  GeneratedColumn<String> get herkunftKennung => $composableBuilder(
+    column: $table.herkunftKennung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get herkunftBetrag => $composableBuilder(
+    column: $table.herkunftBetrag,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get herkunftFaelligAm =>
+      $composableBuilder(
+        column: $table.herkunftFaelligAm,
+        builder: (column) => column,
+      );
 }
 
 class $$AbrechnungenTableTableManager
@@ -35158,6 +42129,10 @@ class $$AbrechnungenTableTableManager
                 Value<bool> beruecksichtigen = const Value.absent(),
                 Value<DateTime?> bezahltAm = const Value.absent(),
                 Value<double?> istBetrag = const Value.absent(),
+                Value<String?> herkunft = const Value.absent(),
+                Value<String?> herkunftKennung = const Value.absent(),
+                Value<double?> herkunftBetrag = const Value.absent(),
+                Value<DateTime?> herkunftFaelligAm = const Value.absent(),
               }) => AbrechnungenCompanion(
                 id: id,
                 name: name,
@@ -35167,6 +42142,10 @@ class $$AbrechnungenTableTableManager
                 beruecksichtigen: beruecksichtigen,
                 bezahltAm: bezahltAm,
                 istBetrag: istBetrag,
+                herkunft: herkunft,
+                herkunftKennung: herkunftKennung,
+                herkunftBetrag: herkunftBetrag,
+                herkunftFaelligAm: herkunftFaelligAm,
               ),
           createCompanionCallback:
               ({
@@ -35178,6 +42157,10 @@ class $$AbrechnungenTableTableManager
                 Value<bool> beruecksichtigen = const Value.absent(),
                 Value<DateTime?> bezahltAm = const Value.absent(),
                 Value<double?> istBetrag = const Value.absent(),
+                Value<String?> herkunft = const Value.absent(),
+                Value<String?> herkunftKennung = const Value.absent(),
+                Value<double?> herkunftBetrag = const Value.absent(),
+                Value<DateTime?> herkunftFaelligAm = const Value.absent(),
               }) => AbrechnungenCompanion.insert(
                 id: id,
                 name: name,
@@ -35187,6 +42170,10 @@ class $$AbrechnungenTableTableManager
                 beruecksichtigen: beruecksichtigen,
                 bezahltAm: bezahltAm,
                 istBetrag: istBetrag,
+                herkunft: herkunft,
+                herkunftKennung: herkunftKennung,
+                herkunftBetrag: herkunftBetrag,
+                herkunftFaelligAm: herkunftFaelligAm,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -36387,6 +43374,29 @@ typedef $$ZaehlerTableCreateCompanionBuilder = ZaehlerCompanion Function({
   Value<DateTime?> abrechnungsbeginn,
   Value<double?> standBeiBeginn,
   Value<double?> meldebestand,
+  Value<int?> objektId,
+  Value<DateTime?> abgeschlossenAm,
+  Value<int?> ableseintervallTage,
+  Value<bool?> mitQuote,
+  Value<String?> verbrauchsprofil,
+  Value<double?> anteilGleichmaessig,
+  Value<int?> vertragId,
+  Value<int?> ausgabeId,
+  Value<String?> vertragsart,
+  Value<bool?> co2WeitereGeraete,
+  Value<bool?> co2Gewerblich,
+  Value<int?> einnahmeId,
+  Value<String?> richtung,
+  Value<int?> anzahlZaehlwerke,
+  Value<String?> zaehlwerkName,
+  Value<String?> zaehlwerk2Name,
+  Value<String?> zaehlwerk3Name,
+  Value<double?> standBeiBeginn2,
+  Value<double?> standBeiBeginn3,
+  Value<int?> hauptzaehlerId,
+  Value<String?> unterzaehlerArt,
+  Value<int?> eichjahr,
+  Value<DateTime?> eichungBis,
 });
 typedef $$ZaehlerTableUpdateCompanionBuilder = ZaehlerCompanion Function({
   Value<int> id,
@@ -36400,6 +43410,29 @@ typedef $$ZaehlerTableUpdateCompanionBuilder = ZaehlerCompanion Function({
   Value<DateTime?> abrechnungsbeginn,
   Value<double?> standBeiBeginn,
   Value<double?> meldebestand,
+  Value<int?> objektId,
+  Value<DateTime?> abgeschlossenAm,
+  Value<int?> ableseintervallTage,
+  Value<bool?> mitQuote,
+  Value<String?> verbrauchsprofil,
+  Value<double?> anteilGleichmaessig,
+  Value<int?> vertragId,
+  Value<int?> ausgabeId,
+  Value<String?> vertragsart,
+  Value<bool?> co2WeitereGeraete,
+  Value<bool?> co2Gewerblich,
+  Value<int?> einnahmeId,
+  Value<String?> richtung,
+  Value<int?> anzahlZaehlwerke,
+  Value<String?> zaehlwerkName,
+  Value<String?> zaehlwerk2Name,
+  Value<String?> zaehlwerk3Name,
+  Value<double?> standBeiBeginn2,
+  Value<double?> standBeiBeginn3,
+  Value<int?> hauptzaehlerId,
+  Value<String?> unterzaehlerArt,
+  Value<int?> eichjahr,
+  Value<DateTime?> eichungBis,
 });
 
 final class $$ZaehlerTableReferences
@@ -36570,6 +43603,123 @@ class $$ZaehlerTableFilterComposer
     column: $table.meldebestand,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnFilters<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get abgeschlossenAm => $composableBuilder(
+    column: $table.abgeschlossenAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get ableseintervallTage => $composableBuilder(
+    column: $table.ableseintervallTage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get mitQuote => $composableBuilder(
+    column: $table.mitQuote,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get verbrauchsprofil => $composableBuilder(
+    column: $table.verbrauchsprofil,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get anteilGleichmaessig => $composableBuilder(
+    column: $table.anteilGleichmaessig,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get vertragId => $composableBuilder(
+    column: $table.vertragId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get ausgabeId => $composableBuilder(
+    column: $table.ausgabeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get vertragsart => $composableBuilder(
+    column: $table.vertragsart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get co2WeitereGeraete => $composableBuilder(
+    column: $table.co2WeitereGeraete,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get co2Gewerblich => $composableBuilder(
+    column: $table.co2Gewerblich,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get einnahmeId => $composableBuilder(
+    column: $table.einnahmeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get richtung => $composableBuilder(
+    column: $table.richtung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get anzahlZaehlwerke => $composableBuilder(
+    column: $table.anzahlZaehlwerke,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get zaehlwerkName => $composableBuilder(
+    column: $table.zaehlwerkName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get zaehlwerk2Name => $composableBuilder(
+    column: $table.zaehlwerk2Name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get zaehlwerk3Name => $composableBuilder(
+    column: $table.zaehlwerk3Name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get standBeiBeginn2 => $composableBuilder(
+    column: $table.standBeiBeginn2,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get standBeiBeginn3 => $composableBuilder(
+    column: $table.standBeiBeginn3,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get hauptzaehlerId => $composableBuilder(
+    column: $table.hauptzaehlerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get unterzaehlerArt => $composableBuilder(
+    column: $table.unterzaehlerArt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get eichjahr => $composableBuilder(
+    column: $table.eichjahr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get eichungBis =>
+      $composableBuilder(
+        column: $table.eichungBis,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
 
   Expression<bool> zaehlerstaendeRefs(
     Expression<bool> Function($$ZaehlerstaendeTableFilterComposer f) f,
@@ -36760,6 +43910,121 @@ class $$ZaehlerTableOrderingComposer
     column: $table.meldebestand,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get abgeschlossenAm => $composableBuilder(
+    column: $table.abgeschlossenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get ableseintervallTage => $composableBuilder(
+    column: $table.ableseintervallTage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get mitQuote => $composableBuilder(
+    column: $table.mitQuote,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get verbrauchsprofil => $composableBuilder(
+    column: $table.verbrauchsprofil,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get anteilGleichmaessig => $composableBuilder(
+    column: $table.anteilGleichmaessig,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get vertragId => $composableBuilder(
+    column: $table.vertragId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get ausgabeId => $composableBuilder(
+    column: $table.ausgabeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get vertragsart => $composableBuilder(
+    column: $table.vertragsart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get co2WeitereGeraete => $composableBuilder(
+    column: $table.co2WeitereGeraete,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get co2Gewerblich => $composableBuilder(
+    column: $table.co2Gewerblich,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get einnahmeId => $composableBuilder(
+    column: $table.einnahmeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get richtung => $composableBuilder(
+    column: $table.richtung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get anzahlZaehlwerke => $composableBuilder(
+    column: $table.anzahlZaehlwerke,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zaehlwerkName => $composableBuilder(
+    column: $table.zaehlwerkName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zaehlwerk2Name => $composableBuilder(
+    column: $table.zaehlwerk2Name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zaehlwerk3Name => $composableBuilder(
+    column: $table.zaehlwerk3Name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get standBeiBeginn2 => $composableBuilder(
+    column: $table.standBeiBeginn2,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get standBeiBeginn3 => $composableBuilder(
+    column: $table.standBeiBeginn3,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get hauptzaehlerId => $composableBuilder(
+    column: $table.hauptzaehlerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get unterzaehlerArt => $composableBuilder(
+    column: $table.unterzaehlerArt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get eichjahr => $composableBuilder(
+    column: $table.eichjahr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get eichungBis => $composableBuilder(
+    column: $table.eichungBis,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ZaehlerTableAnnotationComposer
@@ -36816,6 +44081,111 @@ class $$ZaehlerTableAnnotationComposer
     column: $table.meldebestand,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get objektId =>
+      $composableBuilder(column: $table.objektId, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get abgeschlossenAm =>
+      $composableBuilder(
+        column: $table.abgeschlossenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get ableseintervallTage => $composableBuilder(
+    column: $table.ableseintervallTage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get mitQuote =>
+      $composableBuilder(column: $table.mitQuote, builder: (column) => column);
+
+  GeneratedColumn<String> get verbrauchsprofil => $composableBuilder(
+    column: $table.verbrauchsprofil,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get anteilGleichmaessig => $composableBuilder(
+    column: $table.anteilGleichmaessig,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get vertragId =>
+      $composableBuilder(column: $table.vertragId, builder: (column) => column);
+
+  GeneratedColumn<int> get ausgabeId =>
+      $composableBuilder(column: $table.ausgabeId, builder: (column) => column);
+
+  GeneratedColumn<String> get vertragsart => $composableBuilder(
+    column: $table.vertragsart,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get co2WeitereGeraete => $composableBuilder(
+    column: $table.co2WeitereGeraete,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get co2Gewerblich => $composableBuilder(
+    column: $table.co2Gewerblich,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get einnahmeId => $composableBuilder(
+    column: $table.einnahmeId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get richtung =>
+      $composableBuilder(column: $table.richtung, builder: (column) => column);
+
+  GeneratedColumn<int> get anzahlZaehlwerke => $composableBuilder(
+    column: $table.anzahlZaehlwerke,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get zaehlwerkName => $composableBuilder(
+    column: $table.zaehlwerkName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get zaehlwerk2Name => $composableBuilder(
+    column: $table.zaehlwerk2Name,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get zaehlwerk3Name => $composableBuilder(
+    column: $table.zaehlwerk3Name,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get standBeiBeginn2 => $composableBuilder(
+    column: $table.standBeiBeginn2,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get standBeiBeginn3 => $composableBuilder(
+    column: $table.standBeiBeginn3,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get hauptzaehlerId => $composableBuilder(
+    column: $table.hauptzaehlerId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get unterzaehlerArt => $composableBuilder(
+    column: $table.unterzaehlerArt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get eichjahr =>
+      $composableBuilder(column: $table.eichjahr, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get eichungBis =>
+      $composableBuilder(
+        column: $table.eichungBis,
+        builder: (column) => column,
+      );
 
   Expression<T> zaehlerstaendeRefs<T extends Object>(
     Expression<T> Function($$ZaehlerstaendeTableAnnotationComposer a) f,
@@ -36990,6 +44360,29 @@ class $$ZaehlerTableTableManager
                 Value<DateTime?> abrechnungsbeginn = const Value.absent(),
                 Value<double?> standBeiBeginn = const Value.absent(),
                 Value<double?> meldebestand = const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
+                Value<DateTime?> abgeschlossenAm = const Value.absent(),
+                Value<int?> ableseintervallTage = const Value.absent(),
+                Value<bool?> mitQuote = const Value.absent(),
+                Value<String?> verbrauchsprofil = const Value.absent(),
+                Value<double?> anteilGleichmaessig = const Value.absent(),
+                Value<int?> vertragId = const Value.absent(),
+                Value<int?> ausgabeId = const Value.absent(),
+                Value<String?> vertragsart = const Value.absent(),
+                Value<bool?> co2WeitereGeraete = const Value.absent(),
+                Value<bool?> co2Gewerblich = const Value.absent(),
+                Value<int?> einnahmeId = const Value.absent(),
+                Value<String?> richtung = const Value.absent(),
+                Value<int?> anzahlZaehlwerke = const Value.absent(),
+                Value<String?> zaehlwerkName = const Value.absent(),
+                Value<String?> zaehlwerk2Name = const Value.absent(),
+                Value<String?> zaehlwerk3Name = const Value.absent(),
+                Value<double?> standBeiBeginn2 = const Value.absent(),
+                Value<double?> standBeiBeginn3 = const Value.absent(),
+                Value<int?> hauptzaehlerId = const Value.absent(),
+                Value<String?> unterzaehlerArt = const Value.absent(),
+                Value<int?> eichjahr = const Value.absent(),
+                Value<DateTime?> eichungBis = const Value.absent(),
               }) => ZaehlerCompanion(
                 id: id,
                 name: name,
@@ -37002,6 +44395,29 @@ class $$ZaehlerTableTableManager
                 abrechnungsbeginn: abrechnungsbeginn,
                 standBeiBeginn: standBeiBeginn,
                 meldebestand: meldebestand,
+                objektId: objektId,
+                abgeschlossenAm: abgeschlossenAm,
+                ableseintervallTage: ableseintervallTage,
+                mitQuote: mitQuote,
+                verbrauchsprofil: verbrauchsprofil,
+                anteilGleichmaessig: anteilGleichmaessig,
+                vertragId: vertragId,
+                ausgabeId: ausgabeId,
+                vertragsart: vertragsart,
+                co2WeitereGeraete: co2WeitereGeraete,
+                co2Gewerblich: co2Gewerblich,
+                einnahmeId: einnahmeId,
+                richtung: richtung,
+                anzahlZaehlwerke: anzahlZaehlwerke,
+                zaehlwerkName: zaehlwerkName,
+                zaehlwerk2Name: zaehlwerk2Name,
+                zaehlwerk3Name: zaehlwerk3Name,
+                standBeiBeginn2: standBeiBeginn2,
+                standBeiBeginn3: standBeiBeginn3,
+                hauptzaehlerId: hauptzaehlerId,
+                unterzaehlerArt: unterzaehlerArt,
+                eichjahr: eichjahr,
+                eichungBis: eichungBis,
               ),
           createCompanionCallback:
               ({
@@ -37016,6 +44432,29 @@ class $$ZaehlerTableTableManager
                 Value<DateTime?> abrechnungsbeginn = const Value.absent(),
                 Value<double?> standBeiBeginn = const Value.absent(),
                 Value<double?> meldebestand = const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
+                Value<DateTime?> abgeschlossenAm = const Value.absent(),
+                Value<int?> ableseintervallTage = const Value.absent(),
+                Value<bool?> mitQuote = const Value.absent(),
+                Value<String?> verbrauchsprofil = const Value.absent(),
+                Value<double?> anteilGleichmaessig = const Value.absent(),
+                Value<int?> vertragId = const Value.absent(),
+                Value<int?> ausgabeId = const Value.absent(),
+                Value<String?> vertragsart = const Value.absent(),
+                Value<bool?> co2WeitereGeraete = const Value.absent(),
+                Value<bool?> co2Gewerblich = const Value.absent(),
+                Value<int?> einnahmeId = const Value.absent(),
+                Value<String?> richtung = const Value.absent(),
+                Value<int?> anzahlZaehlwerke = const Value.absent(),
+                Value<String?> zaehlwerkName = const Value.absent(),
+                Value<String?> zaehlwerk2Name = const Value.absent(),
+                Value<String?> zaehlwerk3Name = const Value.absent(),
+                Value<double?> standBeiBeginn2 = const Value.absent(),
+                Value<double?> standBeiBeginn3 = const Value.absent(),
+                Value<int?> hauptzaehlerId = const Value.absent(),
+                Value<String?> unterzaehlerArt = const Value.absent(),
+                Value<int?> eichjahr = const Value.absent(),
+                Value<DateTime?> eichungBis = const Value.absent(),
               }) => ZaehlerCompanion.insert(
                 id: id,
                 name: name,
@@ -37028,6 +44467,29 @@ class $$ZaehlerTableTableManager
                 abrechnungsbeginn: abrechnungsbeginn,
                 standBeiBeginn: standBeiBeginn,
                 meldebestand: meldebestand,
+                objektId: objektId,
+                abgeschlossenAm: abgeschlossenAm,
+                ableseintervallTage: ableseintervallTage,
+                mitQuote: mitQuote,
+                verbrauchsprofil: verbrauchsprofil,
+                anteilGleichmaessig: anteilGleichmaessig,
+                vertragId: vertragId,
+                ausgabeId: ausgabeId,
+                vertragsart: vertragsart,
+                co2WeitereGeraete: co2WeitereGeraete,
+                co2Gewerblich: co2Gewerblich,
+                einnahmeId: einnahmeId,
+                richtung: richtung,
+                anzahlZaehlwerke: anzahlZaehlwerke,
+                zaehlwerkName: zaehlwerkName,
+                zaehlwerk2Name: zaehlwerk2Name,
+                zaehlwerk3Name: zaehlwerk3Name,
+                standBeiBeginn2: standBeiBeginn2,
+                standBeiBeginn3: standBeiBeginn3,
+                hauptzaehlerId: hauptzaehlerId,
+                unterzaehlerArt: unterzaehlerArt,
+                eichjahr: eichjahr,
+                eichungBis: eichungBis,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -37193,6 +44655,11 @@ typedef $$ZaehlerstaendeTableCreateCompanionBuilder =
       required double stand,
       Value<String> notiz,
       Value<double?> neuerStand,
+      Value<String?> ablesart,
+      Value<double?> stand2,
+      Value<double?> neuerStand2,
+      Value<double?> stand3,
+      Value<double?> neuerStand3,
     });
 typedef $$ZaehlerstaendeTableUpdateCompanionBuilder =
     ZaehlerstaendeCompanion Function({
@@ -37202,6 +44669,11 @@ typedef $$ZaehlerstaendeTableUpdateCompanionBuilder =
       Value<double> stand,
       Value<String> notiz,
       Value<double?> neuerStand,
+      Value<String?> ablesart,
+      Value<double?> stand2,
+      Value<double?> neuerStand2,
+      Value<double?> stand3,
+      Value<double?> neuerStand3,
     });
 
 final class $$ZaehlerstaendeTableReferences
@@ -37270,6 +44742,31 @@ class $$ZaehlerstaendeTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get ablesart => $composableBuilder(
+    column: $table.ablesart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get stand2 => $composableBuilder(
+    column: $table.stand2,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get neuerStand2 => $composableBuilder(
+    column: $table.neuerStand2,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get stand3 => $composableBuilder(
+    column: $table.stand3,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get neuerStand3 => $composableBuilder(
+    column: $table.neuerStand3,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$ZaehlerTableFilterComposer get zaehlerId {
     final $$ZaehlerTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -37328,6 +44825,31 @@ class $$ZaehlerstaendeTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get ablesart => $composableBuilder(
+    column: $table.ablesart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get stand2 => $composableBuilder(
+    column: $table.stand2,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get neuerStand2 => $composableBuilder(
+    column: $table.neuerStand2,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get stand3 => $composableBuilder(
+    column: $table.stand3,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get neuerStand3 => $composableBuilder(
+    column: $table.neuerStand3,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ZaehlerTableOrderingComposer get zaehlerId {
     final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -37375,6 +44897,25 @@ class $$ZaehlerstaendeTableAnnotationComposer
 
   GeneratedColumn<double> get neuerStand => $composableBuilder(
     column: $table.neuerStand,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get ablesart =>
+      $composableBuilder(column: $table.ablesart, builder: (column) => column);
+
+  GeneratedColumn<double> get stand2 =>
+      $composableBuilder(column: $table.stand2, builder: (column) => column);
+
+  GeneratedColumn<double> get neuerStand2 => $composableBuilder(
+    column: $table.neuerStand2,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get stand3 =>
+      $composableBuilder(column: $table.stand3, builder: (column) => column);
+
+  GeneratedColumn<double> get neuerStand3 => $composableBuilder(
+    column: $table.neuerStand3,
     builder: (column) => column,
   );
 
@@ -37438,6 +44979,11 @@ class $$ZaehlerstaendeTableTableManager
                 Value<double> stand = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
                 Value<double?> neuerStand = const Value.absent(),
+                Value<String?> ablesart = const Value.absent(),
+                Value<double?> stand2 = const Value.absent(),
+                Value<double?> neuerStand2 = const Value.absent(),
+                Value<double?> stand3 = const Value.absent(),
+                Value<double?> neuerStand3 = const Value.absent(),
               }) => ZaehlerstaendeCompanion(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -37445,6 +44991,11 @@ class $$ZaehlerstaendeTableTableManager
                 stand: stand,
                 notiz: notiz,
                 neuerStand: neuerStand,
+                ablesart: ablesart,
+                stand2: stand2,
+                neuerStand2: neuerStand2,
+                stand3: stand3,
+                neuerStand3: neuerStand3,
               ),
           createCompanionCallback:
               ({
@@ -37454,6 +45005,11 @@ class $$ZaehlerstaendeTableTableManager
                 required double stand,
                 Value<String> notiz = const Value.absent(),
                 Value<double?> neuerStand = const Value.absent(),
+                Value<String?> ablesart = const Value.absent(),
+                Value<double?> stand2 = const Value.absent(),
+                Value<double?> neuerStand2 = const Value.absent(),
+                Value<double?> stand3 = const Value.absent(),
+                Value<double?> neuerStand3 = const Value.absent(),
               }) => ZaehlerstaendeCompanion.insert(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -37461,6 +45017,11 @@ class $$ZaehlerstaendeTableTableManager
                 stand: stand,
                 notiz: notiz,
                 neuerStand: neuerStand,
+                ablesart: ablesart,
+                stand2: stand2,
+                neuerStand2: neuerStand2,
+                stand3: stand3,
+                neuerStand3: neuerStand3,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -37538,6 +45099,8 @@ typedef $$PreisstaendeTableCreateCompanionBuilder =
       Value<double> abschlagMonat,
       Value<double> faktor,
       Value<String> notiz,
+      Value<int?> abschlaegeJahr,
+      Value<DateTime?> mitgeteiltAm,
     });
 typedef $$PreisstaendeTableUpdateCompanionBuilder =
     PreisstaendeCompanion Function({
@@ -37550,6 +45113,8 @@ typedef $$PreisstaendeTableUpdateCompanionBuilder =
       Value<double> abschlagMonat,
       Value<double> faktor,
       Value<String> notiz,
+      Value<int?> abschlaegeJahr,
+      Value<DateTime?> mitgeteiltAm,
     });
 
 final class $$PreisstaendeTableReferences
@@ -37650,6 +45215,17 @@ class $$PreisstaendeTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get abschlaegeJahr => $composableBuilder(
+    column: $table.abschlaegeJahr,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get mitgeteiltAm => $composableBuilder(
+    column: $table.mitgeteiltAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
   $$ZaehlerTableFilterComposer get zaehlerId {
     final $$ZaehlerTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -37748,6 +45324,16 @@ class $$PreisstaendeTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get abschlaegeJahr => $composableBuilder(
+    column: $table.abschlaegeJahr,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mitgeteiltAm => $composableBuilder(
+    column: $table.mitgeteiltAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ZaehlerTableOrderingComposer get zaehlerId {
     final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -37809,6 +45395,17 @@ class $$PreisstaendeTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<int> get abschlaegeJahr => $composableBuilder(
+    column: $table.abschlaegeJahr,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get mitgeteiltAm =>
+      $composableBuilder(
+        column: $table.mitgeteiltAm,
+        builder: (column) => column,
+      );
 
   $$ZaehlerTableAnnotationComposer get zaehlerId {
     final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
@@ -37897,6 +45494,8 @@ class $$PreisstaendeTableTableManager
                 Value<double> abschlagMonat = const Value.absent(),
                 Value<double> faktor = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<int?> abschlaegeJahr = const Value.absent(),
+                Value<DateTime?> mitgeteiltAm = const Value.absent(),
               }) => PreisstaendeCompanion(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -37907,6 +45506,8 @@ class $$PreisstaendeTableTableManager
                 abschlagMonat: abschlagMonat,
                 faktor: faktor,
                 notiz: notiz,
+                abschlaegeJahr: abschlaegeJahr,
+                mitgeteiltAm: mitgeteiltAm,
               ),
           createCompanionCallback:
               ({
@@ -37919,6 +45520,8 @@ class $$PreisstaendeTableTableManager
                 Value<double> abschlagMonat = const Value.absent(),
                 Value<double> faktor = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<int?> abschlaegeJahr = const Value.absent(),
+                Value<DateTime?> mitgeteiltAm = const Value.absent(),
               }) => PreisstaendeCompanion.insert(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -37929,6 +45532,8 @@ class $$PreisstaendeTableTableManager
                 abschlagMonat: abschlagMonat,
                 faktor: faktor,
                 notiz: notiz,
+                abschlaegeJahr: abschlaegeJahr,
+                mitgeteiltAm: mitgeteiltAm,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -38027,6 +45632,8 @@ typedef $$PreisbestandteileTableCreateCompanionBuilder =
       required String bezeichnung,
       required String art,
       required double betrag,
+      Value<int?> zaehlwerk,
+      Value<bool?> ohneAbzugszaehler,
     });
 typedef $$PreisbestandteileTableUpdateCompanionBuilder =
     PreisbestandteileCompanion Function({
@@ -38036,6 +45643,8 @@ typedef $$PreisbestandteileTableUpdateCompanionBuilder =
       Value<String> bezeichnung,
       Value<String> art,
       Value<double> betrag,
+      Value<int?> zaehlwerk,
+      Value<bool?> ohneAbzugszaehler,
     });
 
 final class $$PreisbestandteileTableReferences
@@ -38104,6 +45713,16 @@ class $$PreisbestandteileTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get zaehlwerk => $composableBuilder(
+    column: $table.zaehlwerk,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get ohneAbzugszaehler => $composableBuilder(
+    column: $table.ohneAbzugszaehler,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$PreisstaendeTableFilterComposer get preisstandId {
     final $$PreisstaendeTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -38162,6 +45781,16 @@ class $$PreisbestandteileTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get zaehlwerk => $composableBuilder(
+    column: $table.zaehlwerk,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get ohneAbzugszaehler => $composableBuilder(
+    column: $table.ohneAbzugszaehler,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$PreisstaendeTableOrderingComposer get preisstandId {
     final $$PreisstaendeTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -38211,6 +45840,14 @@ class $$PreisbestandteileTableAnnotationComposer
 
   GeneratedColumn<double> get betrag =>
       $composableBuilder(column: $table.betrag, builder: (column) => column);
+
+  GeneratedColumn<int> get zaehlwerk =>
+      $composableBuilder(column: $table.zaehlwerk, builder: (column) => column);
+
+  GeneratedColumn<bool> get ohneAbzugszaehler => $composableBuilder(
+    column: $table.ohneAbzugszaehler,
+    builder: (column) => column,
+  );
 
   $$PreisstaendeTableAnnotationComposer get preisstandId {
     final $$PreisstaendeTableAnnotationComposer composer = $composerBuilder(
@@ -38275,6 +45912,8 @@ class $$PreisbestandteileTableTableManager
                 Value<String> bezeichnung = const Value.absent(),
                 Value<String> art = const Value.absent(),
                 Value<double> betrag = const Value.absent(),
+                Value<int?> zaehlwerk = const Value.absent(),
+                Value<bool?> ohneAbzugszaehler = const Value.absent(),
               }) => PreisbestandteileCompanion(
                 id: id,
                 preisstandId: preisstandId,
@@ -38282,6 +45921,8 @@ class $$PreisbestandteileTableTableManager
                 bezeichnung: bezeichnung,
                 art: art,
                 betrag: betrag,
+                zaehlwerk: zaehlwerk,
+                ohneAbzugszaehler: ohneAbzugszaehler,
               ),
           createCompanionCallback:
               ({
@@ -38291,6 +45932,8 @@ class $$PreisbestandteileTableTableManager
                 required String bezeichnung,
                 required String art,
                 required double betrag,
+                Value<int?> zaehlwerk = const Value.absent(),
+                Value<bool?> ohneAbzugszaehler = const Value.absent(),
               }) => PreisbestandteileCompanion.insert(
                 id: id,
                 preisstandId: preisstandId,
@@ -38298,6 +45941,8 @@ class $$PreisbestandteileTableTableManager
                 bezeichnung: bezeichnung,
                 art: art,
                 betrag: betrag,
+                zaehlwerk: zaehlwerk,
+                ohneAbzugszaehler: ohneAbzugszaehler,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -38705,6 +46350,9 @@ typedef $$LieferungenTableCreateCompanionBuilder =
       required double menge,
       required double betrag,
       Value<String> notiz,
+      Value<DateTime?> rechnungAm,
+      Value<double?> co2MengeKg,
+      Value<double?> co2Kosten,
     });
 typedef $$LieferungenTableUpdateCompanionBuilder =
     LieferungenCompanion Function({
@@ -38714,6 +46362,9 @@ typedef $$LieferungenTableUpdateCompanionBuilder =
       Value<double> menge,
       Value<double> betrag,
       Value<String> notiz,
+      Value<DateTime?> rechnungAm,
+      Value<double?> co2MengeKg,
+      Value<double?> co2Kosten,
     });
 
 final class $$LieferungenTableReferences
@@ -38770,6 +46421,22 @@ class $$LieferungenTableFilterComposer
 
   ColumnFilters<String> get notiz => $composableBuilder(
     column: $table.notiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get rechnungAm =>
+      $composableBuilder(
+        column: $table.rechnungAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get co2Kosten => $composableBuilder(
+    column: $table.co2Kosten,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -38831,6 +46498,21 @@ class $$LieferungenTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get rechnungAm => $composableBuilder(
+    column: $table.rechnungAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get co2Kosten => $composableBuilder(
+    column: $table.co2Kosten,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ZaehlerTableOrderingComposer get zaehlerId {
     final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -38878,6 +46560,20 @@ class $$LieferungenTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get rechnungAm =>
+      $composableBuilder(
+        column: $table.rechnungAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get co2Kosten =>
+      $composableBuilder(column: $table.co2Kosten, builder: (column) => column);
 
   $$ZaehlerTableAnnotationComposer get zaehlerId {
     final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
@@ -38937,6 +46633,9 @@ class $$LieferungenTableTableManager
                 Value<double> menge = const Value.absent(),
                 Value<double> betrag = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<DateTime?> rechnungAm = const Value.absent(),
+                Value<double?> co2MengeKg = const Value.absent(),
+                Value<double?> co2Kosten = const Value.absent(),
               }) => LieferungenCompanion(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -38944,6 +46643,9 @@ class $$LieferungenTableTableManager
                 menge: menge,
                 betrag: betrag,
                 notiz: notiz,
+                rechnungAm: rechnungAm,
+                co2MengeKg: co2MengeKg,
+                co2Kosten: co2Kosten,
               ),
           createCompanionCallback:
               ({
@@ -38953,6 +46655,9 @@ class $$LieferungenTableTableManager
                 required double menge,
                 required double betrag,
                 Value<String> notiz = const Value.absent(),
+                Value<DateTime?> rechnungAm = const Value.absent(),
+                Value<double?> co2MengeKg = const Value.absent(),
+                Value<double?> co2Kosten = const Value.absent(),
               }) => LieferungenCompanion.insert(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -38960,6 +46665,9 @@ class $$LieferungenTableTableManager
                 menge: menge,
                 betrag: betrag,
                 notiz: notiz,
+                rechnungAm: rechnungAm,
+                co2MengeKg: co2MengeKg,
+                co2Kosten: co2Kosten,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -39037,6 +46745,17 @@ typedef $$ZaehlerabrechnungenTableCreateCompanionBuilder =
       Value<double?> kosten,
       Value<double?> abschlaege,
       Value<String> notiz,
+      Value<double?> quote,
+      Value<DateTime?> rechnungAm,
+      Value<DateTime?> erhaltenAm,
+      Value<DateTime?> zahlungsziel,
+      Value<String?> guthabenVerwendung,
+      Value<double?> co2MengeKg,
+      Value<double?> co2Kosten,
+      Value<double?> anfangsstand2,
+      Value<double?> endstand2,
+      Value<double?> anfangsstand3,
+      Value<double?> endstand3,
     });
 typedef $$ZaehlerabrechnungenTableUpdateCompanionBuilder =
     ZaehlerabrechnungenCompanion Function({
@@ -39049,6 +46768,17 @@ typedef $$ZaehlerabrechnungenTableUpdateCompanionBuilder =
       Value<double?> kosten,
       Value<double?> abschlaege,
       Value<String> notiz,
+      Value<double?> quote,
+      Value<DateTime?> rechnungAm,
+      Value<DateTime?> erhaltenAm,
+      Value<DateTime?> zahlungsziel,
+      Value<String?> guthabenVerwendung,
+      Value<double?> co2MengeKg,
+      Value<double?> co2Kosten,
+      Value<double?> anfangsstand2,
+      Value<double?> endstand2,
+      Value<double?> anfangsstand3,
+      Value<double?> endstand3,
     });
 
 final class $$ZaehlerabrechnungenTableReferences
@@ -39133,6 +46863,64 @@ class $$ZaehlerabrechnungenTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<double> get quote => $composableBuilder(
+    column: $table.quote,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get rechnungAm =>
+      $composableBuilder(
+        column: $table.rechnungAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get erhaltenAm =>
+      $composableBuilder(
+        column: $table.erhaltenAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get zahlungsziel => $composableBuilder(
+    column: $table.zahlungsziel,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<String> get guthabenVerwendung => $composableBuilder(
+    column: $table.guthabenVerwendung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get co2Kosten => $composableBuilder(
+    column: $table.co2Kosten,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get anfangsstand2 => $composableBuilder(
+    column: $table.anfangsstand2,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get endstand2 => $composableBuilder(
+    column: $table.endstand2,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get anfangsstand3 => $composableBuilder(
+    column: $table.anfangsstand3,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get endstand3 => $composableBuilder(
+    column: $table.endstand3,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$ZaehlerTableFilterComposer get zaehlerId {
     final $$ZaehlerTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -39206,6 +46994,61 @@ class $$ZaehlerabrechnungenTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get quote => $composableBuilder(
+    column: $table.quote,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get rechnungAm => $composableBuilder(
+    column: $table.rechnungAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get erhaltenAm => $composableBuilder(
+    column: $table.erhaltenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zahlungsziel => $composableBuilder(
+    column: $table.zahlungsziel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get guthabenVerwendung => $composableBuilder(
+    column: $table.guthabenVerwendung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get co2Kosten => $composableBuilder(
+    column: $table.co2Kosten,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get anfangsstand2 => $composableBuilder(
+    column: $table.anfangsstand2,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get endstand2 => $composableBuilder(
+    column: $table.endstand2,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get anfangsstand3 => $composableBuilder(
+    column: $table.anfangsstand3,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get endstand3 => $composableBuilder(
+    column: $table.endstand3,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ZaehlerTableOrderingComposer get zaehlerId {
     final $$ZaehlerTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -39266,6 +47109,56 @@ class $$ZaehlerabrechnungenTableAnnotationComposer
 
   GeneratedColumn<String> get notiz =>
       $composableBuilder(column: $table.notiz, builder: (column) => column);
+
+  GeneratedColumn<double> get quote =>
+      $composableBuilder(column: $table.quote, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get rechnungAm =>
+      $composableBuilder(
+        column: $table.rechnungAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get erhaltenAm =>
+      $composableBuilder(
+        column: $table.erhaltenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get zahlungsziel =>
+      $composableBuilder(
+        column: $table.zahlungsziel,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get guthabenVerwendung => $composableBuilder(
+    column: $table.guthabenVerwendung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get co2Kosten =>
+      $composableBuilder(column: $table.co2Kosten, builder: (column) => column);
+
+  GeneratedColumn<double> get anfangsstand2 => $composableBuilder(
+    column: $table.anfangsstand2,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get endstand2 =>
+      $composableBuilder(column: $table.endstand2, builder: (column) => column);
+
+  GeneratedColumn<double> get anfangsstand3 => $composableBuilder(
+    column: $table.anfangsstand3,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get endstand3 =>
+      $composableBuilder(column: $table.endstand3, builder: (column) => column);
 
   $$ZaehlerTableAnnotationComposer get zaehlerId {
     final $$ZaehlerTableAnnotationComposer composer = $composerBuilder(
@@ -39336,6 +47229,17 @@ class $$ZaehlerabrechnungenTableTableManager
                 Value<double?> kosten = const Value.absent(),
                 Value<double?> abschlaege = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<double?> quote = const Value.absent(),
+                Value<DateTime?> rechnungAm = const Value.absent(),
+                Value<DateTime?> erhaltenAm = const Value.absent(),
+                Value<DateTime?> zahlungsziel = const Value.absent(),
+                Value<String?> guthabenVerwendung = const Value.absent(),
+                Value<double?> co2MengeKg = const Value.absent(),
+                Value<double?> co2Kosten = const Value.absent(),
+                Value<double?> anfangsstand2 = const Value.absent(),
+                Value<double?> endstand2 = const Value.absent(),
+                Value<double?> anfangsstand3 = const Value.absent(),
+                Value<double?> endstand3 = const Value.absent(),
               }) => ZaehlerabrechnungenCompanion(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -39346,6 +47250,17 @@ class $$ZaehlerabrechnungenTableTableManager
                 kosten: kosten,
                 abschlaege: abschlaege,
                 notiz: notiz,
+                quote: quote,
+                rechnungAm: rechnungAm,
+                erhaltenAm: erhaltenAm,
+                zahlungsziel: zahlungsziel,
+                guthabenVerwendung: guthabenVerwendung,
+                co2MengeKg: co2MengeKg,
+                co2Kosten: co2Kosten,
+                anfangsstand2: anfangsstand2,
+                endstand2: endstand2,
+                anfangsstand3: anfangsstand3,
+                endstand3: endstand3,
               ),
           createCompanionCallback:
               ({
@@ -39358,6 +47273,17 @@ class $$ZaehlerabrechnungenTableTableManager
                 Value<double?> kosten = const Value.absent(),
                 Value<double?> abschlaege = const Value.absent(),
                 Value<String> notiz = const Value.absent(),
+                Value<double?> quote = const Value.absent(),
+                Value<DateTime?> rechnungAm = const Value.absent(),
+                Value<DateTime?> erhaltenAm = const Value.absent(),
+                Value<DateTime?> zahlungsziel = const Value.absent(),
+                Value<String?> guthabenVerwendung = const Value.absent(),
+                Value<double?> co2MengeKg = const Value.absent(),
+                Value<double?> co2Kosten = const Value.absent(),
+                Value<double?> anfangsstand2 = const Value.absent(),
+                Value<double?> endstand2 = const Value.absent(),
+                Value<double?> anfangsstand3 = const Value.absent(),
+                Value<double?> endstand3 = const Value.absent(),
               }) => ZaehlerabrechnungenCompanion.insert(
                 id: id,
                 zaehlerId: zaehlerId,
@@ -39368,6 +47294,17 @@ class $$ZaehlerabrechnungenTableTableManager
                 kosten: kosten,
                 abschlaege: abschlaege,
                 notiz: notiz,
+                quote: quote,
+                rechnungAm: rechnungAm,
+                erhaltenAm: erhaltenAm,
+                zahlungsziel: zahlungsziel,
+                guthabenVerwendung: guthabenVerwendung,
+                co2MengeKg: co2MengeKg,
+                co2Kosten: co2Kosten,
+                anfangsstand2: anfangsstand2,
+                endstand2: endstand2,
+                anfangsstand3: anfangsstand3,
+                endstand3: endstand3,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -39453,6 +47390,44 @@ typedef $$NebenkosteneckdatenTableCreateCompanionBuilder =
       Value<double> vergleichswert,
       Value<int?> abrechnungNr,
       Value<DateTime?> paragraf35aFestgehaltenAm,
+      Value<int?> objektId,
+      Value<String?> art,
+      Value<int?> berichtigtId,
+      Value<DateTime?> abrechnungVom,
+      Value<DateTime?> zahlungsziel,
+      Value<DateTime?> beglichenAm,
+      Value<DateTime?> beschlussAm,
+      Value<DateTime?> faelligLautBeschluss,
+      Value<double?> vorauszahlungSumme,
+      Value<double?> vorauszahlungAngerechnet,
+      Value<double?> vorauszahlungRuecklage,
+      Value<double?> ergebnisLautAbrechnung,
+      Value<double?> quote,
+      Value<bool?> mitQuote,
+      Value<double?> meaEigen,
+      Value<double?> meaGesamt,
+      Value<DateTime?> nutzungVon,
+      Value<DateTime?> nutzungBis,
+      Value<String?> zeitanteilArt,
+      Value<double?> paragraf35aGetragenHaushaltsnah,
+      Value<double?> paragraf35aGetragenHandwerker,
+      Value<DateTime?> einwendungAm,
+      Value<String?> einwendungNotiz,
+      Value<DateTime?> erledigtAm,
+      Value<String?> erledigtNotiz,
+      Value<DateTime?> einsichtVerlangtAm,
+      Value<DateTime?> einsichtGenommenAm,
+      Value<double?> verbrauchsanteilHeizung,
+      Value<double?> verbrauchsanteilWarmwasser,
+      Value<bool?> verbrauchGeschaetzt,
+      Value<bool?> kuerzungNichtNachVerbrauch,
+      Value<bool?> kuerzungNichtFernablesbar,
+      Value<bool?> kuerzungOhneInformation,
+      Value<double?> co2MengeKg,
+      Value<double?> co2Kosten,
+      Value<bool?> co2AnteilGenannt,
+      Value<bool?> co2StufeGenannt,
+      Value<bool?> co2GrundlagenGenannt,
     });
 typedef $$NebenkosteneckdatenTableUpdateCompanionBuilder =
     NebenkosteneckdatenCompanion Function({
@@ -39470,6 +47445,44 @@ typedef $$NebenkosteneckdatenTableUpdateCompanionBuilder =
       Value<double> vergleichswert,
       Value<int?> abrechnungNr,
       Value<DateTime?> paragraf35aFestgehaltenAm,
+      Value<int?> objektId,
+      Value<String?> art,
+      Value<int?> berichtigtId,
+      Value<DateTime?> abrechnungVom,
+      Value<DateTime?> zahlungsziel,
+      Value<DateTime?> beglichenAm,
+      Value<DateTime?> beschlussAm,
+      Value<DateTime?> faelligLautBeschluss,
+      Value<double?> vorauszahlungSumme,
+      Value<double?> vorauszahlungAngerechnet,
+      Value<double?> vorauszahlungRuecklage,
+      Value<double?> ergebnisLautAbrechnung,
+      Value<double?> quote,
+      Value<bool?> mitQuote,
+      Value<double?> meaEigen,
+      Value<double?> meaGesamt,
+      Value<DateTime?> nutzungVon,
+      Value<DateTime?> nutzungBis,
+      Value<String?> zeitanteilArt,
+      Value<double?> paragraf35aGetragenHaushaltsnah,
+      Value<double?> paragraf35aGetragenHandwerker,
+      Value<DateTime?> einwendungAm,
+      Value<String?> einwendungNotiz,
+      Value<DateTime?> erledigtAm,
+      Value<String?> erledigtNotiz,
+      Value<DateTime?> einsichtVerlangtAm,
+      Value<DateTime?> einsichtGenommenAm,
+      Value<double?> verbrauchsanteilHeizung,
+      Value<double?> verbrauchsanteilWarmwasser,
+      Value<bool?> verbrauchGeschaetzt,
+      Value<bool?> kuerzungNichtNachVerbrauch,
+      Value<bool?> kuerzungNichtFernablesbar,
+      Value<bool?> kuerzungOhneInformation,
+      Value<double?> co2MengeKg,
+      Value<double?> co2Kosten,
+      Value<bool?> co2AnteilGenannt,
+      Value<bool?> co2StufeGenannt,
+      Value<bool?> co2GrundlagenGenannt,
     });
 
 class $$NebenkosteneckdatenTableFilterComposer
@@ -39554,6 +47567,208 @@ class $$NebenkosteneckdatenTableFilterComposer
     column: $table.paragraf35aFestgehaltenAm,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
+
+  ColumnFilters<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get berichtigtId => $composableBuilder(
+    column: $table.berichtigtId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get abrechnungVom => $composableBuilder(
+    column: $table.abrechnungVom,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get zahlungsziel => $composableBuilder(
+    column: $table.zahlungsziel,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get beglichenAm =>
+      $composableBuilder(
+        column: $table.beglichenAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get beschlussAm =>
+      $composableBuilder(
+        column: $table.beschlussAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get faelligLautBeschluss => $composableBuilder(
+    column: $table.faelligLautBeschluss,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<double> get vorauszahlungSumme => $composableBuilder(
+    column: $table.vorauszahlungSumme,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get vorauszahlungAngerechnet => $composableBuilder(
+    column: $table.vorauszahlungAngerechnet,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get vorauszahlungRuecklage => $composableBuilder(
+    column: $table.vorauszahlungRuecklage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get ergebnisLautAbrechnung => $composableBuilder(
+    column: $table.ergebnisLautAbrechnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get quote => $composableBuilder(
+    column: $table.quote,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get mitQuote => $composableBuilder(
+    column: $table.mitQuote,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get meaEigen => $composableBuilder(
+    column: $table.meaEigen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get meaGesamt => $composableBuilder(
+    column: $table.meaGesamt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get nutzungVon =>
+      $composableBuilder(
+        column: $table.nutzungVon,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get nutzungBis =>
+      $composableBuilder(
+        column: $table.nutzungBis,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get zeitanteilArt => $composableBuilder(
+    column: $table.zeitanteilArt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get paragraf35aGetragenHaushaltsnah =>
+      $composableBuilder(
+        column: $table.paragraf35aGetragenHaushaltsnah,
+        builder: (column) => ColumnFilters(column),
+      );
+
+  ColumnFilters<double> get paragraf35aGetragenHandwerker => $composableBuilder(
+    column: $table.paragraf35aGetragenHandwerker,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get einwendungAm => $composableBuilder(
+    column: $table.einwendungAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<String> get einwendungNotiz => $composableBuilder(
+    column: $table.einwendungNotiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get erledigtAm =>
+      $composableBuilder(
+        column: $table.erledigtAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get erledigtNotiz => $composableBuilder(
+    column: $table.erledigtNotiz,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get einsichtVerlangtAm => $composableBuilder(
+    column: $table.einsichtVerlangtAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get einsichtGenommenAm => $composableBuilder(
+    column: $table.einsichtGenommenAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<double> get verbrauchsanteilHeizung => $composableBuilder(
+    column: $table.verbrauchsanteilHeizung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get verbrauchsanteilWarmwasser => $composableBuilder(
+    column: $table.verbrauchsanteilWarmwasser,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get verbrauchGeschaetzt => $composableBuilder(
+    column: $table.verbrauchGeschaetzt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get kuerzungNichtNachVerbrauch => $composableBuilder(
+    column: $table.kuerzungNichtNachVerbrauch,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get kuerzungNichtFernablesbar => $composableBuilder(
+    column: $table.kuerzungNichtFernablesbar,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get kuerzungOhneInformation => $composableBuilder(
+    column: $table.kuerzungOhneInformation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get co2Kosten => $composableBuilder(
+    column: $table.co2Kosten,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get co2AnteilGenannt => $composableBuilder(
+    column: $table.co2AnteilGenannt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get co2StufeGenannt => $composableBuilder(
+    column: $table.co2StufeGenannt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get co2GrundlagenGenannt => $composableBuilder(
+    column: $table.co2GrundlagenGenannt,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$NebenkosteneckdatenTableOrderingComposer
@@ -39634,6 +47849,198 @@ class $$NebenkosteneckdatenTableOrderingComposer
     column: $table.paragraf35aFestgehaltenAm,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get objektId => $composableBuilder(
+    column: $table.objektId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get art => $composableBuilder(
+    column: $table.art,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get berichtigtId => $composableBuilder(
+    column: $table.berichtigtId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get abrechnungVom => $composableBuilder(
+    column: $table.abrechnungVom,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zahlungsziel => $composableBuilder(
+    column: $table.zahlungsziel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get beglichenAm => $composableBuilder(
+    column: $table.beglichenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get beschlussAm => $composableBuilder(
+    column: $table.beschlussAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get faelligLautBeschluss => $composableBuilder(
+    column: $table.faelligLautBeschluss,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get vorauszahlungSumme => $composableBuilder(
+    column: $table.vorauszahlungSumme,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get vorauszahlungAngerechnet => $composableBuilder(
+    column: $table.vorauszahlungAngerechnet,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get vorauszahlungRuecklage => $composableBuilder(
+    column: $table.vorauszahlungRuecklage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get ergebnisLautAbrechnung => $composableBuilder(
+    column: $table.ergebnisLautAbrechnung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get quote => $composableBuilder(
+    column: $table.quote,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get mitQuote => $composableBuilder(
+    column: $table.mitQuote,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get meaEigen => $composableBuilder(
+    column: $table.meaEigen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get meaGesamt => $composableBuilder(
+    column: $table.meaGesamt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get nutzungVon => $composableBuilder(
+    column: $table.nutzungVon,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get nutzungBis => $composableBuilder(
+    column: $table.nutzungBis,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zeitanteilArt => $composableBuilder(
+    column: $table.zeitanteilArt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get paragraf35aGetragenHaushaltsnah =>
+      $composableBuilder(
+        column: $table.paragraf35aGetragenHaushaltsnah,
+        builder: (column) => ColumnOrderings(column),
+      );
+
+  ColumnOrderings<double> get paragraf35aGetragenHandwerker =>
+      $composableBuilder(
+        column: $table.paragraf35aGetragenHandwerker,
+        builder: (column) => ColumnOrderings(column),
+      );
+
+  ColumnOrderings<String> get einwendungAm => $composableBuilder(
+    column: $table.einwendungAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get einwendungNotiz => $composableBuilder(
+    column: $table.einwendungNotiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get erledigtAm => $composableBuilder(
+    column: $table.erledigtAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get erledigtNotiz => $composableBuilder(
+    column: $table.erledigtNotiz,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get einsichtVerlangtAm => $composableBuilder(
+    column: $table.einsichtVerlangtAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get einsichtGenommenAm => $composableBuilder(
+    column: $table.einsichtGenommenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get verbrauchsanteilHeizung => $composableBuilder(
+    column: $table.verbrauchsanteilHeizung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get verbrauchsanteilWarmwasser => $composableBuilder(
+    column: $table.verbrauchsanteilWarmwasser,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get verbrauchGeschaetzt => $composableBuilder(
+    column: $table.verbrauchGeschaetzt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get kuerzungNichtNachVerbrauch => $composableBuilder(
+    column: $table.kuerzungNichtNachVerbrauch,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get kuerzungNichtFernablesbar => $composableBuilder(
+    column: $table.kuerzungNichtFernablesbar,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get kuerzungOhneInformation => $composableBuilder(
+    column: $table.kuerzungOhneInformation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get co2Kosten => $composableBuilder(
+    column: $table.co2Kosten,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get co2AnteilGenannt => $composableBuilder(
+    column: $table.co2AnteilGenannt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get co2StufeGenannt => $composableBuilder(
+    column: $table.co2StufeGenannt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get co2GrundlagenGenannt => $composableBuilder(
+    column: $table.co2GrundlagenGenannt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$NebenkosteneckdatenTableAnnotationComposer
@@ -39704,6 +48111,195 @@ class $$NebenkosteneckdatenTableAnnotationComposer
     column: $table.paragraf35aFestgehaltenAm,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get objektId =>
+      $composableBuilder(column: $table.objektId, builder: (column) => column);
+
+  GeneratedColumn<String> get art =>
+      $composableBuilder(column: $table.art, builder: (column) => column);
+
+  GeneratedColumn<int> get berichtigtId => $composableBuilder(
+    column: $table.berichtigtId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get abrechnungVom =>
+      $composableBuilder(
+        column: $table.abrechnungVom,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get zahlungsziel =>
+      $composableBuilder(
+        column: $table.zahlungsziel,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get beglichenAm =>
+      $composableBuilder(
+        column: $table.beglichenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get beschlussAm =>
+      $composableBuilder(
+        column: $table.beschlussAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String>
+  get faelligLautBeschluss => $composableBuilder(
+    column: $table.faelligLautBeschluss,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get vorauszahlungSumme => $composableBuilder(
+    column: $table.vorauszahlungSumme,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get vorauszahlungAngerechnet => $composableBuilder(
+    column: $table.vorauszahlungAngerechnet,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get vorauszahlungRuecklage => $composableBuilder(
+    column: $table.vorauszahlungRuecklage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get ergebnisLautAbrechnung => $composableBuilder(
+    column: $table.ergebnisLautAbrechnung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get quote =>
+      $composableBuilder(column: $table.quote, builder: (column) => column);
+
+  GeneratedColumn<bool> get mitQuote =>
+      $composableBuilder(column: $table.mitQuote, builder: (column) => column);
+
+  GeneratedColumn<double> get meaEigen =>
+      $composableBuilder(column: $table.meaEigen, builder: (column) => column);
+
+  GeneratedColumn<double> get meaGesamt =>
+      $composableBuilder(column: $table.meaGesamt, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get nutzungVon =>
+      $composableBuilder(
+        column: $table.nutzungVon,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get nutzungBis =>
+      $composableBuilder(
+        column: $table.nutzungBis,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get zeitanteilArt => $composableBuilder(
+    column: $table.zeitanteilArt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get paragraf35aGetragenHaushaltsnah =>
+      $composableBuilder(
+        column: $table.paragraf35aGetragenHaushaltsnah,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<double> get paragraf35aGetragenHandwerker =>
+      $composableBuilder(
+        column: $table.paragraf35aGetragenHandwerker,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get einwendungAm =>
+      $composableBuilder(
+        column: $table.einwendungAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get einwendungNotiz => $composableBuilder(
+    column: $table.einwendungNotiz,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get erledigtAm =>
+      $composableBuilder(
+        column: $table.erledigtAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<String> get erledigtNotiz => $composableBuilder(
+    column: $table.erledigtNotiz,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get einsichtVerlangtAm =>
+      $composableBuilder(
+        column: $table.einsichtVerlangtAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get einsichtGenommenAm =>
+      $composableBuilder(
+        column: $table.einsichtGenommenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<double> get verbrauchsanteilHeizung => $composableBuilder(
+    column: $table.verbrauchsanteilHeizung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get verbrauchsanteilWarmwasser => $composableBuilder(
+    column: $table.verbrauchsanteilWarmwasser,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get verbrauchGeschaetzt => $composableBuilder(
+    column: $table.verbrauchGeschaetzt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get kuerzungNichtNachVerbrauch => $composableBuilder(
+    column: $table.kuerzungNichtNachVerbrauch,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get kuerzungNichtFernablesbar => $composableBuilder(
+    column: $table.kuerzungNichtFernablesbar,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get kuerzungOhneInformation => $composableBuilder(
+    column: $table.kuerzungOhneInformation,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get co2MengeKg => $composableBuilder(
+    column: $table.co2MengeKg,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get co2Kosten =>
+      $composableBuilder(column: $table.co2Kosten, builder: (column) => column);
+
+  GeneratedColumn<bool> get co2AnteilGenannt => $composableBuilder(
+    column: $table.co2AnteilGenannt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get co2StufeGenannt => $composableBuilder(
+    column: $table.co2StufeGenannt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get co2GrundlagenGenannt => $composableBuilder(
+    column: $table.co2GrundlagenGenannt,
+    builder: (column) => column,
+  );
 }
 
 class $$NebenkosteneckdatenTableTableManager
@@ -39764,6 +48360,47 @@ class $$NebenkosteneckdatenTableTableManager
                 Value<int?> abrechnungNr = const Value.absent(),
                 Value<DateTime?> paragraf35aFestgehaltenAm =
                     const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
+                Value<String?> art = const Value.absent(),
+                Value<int?> berichtigtId = const Value.absent(),
+                Value<DateTime?> abrechnungVom = const Value.absent(),
+                Value<DateTime?> zahlungsziel = const Value.absent(),
+                Value<DateTime?> beglichenAm = const Value.absent(),
+                Value<DateTime?> beschlussAm = const Value.absent(),
+                Value<DateTime?> faelligLautBeschluss = const Value.absent(),
+                Value<double?> vorauszahlungSumme = const Value.absent(),
+                Value<double?> vorauszahlungAngerechnet = const Value.absent(),
+                Value<double?> vorauszahlungRuecklage = const Value.absent(),
+                Value<double?> ergebnisLautAbrechnung = const Value.absent(),
+                Value<double?> quote = const Value.absent(),
+                Value<bool?> mitQuote = const Value.absent(),
+                Value<double?> meaEigen = const Value.absent(),
+                Value<double?> meaGesamt = const Value.absent(),
+                Value<DateTime?> nutzungVon = const Value.absent(),
+                Value<DateTime?> nutzungBis = const Value.absent(),
+                Value<String?> zeitanteilArt = const Value.absent(),
+                Value<double?> paragraf35aGetragenHaushaltsnah =
+                    const Value.absent(),
+                Value<double?> paragraf35aGetragenHandwerker =
+                    const Value.absent(),
+                Value<DateTime?> einwendungAm = const Value.absent(),
+                Value<String?> einwendungNotiz = const Value.absent(),
+                Value<DateTime?> erledigtAm = const Value.absent(),
+                Value<String?> erledigtNotiz = const Value.absent(),
+                Value<DateTime?> einsichtVerlangtAm = const Value.absent(),
+                Value<DateTime?> einsichtGenommenAm = const Value.absent(),
+                Value<double?> verbrauchsanteilHeizung = const Value.absent(),
+                Value<double?> verbrauchsanteilWarmwasser =
+                    const Value.absent(),
+                Value<bool?> verbrauchGeschaetzt = const Value.absent(),
+                Value<bool?> kuerzungNichtNachVerbrauch = const Value.absent(),
+                Value<bool?> kuerzungNichtFernablesbar = const Value.absent(),
+                Value<bool?> kuerzungOhneInformation = const Value.absent(),
+                Value<double?> co2MengeKg = const Value.absent(),
+                Value<double?> co2Kosten = const Value.absent(),
+                Value<bool?> co2AnteilGenannt = const Value.absent(),
+                Value<bool?> co2StufeGenannt = const Value.absent(),
+                Value<bool?> co2GrundlagenGenannt = const Value.absent(),
               }) => NebenkosteneckdatenCompanion(
                 id: id,
                 wohnform: wohnform,
@@ -39779,6 +48416,45 @@ class $$NebenkosteneckdatenTableTableManager
                 vergleichswert: vergleichswert,
                 abrechnungNr: abrechnungNr,
                 paragraf35aFestgehaltenAm: paragraf35aFestgehaltenAm,
+                objektId: objektId,
+                art: art,
+                berichtigtId: berichtigtId,
+                abrechnungVom: abrechnungVom,
+                zahlungsziel: zahlungsziel,
+                beglichenAm: beglichenAm,
+                beschlussAm: beschlussAm,
+                faelligLautBeschluss: faelligLautBeschluss,
+                vorauszahlungSumme: vorauszahlungSumme,
+                vorauszahlungAngerechnet: vorauszahlungAngerechnet,
+                vorauszahlungRuecklage: vorauszahlungRuecklage,
+                ergebnisLautAbrechnung: ergebnisLautAbrechnung,
+                quote: quote,
+                mitQuote: mitQuote,
+                meaEigen: meaEigen,
+                meaGesamt: meaGesamt,
+                nutzungVon: nutzungVon,
+                nutzungBis: nutzungBis,
+                zeitanteilArt: zeitanteilArt,
+                paragraf35aGetragenHaushaltsnah:
+                    paragraf35aGetragenHaushaltsnah,
+                paragraf35aGetragenHandwerker: paragraf35aGetragenHandwerker,
+                einwendungAm: einwendungAm,
+                einwendungNotiz: einwendungNotiz,
+                erledigtAm: erledigtAm,
+                erledigtNotiz: erledigtNotiz,
+                einsichtVerlangtAm: einsichtVerlangtAm,
+                einsichtGenommenAm: einsichtGenommenAm,
+                verbrauchsanteilHeizung: verbrauchsanteilHeizung,
+                verbrauchsanteilWarmwasser: verbrauchsanteilWarmwasser,
+                verbrauchGeschaetzt: verbrauchGeschaetzt,
+                kuerzungNichtNachVerbrauch: kuerzungNichtNachVerbrauch,
+                kuerzungNichtFernablesbar: kuerzungNichtFernablesbar,
+                kuerzungOhneInformation: kuerzungOhneInformation,
+                co2MengeKg: co2MengeKg,
+                co2Kosten: co2Kosten,
+                co2AnteilGenannt: co2AnteilGenannt,
+                co2StufeGenannt: co2StufeGenannt,
+                co2GrundlagenGenannt: co2GrundlagenGenannt,
               ),
           createCompanionCallback:
               ({
@@ -39797,6 +48473,47 @@ class $$NebenkosteneckdatenTableTableManager
                 Value<int?> abrechnungNr = const Value.absent(),
                 Value<DateTime?> paragraf35aFestgehaltenAm =
                     const Value.absent(),
+                Value<int?> objektId = const Value.absent(),
+                Value<String?> art = const Value.absent(),
+                Value<int?> berichtigtId = const Value.absent(),
+                Value<DateTime?> abrechnungVom = const Value.absent(),
+                Value<DateTime?> zahlungsziel = const Value.absent(),
+                Value<DateTime?> beglichenAm = const Value.absent(),
+                Value<DateTime?> beschlussAm = const Value.absent(),
+                Value<DateTime?> faelligLautBeschluss = const Value.absent(),
+                Value<double?> vorauszahlungSumme = const Value.absent(),
+                Value<double?> vorauszahlungAngerechnet = const Value.absent(),
+                Value<double?> vorauszahlungRuecklage = const Value.absent(),
+                Value<double?> ergebnisLautAbrechnung = const Value.absent(),
+                Value<double?> quote = const Value.absent(),
+                Value<bool?> mitQuote = const Value.absent(),
+                Value<double?> meaEigen = const Value.absent(),
+                Value<double?> meaGesamt = const Value.absent(),
+                Value<DateTime?> nutzungVon = const Value.absent(),
+                Value<DateTime?> nutzungBis = const Value.absent(),
+                Value<String?> zeitanteilArt = const Value.absent(),
+                Value<double?> paragraf35aGetragenHaushaltsnah =
+                    const Value.absent(),
+                Value<double?> paragraf35aGetragenHandwerker =
+                    const Value.absent(),
+                Value<DateTime?> einwendungAm = const Value.absent(),
+                Value<String?> einwendungNotiz = const Value.absent(),
+                Value<DateTime?> erledigtAm = const Value.absent(),
+                Value<String?> erledigtNotiz = const Value.absent(),
+                Value<DateTime?> einsichtVerlangtAm = const Value.absent(),
+                Value<DateTime?> einsichtGenommenAm = const Value.absent(),
+                Value<double?> verbrauchsanteilHeizung = const Value.absent(),
+                Value<double?> verbrauchsanteilWarmwasser =
+                    const Value.absent(),
+                Value<bool?> verbrauchGeschaetzt = const Value.absent(),
+                Value<bool?> kuerzungNichtNachVerbrauch = const Value.absent(),
+                Value<bool?> kuerzungNichtFernablesbar = const Value.absent(),
+                Value<bool?> kuerzungOhneInformation = const Value.absent(),
+                Value<double?> co2MengeKg = const Value.absent(),
+                Value<double?> co2Kosten = const Value.absent(),
+                Value<bool?> co2AnteilGenannt = const Value.absent(),
+                Value<bool?> co2StufeGenannt = const Value.absent(),
+                Value<bool?> co2GrundlagenGenannt = const Value.absent(),
               }) => NebenkosteneckdatenCompanion.insert(
                 id: id,
                 wohnform: wohnform,
@@ -39812,6 +48529,45 @@ class $$NebenkosteneckdatenTableTableManager
                 vergleichswert: vergleichswert,
                 abrechnungNr: abrechnungNr,
                 paragraf35aFestgehaltenAm: paragraf35aFestgehaltenAm,
+                objektId: objektId,
+                art: art,
+                berichtigtId: berichtigtId,
+                abrechnungVom: abrechnungVom,
+                zahlungsziel: zahlungsziel,
+                beglichenAm: beglichenAm,
+                beschlussAm: beschlussAm,
+                faelligLautBeschluss: faelligLautBeschluss,
+                vorauszahlungSumme: vorauszahlungSumme,
+                vorauszahlungAngerechnet: vorauszahlungAngerechnet,
+                vorauszahlungRuecklage: vorauszahlungRuecklage,
+                ergebnisLautAbrechnung: ergebnisLautAbrechnung,
+                quote: quote,
+                mitQuote: mitQuote,
+                meaEigen: meaEigen,
+                meaGesamt: meaGesamt,
+                nutzungVon: nutzungVon,
+                nutzungBis: nutzungBis,
+                zeitanteilArt: zeitanteilArt,
+                paragraf35aGetragenHaushaltsnah:
+                    paragraf35aGetragenHaushaltsnah,
+                paragraf35aGetragenHandwerker: paragraf35aGetragenHandwerker,
+                einwendungAm: einwendungAm,
+                einwendungNotiz: einwendungNotiz,
+                erledigtAm: erledigtAm,
+                erledigtNotiz: erledigtNotiz,
+                einsichtVerlangtAm: einsichtVerlangtAm,
+                einsichtGenommenAm: einsichtGenommenAm,
+                verbrauchsanteilHeizung: verbrauchsanteilHeizung,
+                verbrauchsanteilWarmwasser: verbrauchsanteilWarmwasser,
+                verbrauchGeschaetzt: verbrauchGeschaetzt,
+                kuerzungNichtNachVerbrauch: kuerzungNichtNachVerbrauch,
+                kuerzungNichtFernablesbar: kuerzungNichtFernablesbar,
+                kuerzungOhneInformation: kuerzungOhneInformation,
+                co2MengeKg: co2MengeKg,
+                co2Kosten: co2Kosten,
+                co2AnteilGenannt: co2AnteilGenannt,
+                co2StufeGenannt: co2StufeGenannt,
+                co2GrundlagenGenannt: co2GrundlagenGenannt,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -39865,6 +48621,15 @@ typedef $$NebenkostenpositionenTableCreateCompanionBuilder =
       Value<double?> vorjahrAnteil,
       Value<String> art35a,
       Value<double> anteil35a,
+      Value<int?> eckdatenId,
+      Value<String?> katalog,
+      Value<double?> eigenerWert,
+      Value<double?> gesamtwert,
+      Value<String?> massEinheit,
+      Value<double?> anteilLautAbrechnung,
+      Value<String?> teil,
+      Value<String?> zeitanteil,
+      Value<bool?> heizkosten,
     });
 typedef $$NebenkostenpositionenTableUpdateCompanionBuilder =
     NebenkostenpositionenCompanion Function({
@@ -39877,6 +48642,15 @@ typedef $$NebenkostenpositionenTableUpdateCompanionBuilder =
       Value<double?> vorjahrAnteil,
       Value<String> art35a,
       Value<double> anteil35a,
+      Value<int?> eckdatenId,
+      Value<String?> katalog,
+      Value<double?> eigenerWert,
+      Value<double?> gesamtwert,
+      Value<String?> massEinheit,
+      Value<double?> anteilLautAbrechnung,
+      Value<String?> teil,
+      Value<String?> zeitanteil,
+      Value<bool?> heizkosten,
     });
 
 class $$NebenkostenpositionenTableFilterComposer
@@ -39930,6 +48704,51 @@ class $$NebenkostenpositionenTableFilterComposer
 
   ColumnFilters<double> get anteil35a => $composableBuilder(
     column: $table.anteil35a,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get eckdatenId => $composableBuilder(
+    column: $table.eckdatenId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get katalog => $composableBuilder(
+    column: $table.katalog,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get eigenerWert => $composableBuilder(
+    column: $table.eigenerWert,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get gesamtwert => $composableBuilder(
+    column: $table.gesamtwert,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get massEinheit => $composableBuilder(
+    column: $table.massEinheit,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get anteilLautAbrechnung => $composableBuilder(
+    column: $table.anteilLautAbrechnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get teil => $composableBuilder(
+    column: $table.teil,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get zeitanteil => $composableBuilder(
+    column: $table.zeitanteil,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get heizkosten => $composableBuilder(
+    column: $table.heizkosten,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -39987,6 +48806,51 @@ class $$NebenkostenpositionenTableOrderingComposer
     column: $table.anteil35a,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get eckdatenId => $composableBuilder(
+    column: $table.eckdatenId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get katalog => $composableBuilder(
+    column: $table.katalog,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get eigenerWert => $composableBuilder(
+    column: $table.eigenerWert,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get gesamtwert => $composableBuilder(
+    column: $table.gesamtwert,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get massEinheit => $composableBuilder(
+    column: $table.massEinheit,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get anteilLautAbrechnung => $composableBuilder(
+    column: $table.anteilLautAbrechnung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get teil => $composableBuilder(
+    column: $table.teil,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get zeitanteil => $composableBuilder(
+    column: $table.zeitanteil,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get heizkosten => $composableBuilder(
+    column: $table.heizkosten,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$NebenkostenpositionenTableAnnotationComposer
@@ -40032,6 +48896,47 @@ class $$NebenkostenpositionenTableAnnotationComposer
 
   GeneratedColumn<double> get anteil35a =>
       $composableBuilder(column: $table.anteil35a, builder: (column) => column);
+
+  GeneratedColumn<int> get eckdatenId => $composableBuilder(
+    column: $table.eckdatenId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get katalog =>
+      $composableBuilder(column: $table.katalog, builder: (column) => column);
+
+  GeneratedColumn<double> get eigenerWert => $composableBuilder(
+    column: $table.eigenerWert,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get gesamtwert => $composableBuilder(
+    column: $table.gesamtwert,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get massEinheit => $composableBuilder(
+    column: $table.massEinheit,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get anteilLautAbrechnung => $composableBuilder(
+    column: $table.anteilLautAbrechnung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get teil =>
+      $composableBuilder(column: $table.teil, builder: (column) => column);
+
+  GeneratedColumn<String> get zeitanteil => $composableBuilder(
+    column: $table.zeitanteil,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get heizkosten => $composableBuilder(
+    column: $table.heizkosten,
+    builder: (column) => column,
+  );
 }
 
 class $$NebenkostenpositionenTableTableManager
@@ -40089,6 +48994,15 @@ class $$NebenkostenpositionenTableTableManager
                 Value<double?> vorjahrAnteil = const Value.absent(),
                 Value<String> art35a = const Value.absent(),
                 Value<double> anteil35a = const Value.absent(),
+                Value<int?> eckdatenId = const Value.absent(),
+                Value<String?> katalog = const Value.absent(),
+                Value<double?> eigenerWert = const Value.absent(),
+                Value<double?> gesamtwert = const Value.absent(),
+                Value<String?> massEinheit = const Value.absent(),
+                Value<double?> anteilLautAbrechnung = const Value.absent(),
+                Value<String?> teil = const Value.absent(),
+                Value<String?> zeitanteil = const Value.absent(),
+                Value<bool?> heizkosten = const Value.absent(),
               }) => NebenkostenpositionenCompanion(
                 id: id,
                 kostenart: kostenart,
@@ -40099,6 +49013,15 @@ class $$NebenkostenpositionenTableTableManager
                 vorjahrAnteil: vorjahrAnteil,
                 art35a: art35a,
                 anteil35a: anteil35a,
+                eckdatenId: eckdatenId,
+                katalog: katalog,
+                eigenerWert: eigenerWert,
+                gesamtwert: gesamtwert,
+                massEinheit: massEinheit,
+                anteilLautAbrechnung: anteilLautAbrechnung,
+                teil: teil,
+                zeitanteil: zeitanteil,
+                heizkosten: heizkosten,
               ),
           createCompanionCallback:
               ({
@@ -40111,6 +49034,15 @@ class $$NebenkostenpositionenTableTableManager
                 Value<double?> vorjahrAnteil = const Value.absent(),
                 Value<String> art35a = const Value.absent(),
                 Value<double> anteil35a = const Value.absent(),
+                Value<int?> eckdatenId = const Value.absent(),
+                Value<String?> katalog = const Value.absent(),
+                Value<double?> eigenerWert = const Value.absent(),
+                Value<double?> gesamtwert = const Value.absent(),
+                Value<String?> massEinheit = const Value.absent(),
+                Value<double?> anteilLautAbrechnung = const Value.absent(),
+                Value<String?> teil = const Value.absent(),
+                Value<String?> zeitanteil = const Value.absent(),
+                Value<bool?> heizkosten = const Value.absent(),
               }) => NebenkostenpositionenCompanion.insert(
                 id: id,
                 kostenart: kostenart,
@@ -40121,6 +49053,15 @@ class $$NebenkostenpositionenTableTableManager
                 vorjahrAnteil: vorjahrAnteil,
                 art35a: art35a,
                 anteil35a: anteil35a,
+                eckdatenId: eckdatenId,
+                katalog: katalog,
+                eigenerWert: eigenerWert,
+                gesamtwert: gesamtwert,
+                massEinheit: massEinheit,
+                anteilLautAbrechnung: anteilLautAbrechnung,
+                teil: teil,
+                zeitanteil: zeitanteil,
+                heizkosten: heizkosten,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -42460,6 +51401,9 @@ typedef $$RentenangabenTableCreateCompanionBuilder =
       Value<int> rentendauerJahre,
       Value<double> rendite,
       Value<double> angespart,
+      Value<int?> gesetzlicheEinnahmeId,
+      Value<int?> betriebsEinnahmeId,
+      Value<int?> privateEinnahmeId,
       Value<int> rowid,
     });
 typedef $$RentenangabenTableUpdateCompanionBuilder =
@@ -42475,6 +51419,9 @@ typedef $$RentenangabenTableUpdateCompanionBuilder =
       Value<int> rentendauerJahre,
       Value<double> rendite,
       Value<double> angespart,
+      Value<int?> gesetzlicheEinnahmeId,
+      Value<int?> betriebsEinnahmeId,
+      Value<int?> privateEinnahmeId,
       Value<int> rowid,
     });
 
@@ -42542,6 +51489,21 @@ class $$RentenangabenTableFilterComposer
     column: $table.angespart,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnFilters<int> get gesetzlicheEinnahmeId => $composableBuilder(
+    column: $table.gesetzlicheEinnahmeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get betriebsEinnahmeId => $composableBuilder(
+    column: $table.betriebsEinnahmeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get privateEinnahmeId => $composableBuilder(
+    column: $table.privateEinnahmeId,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$RentenangabenTableOrderingComposer
@@ -42607,6 +51569,21 @@ class $$RentenangabenTableOrderingComposer
     column: $table.angespart,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get gesetzlicheEinnahmeId => $composableBuilder(
+    column: $table.gesetzlicheEinnahmeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get betriebsEinnahmeId => $composableBuilder(
+    column: $table.betriebsEinnahmeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get privateEinnahmeId => $composableBuilder(
+    column: $table.privateEinnahmeId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$RentenangabenTableAnnotationComposer
@@ -42667,6 +51644,21 @@ class $$RentenangabenTableAnnotationComposer
 
   GeneratedColumn<double> get angespart =>
       $composableBuilder(column: $table.angespart, builder: (column) => column);
+
+  GeneratedColumn<int> get gesetzlicheEinnahmeId => $composableBuilder(
+    column: $table.gesetzlicheEinnahmeId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get betriebsEinnahmeId => $composableBuilder(
+    column: $table.betriebsEinnahmeId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get privateEinnahmeId => $composableBuilder(
+    column: $table.privateEinnahmeId,
+    builder: (column) => column,
+  );
 }
 
 class $$RentenangabenTableTableManager
@@ -42715,6 +51707,9 @@ class $$RentenangabenTableTableManager
                 Value<int> rentendauerJahre = const Value.absent(),
                 Value<double> rendite = const Value.absent(),
                 Value<double> angespart = const Value.absent(),
+                Value<int?> gesetzlicheEinnahmeId = const Value.absent(),
+                Value<int?> betriebsEinnahmeId = const Value.absent(),
+                Value<int?> privateEinnahmeId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => RentenangabenCompanion(
                 person: person,
@@ -42728,6 +51723,9 @@ class $$RentenangabenTableTableManager
                 rentendauerJahre: rentendauerJahre,
                 rendite: rendite,
                 angespart: angespart,
+                gesetzlicheEinnahmeId: gesetzlicheEinnahmeId,
+                betriebsEinnahmeId: betriebsEinnahmeId,
+                privateEinnahmeId: privateEinnahmeId,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -42743,6 +51741,9 @@ class $$RentenangabenTableTableManager
                 Value<int> rentendauerJahre = const Value.absent(),
                 Value<double> rendite = const Value.absent(),
                 Value<double> angespart = const Value.absent(),
+                Value<int?> gesetzlicheEinnahmeId = const Value.absent(),
+                Value<int?> betriebsEinnahmeId = const Value.absent(),
+                Value<int?> privateEinnahmeId = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => RentenangabenCompanion.insert(
                 person: person,
@@ -42756,6 +51757,9 @@ class $$RentenangabenTableTableManager
                 rentendauerJahre: rentendauerJahre,
                 rendite: rendite,
                 angespart: angespart,
+                gesetzlicheEinnahmeId: gesetzlicheEinnahmeId,
+                betriebsEinnahmeId: betriebsEinnahmeId,
+                privateEinnahmeId: privateEinnahmeId,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -49241,6 +58245,430 @@ typedef $$BewilligungenTableProcessedTableManager =
       BewilligungZeile,
       PrefetchHooks Function()
     >;
+typedef $$ObjekteTableCreateCompanionBuilder = ObjekteCompanion Function({
+  Value<int> id,
+  required String name,
+  Value<String> wohnform,
+  Value<double?> wohnflaeche,
+  Value<int?> personen,
+  Value<double?> quote,
+  Value<double?> meaEigen,
+  Value<double?> meaGesamt,
+  Value<bool?> selbstBewohnt,
+  Value<bool> hauptwohnung,
+  Value<bool?> nebenkostenPauschale,
+  Value<DateTime?> eingezogenAm,
+  Value<DateTime?> beendetAm,
+  Value<int> position,
+  Value<int?> zahlungVertragId,
+  Value<int?> zahlungAusgabeId,
+});
+typedef $$ObjekteTableUpdateCompanionBuilder = ObjekteCompanion Function({
+  Value<int> id,
+  Value<String> name,
+  Value<String> wohnform,
+  Value<double?> wohnflaeche,
+  Value<int?> personen,
+  Value<double?> quote,
+  Value<double?> meaEigen,
+  Value<double?> meaGesamt,
+  Value<bool?> selbstBewohnt,
+  Value<bool> hauptwohnung,
+  Value<bool?> nebenkostenPauschale,
+  Value<DateTime?> eingezogenAm,
+  Value<DateTime?> beendetAm,
+  Value<int> position,
+  Value<int?> zahlungVertragId,
+  Value<int?> zahlungAusgabeId,
+});
+
+class $$ObjekteTableFilterComposer
+    extends Composer<_$AppDatenbank, $ObjekteTable> {
+  $$ObjekteTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get wohnform => $composableBuilder(
+    column: $table.wohnform,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get wohnflaeche => $composableBuilder(
+    column: $table.wohnflaeche,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get personen => $composableBuilder(
+    column: $table.personen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get quote => $composableBuilder(
+    column: $table.quote,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get meaEigen => $composableBuilder(
+    column: $table.meaEigen,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get meaGesamt => $composableBuilder(
+    column: $table.meaGesamt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get selbstBewohnt => $composableBuilder(
+    column: $table.selbstBewohnt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get hauptwohnung => $composableBuilder(
+    column: $table.hauptwohnung,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get nebenkostenPauschale => $composableBuilder(
+    column: $table.nebenkostenPauschale,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String>
+  get eingezogenAm => $composableBuilder(
+    column: $table.eingezogenAm,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<DateTime?, DateTime, String> get beendetAm =>
+      $composableBuilder(
+        column: $table.beendetAm,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get zahlungVertragId => $composableBuilder(
+    column: $table.zahlungVertragId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get zahlungAusgabeId => $composableBuilder(
+    column: $table.zahlungAusgabeId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ObjekteTableOrderingComposer
+    extends Composer<_$AppDatenbank, $ObjekteTable> {
+  $$ObjekteTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get wohnform => $composableBuilder(
+    column: $table.wohnform,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get wohnflaeche => $composableBuilder(
+    column: $table.wohnflaeche,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get personen => $composableBuilder(
+    column: $table.personen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get quote => $composableBuilder(
+    column: $table.quote,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get meaEigen => $composableBuilder(
+    column: $table.meaEigen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get meaGesamt => $composableBuilder(
+    column: $table.meaGesamt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get selbstBewohnt => $composableBuilder(
+    column: $table.selbstBewohnt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get hauptwohnung => $composableBuilder(
+    column: $table.hauptwohnung,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get nebenkostenPauschale => $composableBuilder(
+    column: $table.nebenkostenPauschale,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get eingezogenAm => $composableBuilder(
+    column: $table.eingezogenAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get beendetAm => $composableBuilder(
+    column: $table.beendetAm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get zahlungVertragId => $composableBuilder(
+    column: $table.zahlungVertragId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get zahlungAusgabeId => $composableBuilder(
+    column: $table.zahlungAusgabeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ObjekteTableAnnotationComposer
+    extends Composer<_$AppDatenbank, $ObjekteTable> {
+  $$ObjekteTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get wohnform =>
+      $composableBuilder(column: $table.wohnform, builder: (column) => column);
+
+  GeneratedColumn<double> get wohnflaeche => $composableBuilder(
+    column: $table.wohnflaeche,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get personen =>
+      $composableBuilder(column: $table.personen, builder: (column) => column);
+
+  GeneratedColumn<double> get quote =>
+      $composableBuilder(column: $table.quote, builder: (column) => column);
+
+  GeneratedColumn<double> get meaEigen =>
+      $composableBuilder(column: $table.meaEigen, builder: (column) => column);
+
+  GeneratedColumn<double> get meaGesamt =>
+      $composableBuilder(column: $table.meaGesamt, builder: (column) => column);
+
+  GeneratedColumn<bool> get selbstBewohnt => $composableBuilder(
+    column: $table.selbstBewohnt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get hauptwohnung => $composableBuilder(
+    column: $table.hauptwohnung,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get nebenkostenPauschale => $composableBuilder(
+    column: $table.nebenkostenPauschale,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get eingezogenAm =>
+      $composableBuilder(
+        column: $table.eingezogenAm,
+        builder: (column) => column,
+      );
+
+  GeneratedColumnWithTypeConverter<DateTime?, String> get beendetAm =>
+      $composableBuilder(column: $table.beendetAm, builder: (column) => column);
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<int> get zahlungVertragId => $composableBuilder(
+    column: $table.zahlungVertragId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get zahlungAusgabeId => $composableBuilder(
+    column: $table.zahlungAusgabeId,
+    builder: (column) => column,
+  );
+}
+
+class $$ObjekteTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatenbank,
+          $ObjekteTable,
+          ObjektZeile,
+          $$ObjekteTableFilterComposer,
+          $$ObjekteTableOrderingComposer,
+          $$ObjekteTableAnnotationComposer,
+          $$ObjekteTableCreateCompanionBuilder,
+          $$ObjekteTableUpdateCompanionBuilder,
+          (
+            ObjektZeile,
+            BaseReferences<_$AppDatenbank, $ObjekteTable, ObjektZeile>,
+          ),
+          ObjektZeile,
+          PrefetchHooks Function()
+        > {
+  $$ObjekteTableTableManager(_$AppDatenbank db, $ObjekteTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ObjekteTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ObjekteTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ObjekteTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> wohnform = const Value.absent(),
+                Value<double?> wohnflaeche = const Value.absent(),
+                Value<int?> personen = const Value.absent(),
+                Value<double?> quote = const Value.absent(),
+                Value<double?> meaEigen = const Value.absent(),
+                Value<double?> meaGesamt = const Value.absent(),
+                Value<bool?> selbstBewohnt = const Value.absent(),
+                Value<bool> hauptwohnung = const Value.absent(),
+                Value<bool?> nebenkostenPauschale = const Value.absent(),
+                Value<DateTime?> eingezogenAm = const Value.absent(),
+                Value<DateTime?> beendetAm = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<int?> zahlungVertragId = const Value.absent(),
+                Value<int?> zahlungAusgabeId = const Value.absent(),
+              }) => ObjekteCompanion(
+                id: id,
+                name: name,
+                wohnform: wohnform,
+                wohnflaeche: wohnflaeche,
+                personen: personen,
+                quote: quote,
+                meaEigen: meaEigen,
+                meaGesamt: meaGesamt,
+                selbstBewohnt: selbstBewohnt,
+                hauptwohnung: hauptwohnung,
+                nebenkostenPauschale: nebenkostenPauschale,
+                eingezogenAm: eingezogenAm,
+                beendetAm: beendetAm,
+                position: position,
+                zahlungVertragId: zahlungVertragId,
+                zahlungAusgabeId: zahlungAusgabeId,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String name,
+                Value<String> wohnform = const Value.absent(),
+                Value<double?> wohnflaeche = const Value.absent(),
+                Value<int?> personen = const Value.absent(),
+                Value<double?> quote = const Value.absent(),
+                Value<double?> meaEigen = const Value.absent(),
+                Value<double?> meaGesamt = const Value.absent(),
+                Value<bool?> selbstBewohnt = const Value.absent(),
+                Value<bool> hauptwohnung = const Value.absent(),
+                Value<bool?> nebenkostenPauschale = const Value.absent(),
+                Value<DateTime?> eingezogenAm = const Value.absent(),
+                Value<DateTime?> beendetAm = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<int?> zahlungVertragId = const Value.absent(),
+                Value<int?> zahlungAusgabeId = const Value.absent(),
+              }) => ObjekteCompanion.insert(
+                id: id,
+                name: name,
+                wohnform: wohnform,
+                wohnflaeche: wohnflaeche,
+                personen: personen,
+                quote: quote,
+                meaEigen: meaEigen,
+                meaGesamt: meaGesamt,
+                selbstBewohnt: selbstBewohnt,
+                hauptwohnung: hauptwohnung,
+                nebenkostenPauschale: nebenkostenPauschale,
+                eingezogenAm: eingezogenAm,
+                beendetAm: beendetAm,
+                position: position,
+                zahlungVertragId: zahlungVertragId,
+                zahlungAusgabeId: zahlungAusgabeId,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ObjekteTable, ObjektZeile>(table),
+                  BaseReferences<_$AppDatenbank, $ObjekteTable, ObjektZeile>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ObjekteTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatenbank,
+      $ObjekteTable,
+      ObjektZeile,
+      $$ObjekteTableFilterComposer,
+      $$ObjekteTableOrderingComposer,
+      $$ObjekteTableAnnotationComposer,
+      $$ObjekteTableCreateCompanionBuilder,
+      $$ObjekteTableUpdateCompanionBuilder,
+      (ObjektZeile, BaseReferences<_$AppDatenbank, $ObjekteTable, ObjektZeile>),
+      ObjektZeile,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatenbankManager {
   final _$AppDatenbank _db;
@@ -49351,4 +58779,6 @@ class $AppDatenbankManager {
       $$SteuervorauszahlungenTableTableManager(_db, _db.steuervorauszahlungen);
   $$BewilligungenTableTableManager get bewilligungen =>
       $$BewilligungenTableTableManager(_db, _db.bewilligungen);
+  $$ObjekteTableTableManager get objekte =>
+      $$ObjekteTableTableManager(_db, _db.objekte);
 }

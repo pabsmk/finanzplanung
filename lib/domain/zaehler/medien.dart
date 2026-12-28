@@ -73,3 +73,7 @@ const medienvorgaben = <String, Mediumvorgabe>{
 
 /// Die Vorgabe eines Mediums; ein unbekanntes gilt als gewöhnlicher Zähler.
 Mediumvorgabe vorgabeFuer(String medium) => medienvorgaben[medium] ?? const Mediumvorgabe();
+
+/// Ob für [medium] die Rechnungsfrist für Strom und Gas gilt. „Flüssiggas“ ist
+/// ein eigenes Medium und gehört nicht dazu.
+bool istStromOderGas(String medium) => medium == 'Strom' || medium == 'Gas';

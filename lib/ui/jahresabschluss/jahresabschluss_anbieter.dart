@@ -12,9 +12,12 @@ import '../../domain/haushaltsbuch/datenjahre.dart';
 import '../../domain/jahresabschluss/abschlusswerte.dart';
 import '../../domain/jahresabschluss/archivquelle.dart';
 import '../../domain/jahresabschluss/jahresabschluss.dart';
+import '../../domain/jahresabschluss/jahresblatt.dart' show jahreMitNebenkostenergebnis;
 import '../../domain/jahresabschluss/kategorienjahre.dart';
 import '../../domain/jahresplan/jahresplan.dart';
 import '../../domain/konten/kontensumme.dart';
+import '../../domain/nebenkosten/nebenkostensummen.dart'
+    show Nebenkostensumme, nebenkostensumme;
 import '../../domain/steuer/erklaerung.dart'
     show Standquelle, jahresergebnis, personAusText, summeAufCent;
 import '../../domain/steuer/steuerbelege.dart' show Belegperson;
@@ -51,7 +54,7 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
   final vermoegen = ref.watch(vermoegensuebersichtProvider);
   final kredite = ref.watch(kredituebersichtProvider);
   final sparziele = ref.watch(sparzieluebersichtProvider);
-  final nebenkosten = ref.watch(nebenkostenProvider);
+  final nebenkosten = ref.watch(laufendeNebenkostenProvider);
   final vertraege = ref.watch(vertragsuebersichtProvider);
 
   for (final quelle in <AsyncValue<Object?>>[
@@ -67,7 +70,6 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
   }
 
   final v = vermoegen.requireValue;
-  final nk = nebenkosten.requireValue;
   final planjahr = ref.watch(planjahrProvider);
   final steuer = planjahr == null ? null : _steuerergebnis(ref, planjahr);
   return AsyncData(berechneJahresabschluss(
@@ -85,8 +87,7 @@ final jahresabschlussProvider = Provider<AsyncValue<Jahresabschluss>>((ref) {
     ]),
     steuerErgebnis: steuer,
     // Fehlen die Kosten der Abrechnung noch, sagt ihr Ergebnis nichts aus.
-    nebenkostenErgebnis:
-        nk.positionen.isEmpty || nk.ergebnis.kostenFehlen ? null : nk.ergebnis.ergebnis,
+    nebenkostenErgebnis: nebenkosten.requireValue?.betrag,
     sparzieleAngespart:
         sparziele.requireValue.ziele.fold(0, (summe, z) => summe + z.ziel.bereitsGespart),
   ));
@@ -315,6 +316,8 @@ class Abschlussvorlage {
     required this.steuer,
     required this.steuerErwartung,
     required this.nebenkosten,
+    this.nebenkostensumme,
+    this.unlesbareAbrechnungen = const [],
     required this.warnungen,
     required this.stichtag,
     required this.laedtNeu,
@@ -346,6 +349,11 @@ class Abschlussvorlage {
   /// Auf wen das Jahr wartet; der Abschluss gibt sie unverändert weiter.
   final Steuererwartung steuerErwartung;
   final NebenkostenVorbelegung nebenkosten;
+
+  /// Die Summe der Abrechnungen, die im Planjahr enden, und die nicht lesbaren,
+  /// die zählen: Ihr Jahr ist nicht bekannt.
+  final Nebenkostensumme? nebenkostensumme;
+  final List<NichtLesbareAbrechnung> unlesbareAbrechnungen;
   final List<Abschlusswarnung> warnungen;
   final DateTime stichtag;
 
@@ -409,7 +417,7 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
   final heute = ref.watch(aktuelleStandwerteProvider);
   final schulden =
       ref.watch(restschuldZumTagProvider(schuldentag(jahresende(planjahr), stichtag)));
-  final nebenkosten = ref.watch(nebenkostenProvider);
+  final nebenkosten = ref.watch(nebenkostenuebersichtProvider);
   final archiv = ref.watch(archivjahreProvider);
   final positionen = ref.watch(vermoegenspositionenProvider);
   final sparziele = ref.watch(sparzieluebersichtProvider);
@@ -478,6 +486,7 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     konten,
     // Aus ihnen kommt mit den Konten der Stand laut Bank zum 31.12.
     abgleiche,
+    for (final strom in nebenkostenstroeme) ref.watch(strom),
   ];
   final vergleich = anfangssaldoVergleich(
     anfangssaldo: p.anfangssaldo,
@@ -501,7 +510,12 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
       rechenfehler: rechenfehler,
     ),
     steuerErwartung: erklaerungen.erwartung,
-    nebenkosten: _nebenkostenVorbelegung(planjahr, nk),
+    nebenkosten: nebenkostenVorbelegung(jahr: planjahr, alle: nk.staende),
+    nebenkostensumme: nebenkostensumme(nk.staende, planjahr),
+    unlesbareAbrechnungen: [
+      for (final u in nk.nichtLesbare)
+        if (u.ersetztDurchId == null) u,
+    ],
     warnungen: abschlusswarnungen(
       jahr: planjahr,
       stichtag: stichtag,
@@ -518,27 +532,6 @@ final abschlussvorlageProvider = Provider<AsyncValue<Abschlussvorlage>>((ref) {
     anfangssaldoAbweichung: vergleich is AnfangssaldoWeichtAb ? vergleich : null,
   ));
 });
-
-/// Die Vorbelegung der Nebenkosten für den Abschluss von [jahr]. Eine Abrechnung
-/// des Jahres ohne Kosten ist noch kein Ergebnis.
-NebenkostenVorbelegung _nebenkostenVorbelegung(int jahr, Nebenkostenuebersicht nk) {
-  final fehlen = nk.ergebnis.kostenFehlen;
-  final vorbelegung = nebenkostenVorbelegung(
-    jahr: jahr,
-    von: nk.eckdaten?.von,
-    bis: nk.eckdaten?.bis,
-    hatPositionen: nk.positionen.isNotEmpty,
-    ergebnis: nk.positionen.isEmpty || fehlen ? null : nk.ergebnis.ergebnis,
-  );
-  return fehlen && vorbelegung.stand == Ergebnisstand.endgueltig
-      ? (
-          betrag: null,
-          stand: Ergebnisstand.vorlaeufig,
-          hilfe: 'Die Kosten der Abrechnung fehlen noch – das Ergebnis für $jahr trägst du '
-              'später im Jahresblatt ein.',
-        )
-      : vorbelegung;
-}
 
 /// Die Vorbelegung des Kontostands laut Auszug zum 31.12. von [jahr]
 /// (`kontostandVorbelegung`): aus der Summe der Konten an diesem Tag und dem
@@ -725,6 +718,28 @@ final mehrjahresuebersichtProvider = Provider<AsyncValue<Mehrjahresuebersicht>>(
     laufend: abschluss.requireValue.jahreswerte,
     inflation: prozent / 100,
   ));
+});
+
+/// Die archivierten Jahre mit vorläufigen Nebenkosten, deren Ergebnis nur noch
+/// im Jahresblatt zu übernehmen ist, für die Startseite und die
+/// Mehrjahresübersicht. Ohne vorläufiges Jahr braucht es die Abrechnungen nicht.
+///
+/// Lädt eine Quelle neu, gilt wie bei der Summe der Nebenkosten der alte Wert:
+/// Danach wird nichts geschrieben, und die Texte sprängen sonst kurz um. Lassen
+/// sich die Abrechnungen nicht lesen, ist das hier ein Fehler; wer nur anzeigt,
+/// bleibt dann bei „Abrechnung fehlt“.
+final nebenkostenZuUebernehmenProvider = Provider<AsyncValue<Set<int>>>((ref) {
+  final archiv = ref.watch(archivjahreProvider);
+  final ohneArchiv = nochNicht<Set<int>>([archiv]);
+  if (ohneArchiv != null) return ohneArchiv;
+  final vorlaeufig = [
+    for (final z in archiv.requireValue)
+      if (z.nebenkostenVorlaeufig ?? false) z.jahr,
+  ];
+  if (vorlaeufig.isEmpty) return const AsyncData({});
+  final abrechnungen = ref.watch(nebenkostenuebersichtProvider);
+  return nochNicht<Set<int>>([abrechnungen]) ??
+      AsyncData(jahreMitNebenkostenergebnis(vorlaeufig, abrechnungen.requireValue.staende));
 });
 
 /// Ausgaben je Kategorie und Jahr; lädt unabhängig von der Mehrjahresübersicht.

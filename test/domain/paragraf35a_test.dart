@@ -1,5 +1,5 @@
 // Beträge nach § 35a EStG aus der Nebenkostenabrechnung: was sich festhalten
-// lässt, für welches Steuerjahr, und wann eine neue Abrechnung beginnt.
+// lässt und für welches Steuerjahr.
 import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -22,8 +22,7 @@ void main() {
   Nebenkostenergebnis ergebnis(List<Kostenposition> positionen) => berechneNebenkosten(
         eckdaten: const Eckdaten(),
         positionen: positionen,
-        quoteHaushaltsnah: 0.2,
-        quoteHandwerker: 0.2,
+        saetze: const (jahr: 2026, haushaltsnah: 0.2, handwerker: 0.2, vorlaeufig: {}),
       );
 
   group('paragraf35aBetraege', () {
@@ -151,68 +150,6 @@ void main() {
     ]) {
       expect(notiz, 'aus der Nebenkostenabrechnung');
     }
-  });
-
-  group('neueAbrechnungFraglich', () {
-    final alt = (von: tag(2025, 1, 1), bis: tag(2025, 12, 31), zugang: tag(2026, 10, 15));
-    bool fraglich(
-      Abrechnungstage alt,
-      Abrechnungstage neu, {
-      bool festgehalten = false,
-      bool hatBetraege = true,
-    }) =>
-        neueAbrechnungFraglich(
-          alt: alt,
-          neu: neu,
-          festgehalten: festgehalten,
-          hatBetraege: hatBetraege,
-        );
-
-    test('jeder geänderte Tag für sich genügt', () {
-      expect(fraglich(alt, (von: tag(2025, 1, 2), bis: alt.bis, zugang: alt.zugang)), isTrue);
-      expect(fraglich(alt, (von: alt.von, bis: tag(2025, 12, 30), zugang: alt.zugang)), isTrue);
-      expect(fraglich(alt, (von: alt.von, bis: alt.bis, zugang: tag(2026, 10, 16))), isTrue);
-    });
-
-    test('jeder gelöschte Tag für sich genügt', () {
-      expect(fraglich(alt, (von: null, bis: alt.bis, zugang: alt.zugang)), isTrue);
-      expect(fraglich(alt, (von: alt.von, bis: null, zugang: alt.zugang)), isTrue);
-      expect(fraglich(alt, (von: alt.von, bis: alt.bis, zugang: null)), isTrue);
-    });
-
-    test('nichts geändert: keine Frage, auch nicht wegen einer Uhrzeit', () {
-      expect(fraglich(alt, alt), isFalse);
-      expect(
-        fraglich(alt, (von: alt.von, bis: alt.bis, zugang: DateTime.utc(2026, 10, 15, 8))),
-        isFalse,
-      );
-    });
-
-    test('ein leeres Feld zu füllen, löst keine Frage aus', () {
-      const leer = (von: null, bis: null, zugang: null);
-
-      expect(fraglich(leer, alt), isFalse);
-      expect(fraglich(leer, alt, festgehalten: true), isFalse);
-      expect(fraglich((von: alt.von, bis: alt.bis, zugang: null), alt), isFalse);
-    });
-
-    test('auch ohne Zugang fragt ein neuer Zeitraum', () {
-      expect(
-        fraglich(
-          (von: alt.von, bis: alt.bis, zugang: null),
-          (von: tag(2026, 1, 1), bis: tag(2026, 12, 31), zugang: null),
-        ),
-        isTrue,
-      );
-    });
-
-    test('nur wenn etwas festgehalten ist oder Beträge da sind', () {
-      final neu = (von: tag(2026, 1, 1), bis: tag(2026, 12, 31), zugang: tag(2027, 2, 10));
-
-      expect(fraglich(alt, neu, hatBetraege: false), isFalse);
-      expect(fraglich(alt, neu, festgehalten: true, hatBetraege: false), isTrue);
-      expect(fraglich(alt, neu, festgehalten: true), isTrue);
-    });
   });
 
   test('gleicherCent vergleicht in ganzen Cent', () {

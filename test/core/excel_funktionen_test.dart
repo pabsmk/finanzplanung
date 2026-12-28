@@ -55,6 +55,17 @@ void main() {
       expect(yearfrac(datum(2027, 1, 1), datum(2026, 1, 1)), 1);
     });
 
+    test('zwölf Monate weiter bleibt ein Monatsletzter Monatsletzter', () {
+      for (final (tag, erwartet) in [
+        (datum(2027, 2, 28), datum(2028, 2, 29)),
+        (datum(2028, 2, 29), datum(2029, 2, 28)),
+        (datum(2026, 12, 31), datum(2027, 12, 31)),
+        (datum(2027, 2, 15), datum(2028, 2, 15)),
+      ]) {
+        expect(zwoelfMonateWeiter(tag), erwartet);
+      }
+    });
+
     test('Tagesdifferenz bleibt über die Zeitumstellung ganzzahlig', () {
       expect(tageZwischen(datum(2026, 12, 3), datum(2027, 4, 30)), 148);
       expect(tageZwischen(datum(2026, 3, 28), datum(2026, 3, 30)), 2);

@@ -11,6 +11,7 @@ import 'package:finanzplanung/data/seed/listen.dart' as listen;
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
 import 'package:finanzplanung/domain/konten/konten.dart'
     show kontoartGirokonto, kontoartKreditkarte, kontoartTagesgeld;
+import 'package:finanzplanung/domain/nebenkosten/nebenkostensummen.dart' show zaehlendeAbrechnungen;
 import 'package:finanzplanung/domain/posten/zusammenfuehren.dart';
 import 'package:finanzplanung/domain/szenarien/szenarien.dart' show kategorieGehalt;
 import 'package:finanzplanung/domain/versicherungen/versicherungscheck.dart'
@@ -33,6 +34,15 @@ const Pruefkonto _girokonto = (
   anfangsstandAm: null,
 );
 
+/// Die eine Wohnung, die nach dem Anlegen einer Datenbank da ist.
+const Pruefwohnung _wohnung = (
+  id: 1,
+  name: 'Wohnung',
+  hauptsaechlich: true,
+  selbstBewohnt: true,
+  beendet: false,
+);
+
 void main() {
   /// Ein Bestand mit zwei Verträgen, einem Kredit und den Listen ab Werk.
   Datenbestand bestand({
@@ -53,6 +63,13 @@ void main() {
     List<Pruefbewegung> ohneKontoId = const [],
     Map<int, String> stichwortziele = const {},
     Map<int, int> zielkontenAusgaben = const {},
+    List<Pruefwohnung> wohnungen = const [_wohnung],
+    List<Pruefzaehler> zaehler = const [],
+    List<Pruefabrechnung> abrechnungen = const [],
+    List<Pruefposition> positionen = const [],
+    List<Pruefzaehlertausch> zaehlertausche = const [],
+    List<Pruefzaehlerabrechnung> zaehlerabrechnungen = const [],
+    List<Pruefsteuerbeleg> steuerbelege = const [],
   }) =>
       Datenbestand(
         vertraege: vertraege,
@@ -72,6 +89,84 @@ void main() {
         ohneKontoId: ohneKontoId,
         stichwortziele: stichwortziele,
         zielkontenAusgaben: zielkontenAusgaben,
+        wohnungen: wohnungen,
+        zaehler: zaehler,
+        abrechnungen: abrechnungen,
+        positionen: positionen,
+        zaehlertausche: zaehlertausche,
+        zaehlerabrechnungen: zaehlerabrechnungen,
+        steuerbelege: steuerbelege,
+      );
+
+  Pruefwohnung wohnung(
+    int id,
+    String name, {
+    bool hauptsaechlich = false,
+    bool selbstBewohnt = true,
+    bool beendet = false,
+  }) =>
+      (
+        id: id,
+        name: name,
+        hauptsaechlich: hauptsaechlich,
+        selbstBewohnt: selbstBewohnt,
+        beendet: beendet,
+      );
+
+  Pruefzaehler zaehler(
+    int id,
+    String name, {
+    int? wohnung = 1,
+    bool vorrat = false,
+    DateTime? beginn,
+    double? stand,
+    int verbindungen = 0,
+  }) =>
+      (
+        id: id,
+        name: name,
+        einheit: 'kWh',
+        vorrat: vorrat,
+        wohnung: wohnung,
+        beginn: beginn,
+        standBeiBeginn: stand,
+        verbindungen: verbindungen,
+      );
+
+  /// Eine Abrechnung über das ganze [jahr]; ab Werk mit eigener Nummer.
+  Pruefabrechnung abrechnung(
+    int id, {
+    String art = 'Betriebskosten',
+    int? jahr = 2025,
+    DateTime? von,
+    int? wohnung = 1,
+    String zusatz = 'ohne Zugang und Betrag',
+    int? nummer,
+    int? berichtigt,
+    bool festgehalten = false,
+  }) =>
+      (
+        id: id,
+        wohnung: wohnung,
+        titel: '$art ${jahr ?? 'ohne Zeitraum'}',
+        zusatz: zusatz,
+        von: von ?? (jahr == null ? null : DateTime.utc(jahr)),
+        bis: jahr == null ? null : DateTime.utc(jahr, 12, 31),
+        erhaltenAm: null,
+        ergebnisLautAbrechnung: null,
+        nummer: nummer ?? id,
+        berichtigt: berichtigt,
+        festgehalten: festgehalten,
+      );
+
+  Pruefposition position(int id, String kostenart, int? abrechnung) =>
+      (id: id, abrechnung: abrechnung, kostenart: kostenart, kosten: 100);
+
+  Pruefsteuerbeleg beleg(int id, int nummer, {int? jahr}) => (
+        id: id,
+        nummer: nummer,
+        von: jahr == null ? null : DateTime.utc(jahr),
+        bis: jahr == null ? null : DateTime.utc(jahr, 12, 31),
       );
 
   /// Eine Buchung, die keine Umbuchung ist; ab Werk eine Einnahme.
@@ -558,6 +653,11 @@ void main() {
   Datenbestand alleAltenArten({
     List<Pruefkonto> konten = const [_girokonto],
     List<Pruefkontoverweis> kontoverweise = const [],
+    List<Pruefwohnung> wohnungen = const [_wohnung],
+    List<Pruefzaehler> zaehler = const [],
+    List<Pruefabrechnung> abrechnungen = const [],
+    List<Pruefposition> positionen = const [],
+    List<Pruefzaehlertausch> zaehlertausche = const [],
   }) =>
       bestand(
         vertraege: ['Strom', 'Strom'],
@@ -581,6 +681,11 @@ void main() {
         ],
         konten: konten,
         kontoverweise: kontoverweise,
+        wohnungen: wohnungen,
+        zaehler: zaehler,
+        abrechnungen: abrechnungen,
+        positionen: positionen,
+        zaehlertausche: zaehlertausche,
       );
 
   test('die Befunde kommen in fester Reihenfolge', () {
@@ -600,6 +705,19 @@ void main() {
         // einmal vorkommt; die Erwartung bleibt die Reihenfolge der Befundarten.
         verweis(Prueftabelle.vermoegenspositionen, 2, 1),
         verweis(Prueftabelle.vermoegenspositionen, 1, 1),
+      ],
+      wohnungen: [
+        wohnung(1, 'Wohnung', hauptsaechlich: true),
+        wohnung(2, 'Ferienhaus', hauptsaechlich: true),
+      ],
+      zaehler: [
+        zaehler(1, 'Strom', beginn: DateTime.utc(2027), stand: 1600),
+        zaehler(2, 'Gas', wohnung: null),
+      ],
+      abrechnungen: [abrechnung(2), abrechnung(3, nummer: 2, berichtigt: 9)],
+      positionen: [position(1, 'Grundsteuer', 7)],
+      zaehlertausche: [
+        (zaehlerId: 1, datum: DateTime.utc(2026, 12, 31), stand: 1600, neuerStand: 5),
       ],
     ));
 
@@ -1591,6 +1709,439 @@ void main() {
         ]);
         expect(zuordenbareKonten(pruefeDaten(b).single, b), isEmpty);
       });
+    });
+  });
+
+  List<String> nummern(Befund b) => [for (final z in b.zeilen) z.kennung];
+
+  /// Art, Bezug und Kennungen jedes Befunds.
+  List<(Befundart, String, String)> kurz(List<Befund> befunde) =>
+      [for (final b in befunde) (b.art, b.bezug, nummern(b).join(', '))];
+
+  group('Wohnungen', () {
+    test('keine Wohnung ist ein Befund ohne Zeilen', () {
+      final befund = pruefeDaten(bestand(wohnungen: const [])).single;
+      expect(befund.art, Befundart.wohnungUngueltig);
+      expect(befund.bezug, '');
+      expect(befund.zeilen, isEmpty);
+      expect(befund.abhilfen, {Abhilfe.festlegen});
+    });
+
+    test('mehrere hauptsächlich bewohnte sind einer, in der Reihenfolge der Liste', () {
+      final befund = pruefeDaten(bestand(wohnungen: [
+        wohnung(3, 'Ferienhaus', hauptsaechlich: true),
+        wohnung(2, 'Wohnung Lindenstraße'),
+        wohnung(1, 'Wohnung', hauptsaechlich: true, beendet: true),
+      ])).single;
+      expect(befund.art, Befundart.wohnungUngueltig);
+      expect(nummern(befund), ['3', '1']);
+      expect(befund.zeilen.map((z) => z.bezeichnung), ['Ferienhaus', 'Wohnung']);
+      expect(befund.zeilen.map((z) => z.tabelle).toSet(), {Prueftabelle.objekte});
+    });
+
+    test('eine oder keine hauptsächlich bewohnte ist keiner, auch beendet oder vermietet', () {
+      for (final w in [
+        wohnung(1, 'Wohnung'),
+        wohnung(1, 'Wohnung', hauptsaechlich: true, beendet: true),
+        wohnung(1, 'Wohnung', hauptsaechlich: true, selbstBewohnt: false),
+      ]) {
+        expect(pruefeDaten(bestand(wohnungen: [w, wohnung(2, 'Ferienhaus')])), isEmpty);
+      }
+    });
+
+    test('Zähler und Abrechnungen ohne Wohnung: je Tabelle ein Befund', () {
+      final befunde = pruefeDaten(bestand(
+        zaehler: [
+          zaehler(10, 'Wasser', wohnung: 7),
+          zaehler(2, 'Heizöl', wohnung: null, vorrat: true),
+          zaehler(3, 'Strom'),
+        ],
+        abrechnungen: [abrechnung(4, wohnung: 9), abrechnung(5)],
+      ));
+      expect(kurz(befunde), [
+        (Befundart.wohnungFehlt, Prueftabelle.nebenkosteneckdaten, '4'),
+        (Befundart.wohnungFehlt, Prueftabelle.zaehler, '2, 10'),
+      ]);
+      for (final b in befunde) {
+        expect(b.abhilfen, {Abhilfe.zuordnen});
+      }
+    });
+
+    test('ohne jede Wohnung stehen beide Befunde da', () {
+      expect(
+        kurz(pruefeDaten(bestand(wohnungen: const [], zaehler: [zaehler(1, 'Strom')]))),
+        [
+          (Befundart.wohnungUngueltig, '', ''),
+          (Befundart.wohnungFehlt, Prueftabelle.zaehler, '1'),
+        ],
+      );
+    });
+
+    test('eine beendete Wohnung und mehrere Verbindungen sind kein Befund', () {
+      expect(
+        pruefeDaten(bestand(
+          wohnungen: [wohnung(1, 'Wohnung', beendet: true)],
+          zaehler: [zaehler(1, 'Strom', verbindungen: 2)],
+          abrechnungen: [abrechnung(1)],
+        )),
+        isEmpty,
+      );
+    });
+  });
+
+  group('Kostenarten ohne Abrechnung', () {
+    test('je fehlender Abrechnung ein Befund, nach ihrer Kennung', () {
+      final befunde = pruefeDaten(bestand(
+        abrechnungen: [abrechnung(2)],
+        positionen: [
+          position(12, 'Hauswart', 7),
+          position(3, 'Grundsteuer', 7),
+          position(4, 'Müll', 3),
+          position(5, 'Aufzug', 2),
+        ],
+      ));
+      expect(kurz(befunde), [
+        (Befundart.positionOhneAbrechnung, '3', '4'),
+        (Befundart.positionOhneAbrechnung, '7', '3, 12'),
+      ]);
+      expect(befunde.last.zeilen.first.betrag, 100);
+      expect(befunde.last.abhilfen, {Abhilfe.zuordnen, Abhilfe.loeschen});
+    });
+
+    test('die erste Abrechnung zählt auch ohne eigene Zeile und ohne Verweis', () {
+      final positionen = [position(1, 'Grundsteuer', 1), position(2, 'Müll', null)];
+      for (final abrechnungen in [
+        <Pruefabrechnung>[],
+        [abrechnung(1)],
+        [abrechnung(2)],
+      ]) {
+        expect(
+          pruefeDaten(bestand(positionen: positionen, abrechnungen: abrechnungen)),
+          isEmpty,
+        );
+        // Nur für diese eine Kennung.
+        expect(
+          kurz(pruefeDaten(bestand(
+            positionen: [...positionen, position(3, 'Hauswart', 3)],
+            abrechnungen: abrechnungen,
+          ))),
+          [(Befundart.positionOhneAbrechnung, '3', '3')],
+        );
+      }
+    });
+  });
+
+  group('Geteilte Steuerbelege', () {
+    Befund? geteilt(
+      List<Pruefabrechnung> abrechnungen, [
+      List<Pruefsteuerbeleg> belege = const [],
+    ]) =>
+        pruefeDaten(bestand(abrechnungen: abrechnungen, steuerbelege: belege)).singleOrNull;
+
+    test('je gemeinsamer Nummer ein Befund, verschiedene sind keiner', () {
+      expect(geteilt([abrechnung(1), abrechnung(2, jahr: 2026)]), isNull);
+      // Eine leere Nummer liest die Datenbank als 1.
+      final befund = geteilt([abrechnung(2, nummer: 1, jahr: 2026), abrechnung(1)])!;
+      expect(befund.art, Befundart.steuernummerDoppelt);
+      expect(befund.bezug, '1');
+      expect(nummern(befund), ['1', '2']);
+      expect(befund.abhilfen, {Abhilfe.trennen});
+      expect(
+        kurz(pruefeDaten(bestand(abrechnungen: [
+          for (var i = 1; i <= 4; i++) abrechnung(i, jahr: 2020 + i, nummer: i.isEven ? 6 : 5),
+        ]))),
+        [
+          (Befundart.steuernummerDoppelt, '5', '1, 3'),
+          (Befundart.steuernummerDoppelt, '6', '2, 4'),
+        ],
+      );
+    });
+
+    test('trennen lassen sie sich, solange die Belege eindeutig sind', () {
+      Set<Abhilfe> abhilfen(List<bool> fest, List<Pruefsteuerbeleg> belege) => geteilt(
+            [
+              for (final (i, f) in fest.indexed)
+                abrechnung(i + 1, jahr: 2025 + i, nummer: 1, festgehalten: f),
+            ],
+            belege,
+          )!
+              .abhilfen;
+      final mit = [beleg(1, 1, jahr: 2025), beleg(2, 1, jahr: 2026)];
+      final ohneZeitraum = [beleg(1, 1, jahr: 2025), beleg(2, 1)];
+      expect(abhilfen([false, false], ohneZeitraum), {Abhilfe.trennen});
+      expect(abhilfen([true, false], ohneZeitraum), {Abhilfe.trennen});
+      expect(abhilfen([true, true], mit), {Abhilfe.trennen});
+      expect(abhilfen([true, true], const []), {Abhilfe.trennen});
+      expect(abhilfen([true, true], ohneZeitraum), isEmpty);
+      // Nur die nicht festgehaltene passte zu dem Beleg.
+      expect(abhilfen([true, true, false], [beleg(1, 1, jahr: 2027)]), isEmpty);
+      // Belege einer anderen Nummer stören nicht.
+      expect(abhilfen([true, true], [...mit, beleg(3, 8)]), {Abhilfe.trennen});
+    });
+
+    test('jeder Beleg gehört zu der Abrechnung mit beiden Tagen seines Zeitraums', () {
+      final a = abrechnung(1);
+      final b = abrechnung(2, jahr: 2026);
+      expect(
+        belegeNachZeitraum([a, b], [beleg(7, 1, jahr: 2026), beleg(8, 1, jahr: 2025)]),
+        {7: 2, 8: 1},
+      );
+      expect(belegeNachZeitraum([a, b], [beleg(7, 1, jahr: 2026), beleg(8, 1)]), isNull);
+      expect(belegeNachZeitraum([a, abrechnung(3)], [beleg(7, 1, jahr: 2025)]), isNull);
+      expect(
+        belegeNachZeitraum([abrechnung(1, von: DateTime.utc(2025, 2))], [beleg(7, 1, jahr: 2025)]),
+        isNull,
+      );
+    });
+  });
+
+  group('Berichtigungen', () {
+    /// Abrechnungen, von denen jede die genannte berichtigt.
+    List<Pruefabrechnung> mitVerweisen(Map<int, int?> verweise) =>
+        [for (final MapEntry(:key, :value) in verweise.entries) abrechnung(key, berichtigt: value)];
+    List<({int id, int? berichtigtId})> paare(Map<int, int?> verweise) =>
+        [for (final MapEntry(:key, :value) in verweise.entries) (id: key, berichtigtId: value)];
+    List<(Befundart, String, String)> geprueft(Map<int, int?> verweise) =>
+        kurz(pruefeDaten(bestand(abrechnungen: mitVerweisen(verweise))));
+    (Befundart, String, String) lage(String bezug, String ids) =>
+        (Befundart.berichtigungUngueltig, bezug, ids);
+
+    test('eine Kette ist kein Befund, auch mit größerer Nummer als Ziel', () {
+      expect(geprueft({1: null, 2: 1, 3: 2}), isEmpty);
+      expect(geprueft({1: 2, 2: null}), isEmpty);
+    });
+
+    test('mehrere zählende zu derselben ursprünglichen', () {
+      final befund = pruefeDaten(bestand(abrechnungen: mitVerweisen({1: null, 2: 1, 3: 1}))).single;
+      expect(kurz([befund]), [lage(Berichtigungslage.mehrfach, '2, 3')]);
+      expect(befund.abhilfen, {Abhilfe.festlegen});
+      expect(befund.urspruengliche, 'Betriebskosten 2025');
+      expect(geprueft({1: null, 2: 1, 3: 1, 4: 2}), [lage(Berichtigungslage.mehrfach, '3, 4')]);
+    });
+
+    test('ein Verweis ins Leere, je Abrechnung einer', () {
+      final befunde = pruefeDaten(bestand(abrechnungen: mitVerweisen({10: 7, 2: 7, 3: null})));
+      expect(kurz(befunde), [
+        lage(Berichtigungslage.ohneZiel, '2'),
+        lage(Berichtigungslage.ohneZiel, '10'),
+      ]);
+      expect(befunde.first.abhilfen, {Abhilfe.loeschen});
+    });
+
+    test('ein Verweis auf sich selbst; die Abrechnung zählt weiter', () {
+      final befund = pruefeDaten(bestand(abrechnungen: mitVerweisen({1: 1}))).single;
+      expect(kurz([befund]), [lage(Berichtigungslage.ring, '1')]);
+      expect(befund.abhilfen, {Abhilfe.loeschen});
+      expect(zaehlendeAbrechnungen(paare({1: 1})), {1});
+    });
+
+    test('ein Kreis geht vor mehreren Berichtigungen', () {
+      final verweise = <int, int?>{1: 2, 2: 1, 3: 1};
+      final befunde = pruefeDaten(bestand(abrechnungen: mitVerweisen(verweise)));
+      expect(kurz(befunde), [lage(Berichtigungslage.ring, '1, 2')]);
+      expect(befunde.single.abhilfen, {Abhilfe.festlegen});
+      // Danach steht fest, zu welcher die beiden übrigen gehören.
+      expect(geprueft({...verweise, 1: null}), [lage(Berichtigungslage.mehrfach, '2, 3')]);
+      expect(geprueft({...verweise, 2: null}), isEmpty);
+    });
+
+    test('in einem Kreis aus zwei oder drei zählt nach jeder Wahl genau eine', () {
+      for (final ring in <Map<int, int?>>[
+        {1: 2, 2: 1},
+        {1: 2, 2: 3, 3: 1},
+        {1: 3, 2: 1, 3: 2},
+      ]) {
+        expect(berichtigungsringe(paare(ring)), [ring.keys.toList()]);
+        for (final urspruenglich in ring.keys) {
+          final danach = {...ring, urspruenglich: null};
+          expect(geprueft(danach), isEmpty);
+          expect(zaehlendeAbrechnungen(paare(danach)), hasLength(1));
+        }
+      }
+      expect(zaehlendeAbrechnungen(paare({1: null, 2: 1})), {2});
+      expect(zaehlendeAbrechnungen(paare({1: 2, 2: null})), {1});
+    });
+
+    test('die gewählte steht am Ende der ganzen Kette', () {
+      Map<int, int> neu(Map<int, int?> verweise, int gilt) =>
+          neueBerichtigungskette(paare(verweise), gilt: gilt);
+      const zwei = <int, int?>{1: null, 2: 1, 3: 1};
+      expect(neu(zwei, 3), {3: 2});
+      // 3 nennt die 1 schon; geschrieben wird nur, was sich ändert.
+      expect(neu(zwei, 2), {2: 3});
+      const mitFolge = <int, int?>{1: null, 2: 1, 3: 1, 4: 2};
+      expect(neu(mitFolge, 3), {3: 4});
+      expect(neu(mitFolge, 4), {2: 3});
+    });
+
+    test('nach jeder Wahl in jedem Baum bis fünf zählt nur die gewählte', () {
+      var geprueftes = 0;
+      // Jede Abrechnung berichtigt eine frühere: So entsteht jeder Baum.
+      void baeume(Map<int, int?> verweise, int groesse) {
+        if (verweise.length < groesse) {
+          final id = verweise.length + 1;
+          for (var ziel = 1; ziel < id; ziel++) {
+            baeume({...verweise, id: ziel}, groesse);
+          }
+          return;
+        }
+        for (final gilt in mehrfachBerichtigte(paare(verweise))[1] ?? const <int>[]) {
+          final danach = {...verweise, ...neueBerichtigungskette(paare(verweise), gilt: gilt)};
+          expect(zaehlendeAbrechnungen(paare(danach)), {gilt}, reason: '$verweise → $gilt');
+          expect(geprueft(danach), isEmpty);
+          geprueftes++;
+        }
+      }
+
+      for (var groesse = 3; groesse <= 5; groesse++) {
+        baeume({1: null}, groesse);
+      }
+      expect(geprueftes, greaterThan(50));
+    });
+  });
+
+  group('Stand nach einem Zählertausch', () {
+    final silvester = DateTime.utc(2026, 12, 31);
+    final neujahr = DateTime.utc(2027);
+    Pruefzaehlertausch tausch(double stand, double neu, {DateTime? am}) =>
+        (zaehlerId: 1, datum: am ?? silvester, stand: stand, neuerStand: neu);
+    Pruefzaehlerabrechnung folge(double anfang, {int id = 8}) => (
+          id: id,
+          zaehlerId: 1,
+          von: neujahr,
+          bis: DateTime.utc(2027, 12, 31),
+          anfangsstand: anfang,
+          endstand: 2000,
+        );
+    final vorige = (
+      id: 7,
+      zaehlerId: 1,
+      von: DateTime.utc(2026),
+      bis: silvester,
+      anfangsstand: 100.0,
+      endstand: 1600.0,
+    );
+    List<Befund> befunde(
+      double? stand,
+      Pruefzaehlertausch t, {
+      List<Pruefzaehlerabrechnung> abrechnungen = const [],
+      bool vorrat = false,
+    }) =>
+        pruefeDaten(bestand(
+          zaehler: [zaehler(1, 'Strom', beginn: neujahr, stand: stand, vorrat: vorrat)],
+          zaehlertausche: [t],
+          zaehlerabrechnungen: abrechnungen,
+        ));
+
+    test('das Jahr beginnt mit dem Stand des alten Zählers', () {
+      final befund = befunde(1600, tausch(1600, 5)).single;
+      expect(befund.art, Befundart.standNachTausch);
+      expect(befund.bezug, 'Strom');
+      expect(befund.abhilfen, {Abhilfe.standBerichtigen});
+      expect(befund.tausch, (
+        befund: (
+          zaehlerId: 1,
+          abrechnungId: null,
+          tauschtag: silvester,
+          bisher: 1600.0,
+          richtig: 5.0,
+        ),
+        beginn: neujahr,
+        einheit: 'kWh',
+      ));
+      final zeile = befund.zeilen.single;
+      expect((zeile.tabelle, zeile.kennung, zeile.bezeichnung, zeile.datum, zeile.betrag),
+          (Prueftabelle.zaehler, '1', 'Strom', neujahr, 1600));
+    });
+
+    test('was sonst zutrifft und was nicht', () {
+      expect(befunde(5, tausch(1600, 5)), isEmpty);
+      expect(befunde(1590, tausch(1600, 5)), isEmpty);
+      expect(befunde(null, tausch(1600, 5)), isEmpty);
+      final mitVoriger = befunde(1600, tausch(1590, 5), abrechnungen: [vorige]);
+      expect(mitVoriger.single.tausch!.befund.richtig, 5);
+      expect(befunde(1600, tausch(1590, 5)), isEmpty);
+      expect(befunde(1600, tausch(1600, 5), vorrat: true), isEmpty);
+      expect(befunde(1600, tausch(1600, 5, am: DateTime.utc(2026, 12, 30))), isEmpty);
+      expect(befunde(1600, tausch(1600, 0)).single.tausch!.befund.richtig, 0);
+      expect(befunde(1600, tausch(1600, 1600)), isEmpty);
+    });
+
+    test('die folgende Abrechnung ist ein eigener Befund', () {
+      final gefunden = befunde(1600, tausch(1590, 5), abrechnungen: [vorige, folge(1600)]);
+      expect(gefunden.map((b) => (b.zeilen.single.tabelle, b.zeilen.single.kennung)), [
+        (Prueftabelle.zaehler, '1'),
+        (Prueftabelle.zaehlerabrechnungen, '8'),
+      ]);
+      expect(gefunden.last.tausch!.befund.abrechnungId, 8);
+      expect(befunde(5, tausch(1600, 5), abrechnungen: [folge(1600)]), hasLength(1));
+      expect(befunde(5, tausch(1600, 5), abrechnungen: [folge(5)]), isEmpty);
+      // Dieselbe Kennung in beiden Tabellen: der Zähler zuerst.
+      expect(
+        befunde(1600, tausch(1600, 5), abrechnungen: [folge(1600, id: 1)])
+            .map((b) => b.zeilen.single.tabelle),
+        [Prueftabelle.zaehler, Prueftabelle.zaehlerabrechnungen],
+      );
+    });
+  });
+
+  group('Namen der Abrechnungen und Zähler', () {
+    final zwei = [_wohnung, wohnung(2, 'Ferienhaus')];
+    Map<int, String> namen(List<Pruefabrechnung> abrechnungen, [List<Pruefwohnung>? wohnungen]) =>
+        abrechnungsnamen(bestand(
+          abrechnungen: abrechnungen,
+          wohnungen: wohnungen ?? const [_wohnung],
+        ));
+
+    test('ab zwei Wohnungen steht die Wohnung dahinter', () {
+      final alle = [abrechnung(1), abrechnung(2, wohnung: 2), abrechnung(3, wohnung: 9)];
+      expect(namen(alle, zwei), {
+        1: 'Betriebskosten 2025 · Wohnung',
+        2: 'Betriebskosten 2025 · Ferienhaus',
+        3: 'Betriebskosten 2025',
+      });
+      expect(namen(alle).values.toSet(), {'Betriebskosten 2025'});
+      expect(zaehlername(zaehler(1, 'Strom', wohnung: 2), zwei), 'Strom · Ferienhaus');
+      expect(zaehlername(zaehler(1, 'Strom', wohnung: null), zwei), 'Strom');
+      expect(zaehlername(zaehler(1, 'Strom'), const [_wohnung]), 'Strom');
+    });
+
+    test('gleiche Namen tragen den Zeitraum, wenn er sie unterscheidet', () {
+      expect(namen([abrechnung(1), abrechnung(2, von: DateTime.utc(2025, 7))]), {
+        1: 'Betriebskosten 2025 (01.01.2025 – 31.12.2025)',
+        2: 'Betriebskosten 2025 (01.07.2025 – 31.12.2025)',
+      });
+      expect(namen([abrechnung(1), abrechnung(2)]).values.toSet(), {'Betriebskosten 2025'});
+      expect(
+        namen([
+          abrechnung(1, jahr: null),
+          abrechnung(2, jahr: null, von: DateTime.utc(2025), wohnung: 2),
+          abrechnung(3, jahr: null, wohnung: 2),
+        ], zwei),
+        {
+          1: 'Betriebskosten ohne Zeitraum · Wohnung',
+          2: 'Betriebskosten ohne Zeitraum (ab 01.01.2025) · Ferienhaus',
+          3: 'Betriebskosten ohne Zeitraum · Ferienhaus',
+        },
+      );
+    });
+
+    test('in der Auswahl ist jeder Eintrag anders zu lesen', () {
+      final alle = [
+        abrechnung(4),
+        abrechnung(2),
+        abrechnung(3, zusatz: 'Zugang 03.02.2027 · ohne Betrag laut Abrechnung'),
+        abrechnung(9),
+      ];
+      expect(
+        abrechnungsauswahl(bestand(abrechnungen: alle), alle).map((e) => (e.id, e.zusatz)),
+        [
+          (4, 'ohne Zugang und Betrag · als\u00a02.\u00a0angelegt'),
+          (2, 'ohne Zugang und Betrag'),
+          (3, 'Zugang 03.02.2027 · ohne Betrag laut Abrechnung'),
+          (9, 'ohne Zugang und Betrag · als\u00a03.\u00a0angelegt'),
+        ],
+      );
     });
   });
 }

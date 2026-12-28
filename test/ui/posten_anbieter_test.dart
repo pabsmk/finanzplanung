@@ -696,6 +696,7 @@ void main() {
       expect([for (final g in glieder) g.posten.id], [7, 7, 3]);
       expect([for (final g in glieder) g.glied], [
         (
+          posten: 7,
           bezeichnung: 'Vorauszahlung Finanzamt',
           intervall: 'vierteljährlich',
           zahlungenProJahr: 4,
@@ -704,6 +705,7 @@ void main() {
           ende: tag(2027, 6, 30),
         ),
         (
+          posten: 7,
           bezeichnung: 'Vorauszahlung Finanzamt',
           intervall: 'vierteljährlich',
           zahlungenProJahr: 4,
@@ -712,6 +714,7 @@ void main() {
           ende: null,
         ),
         (
+          posten: 3,
           bezeichnung: 'Miete',
           intervall: 'monatlich',
           zahlungenProJahr: 12,
@@ -777,7 +780,7 @@ void main() {
       ]);
     });
 
-    test('zwei gleichnamige Ausgaben mit Änderung am 01.07.2027 stehen in je zwei Ketten', () {
+    test('zwei gleichnamige Ausgaben mit Änderung am 01.07.2027 bilden je eine Kette', () {
       final ergebnis = ketten([
         for (final id in [1, 2])
           ausgabeMitStand(id, beginn: tag(2027, 2, 15), staende: {tag(2027, 7, 1): 300}),
@@ -785,26 +788,20 @@ void main() {
 
       expect([for (final k in ergebnis) k.ausgaben], [
         {1},
-        {1},
-        {2},
         {2},
       ]);
       expect([for (final k in ergebnis) k.zahltage], [
         [
           (tag: tag(2027, 2, 15), betrag: 275.0, glied: 0),
           (tag: tag(2027, 5, 15), betrag: 275.0, glied: 0),
-        ],
-        [
-          (tag: tag(2027, 7, 1), betrag: 300.0, glied: 1),
-          (tag: tag(2027, 10, 1), betrag: 300.0, glied: 1),
+          (tag: tag(2027, 8, 15), betrag: 300.0, glied: 1),
+          (tag: tag(2027, 11, 15), betrag: 300.0, glied: 1),
         ],
         [
           (tag: tag(2027, 2, 15), betrag: 275.0, glied: 2),
           (tag: tag(2027, 5, 15), betrag: 275.0, glied: 2),
-        ],
-        [
-          (tag: tag(2027, 7, 1), betrag: 300.0, glied: 3),
-          (tag: tag(2027, 10, 1), betrag: 300.0, glied: 3),
+          (tag: tag(2027, 8, 15), betrag: 300.0, glied: 3),
+          (tag: tag(2027, 11, 15), betrag: 300.0, glied: 3),
         ],
       ]);
     });

@@ -32,6 +32,7 @@ import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'abrechnungen_daten.dart';
 import 'bescheid_daten.dart';
 import 'dashboard_hilfen.dart';
 import 'test_app.dart';
@@ -440,6 +441,21 @@ void main() {
     expect(zaehler.schaetzungen, _jedesEinmal);
     expect(zaehler.erklaerungen, _jedesEinmal);
     expect(ergebnisse(), {...vorher, 2033: closeTo(vorher[2033]! + 500, 0.005)});
+  });
+
+  test('mit Abrechnungen aus zwei Wohnungen rechnet ein neuer Zugang jedes Jahr höchstens '
+      'einmal neu', () async {
+    await starte();
+    await ladeVierAbrechnungen(db);
+    await warte();
+    zaehler.leeren();
+    await (db.update(db.nebenkosteneckdaten)..where((e) => e.id.equals(3)))
+        .write(NebenkosteneckdatenCompanion(erhaltenAm: Value(DateTime.utc(2027, 11, 22))));
+    await warte();
+    expect(zaehler.schaetzungen, isNotEmpty);
+    for (final gerechnet in [zaehler.schaetzungen, zaehler.erklaerungen]) {
+      expect(gerechnet.values, everyElement(1), reason: '$gerechnet');
+    }
   });
 
   test('eine Einstellung ohne Bezug zur Steuer rechnet jedes Jahr höchstens einmal neu', () async {

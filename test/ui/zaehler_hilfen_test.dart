@@ -1,10 +1,99 @@
 // Texte der Ablesung: Mengen pro Tag nie als „0“, wenn es mehr als nichts ist.
+import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
+import 'package:finanzplanung/domain/zaehler/ablesart.dart';
 import 'package:finanzplanung/domain/zaehler/ablesepruefung.dart';
 import 'package:finanzplanung/ui/zaehler/zaehler_hilfen.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('unendlich und keine Zahl stehen als „–“ da', () {
+    for (final wert in [double.infinity, double.negativeInfinity, double.nan]) {
+      expect(mengeText(wert, 'kWh'), '–');
+      expect(mengeText(wert, 'kWh', ganz: true), '–');
+      expect(mengeProTagText(wert, 'kWh'), '–');
+      expect(betragText(wert), '–');
+      expect(ergebnisText(wert), '–');
+    }
+  });
+
+  test('ein Ergebnis unter einem halben Cent ist ausgeglichen', () {
+    expect(ergebnisText(0.004), 'ausgeglichen');
+    expect(ergebnisText(-0.004), 'ausgeglichen');
+    expect(ergebnisText(-11), 'Nachzahlung ${euro(11)}');
+    expect(ergebnisText(45), 'Guthaben ${euro(45)}');
+  });
+
+  test('ein Feld behält den genauen Wert, bis jemand etwas ändert', () {
+    final feld = Wertcontroller(1 / 3);
+    addTearDown(feld.dispose);
+    expect((feld.text, feld.wert), ('0,333333', 1 / 3));
+    feld.text = '0,5';
+    expect(feld.wert, 0.5);
+    feld.text = 'x';
+    expect(feld.wert, isNull);
+    feld.wert = null;
+    expect((feld.text, feld.wert, feld.unveraendert), ('', null, true));
+  });
+
+  group('ein Zahlenfeld', () {
+    const zuGross = 'Die Zahl ist zu groß';
+
+    test('nimmt keine zu große Zahl an, auch wenn sie sich nicht mehr lesen lässt', () {
+      for (final text in [
+        '1000000000000000',
+        '1.000.000.000.000.000,00',
+        '9' * 20,
+        '9' * 306,
+        '9' * 320,
+        '-${'9' * 20}',
+      ]) {
+        expect(zahlPruefen(text), zuGross, reason: text);
+        expect(zahlPruefen(text, pflicht: false), zuGross, reason: text);
+      }
+    });
+
+    test('nimmt jede Zahl unter der Grenze', () {
+      for (final text in ['0', '0,000001', '32,50', '1.234,56', '92.5', '999999999999999',
+          '999.999.999.999.999,4']) {
+        expect(zahlPruefen(text), isNull, reason: text);
+        expect(zahlPruefen(text, pflicht: false), isNull, reason: text);
+      }
+    });
+
+    test('ist leer nur ohne Pflicht gültig, und nie negativ oder unlesbar', () {
+      for (final leer in [null, '', '  ']) {
+        expect(zahlPruefen(leer, pflicht: false), isNull);
+        expect(zahlPruefen(leer), 'Bitte eine Zahl angeben');
+      }
+      for (final text in ['x', '1,2,3', 'Infinity', 'NaN']) {
+        expect(zahlPruefen(text, pflicht: false), 'Bitte eine Zahl angeben', reason: text);
+      }
+      for (final text in ['-0,01', '-1', '-999999999999999']) {
+        expect(zahlPruefen(text), 'Der Wert darf nicht negativ sein', reason: text);
+      }
+    });
+  });
+
+  test('die Notizspalte nennt Wechsel, Ablesart und Notiz, nichts doppelt', () {
+    ZaehlerstandZeile zeile({double? neu, String? art, String notiz = ''}) => ZaehlerstandZeile(
+          id: 1,
+          zaehlerId: 1,
+          datum: DateTime.utc(2026, 12, 31),
+          stand: 3000,
+          neuerStand: neu,
+          notiz: notiz,
+          ablesart: art,
+        );
+    final geschaetzt = Ablesart.geschaetzt.schluessel;
+    expect(ablesungsnotiz(zeile(), 'kWh'), '');
+    expect(ablesungsnotiz(zeile(neu: 5, art: geschaetzt, notiz: 'Notiz'), 'kWh'),
+        'Zählerwechsel · neu ab 5 kWh · geschätzt · Notiz');
+    expect(ablesungsnotiz(zeile(art: geschaetzt, notiz: 'geschätzt'), 'kWh'), 'geschätzt');
+    expect(ablesungsnotiz(zeile(art: Ablesart.selbst.schluessel), 'kWh'), '');
+    expect(ablesungsnotiz(zeile(art: 'unbekannt'), 'kWh'), '');
+  });
+
   group('Menge pro Tag', () {
     test('ab 0,1 wie jede Menge, darunter mit zwei geltenden Ziffern', () {
       expect(mengeProTagText(7.512, 'kWh'), '7,51 kWh');

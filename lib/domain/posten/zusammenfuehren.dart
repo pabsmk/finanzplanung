@@ -35,10 +35,12 @@ typedef Pruefposten = ({
 /// Monatsersten (dort gilt eine Betragsänderung), keines endet vor seinem
 /// Beginn, und keines hat eine Betragsänderung, die schon jetzt nicht zählt.
 List<List<Pruefposten>> zusammenfuehrbareKetten(List<Pruefposten> posten) {
-  // Für die Erkennung zählen nur Bezeichnung, Intervall, Beginn und Ende.
+  // Für die Erkennung zählen nur Bezeichnung, Intervall, Beginn und Ende; jeder
+  // Posten steht hier mit genau einem Glied, eine Nummer verbände nichts.
   final ketten = postenketten([
     for (final p in posten)
       (
+        posten: null,
         bezeichnung: p.bezeichnung,
         intervall: p.intervall,
         zahlungenProJahr: null,

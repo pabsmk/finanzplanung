@@ -11,6 +11,7 @@ import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
 import 'steuererwartung_daten.dart';
 
 JahreCompanion _jahr(int jahr, {double einnahmen = 70000, double? steuer}) =>
@@ -435,9 +436,11 @@ void main() {
       final datei = AppDatenbank(NativeDatabase(File('${ordner.path}/finanzplanung.sqlite')));
       addTearDown(datei.close);
       await datei.setzeEinstellung(Einstellung.planjahr, '2026');
-      await datei
-          .into(datei.zaehler)
-          .insert(ZaehlerCompanion.insert(name: 'Strom', medium: 'Strom'));
+      await datei.into(datei.zaehler).insert(ZaehlerCompanion.insert(
+            name: 'Strom',
+            medium: 'Strom',
+            objektId: Value(await ersteWohnung(datei)),
+          ));
       final dateiRepo = JahresabschlussRepository(datei);
 
       final ergebnis = await dateiRepo.jahrAbschliessen(

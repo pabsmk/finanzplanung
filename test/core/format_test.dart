@@ -310,6 +310,14 @@ void main() {
     expect(faelligText(-19), 'vor 19 Tagen');
   });
 
+  test('ein Tag mit ausgeschriebenem Wochentag', () {
+    expect(tagLang(DateTime.utc(2029, 1, 2)), 'Dienstag, 02.01.2029');
+    expect(
+      [for (var t = 21; t <= 27; t++) tagLang(DateTime.utc(2026, 12, t)).split(',').first],
+      ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'],
+    );
+  });
+
   test('eine Anzahl mit Punkt als Tausendertrenner', () {
     expect(ganzzahlText(999), '999');
     expect(ganzzahlText(1000), '1.000');

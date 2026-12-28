@@ -697,4 +697,56 @@ void main() {
       expect(gruppenwahlText(aus), 'Nicht erinnern');
     });
   });
+
+  group('Abrechnungen und Zähler', () {
+    test('jede Art folgt der Wahl ihrer Gruppe', () {
+      final tag = DateTime.utc(2026, 12, 28);
+      final eintraege = [
+        Termineintrag.abrechnungsjahrEndet(zaehler: 'Strom', ende: tag, zaehlerId: 1),
+        Termineintrag.jahresrechnungErwartet(
+          zaehler: 'Gas',
+          erwartetBis: tag,
+          ende: DateTime.utc(2026, 11, 16),
+          zaehlerId: 2,
+        ),
+        Termineintrag.abrechnungszugang(
+          bezeichnung: 'Nebenkostenabrechnung 2025 muss zugehen bis',
+          frist: tag,
+          kennung: '1/beides',
+          wohnungId: 1,
+        ),
+        Termineintrag.beschlussPruefen(
+          bezeichnung: 'Beschluss prüfen',
+          klageBis: tag,
+          beschlussAm: DateTime.utc(2026, 11, 28),
+          abrechnungId: 4,
+        ),
+      ];
+      List<Terminart?> erinnert(Termingruppe stumm) => [
+            for (final e in planeErinnerungen(
+              termine: liste(eintraege).termine,
+              jetzt: jetzt,
+              vorlaufTage: 0,
+              stunde: 9,
+              jeGruppe: {stumm: const Gruppenwahl.nichtErinnern()},
+            ))
+              for (final p in e.posten) p.termin.eintrag.art,
+          ];
+      expect(erinnert(Termingruppe.eigene), hasLength(4));
+      for (final e in eintraege) {
+        expect(erinnert(e.gruppe!), isNot(contains(e.art)), reason: e.art!.name);
+      }
+    });
+
+    test('an einen überfälligen Zugang erinnert die App nicht', () {
+      final zugang = Termineintrag.abrechnungszugang(
+        bezeichnung: 'Nebenkostenabrechnung 2024 muss zugehen bis',
+        frist: DateTime.utc(2025, 12, 31),
+        kennung: '1/beides',
+        wohnungId: 1,
+      );
+      expect(liste([zugang]).termine, hasLength(1));
+      expect(plan([zugang]), isEmpty);
+    });
+  });
 }

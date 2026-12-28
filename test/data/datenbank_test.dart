@@ -8,6 +8,8 @@ import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:finanzplanung/domain/parameter/parameterlieferung.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'rueckweg_stand.dart' show loescheWohngeldpruefung, rohzugriff;
+
 void main() {
   // Die Tests zur Migration öffnen bewusst eine zweite Datenbank auf einer eigenen Datei.
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -99,8 +101,10 @@ void main() {
       'ein gesetzter Wert bleibt', () async {
     final ordner = Directory.systemTemp.createTempSync('finanzplanung_test');
     addTearDown(() => ordner.deleteSync(recursive: true));
-    final datei = File('test/fixtures/schema/finanzplanung-v22.sqlite')
+    final datei = File('test/fixtures/schema/finanzplanung-v23.sqlite')
         .copySync('${ordner.path}/finanzplanung.sqlite');
+    // Die Vorlage kennt die Einstellung schon; hier soll sie noch fehlen.
+    expect(await rohzugriff(datei, loescheWohngeldpruefung), 1);
     var kannteSie = true;
 
     Future<String> oeffneUndLies({String? setze}) async {
@@ -125,8 +129,8 @@ void main() {
     expect(kannteSie, isFalse);
     expect(await oeffneUndLies(), '2027');
     expect(kannteSie, isTrue);
-    expect(AppDatenbank.schema, 22);
-    expect(AppDatenbank.standImKopf(datei.path), 22);
+    expect(AppDatenbank.schema, 23);
+    expect(AppDatenbank.standImKopf(datei.path), 23);
     expect([for (final e in ordner.listSync()) e.uri.pathSegments.last], ['finanzplanung.sqlite']);
   });
 

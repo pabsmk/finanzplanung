@@ -302,7 +302,7 @@ class BelegDialog extends ConsumerStatefulWidget {
     required this.namen,
     this.zweiErklaerungen = false,
     this.mitPerson2 = true,
-    this.laufendeAbrechnung = false,
+    this.abrechnungVorhanden = false,
   }) : assert(bisher == null || vorlage == null);
 
   /// Der gespeicherte Beleg; `null` legt einen neuen an.
@@ -330,9 +330,9 @@ class BelegDialog extends ConsumerStatefulWidget {
   /// immer.
   final bool mitPerson2;
 
-  /// [bisher] ist aus der laufenden Nebenkostenabrechnung festgehalten und
-  /// ließe sich dort nach dem Löschen zurückholen.
-  final bool laufendeAbrechnung;
+  /// [bisher] ist aus einer Nebenkostenabrechnung festgehalten, die es noch gibt,
+  /// und ließe sich dort nach dem Löschen zurückholen.
+  final bool abrechnungVorhanden;
 
   @override
   ConsumerState<BelegDialog> createState() => _BelegDialogState();
@@ -474,7 +474,7 @@ class _BelegDialogState extends ConsumerState<BelegDialog> {
             'wird gelöscht.',
         if (_festgehalten)
           'Der Betrag der Nebenkostenabrechnung zählt danach in keinem Steuerjahr.',
-        if (_festgehalten && widget.laufendeAbrechnung)
+        if (_festgehalten && widget.abrechnungVorhanden)
           'Zurückholen kannst du ihn in „Zähler & Nebenkosten“ mit „Festhalten lösen“.',
         ...switch (widget.quelle) {
           Buchungsquelle() => const ['Die Buchung bleibt.'],

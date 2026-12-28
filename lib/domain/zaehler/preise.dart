@@ -22,13 +22,26 @@ enum Preisart {
 
 /// Ein Bestandteil eines Preises, z. B. „Arbeitspreis 0,32 € je kWh“.
 class Preisbestandteil {
-  const Preisbestandteil({required this.bezeichnung, required this.art, required this.betrag});
+  const Preisbestandteil({
+    required this.bezeichnung,
+    required this.art,
+    required this.betrag,
+    this.zaehlwerk,
+    this.ohneAbzugszaehler,
+  });
 
   final String bezeichnung;
   final Preisart art;
 
   /// Euro je Abrechnungseinheit, je Monat oder je Jahr.
   final double betrag;
+
+  /// Zählwerk, für das der Preis gilt. Wird nur weitergereicht, damit das
+  /// Speichern eines Preisstands die Angabe nicht verliert.
+  final int? zaehlwerk;
+
+  /// Ob Abzugszähler die Menge mindern. Wird nur weitergereicht wie [zaehlwerk].
+  final bool? ohneAbzugszaehler;
 }
 
 /// Was ab einem Tag für einen Zähler gilt: Preise, Abschlag, Anbieter und Tarif.
@@ -37,10 +50,12 @@ class Preisstand {
     required this.gueltigAb,
     this.bestandteile = const [],
     this.abschlagMonat = 0,
+    this.abschlaegeJahr,
     this.faktor = 1,
     this.anbieter = '',
     this.tarif = '',
     this.preisgarantieBis,
+    this.mitgeteiltAm,
     this.notiz = '',
   });
 
@@ -69,7 +84,13 @@ class Preisstand {
 
   final DateTime gueltigAb;
   final List<Preisbestandteil> bestandteile;
+
+  /// Betrag je Abschlag; bei zwölf Abschlägen im Jahr der Betrag je Monat.
   final double abschlagMonat;
+
+  /// Zahl der Abschläge im Jahr: `null` heißt zwölf, 0 ausdrücklich ohne
+  /// Abschlag.
+  final int? abschlaegeJahr;
 
   /// Abrechnungseinheiten je Einheit des Zählers; beim Gas die kWh je m³
   /// (Zustandszahl mal Brennwert), sonst 1.
@@ -77,6 +98,10 @@ class Preisstand {
   final String anbieter;
   final String tarif;
   final DateTime? preisgarantieBis;
+
+  /// Tag, an dem der Anbieter den Preis mitgeteilt hat. Wird nur
+  /// weitergereicht, damit das Speichern die Angabe nicht verliert.
+  final DateTime? mitgeteiltAm;
   final String notiz;
 
   double _summe(Preisart art) =>
@@ -93,6 +118,18 @@ class Preisstand {
 
   /// Zahl der verbrauchsabhängigen Bestandteile.
   int get anzahlJeEinheit => bestandteile.where((b) => b.art == Preisart.jeEinheit).length;
+
+  /// Ausdrücklich ohne Abschlag. Ein Abschlag von 0 € ohne diese Angabe ist
+  /// dagegen ein Abschlag wie jeder andere.
+  bool get ohneAbschlag => abschlaegeJahr == 0;
+
+  /// Abschläge für [monate] Monate; zwölf im Jahr rechnen ohne Umweg.
+  double abschlaegeFuer(int monate) {
+    final anzahl = abschlaegeJahr;
+    if (anzahl == null || anzahl == 12) return abschlagMonat * monate;
+    if (anzahl == 0) return 0;
+    return abschlagMonat * monate * anzahl / 12;
+  }
 }
 
 /// Ein Stück eines Zeitraums, in dem derselbe Preisstand gilt; [bis] zählt
@@ -180,8 +217,9 @@ class Preisverlauf {
     return kosten;
   }
 
-  /// Summe der monatlichen Abschläge von [von] bis vor [bis]: einer je Monat,
-  /// jeweils der am Monatstag von [von] gültige.
+  /// Summe der Abschläge von [von] bis vor [bis]: Je Monat zählt der am
+  /// Monatstag von [von] gültige Preisstand. Sind es weniger als zwölf
+  /// Abschläge im Jahr, verteilen sie sich gleichmäßig auf die Monate.
   double abschlaege(DateTime von, DateTime bis) {
     // Gleiche Abschläge werden gezählt und einmal multipliziert – zwölf
     // gleiche ergeben so genau das Zwölffache.
@@ -191,8 +229,15 @@ class Preisverlauf {
       if (stand != null) anzahl[stand] = (anzahl[stand] ?? 0) + 1;
     }
     var summe = 0.0;
-    anzahl.forEach((stand, n) => summe += stand.abschlagMonat * n);
+    anzahl.forEach((stand, n) => summe += stand.abschlaegeFuer(n));
     return summe;
+  }
+
+  /// Ob von [von] bis vor [bis] nur Preisstände ohne Abschlag gelten; ohne
+  /// Preisstand `false`.
+  bool ohneAbschlag(DateTime von, DateTime bis) {
+    final geltende = abschnitte(von, bis);
+    return geltende.isNotEmpty && geltende.every((a) => a.stand.ohneAbschlag);
   }
 
   /// Derselbe Verlauf, aber mit eigenen Preisen je Einheit: Bei einem Vorrat
@@ -218,6 +263,8 @@ class Preisverlauf {
           return Preisstand(
             gueltigAb: tag,
             abschlagMonat: fest?.abschlagMonat ?? 0,
+            abschlaegeJahr: fest?.abschlaegeJahr,
+            mitgeteiltAm: fest?.mitgeteiltAm,
             anbieter: fest?.anbieter ?? '',
             tarif: fest?.tarif ?? '',
             bestandteile: [

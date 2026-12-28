@@ -3,12 +3,14 @@ import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/data/jahresabschluss_repository.dart';
+import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/data/termine_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
 import 'steuererwartung_daten.dart';
 
 void main() {
@@ -475,8 +477,11 @@ void main() {
       final zaehler = ZaehlerRepository(db);
       await pruefe(
         art: Terminart.zaehlerablesung,
-        anlegen: (name) =>
-            zaehler.speichereZaehler(ZaehlerCompanion.insert(name: name, medium: 'Strom')),
+        anlegen: (name) async => zaehler.speichereZaehler(ZaehlerCompanion.insert(
+          name: name,
+          medium: 'Strom',
+          objektId: Value(await ersteWohnung(db)),
+        )),
         loeschen: zaehler.loescheZaehler,
       );
     });
@@ -791,5 +796,230 @@ void main() {
     expect(await jahre.beobachteErledigt().first, isEmpty);
     final e = (await alle()).single;
     expect((e.id, e.notiz), (id, 'erledigt'));
+  });
+
+  group('die Prüfung einer Abrechnung', () {
+    final am = DateTime.utc(2026, 12, 3);
+
+    Future<void> lege(
+      int id, {
+      Terminart art = Terminart.einwendungsfrist,
+      DateTime? erhalten,
+      DateTime? beschluss,
+    }) async =>
+        db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+              id: Value(id),
+              abrechnungNr: Value(id),
+              wohnform: Value(
+                art == Terminart.einwendungsfrist ? 'Miete' : 'Eigentumswohnung',
+              ),
+              objektId: Value(await ersteWohnung(db)),
+              erhaltenAm: Value(erhalten),
+              beschlussAm: Value(beschluss),
+            ));
+
+    /// Ein früherer Haken ohne Prüfstand; heute schließt nur noch die Prüfung ihn ab.
+    Future<int> alterHaken(Terminschluessel s) =>
+        db.into(db.erledigteTermine).insert(ErledigteTermineCompanion.insert(
+              art: s.art.name,
+              kennung: Value(s.kennung),
+              anlass: Value(s.anlass),
+              erledigtAm: am,
+              bezeichnung: 'Einwendungsfrist Nebenkostenabrechnung',
+              bereich: 'Nebenkosten',
+            ));
+
+    Future<NebenkosteneckdatenZeile> eckdaten(int id) =>
+        (db.select(db.nebenkosteneckdaten)..where((e) => e.id.equals(id))).getSingle();
+
+    Future<(DateTime?, String?)> pruefstand(int id) async {
+      final e = await eckdaten(id);
+      return (e.erledigtAm, e.erledigtNotiz);
+    }
+
+    Future<void> schliesse(int id, {String notiz = ''}) => repo.pruefungAbschliessen(
+          eckdatenId: id,
+          am: am,
+          notiz: notiz,
+          bezeichnung: 'Prüfung der Abrechnung',
+        );
+
+    for (final (art, tag) in [
+      (Terminart.einwendungsfrist, '2027-10-15'),
+      (Terminart.beschlussPruefen, '2026-05-20'),
+    ]) {
+      for (final id in [1, 4]) {
+        final kennung = art == Terminart.einwendungsfrist && id == 1 ? '' : '$id';
+
+        Future<void> anlegen() => lege(
+              id,
+              art: art,
+              erhalten: DateTime.utc(2026, 10, 15),
+              beschluss: DateTime.utc(2026, 5, 20),
+            );
+
+        group('${art.name}, Abrechnung $id:', () {
+          setUp(anlegen);
+
+          test('abschließen und öffnen ziehen den Haken mit', () async {
+            await schliesse(id, notiz: ' in Ordnung ');
+            expect(await pruefstand(id), (am, 'in Ordnung'));
+            final h = (await alle()).single;
+            expect(
+              (h.art, h.kennung, h.erledigtAm, h.notiz, h.bezeichnung, h.bereich),
+              (art.name, kennung, am, 'in Ordnung', 'Prüfung der Abrechnung', 'Nebenkosten'),
+            );
+            expect(h.anlass, tag);
+
+            await repo.pruefungOeffnen(id);
+            expect(await pruefstand(id), (null, null));
+            expect(await alle(), isEmpty);
+          });
+
+          test('ändern im Verlauf ändert auch den Prüfstand', () async {
+            await schliesse(id);
+            final haken = (await alle()).single.id;
+            final tag = DateTime.utc(2026, 12, 1);
+            await repo.aendern(haken, erledigtAm: tag, notiz: 'nachgerechnet');
+            expect(await pruefstand(id), (tag, 'nachgerechnet'));
+            await repo.aendern(haken, erledigtAm: tag, notiz: ' ');
+            expect(await pruefstand(id), (tag, null));
+          });
+
+          test('zurücknehmen öffnet die Prüfung, auch über den Schlüssel', () async {
+            await schliesse(id);
+            await repo.zuruecknehmen((await alle()).single.id);
+            expect(await pruefstand(id), (null, null));
+            await schliesse(id);
+            await repo.zuruecknehmenSchluessel(schluesselDerPruefung(await eckdaten(id))!);
+            expect(await pruefstand(id), (null, null));
+            expect(await alle(), isEmpty);
+          });
+
+          test('ein Haken an einem anderen Tag lässt sie unberührt', () async {
+            await schliesse(id);
+            final fremder =
+                await alterHaken(schluessel(art, kennung: kennung, anlass: '2025-01-31'));
+            await repo.aendern(fremder, erledigtAm: am, notiz: 'anderer');
+            await repo.zuruecknehmen(fremder);
+            expect(await pruefstand(id), (am, null));
+            expect(await alle(), hasLength(1));
+          });
+
+          test('ein Haken ohne Prüfstand bleibt ein Haken', () async {
+            final h = await alterHaken(schluesselDerPruefung(await eckdaten(id))!);
+            await repo.aendern(h, erledigtAm: am, notiz: 'nur hier');
+            expect(await pruefstand(id), (null, null));
+          });
+
+          test('nach dem Löschen der Abrechnung gibt es nur noch den Haken', () async {
+            await schliesse(id);
+            await db.delete(db.nebenkosteneckdaten).go();
+            final h = (await alle()).single.id;
+            await repo.aendern(h, erledigtAm: am, notiz: 'später');
+            expect((await alle()).single.notiz, 'später');
+            await repo.zuruecknehmen(h);
+            expect(await alle(), isEmpty);
+          });
+
+          test('nicht lesbar: nur ohne Prüfstand ändert sich etwas', () async {
+            await schliesse(id);
+            final h = (await alle()).single.id;
+            await db.customStatement("UPDATE nebenkosteneckdaten SET von = 'gestern'");
+            final vorher = await roh();
+            await expectLater(
+              repo.aendern(h, erledigtAm: DateTime.utc(2026, 12, 1), notiz: 'neu'),
+              throwsA(anything),
+            );
+            await expectLater(repo.zuruecknehmen(h), throwsA(anything));
+            expect(await roh(), vorher);
+
+            await db.customStatement('UPDATE nebenkosteneckdaten SET erledigt_am = NULL');
+            await repo.aendern(h, erledigtAm: am, notiz: 'neu');
+            expect((await alle()).single.notiz, 'neu');
+            await repo.zuruecknehmen(h);
+            expect(await alle(), isEmpty);
+          });
+        });
+      }
+    }
+
+    for (final art in [Terminart.einwendungsfrist, Terminart.beschlussPruefen]) {
+      test('${art.name}: abhaken wirft und schreibt nichts', () async {
+        await lege(
+          4,
+          art: art,
+          erhalten: DateTime.utc(2026, 10, 15),
+          beschluss: DateTime.utc(2026, 5, 20),
+        );
+        final s = schluesselDerPruefung(await eckdaten(4))!;
+        expect(s.art, art);
+        await expectLater(
+          hake(s),
+          throwsA(isA<ArgumentError>().having(
+            (e) => e.toString(),
+            'Text',
+            contains('Die Prüfung schließt man an der Abrechnung ab'),
+          )),
+        );
+        expect(await roh(), isEmpty);
+        expect(await pruefstand(4), (null, null));
+      });
+    }
+
+    test('der Zugang ist ein gewöhnlicher Haken und lässt die Abrechnung in Ruhe', () async {
+      await lege(4);
+      final s = schluessel(Terminart.abrechnungszugang, kennung: '1/beides', anlass: '2027-12-31');
+      final h = await hake(s, bezeichnung: 'Nebenkostenabrechnung 2026 muss zugehen bis');
+      expect(await pruefstand(4), (null, null));
+      await repo.zuruecknehmen(h);
+      expect(await alle(), isEmpty);
+    });
+
+    test('„01“ und „1“ gehören nicht zur ersten Abrechnung', () async {
+      await lege(1, erhalten: DateTime.utc(2026, 10, 15));
+      await schliesse(1);
+      for (final kennung in ['01', '1']) {
+        final h = await alterHaken(schluessel(
+          Terminart.einwendungsfrist,
+          kennung: kennung,
+          anlass: '2027-10-15',
+        ));
+        await repo.aendern(h, erledigtAm: DateTime.utc(2026, 1, 1), notiz: 'fremd');
+        await repo.zuruecknehmen(h);
+      }
+      expect(await pruefstand(1), (am, null));
+    });
+
+    test('auch eine längst abgelaufene Frist lässt sich abhaken', () async {
+      await lege(4, erhalten: DateTime.utc(2020, 10, 15));
+      await schliesse(4);
+      final h = (await alle()).single;
+      expect((h.anlass, h.bezeichnung, h.bereich),
+          ('2021-10-15', 'Prüfung der Abrechnung', 'Nebenkosten'));
+    });
+
+    test('ohne Frist entsteht nur der Prüfstand, mit den Tagen der Einsicht', () async {
+      await lege(4);
+      await repo.pruefungAbschliessen(
+        eckdatenId: 4,
+        am: am,
+        bezeichnung: 'Prüfung der Abrechnung',
+        einsicht: (verlangtAm: DateTime.utc(2026, 11, 1), genommenAm: DateTime.utc(2026, 11, 12)),
+      );
+      expect(await alle(), isEmpty);
+      final e = await eckdaten(4);
+      expect((e.erledigtAm, e.einsichtVerlangtAm, e.einsichtGenommenAm),
+          (am, DateTime.utc(2026, 11, 1), DateTime.utc(2026, 11, 12)));
+      // Ohne genannte Einsicht bleiben ihre Tage.
+      await schliesse(4);
+      expect((await eckdaten(4)).einsichtGenommenAm, DateTime.utc(2026, 11, 12));
+    });
+
+    test('eine Abrechnung, die es nicht gibt', () async {
+      await expectLater(schliesse(9), throwsA(isA<AbrechnungFehlt>()));
+      await expectLater(repo.pruefungOeffnen(9), throwsA(isA<AbrechnungFehlt>()));
+      expect(await alle(), isEmpty);
+    });
   });
 }

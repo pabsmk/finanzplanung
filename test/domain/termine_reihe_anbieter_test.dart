@@ -377,8 +377,7 @@ void main() {
   });
 
   group('Haken an einem Termin der Finanzmappe', () {
-    test('die abgehakte Einwendungsfrist fehlt in Erinnerungen und Liste, nicht in der '
-        'Rohliste', () async {
+    test('die abgehakte Einwendungsfrist fehlt in Rohliste, Erinnerungen und Liste', () async {
       await ladeMappe(db);
       anbieter();
       const name = 'Einwendungsfrist Nebenkostenabrechnung';
@@ -388,22 +387,22 @@ void main() {
       expect(frist.eintrag.schluessel,
           (art: Terminart.einwendungsfrist, kennung: '', anlass: anlassText(frist.datum)));
 
-      await erledigte.abhaken(
-        schluessel: frist.eintrag.schluessel!,
-        erledigtAm: stichtag,
+      await erledigte.pruefungAbschliessen(
+        eckdatenId: frist.eintrag.abrechnungId!,
+        am: stichtag,
         bezeichnung: name,
-        bereich: 'Nebenkosten',
       );
       anbieter();
 
-      expect(namen(await gerechnet(rohtermineProvider)), contains(name));
+      // Mit der Prüfung ist der Termin schon in der Rohliste nicht mehr da.
+      expect(namen(await gerechnet(rohtermineProvider)), isNot(contains(name)));
       expect(namen(await gerechnet(erinnerungstermineProvider)), isNot(contains(name)));
       final nachher = await gerechnet(terminlisteProvider);
       expect(namen(nachher), isNot(contains(name)));
       expect(nachher.termine, hasLength(vorher.termine.length - 1));
       // Die Frist liegt in fernerer Zukunft und war nicht dringend.
       expect(frist.tage, greaterThan(dringendBisTage));
-      expect((vorher.dringend, nachher.dringend), (6, 6));
+      expect((vorher.dringend, nachher.dringend), (8, 8));
     });
 
     test('eine dringende Kündigungsfrist, als geprüft abgehakt, zählt nicht mehr', () async {
@@ -425,7 +424,7 @@ void main() {
       final nachher = await gerechnet(terminlisteProvider);
       expect([for (final t in nachher.termine) t.eintrag.bezeichnung], isNot(contains(name)));
       expect(nachher.termine, hasLength(vorher.termine.length - 1));
-      expect((vorher.dringend, nachher.dringend), (6, 5));
+      expect((vorher.dringend, nachher.dringend), (8, 7));
     });
 
     test('jeder Termin trägt die Nummer seiner Quelle und den Tag seines Anlasses', () async {

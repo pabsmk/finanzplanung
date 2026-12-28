@@ -385,7 +385,7 @@ void main() {
       final id = await beleg(herkunft: belegherkunftBuchung, buchung: b);
       u.starte(dazu: [
         nebenkostenRepositoryProvider.overrideWithValue(GehaltenesNebenkostenRepository(
-            u.db, 'eckdaten', Future.error(StateError('Nebenkosten')))),
+            u.db, 'abrechnungen', Future.error(StateError('Nebenkosten')))),
       ]);
       expect(await u.fehler(automatischeBelegeProvider), isA<StateError>());
       expect(nummern((await u.wert(belegquellenProvider)).belegZuBuchung), {b: id});
@@ -452,7 +452,8 @@ void main() {
       await u.abrechnung(haushaltsnah: 300, zugang: tag(2026, 11, 14));
       expect(await automatische(), hasLength(1));
       await NebenkostenRepository(u.db).halteParagraf35aFest(
-        betraege: (await u.wert(paragraf35aStandProvider)).betraege,
+        eckdatenId: 1,
+        betraege: (await u.wert(paragraf35aStandProvider(1))).betraege,
         steuerjahr: 2026,
         am: tag(2026, 12, 3),
       );
@@ -481,7 +482,7 @@ void main() {
       expect(await u.fehler(automatischeBelegeProvider), isA<StateError>());
       expect(u.container.read(automatischeBelegeProvider).hasValue, isFalse);
       // Die Abrechnung selbst hängt nicht daran.
-      expect((await u.wert(nebenkostenProvider)).positionen, hasLength(1));
+      expect((await u.wert(nebenkostenuebersichtProvider)).lesbare.single.positionen, hasLength(1));
     });
   });
 

@@ -27,6 +27,9 @@ const _erklaerungenFehlen = 'Eingetragene Abgaben, Fristen und Bescheide deiner 
     'jemand Kinder hat oder hatte, fehlen dann. Prüfe danach im Modul Steuer, ob die Angabe zu '
     'gemeinsamer oder eigener Erklärung noch stimmt.';
 
+const _wohnungenFehlen = 'Weitere Wohnungen und Abrechnungen, Beträge laut Abrechnung, der '
+    'Stand deiner Prüfung und abgeschlossene Zähler sind nicht mehr da.';
+
 const _vorErklaerungen = 'Die Sicherung stammt aus einer Version vor 1.9.0. Nach dem '
     'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_erklaerungenFehlen Ein '
     'Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als abgegeben.';
@@ -484,7 +487,7 @@ void main() {
 
     test('das Info-Band nennt bei Sicherungen ohne Konten das Konto aus der Umstellung, bei '
         'Sicherungen vor den erledigten Terminen die Termine und bei Sicherungen vor den '
-        'Steuererklärungen Abgaben und Bescheide', () {
+        'Steuererklärungen Abgaben und Bescheide, immer mit den Wohnungen', () {
       const ohneKonten = 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine '
           'Konten. Nach dem Wiederherstellen stellt die App sie auf den heutigen Stand um: '
           'Alle Buchungen und Zahlungen stehen dann bei einem einzigen Konto „Girokonto“. '
@@ -498,20 +501,25 @@ void main() {
           'sind nicht mehr da, und die Erinnerungen gelten wieder für alle Gruppen gleich.';
       const vorTerminen = 'Die Sicherung stammt aus einer Version vor 1.8.0. Nach dem '
           'Wiederherstellen stellt die App sie auf den heutigen Stand um. $termineFehlen';
+      const vorWohnungen = 'Die Sicherung stammt aus einer Version vor 1.10.0. Nach dem '
+          'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_wohnungenFehlen';
       expect(umstellungsband(0), isNull);
       expect(umstellungsband(-1), isNull);
-      expect(umstellungsband(1), '$ohneKonten $termineFehlen $_erklaerungenFehlen');
-      expect(umstellungsband(14), '$ohneKonten $termineFehlen $_erklaerungenFehlen');
-      expect(umstellungsband(19), '$ohneKonten $termineFehlen $_erklaerungenFehlen');
-      expect(umstellungsband(20), '$vorTerminen $_erklaerungenFehlen');
-      expect(umstellungsband(21), _vorErklaerungen);
-      expect(umstellungsband(22), isNull);
+      const aeltester = '$ohneKonten $termineFehlen $_erklaerungenFehlen $_wohnungenFehlen';
+      expect(umstellungsband(1), aeltester);
+      expect(umstellungsband(14), aeltester);
+      expect(umstellungsband(19), aeltester);
+      expect(umstellungsband(20), '$vorTerminen $_erklaerungenFehlen $_wohnungenFehlen');
+      expect(umstellungsband(21), '$_vorErklaerungen $_wohnungenFehlen');
+      expect(umstellungsband(22), vorWohnungen);
+      expect(umstellungsband(23), isNull);
       expect(umstellungsband(20, schema: 21), vorTerminen);
       expect(umstellungsband(21, schema: 21), isNull);
       expect(umstellungsband(19, schema: 21), '$ohneKonten $termineFehlen');
       expect(umstellungsband(21, schema: 22), _vorErklaerungen);
       expect(umstellungsband(20, schema: 22), '$vorTerminen $_erklaerungenFehlen');
-      expect(umstellungsband(22, schema: 23), allgemein);
+      expect(umstellungsband(22, schema: 23), vorWohnungen);
+      expect(umstellungsband(23, schema: 24), allgemein);
       expect(umstellungsband(19, schema: 20), ohneKonten);
       expect(umstellungsband(19, schema: 19), isNull);
     });
@@ -588,7 +596,7 @@ void main() {
 
       await _tippe(tester, _wiederherstellen().at(2));
       expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung, StatusTyp.info]);
-      expect(find.text(_vorErklaerungen), findsOneWidget);
+      expect(find.text('$_vorErklaerungen $_wohnungenFehlen'), findsOneWidget);
       expect(_baender(tester).last.text, contains('Vorauszahlungen'));
       expect(find.textContaining('Haken an Terminen'), findsNothing);
       await _tippe(tester, find.text('Abbrechen'));
@@ -627,6 +635,7 @@ void main() {
       expect(_baender(tester).map((b) => b.typ), [StatusTyp.warnung]);
       expect(find.textContaining('Haken an Terminen'), findsNothing);
       expect(find.textContaining('Vorauszahlungen'), findsNothing);
+      expect(find.textContaining('Weitere Wohnungen'), findsNothing);
       await _tippe(tester, find.text('Abbrechen'));
       await beendeApp(tester);
     });

@@ -52,7 +52,9 @@ class Datentabelle extends StatefulWidget {
     this.rollend = true,
     this.ersteSichtbareZeile = 0,
     this.hervorgehoben,
-  });
+    this.hoeheVon,
+    this.kopflinie = false,
+  }) : assert(hoeheVon == null || !rollend, 'Eine rollende Tabelle hat gleich hohe Zeilen');
 
   final List<Tabellenspalte> spalten;
 
@@ -94,6 +96,14 @@ class Datentabelle extends StatefulWidget {
 
   /// Zeilen mit abgesetztem Hintergrund, z. B. Summen (Figma: Art „Summe“).
   final bool Function(int zeile)? hervorgehoben;
+
+  /// Höhe einer einzelnen Zeile statt [zeilenhoehe], für Zeilen, in denen mehr
+  /// steht als in den übrigen (nur ohne [rollend]).
+  final double Function(int zeile)? hoeheVon;
+
+  /// Eine Linie unter der Kopfzeile – nötig, wenn die erste Zeile
+  /// [hervorgehoben] ist und sonst mit ihr verschwömme.
+  final bool kopflinie;
 
   @override
   State<Datentabelle> createState() => _DatentabelleState();
@@ -150,7 +160,7 @@ class _DatentabelleState extends State<Datentabelle> {
 
   Widget _zeile(BuildContext context, int i) {
     final inhalt = Container(
-      height: widget.zeilenhoehe,
+      height: widget.hoeheVon?.call(i) ?? widget.zeilenhoehe,
       decoration: BoxDecoration(
         color: widget.hervorgehoben?.call(i) ?? false ? AppFarben.flaecheAbgesetzt : null,
         border: i == widget.zeilen - 1 && widget.fussText == null
@@ -221,7 +231,12 @@ class _DatentabelleState extends State<Datentabelle> {
               if (!kopfFest) ?widget.kopf,
               Container(
                 height: widget.kopfhoehe,
-                color: AppFarben.flaecheAbgesetzt,
+                decoration: BoxDecoration(
+                  color: AppFarben.flaecheAbgesetzt,
+                  border: widget.kopflinie && widget.zeilen > 0
+                      ? const Border(bottom: BorderSide(color: AppFarben.rahmenStandard))
+                      : null,
+                ),
                 child: _raster([
                   for (final s in widget.spalten)
                     if (s.untertitel == null)

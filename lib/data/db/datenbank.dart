@@ -70,6 +70,12 @@ class Ausgaben extends Table {
 
   /// Konto, auf das die Ausgabe spart; `NULL` heißt „kein Zielkonto“.
   IntColumn get zielkontoId => integer().nullable()();
+
+  // Die Spalte ab hier kam mit Stand 23 dazu; in alten Zeilen steht sie leer.
+
+  /// Wohnung in [Objekte], ohne `references`; `NULL` heißt „keiner
+  /// zugeordnet“. Nur Anzeige.
+  IntColumn get objektId => integer().nullable()();
 }
 
 /// tblVertraege – Verträge mit Laufzeit und Kündigungsfrist.
@@ -123,6 +129,12 @@ class Vertraege extends Table {
 
   /// Konto, auf das der Vertrag einzahlt; `NULL` heißt „kein Zielkonto“.
   IntColumn get zielkontoId => integer().nullable()();
+
+  // Die Spalte ab hier kam mit Stand 23 dazu; in alten Zeilen steht sie leer.
+
+  /// Wohnung in [Objekte], ohne `references`; `NULL` heißt „keiner
+  /// zugeordnet“. Nur Anzeige.
+  IntColumn get objektId => integer().nullable()();
 }
 
 /// Betragsverlauf einer Einnahme: der Betrag je Zahlung ab einem Monatsersten.
@@ -296,6 +308,21 @@ class Abrechnungen extends Table {
   /// floss – die Art darf von [betrag] abweichen; `NULL` heißt „wie geplant“.
   /// Zählt nur zusammen mit [bezahltAm].
   RealColumn get istBetrag => real().nullable()();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// „nebenkosten“, „zaehler“ oder „steuer“; `NULL` heißt „von Hand
+  /// angelegt“.
+  TextColumn get herkunft => text().nullable()();
+
+  /// Woraus der Posten entstand, je Herkunft; `NULL` heißt „keine“.
+  TextColumn get herkunftKennung => text().nullable()();
+
+  /// Zuletzt übernommener Betrag und Tag – daran ist eine eigene Änderung zu
+  /// erkennen; `NULL` heißt „nichts übernommen“.
+  RealColumn get herkunftBetrag => real().nullable()();
+  TextColumn get herkunftFaelligAm => text().map(const DatumConverter()).nullable()();
 }
 
 /// Monatsbudget je Ausgabenkategorie (Blatt Budget, Spalte „Budget“).
@@ -418,6 +445,79 @@ class Zaehler extends Table {
 
   /// Vorrat: Bestand, unter dem nachbestellt werden soll.
   RealColumn get meldebestand => real().nullable()();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu, ohne Vorgabe und ohne
+  // `references`. In alten Zeilen stehen sie leer – bis auf [objektId], die
+  // die Umstellung füllt. Eine neue Spalte gehört auch in
+  // [AppDatenbank.zaehlerspaltenAusStand23] oder eine Liste wie diese.
+
+  /// Wohnung in [Objekte]. `NULL` ist ein Fehler, den „Daten prüfen“ meldet.
+  IntColumn get objektId => integer().nullable()();
+
+  /// Letzter Tag des Zählers; `NULL` heißt „läuft“.
+  TextColumn get abgeschlossenAm => text().map(const DatumConverter()).nullable()();
+
+  /// Tage zwischen zwei Ablesungen, 0 heißt „nie erinnern“; `NULL` heißt
+  /// „wie in den Einstellungen“.
+  IntColumn get ableseintervallTage => integer().nullable()();
+
+  /// Ob der Anteil des Haushalts am Eigentum gilt. `NULL` heißt hier „nein“,
+  /// der Zähler zählt voll – an der Abrechnung der Nebenkosten heißt es „ja“
+  /// (siehe [Nebenkosteneckdaten.mitQuote]).
+  BoolColumn get mitQuote => boolean().nullable()();
+
+  /// „heizung“; `NULL` heißt „gleichmäßig über das Jahr“.
+  TextColumn get verbrauchsprofil => text().nullable()();
+
+  /// Bei „heizung“: gleichmäßig verbrauchter Teil, 0 bis 1; `NULL` heißt 0.
+  RealColumn get anteilGleichmaessig => real().nullable()();
+
+  /// Verbundener Vertrag oder verbundene Ausgabe; `NULL` heißt „nicht
+  /// verbunden“. Von diesen beiden und [einnahmeId] ist höchstens eines
+  /// gesetzt.
+  IntColumn get vertragId => integer().nullable()();
+  IntColumn get ausgabeId => integer().nullable()();
+
+  /// „grundversorgung“ oder „sondervertrag“; `NULL` heißt „nicht angegeben“.
+  TextColumn get vertragsart => text().nullable()();
+
+  /// Weitere Geräte am selben Anschluss; `NULL` heißt „nein“.
+  BoolColumn get co2WeitereGeraete => boolean().nullable()();
+
+  /// Auch gewerblich genutzt; `NULL` heißt „nein“.
+  BoolColumn get co2Gewerblich => boolean().nullable()();
+
+  /// Verbundene Einnahme, nur bei „einspeisung“; `NULL` heißt „nicht
+  /// verbunden“.
+  IntColumn get einnahmeId => integer().nullable()();
+
+  /// „einspeisung“; `NULL` heißt „Bezug“.
+  TextColumn get richtung => text().nullable()();
+
+  /// 2 oder 3; `NULL` heißt „ein Zählwerk“.
+  IntColumn get anzahlZaehlwerke => integer().nullable()();
+
+  /// Namen der Zählwerke; `NULL` heißt „Tag“, „Nacht“ und „Stufe 3“.
+  TextColumn get zaehlwerkName => text().nullable()();
+  TextColumn get zaehlwerk2Name => text().nullable()();
+  TextColumn get zaehlwerk3Name => text().nullable()();
+
+  /// Stand des zweiten und dritten Zählwerks bei Beginn; `NULL` heißt „nicht
+  /// bekannt“.
+  RealColumn get standBeiBeginn2 => real().nullable()();
+  RealColumn get standBeiBeginn3 => real().nullable()();
+
+  /// Zähler, hinter dem dieser hängt; `NULL` heißt „eigenständig“.
+  IntColumn get hauptzaehlerId => integer().nullable()();
+
+  /// „abzug“; `NULL` heißt „nur zeigen“.
+  TextColumn get unterzaehlerArt => text().nullable()();
+
+  /// Jahr der Eichung; `NULL` heißt „nicht eingetragen“.
+  IntColumn get eichjahr => integer().nullable()();
+
+  /// Letzter Tag der Eichung; `NULL` heißt „nicht eingetragen“.
+  TextColumn get eichungBis => text().map(const DatumConverter()).nullable()();
 }
 
 /// tblZaehlerstaende – die Ablesungen; je Zähler und Tag höchstens eine. Bei
@@ -433,6 +533,20 @@ class Zaehlerstaende extends Table {
   /// Zählerwechsel an diesem Tag: [stand] ist der Endstand des alten, dies
   /// der Anfangsstand des neuen Zählers.
   RealColumn get neuerStand => real().nullable()();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// „selbst“, „versorger“ oder „geschaetzt“; `NULL` heißt „nicht
+  /// angegeben“. Ändert keine Zahl.
+  TextColumn get ablesart => text().nullable()();
+
+  /// Zweites und drittes Zählwerk: Stand und Anfangsstand nach einem
+  /// Wechsel; `NULL` heißt „nicht abgelesen“ und „nicht gewechselt“.
+  RealColumn get stand2 => real().nullable()();
+  RealColumn get neuerStand2 => real().nullable()();
+  RealColumn get stand3 => real().nullable()();
+  RealColumn get neuerStand3 => real().nullable()();
 
   @override
   List<Set<Column>> get uniqueKeys => [
@@ -451,11 +565,24 @@ class Preisstaende extends Table {
   TextColumn get anbieter => text().withDefault(const Constant(''))();
   TextColumn get tarif => text().withDefault(const Constant(''))();
   TextColumn get preisgarantieBis => text().map(const DatumConverter()).nullable()();
+
+  /// Betrag je Abschlag; wie viele es im Jahr sind, sagt [abschlaegeJahr].
   RealColumn get abschlagMonat => real().withDefault(const Constant(0))();
 
   /// Abrechnungseinheiten je Einheit des Zählers (Gas: kWh je m³).
   RealColumn get faktor => real().withDefault(const Constant(1))();
   TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Zahl der Abschläge im Jahr, 0 bis 12; `NULL` heißt 12, 0 „ohne
+  /// Abschlag“.
+  IntColumn get abschlaegeJahr => integer().nullable()();
+
+  /// Tag, an dem der Preis mitgeteilt wurde; `NULL` heißt „nicht
+  /// eingetragen“.
+  TextColumn get mitgeteiltAm => text().map(const DatumConverter()).nullable()();
 
   @override
   List<Set<Column>> get uniqueKeys => [
@@ -479,6 +606,16 @@ class Preisbestandteile extends Table {
 
   /// Euro je Abrechnungseinheit, je Monat oder je Jahr.
   RealColumn get betrag => real()();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Zählwerk 1 bis 3, für das der Preis gilt; `NULL` heißt „ganzer
+  /// Verbrauch“.
+  IntColumn get zaehlwerk => integer().nullable()();
+
+  /// Ob die Menge der Abzugszähler hier nicht zählt; `NULL` heißt „nein“.
+  BoolColumn get ohneAbzugszaehler => boolean().nullable()();
 }
 
 /// Boni und Gutschriften eines Zählers; sie mindern die Kosten des
@@ -503,6 +640,17 @@ class Lieferungen extends Table {
   /// Bezahlter Betrag der ganzen Lieferung.
   RealColumn get betrag => real()();
   TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Datum der Rechnung; `NULL` heißt „nicht eingetragen“.
+  TextColumn get rechnungAm => text().map(const DatumConverter()).nullable()();
+
+  /// CO₂-Menge und CO₂-Kosten laut Rechnung; `NULL` heißt „nicht
+  /// eingetragen“.
+  RealColumn get co2MengeKg => real().nullable()();
+  RealColumn get co2Kosten => real().nullable()();
 }
 
 /// Festgehaltene Jahresabrechnungen der Zähler.
@@ -522,15 +670,43 @@ class Zaehlerabrechnungen extends Table {
   RealColumn get kosten => real().nullable()();
   RealColumn get abschlaege => real().nullable()();
   TextColumn get notiz => text().withDefault(const Constant(''))();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Anteil des Haushalts beim Festhalten; `NULL` heißt 1.
+  RealColumn get quote => real().nullable()();
+
+  /// Datum und Zugang der Rechnung, zahlbar bis; `NULL` heißt „nicht
+  /// eingetragen“.
+  TextColumn get rechnungAm => text().map(const DatumConverter()).nullable()();
+  TextColumn get erhaltenAm => text().map(const DatumConverter()).nullable()();
+  TextColumn get zahlungsziel => text().map(const DatumConverter()).nullable()();
+
+  /// „verrechnet“ oder „ausgezahlt“; `NULL` heißt „nicht gewählt“.
+  TextColumn get guthabenVerwendung => text().nullable()();
+
+  /// CO₂-Menge und CO₂-Kosten laut Rechnung; `NULL` heißt „nicht
+  /// eingetragen“.
+  RealColumn get co2MengeKg => real().nullable()();
+  RealColumn get co2Kosten => real().nullable()();
+
+  /// Zweites und drittes Zählwerk; `NULL` heißt „gibt es nicht“.
+  RealColumn get anfangsstand2 => real().nullable()();
+  RealColumn get endstand2 => real().nullable()();
+  RealColumn get anfangsstand3 => real().nullable()();
+  RealColumn get endstand3 => real().nullable()();
 }
 
-/// Eckdaten der Nebenkostenabrechnung (Blatt Nebenkosten, Abschnitt 1) –
-/// genau eine Zeile mit der id 1.
+/// Die Abrechnungen der Nebenkosten: je Abrechnung eine Zeile mit den
+/// Angaben, die für sie gelten. Ändert sich die Wohnung, bleibt jede
+/// Abrechnung, wie sie ist. Die id vergibt das Repository; eine gelöschte
+/// kommt nicht wieder.
 @DataClassName('NebenkosteneckdatenZeile')
 class Nebenkosteneckdaten extends Table {
   IntColumn get id => integer()();
 
-  /// „Miete“ oder „Eigenheim“.
+  /// „Miete“, „Eigenheim“ oder „Eigentumswohnung“.
   TextColumn get wohnform => text().withDefault(const Constant('Miete'))();
   TextColumn get von => text().map(const DatumConverter()).nullable()();
   TextColumn get bis => text().map(const DatumConverter()).nullable()();
@@ -540,6 +716,8 @@ class Nebenkosteneckdaten extends Table {
   IntColumn get personen => integer().withDefault(const Constant(1))();
   IntColumn get personenHaus => integer().withDefault(const Constant(1))();
   IntColumn get einheiten => integer().withDefault(const Constant(1))();
+
+  /// Gilt, solange [vorauszahlungSumme] leer ist.
   RealColumn get vorauszahlungMonat => real().withDefault(const Constant(0))();
 
   /// Eigener Richtwert in Euro pro m² und Monat.
@@ -548,12 +726,123 @@ class Nebenkosteneckdaten extends Table {
   // Die Spalten ab hier kamen mit Stand 22 dazu; in alten Zeilen stehen sie
   // leer.
 
-  /// Laufende Nummer der Abrechnung; `NULL` heißt 1.
+  /// Nummer, unter der die Steuerbelege nach § 35a stehen; `NULL` heißt 1.
+  /// Nicht dasselbe wie [id].
   IntColumn get abrechnungNr => integer().nullable()();
 
   /// Tag, an dem die Beträge nach § 35a als Steuerbelege festgehalten wurden;
   /// `NULL` heißt „nicht festgehalten“.
   TextColumn get paragraf35aFestgehaltenAm => text().map(const DatumConverter()).nullable()();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu, ohne Vorgabe und ohne
+  // `references`. In alten Zeilen stehen sie leer – bis auf [objektId], die
+  // die Umstellung füllt.
+
+  /// Wohnung in [Objekte]. `NULL` ist ein Fehler, den „Daten prüfen“ meldet.
+  IntColumn get objektId => integer().nullable()();
+
+  /// „betriebskosten“, „heizkosten“, „beides“, „hausgeld“ oder
+  /// „hauskosten“; `NULL` oder etwas, das nicht zur [wohnform] passt: nach
+  /// der Wohnform – Miete „beides“, Eigenheim „hauskosten“,
+  /// Eigentumswohnung „hausgeld“.
+  TextColumn get art => text().nullable()();
+
+  /// Abrechnung, die diese berichtigt; `NULL` heißt „keine Berichtigung“,
+  /// ebenso, wenn es die andere nicht mehr gibt.
+  IntColumn get berichtigtId => integer().nullable()();
+
+  /// Datum der Abrechnung; `NULL` heißt „nicht eingetragen“.
+  TextColumn get abrechnungVom => text().map(const DatumConverter()).nullable()();
+
+  /// Zahlbar bis; `NULL` heißt „keines eingetragen“.
+  TextColumn get zahlungsziel => text().map(const DatumConverter()).nullable()();
+
+  /// Bezahlt oder gutgeschrieben am; `NULL` heißt „noch offen“.
+  TextColumn get beglichenAm => text().map(const DatumConverter()).nullable()();
+
+  /// Hausgeld: Tag des Beschlusses; `NULL` heißt „nicht eingetragen“ – das
+  /// Ergebnis ist dann vorläufig, eine Klagefrist gibt es nicht.
+  TextColumn get beschlussAm => text().map(const DatumConverter()).nullable()();
+
+  /// Hausgeld: Fälligkeit laut Beschluss; `NULL` heißt „nennt keinen Tag“.
+  TextColumn get faelligLautBeschluss => text().map(const DatumConverter()).nullable()();
+
+  /// Vereinbarte oder beschlossene Vorauszahlungen des Zeitraums; `NULL`
+  /// heißt „[vorauszahlungMonat] × Monate“, 0 „nichts vereinbart“.
+  RealColumn get vorauszahlungSumme => real().nullable()();
+
+  /// Laut Abrechnung angerechnet oder gezahlt; `NULL` heißt „wie
+  /// vereinbart“, 0 „nichts“.
+  RealColumn get vorauszahlungAngerechnet => real().nullable()();
+
+  /// Hausgeld: Teil der Vorschüsse für die Rücklage; `NULL` heißt „nicht
+  /// bekannt“.
+  RealColumn get vorauszahlungRuecklage => real().nullable()();
+
+  /// Ergebnis laut Abrechnung: Guthaben +, Nachzahlung −; 0 heißt
+  /// „ausgeglichen“, `NULL` „nicht eingetragen“.
+  RealColumn get ergebnisLautAbrechnung => real().nullable()();
+
+  /// Anteil des Haushalts am Eigentum für diese Abrechnung; `NULL` heißt 1.
+  RealColumn get quote => real().nullable()();
+
+  /// Ob [quote] gilt. `NULL` heißt hier „ja“ – am Zähler heißt es „nein“
+  /// (siehe [Zaehler.mitQuote]).
+  BoolColumn get mitQuote => boolean().nullable()();
+
+  /// Eigene und gesamte Miteigentumsanteile; `NULL` heißt „nicht
+  /// eingetragen“.
+  RealColumn get meaEigen => real().nullable()();
+  RealColumn get meaGesamt => real().nullable()();
+
+  /// Eigene Nutzung innerhalb des Zeitraums, beide Tage eingeschlossen;
+  /// `NULL` heißt „bis an den Rand des Zeitraums“.
+  TextColumn get nutzungVon => text().map(const DatumConverter()).nullable()();
+  TextColumn get nutzungBis => text().map(const DatumConverter()).nullable()();
+
+  /// „monate“; `NULL` heißt „nach Tagen“.
+  TextColumn get zeitanteilArt => text().nullable()();
+
+  /// Selbst getragene Beträge nach § 35a; `NULL` heißt „aus den Positionen
+  /// vorbelegt“, 0 „ausdrücklich nichts“.
+  RealColumn get paragraf35aGetragenHaushaltsnah => real().nullable()();
+  RealColumn get paragraf35aGetragenHandwerker => real().nullable()();
+
+  /// Einwendung erhoben am; `NULL` heißt „keine“.
+  TextColumn get einwendungAm => text().map(const DatumConverter()).nullable()();
+  TextColumn get einwendungNotiz => text().nullable()();
+
+  /// Prüfung abgeschlossen am; `NULL` heißt „noch nicht“.
+  TextColumn get erledigtAm => text().map(const DatumConverter()).nullable()();
+  TextColumn get erledigtNotiz => text().nullable()();
+
+  /// Einsicht in die Belege; `NULL` heißt „nicht eingetragen“.
+  TextColumn get einsichtVerlangtAm => text().map(const DatumConverter()).nullable()();
+  TextColumn get einsichtGenommenAm => text().map(const DatumConverter()).nullable()();
+
+  /// Nach Verbrauch verteilter Teil in Prozent, 0 bis 100; `NULL` heißt
+  /// „nicht eingetragen“.
+  RealColumn get verbrauchsanteilHeizung => real().nullable()();
+  RealColumn get verbrauchsanteilWarmwasser => real().nullable()();
+
+  /// Verbrauch geschätzt; `NULL` heißt „nicht angegeben“.
+  BoolColumn get verbrauchGeschaetzt => boolean().nullable()();
+
+  /// Fälle nach § 12 HeizkostenV; `NULL` heißt „nicht angekreuzt“.
+  BoolColumn get kuerzungNichtNachVerbrauch => boolean().nullable()();
+  BoolColumn get kuerzungNichtFernablesbar => boolean().nullable()();
+  BoolColumn get kuerzungOhneInformation => boolean().nullable()();
+
+  /// CO₂-Menge und CO₂-Kosten des ganzen Hauses; `NULL` heißt „nicht
+  /// eingetragen“.
+  RealColumn get co2MengeKg => real().nullable()();
+  RealColumn get co2Kosten => real().nullable()();
+
+  /// Ob die Abrechnung Anteil, Stufe und Grundlagen nennt; `NULL` heißt
+  /// „nicht angegeben“ und ist etwas anderes als „nein“.
+  BoolColumn get co2AnteilGenannt => boolean().nullable()();
+  BoolColumn get co2StufeGenannt => boolean().nullable()();
+  BoolColumn get co2GrundlagenGenannt => boolean().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -567,9 +856,12 @@ class Nebenkostenpositionen extends Table {
 
   /// Fundstelle in der Betriebskostenverordnung, z. B. „§ 2 Nr. 1“.
   TextColumn get betrkv => text().withDefault(const Constant(''))();
+
+  /// Ob die Position beim Nachrechnen mitzählt.
   BoolColumn get umlagefaehig => boolean().withDefault(const Constant(true))();
 
-  /// Umlageschlüssel: „Wohnfläche“, „Personen“, „Einheiten“ oder „Direkt / Verbrauch“.
+  /// Umlageschlüssel: „Wohnfläche“, „Personen“, „Einheiten“, „Direkt /
+  /// Verbrauch“, „Miteigentumsanteile“ oder „Eigener Schlüssel“.
   TextColumn get schluessel => text()();
   RealColumn get kostenHaus => real().withDefault(const Constant(0))();
   RealColumn get vorjahrAnteil => real().nullable()();
@@ -577,6 +869,41 @@ class Nebenkostenpositionen extends Table {
   /// „–“, „Haushaltsnah“ oder „Handwerker“.
   TextColumn get art35a => text().withDefault(const Constant('–'))();
   RealColumn get anteil35a => real().withDefault(const Constant(0))();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu, ohne Vorgabe und ohne
+  // `references`. In alten Zeilen stehen sie leer – bis auf [eckdatenId],
+  // die die Umstellung füllt.
+
+  /// Abrechnung in [Nebenkosteneckdaten]. `NULL` ist ein Fehler, den „Daten
+  /// prüfen“ meldet.
+  IntColumn get eckdatenId => integer().nullable()();
+
+  /// Kostenart im Katalog, z. B. „nr1“ oder „verwaltung“; `NULL` heißt
+  /// „nicht zugeordnet“.
+  TextColumn get katalog => text().nullable()();
+
+  /// Eigener und gesamter Wert zum Schlüssel „Eigener Schlüssel“; fehlt
+  /// einer, ist der Anteil 0.
+  RealColumn get eigenerWert => real().nullable()();
+  RealColumn get gesamtwert => real().nullable()();
+
+  /// Einheit der beiden Werte; `NULL` heißt „ohne Einheit“.
+  TextColumn get massEinheit => text().nullable()();
+
+  /// Eigener Anteil, wie ihn die Abrechnung nennt; `NULL` heißt „nicht
+  /// eingetragen“.
+  RealColumn get anteilLautAbrechnung => real().nullable()();
+
+  /// „aus_ruecklage“; `NULL` heißt „gewöhnliche Kosten“.
+  TextColumn get teil => text().nullable()();
+
+  /// „anteilig“, „voll“ oder „monatsanteile“; `NULL` heißt „nach dem
+  /// Schlüssel“.
+  TextColumn get zeitanteil => text().nullable()();
+
+  /// Ob die Position zu den Heizkosten gehört; `NULL` heißt „nicht
+  /// gekennzeichnet“.
+  BoolColumn get heizkosten => boolean().nullable()();
 }
 
 /// Das Annuitätendarlehen der Baufinanzierung mit den Annahmen für den
@@ -848,6 +1175,15 @@ class Rentenangaben extends Table {
 
   /// Bereits für die Rente angespart, Wert heute.
   RealColumn get angespart => real().withDefault(const Constant(0))();
+
+  // Die Spalten ab hier kamen mit Stand 23 dazu; in alten Zeilen stehen sie
+  // leer.
+
+  /// Verbundene Einnahmen der drei Renten; `NULL` heißt „nicht verbunden“.
+  /// Mehrere dürfen dieselbe nennen.
+  IntColumn get gesetzlicheEinnahmeId => integer().nullable()();
+  IntColumn get betriebsEinnahmeId => integer().nullable()();
+  IntColumn get privateEinnahmeId => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {person};
@@ -1495,6 +1831,63 @@ class Bewilligungen extends Table {
   TextColumn get notiz => text().withDefault(const Constant(''))();
 }
 
+/// Die Wohnungen und Häuser des Haushalts. Zähler und Abrechnungen der
+/// Nebenkosten gehören zu genau einer Zeile. Die Umstellung legt die erste an
+/// (siehe [AppDatenbank.ersteWohnungAnlegen]).
+@DataClassName('ObjektZeile')
+class Objekte extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// Anzeigename. Ob es ihn schon gibt, prüft der Dialog.
+  TextColumn get name => text()();
+
+  /// „Miete“, „Eigenheim“ oder „Eigentumswohnung“. Unbekanntes zählt als
+  /// Miete.
+  TextColumn get wohnform => text().withDefault(const Constant('Miete'))();
+
+  /// Quadratmeter; `NULL` heißt „nicht angegeben“.
+  RealColumn get wohnflaeche => real().nullable()();
+
+  /// Alle Personen in der Wohnung; `NULL` heißt „nicht angegeben“.
+  IntColumn get personen => integer().nullable()();
+
+  /// Anteil des Haushalts am Eigentum, über 0 bis 1; `NULL` heißt „gehört
+  /// ganz dem Haushalt“. Nur bei Eigentum.
+  RealColumn get quote => real().nullable()();
+
+  /// Eigene und gesamte Miteigentumsanteile; `NULL` heißt „nicht
+  /// hinterlegt“. Vorgabe für neue Abrechnungen.
+  RealColumn get meaEigen => real().nullable()();
+  RealColumn get meaGesamt => real().nullable()();
+
+  /// Ob der Haushalt selbst darin wohnt; `NULL` heißt „ja“.
+  BoolColumn get selbstBewohnt => boolean().nullable()();
+
+  /// Die hauptsächlich bewohnte Wohnung; höchstens eine Zeile trägt „ja“.
+  BoolColumn get hauptwohnung => boolean().withDefault(const Constant(false))();
+
+  /// Miete mit Pauschale; `NULL` heißt „Vorauszahlung mit Abrechnung“.
+  BoolColumn get nebenkostenPauschale => boolean().nullable()();
+
+  /// Erster Tag; `NULL` heißt „nicht eingetragen“.
+  TextColumn get eingezogenAm => text().map(const DatumConverter()).nullable()();
+
+  /// Letzter Tag (Auszug, Verkauf); `NULL` heißt „läuft“.
+  TextColumn get beendetAm => text().map(const DatumConverter()).nullable()();
+
+  /// Reihenfolge, geordnet nach (position, id).
+  IntColumn get position => integer().withDefault(const Constant(0))();
+
+  // Verweise ohne `references`: Gibt es den Eintrag nicht mehr, gilt die
+  // Zahlung als nicht verbunden. Höchstens einer der beiden ist gesetzt.
+
+  /// Vertrag, der Miete oder Hausgeld trägt; `NULL` heißt „nicht verbunden“.
+  IntColumn get zahlungVertragId => integer().nullable()();
+
+  /// Ausgabe, die Miete oder Hausgeld trägt; `NULL` heißt „nicht verbunden“.
+  IntColumn get zahlungAusgabeId => integer().nullable()();
+}
+
 /// Namen der Auswahllisten in [Listenwerte].
 abstract final class Listen {
   static const kategorienEinnahmen = 'kategorien_einnahmen';
@@ -1593,6 +1986,21 @@ enum Einstellung {
   /// Planung der Erinnerungen.
   benachrichtigungJeGruppe('benachrichtigung_je_gruppe', ''),
 
+  /// Höchste Nummer, die je an eine Abrechnung der Nebenkosten ging. Eine
+  /// gelöschte Nummer kommt nicht wieder.
+  nebenkostenHoechsteNr('nebenkosten_hoechste_nr', '0'),
+
+  /// Auswahl in „Zähler & Nebenkosten“. Leer: Vorauswahl (die hauptsächlich
+  /// bewohnte, sonst die erste laufende); `alle`: alle; sonst `Objekte.id`.
+  zaehlerObjekt('zaehler_objekt', ''),
+
+  /// Anteile der zehn Heizmonate in Tausendsteln, mit Strichpunkt; leer: die
+  /// Werte der App.
+  heizungMonatsanteile('heizung_monatsanteile', ''),
+
+  /// Kennungen der ausgeblendeten Vorschläge; leer: keine.
+  vorschlaegeAusgeblendet('vorschlaege_ausgeblendet', ''),
+
   /// Planjahr, ab dem Mietenstufe und Freibetrag des Wohngelds bestätigt sind;
   /// leer: noch nie bestätigt.
   wohngeldGeprueftAb('wohngeld_geprueft_ab', ''),
@@ -1683,6 +2091,7 @@ class NeuereDatenbank implements Exception {
   Steuerpersonen,
   Steuervorauszahlungen,
   Bewilligungen,
+  Objekte,
 ])
 class AppDatenbank extends _$AppDatenbank {
   AppDatenbank(super.e, {DateTime Function()? uhr}) : _uhr = uhr ?? DateTime.now;
@@ -1707,7 +2116,7 @@ class AppDatenbank extends _$AppDatenbank {
   final DateTime Function() _uhr;
 
   /// Stand des Schemas; SQLite führt ihn in der Datei als `user_version`.
-  static const schema = 22;
+  static const schema = 23;
 
   @override
   int get schemaVersion => schema;
@@ -1751,6 +2160,11 @@ class AppDatenbank extends _$AppDatenbank {
         //   kommen als neue Lieferung in `lib/data/seed/parameterlieferungen.dart`.
         // - Zu jedem neuen Stand gehört ein Altstand unter
         //   `test/fixtures/schema` (siehe README).
+        // - Eine neue Spalte an [zaehler] gehört auch in
+        //   [neueZaehlerspaltenBeimNeubau]. Nur diese Stelle eines alten
+        //   Schritts wächst mit, weil sie die Tabelle in heutiger Form baut.
+        // - Neue Spalten stehen in alten Zeilen leer. Ausnahmen sind nur die
+        //   Zuordnungen zur ersten Wohnung und zur ersten Abrechnung.
         onUpgrade: (m, von, nach) async {
           // drift ruft auch bei einem höheren Stand hierher. Kein Schritt
           // griffe, und der Stand würde zurückgesetzt – die Datei hätte
@@ -1960,6 +2374,131 @@ class AppDatenbank extends _$AppDatenbank {
               await spalteAnlegen(m, n, n.abrechnungNr);
               await spalteAnlegen(m, n, n.paragraf35aFestgehaltenAm);
               await spalteAnlegen(m, personen, personen.elterneigenschaft);
+            }
+            // Stand 23: Wohnungen und Häuser. Zähler und Abrechnungen der
+            // Nebenkosten gehören zu einer Wohnung, Kostenpositionen zu einer
+            // Abrechnung; dazu leere Spalten. Alles Vorhandene kommt zur
+            // ersten Wohnung und zur ersten Abrechnung.
+            if (von < 23) {
+              await tabelleAnlegen(m, objekte);
+              final n = nebenkosteneckdaten;
+              final p = nebenkostenpositionen;
+              final r = zaehlerabrechnungen;
+              final neueSpalten = <(TableInfo, List<GeneratedColumn>)>[
+                (n, [
+                  n.objektId,
+                  n.art,
+                  n.berichtigtId,
+                  n.abrechnungVom,
+                  n.zahlungsziel,
+                  n.beglichenAm,
+                  n.beschlussAm,
+                  n.faelligLautBeschluss,
+                  n.vorauszahlungSumme,
+                  n.vorauszahlungAngerechnet,
+                  n.vorauszahlungRuecklage,
+                  n.ergebnisLautAbrechnung,
+                  n.quote,
+                  n.mitQuote,
+                  n.meaEigen,
+                  n.meaGesamt,
+                  n.nutzungVon,
+                  n.nutzungBis,
+                  n.zeitanteilArt,
+                  n.paragraf35aGetragenHaushaltsnah,
+                  n.paragraf35aGetragenHandwerker,
+                  n.einwendungAm,
+                  n.einwendungNotiz,
+                  n.erledigtAm,
+                  n.erledigtNotiz,
+                  n.einsichtVerlangtAm,
+                  n.einsichtGenommenAm,
+                  n.verbrauchsanteilHeizung,
+                  n.verbrauchsanteilWarmwasser,
+                  n.verbrauchGeschaetzt,
+                  n.kuerzungNichtNachVerbrauch,
+                  n.kuerzungNichtFernablesbar,
+                  n.kuerzungOhneInformation,
+                  n.co2MengeKg,
+                  n.co2Kosten,
+                  n.co2AnteilGenannt,
+                  n.co2StufeGenannt,
+                  n.co2GrundlagenGenannt,
+                ]),
+                (p, [
+                  p.eckdatenId,
+                  p.katalog,
+                  p.eigenerWert,
+                  p.gesamtwert,
+                  p.massEinheit,
+                  p.anteilLautAbrechnung,
+                  p.teil,
+                  p.zeitanteil,
+                  p.heizkosten,
+                ]),
+                (zaehler, zaehlerspaltenAusStand23),
+                (zaehlerstaende, [
+                  zaehlerstaende.ablesart,
+                  zaehlerstaende.stand2,
+                  zaehlerstaende.neuerStand2,
+                  zaehlerstaende.stand3,
+                  zaehlerstaende.neuerStand3,
+                ]),
+                (preisstaende, [
+                  preisstaende.abschlaegeJahr,
+                  preisstaende.mitgeteiltAm,
+                ]),
+                (preisbestandteile, [
+                  preisbestandteile.zaehlwerk,
+                  preisbestandteile.ohneAbzugszaehler,
+                ]),
+                (r, [
+                  r.quote,
+                  r.rechnungAm,
+                  r.erhaltenAm,
+                  r.zahlungsziel,
+                  r.guthabenVerwendung,
+                  r.co2MengeKg,
+                  r.co2Kosten,
+                  r.anfangsstand2,
+                  r.endstand2,
+                  r.anfangsstand3,
+                  r.endstand3,
+                ]),
+                (lieferungen, [
+                  lieferungen.rechnungAm,
+                  lieferungen.co2MengeKg,
+                  lieferungen.co2Kosten,
+                ]),
+                (abrechnungen, [
+                  abrechnungen.herkunft,
+                  abrechnungen.herkunftKennung,
+                  abrechnungen.herkunftBetrag,
+                  abrechnungen.herkunftFaelligAm,
+                ]),
+                (rentenangaben, [
+                  rentenangaben.gesetzlicheEinnahmeId,
+                  rentenangaben.betriebsEinnahmeId,
+                  rentenangaben.privateEinnahmeId,
+                ]),
+                (vertraege, [vertraege.objektId]),
+                (ausgaben, [ausgaben.objektId]),
+              ];
+              for (final (tabelle, spalten) in neueSpalten) {
+                for (final spalte in spalten) {
+                  await spalteAnlegen(m, tabelle, spalte);
+                }
+              }
+              await ersteWohnungAnlegen();
+              for (final tabelle in ['zaehler', 'nebenkosteneckdaten']) {
+                await customStatement(
+                  'UPDATE $tabelle SET objekt_id = (SELECT MIN(id) FROM objekte) '
+                  'WHERE objekt_id IS NULL',
+                );
+              }
+              await customStatement(
+                'UPDATE nebenkostenpositionen SET eckdaten_id = 1 WHERE eckdaten_id IS NULL',
+              );
             }
             // Mit im selben Zug: Umgestellt heißt, der Bericht liegt vor.
             await merkeUmstellungsbericht(bericht);
@@ -2239,6 +2778,47 @@ class AppDatenbank extends _$AppDatenbank {
     return neu > 0;
   }
 
+  /// Die Zählerspalten, die mit Stand 23 dazukamen, in der Reihenfolge der
+  /// Tabelle. Der Neubau der Tabelle für die Preisstände braucht dieselbe
+  /// Liste: Dort fehlt jede Spalte, die es in der alten Tabelle nicht gibt.
+  @visibleForTesting
+  List<GeneratedColumn> get zaehlerspaltenAusStand23 => [
+        zaehler.objektId,
+        zaehler.abgeschlossenAm,
+        zaehler.ableseintervallTage,
+        zaehler.mitQuote,
+        zaehler.verbrauchsprofil,
+        zaehler.anteilGleichmaessig,
+        zaehler.vertragId,
+        zaehler.ausgabeId,
+        zaehler.vertragsart,
+        zaehler.co2WeitereGeraete,
+        zaehler.co2Gewerblich,
+        zaehler.einnahmeId,
+        zaehler.richtung,
+        zaehler.anzahlZaehlwerke,
+        zaehler.zaehlwerkName,
+        zaehler.zaehlwerk2Name,
+        zaehler.zaehlwerk3Name,
+        zaehler.standBeiBeginn2,
+        zaehler.standBeiBeginn3,
+        zaehler.hauptzaehlerId,
+        zaehler.unterzaehlerArt,
+        zaehler.eichjahr,
+        zaehler.eichungBis,
+      ];
+
+  /// Alle Zählerspalten, die der Neubau in [_zaehlerAufPreisverlauf] neu
+  /// anlegt.
+  @visibleForTesting
+  List<GeneratedColumn> get neueZaehlerspaltenBeimNeubau => [
+        zaehler.istVorrat,
+        zaehler.abrechnungseinheit,
+        zaehler.preisInCent,
+        zaehler.meldebestand,
+        ...zaehlerspaltenAusStand23,
+      ];
+
   /// Version 15: Arbeitspreis, Grundpreis, Abschlag und Anbieter ziehen vom
   /// Zähler in seinen ersten Preisstand um – er gilt ab dem Abrechnungsbeginn,
   /// ersatzweise ab der ersten Ablesung.
@@ -2261,12 +2841,7 @@ class AppDatenbank extends _$AppDatenbank {
     ).get();
     await m.alterTable(TableMigration(
       zaehler,
-      newColumns: [
-        zaehler.istVorrat,
-        zaehler.abrechnungseinheit,
-        zaehler.preisInCent,
-        zaehler.meldebestand,
-      ],
+      newColumns: neueZaehlerspaltenBeimNeubau,
     ));
     // Strompreise nennt man in Cent je kWh; alles andere bleibt in Euro.
     await customStatement("UPDATE zaehler SET preis_in_cent = 1 WHERE medium = 'Strom'");
@@ -2434,6 +3009,19 @@ class AppDatenbank extends _$AppDatenbank {
     ));
   }
 
+  /// Legt die erste Wohnung an – nur, wenn es noch keine gibt. Aufrufer sind
+  /// die Umstellung und [_grunddatenAnlegen], nie das gewöhnliche Öffnen.
+  /// Gibt es Eckdaten der Nebenkosten, kommen Wohnform, Wohnfläche und
+  /// Personen daraus. Als reines SQL, damit der Schritt nicht vom späteren
+  /// Aufbau der Klassen abhängt.
+  Future<void> ersteWohnungAnlegen() => customStatement(
+        'INSERT INTO objekte (name, wohnform, wohnflaeche, personen, hauptwohnung, position) '
+        "SELECT CASE WHEN e.wohnform = 'Eigenheim' THEN 'Haus' ELSE 'Wohnung' END, "
+        "COALESCE(e.wohnform, 'Miete'), NULLIF(e.wohnflaeche, 0), e.personen, 1, 1 "
+        'FROM (SELECT 1) LEFT JOIN nebenkosteneckdaten e ON e.id = 1 '
+        'WHERE NOT EXISTS (SELECT 1 FROM objekte)',
+      );
+
   /// Listen, Vorgaben und Parameter, mit denen eine neue Datenbank startet.
   Future<void> _grunddatenAnlegen() async {
     await bedarfslisteAnlegen();
@@ -2470,6 +3058,7 @@ class AppDatenbank extends _$AppDatenbank {
       ]);
     });
     await bestandskontoAnlegen();
+    await ersteWohnungAnlegen();
   }
 
   /// Die für [jahr] gültigen Steuer- und Sozialparameter.

@@ -29,6 +29,7 @@ import 'package:flutter_riverpod/misc.dart' show Override, ProviderBase;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/erste_wohnung.dart';
 import 'bescheid_daten.dart';
 import 'mappe_daten.dart';
 import 'test_app.dart';
@@ -92,11 +93,12 @@ const _parameterHinweis = 'Die Werte kommen mit dem Update – vorläufige und e
 
 final _neujahr = DateTime(2027, 1, 5, 9);
 
-Future<int> _zaehlerAnlegen(AppDatenbank db, String name, {DateTime? beginn}) =>
+Future<int> _zaehlerAnlegen(AppDatenbank db, String name, {DateTime? beginn}) async =>
     db.into(db.zaehler).insert(ZaehlerCompanion.insert(
           name: name,
           medium: 'Strom',
           abrechnungsbeginn: Value(beginn),
+          objektId: Value(await ersteWohnung(db)),
         ));
 
 Future<void> _ablesung(AppDatenbank db, int zaehler, DateTime datum) =>

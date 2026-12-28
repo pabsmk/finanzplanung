@@ -51,6 +51,23 @@ void main() {
       expect(bestand.vertraege, isNotEmpty);
       expect(bestand.kredite, isNotEmpty);
       expect(bestand.zahlungen, isNotEmpty);
+      expect(bestand.zaehler, isNotEmpty);
+      if (stand.uri.pathSegments.last == 'finanzplanung-v23.sqlite') {
+        // Diese Vorlage bringt mehrere Wohnungen und Abrechnungen mit.
+        expect(
+          [for (final w in bestand.wohnungen) w.name],
+          ['Wohnung', 'Ferienhaus', 'Frühere Wohnung'],
+        );
+        expect({for (final z in bestand.zaehler) z.wohnung}, {1, 2});
+        expect(
+          {for (final a in bestand.abrechnungen) a.id: a.wohnung},
+          {1: 1, 3: 2, 4: 2, 5: 1},
+        );
+      } else {
+        // Zu der einen Wohnung, die dabei entsteht, gehört jeder Zähler.
+        final wohnung = bestand.wohnungen.single.id;
+        expect({for (final z in bestand.zaehler) z.wohnung}, {wohnung});
+      }
     });
   }
 }

@@ -30,6 +30,9 @@ import 'package:finanzplanung/domain/konten/konten.dart'
     show kontoVon, kontoartGirokonto, kontoartKreditkarte, kontoartTagesgeld;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
+import 'rueckweg_stand.dart';
+
 /// Datenbanken mit Beispieldaten, wie die App sie im jeweiligen Stand des
 /// Schemas anlegt: `finanzplanung-v14.sqlite` stammt aus Version 1.0.0,
 /// `finanzplanung-v15.sqlite` aus Version 1.1.0, `finanzplanung-v16.sqlite`
@@ -47,6 +50,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// tatsächlichem Betrag.
 /// `finanzplanung-v22.sqlite` mit Steuererklärungen, Angaben je Steuerjahr und
 /// Person, Vorauszahlungen, Bewilligungen und festgehaltenen § 35a-Belegen.
+/// `finanzplanung-v23.sqlite` mit drei Wohnungen, vier Abrechnungen der
+/// Nebenkosten – eine davon berichtigt – und einem Wert in jeder neuen Spalte.
 /// Mit jedem neuen Stand kommt eine Datei dazu (siehe README, „Umstellung der
 /// Datenbank“).
 final _altstaende = Directory('test/fixtures/schema')
@@ -252,6 +257,15 @@ class _MitZweitemStart extends AppDatenbank {
   }
 }
 
+/// Die App einen Stand vor diesem: Sie öffnet mit derselben Prüfung, kennt aber
+/// den neuen Stand nicht.
+class _VorigerStand extends AppDatenbank {
+  _VorigerStand(super.e);
+
+  @override
+  int get schemaVersion => AppDatenbank.schema - 1;
+}
+
 /// Rückrufe für das Hintergrund-Isolate. Sie stehen hier oben, weil sie
 /// dorthin geschickt werden und nichts aus einem Test mitnehmen dürfen.
 void _fremdeTabelleAnlegen(dynamic roh) =>
@@ -353,6 +367,23 @@ void main() {
         }
       }
 
+      // Aus jedem älteren Stand entsteht genau eine Wohnung; zu ihr gehören
+      // alle Zähler und die Abrechnung, zu dieser alle Kostenarten.
+      if (stand < 23) {
+        final wohnung = await ersteWohnung(db);
+        for (final (tabelle, ziel) in [
+          ('zaehler', wohnung),
+          ('nebenkosteneckdaten', wohnung),
+          ('nebenkostenpositionen', 1),
+        ]) {
+          expect(
+            {for (final z in await _zeilen(db, tabelle)) z[zugeordneteSpalten[tabelle]]},
+            {ziel},
+            reason: tabelle,
+          );
+        }
+      }
+
       // Hinter den Parameterwerten von vorher stehen genau die Werte der
       // Lieferungen, die der Altstand noch nicht hatte.
       final parameterVorher = vorher['parameterwerte']!;
@@ -378,7 +409,7 @@ void main() {
           for (final e in Einstellung.values)
             if (!bekannteSchluessel.contains(e.schluessel)) e.schluessel,
         };
-        expect(neueEinstellungen, {'wohngeld_geprueft_ab'});
+        expect(neueEinstellungen, isEmpty);
         for (final tabelle in vorher.entries) {
           final dazu = switch (tabelle.key) {
             'parameterwerte' => parameterErwartet.length,
@@ -773,6 +804,7 @@ void main() {
           'laufzeit_ab',
           'betragstoleranz',
           'zielkonto_id',
+          'objekt_id',
         ]);
         expect(neu.values, everyElement(isNull), reason: '${alt['name']}');
       }
@@ -789,6 +821,7 @@ void main() {
             v.laufzeitAb,
             v.betragstoleranz,
             v.zielkontoId,
+            v.objektId,
           ],
           everyElement(isNull),
           reason: v.name,
@@ -913,7 +946,7 @@ void main() {
       }
       expect(await db.select(db.budgetstaende).get(), isEmpty);
       expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
-      expect(AppDatenbank.schema, 22);
+      expect(AppDatenbank.schema, 23);
     });
   }
 
@@ -2182,6 +2215,202 @@ void main() {
     expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
   });
 
+  test('Stand 23: Wohnungen, mehrere Abrechnungen und jede neue Angabe kommen unverändert '
+      'zurück', () async {
+    final db = AppDatenbank(NativeDatabase(lege(23)), uhr: () => _uhrBeimOeffnen);
+    addTearDown(db.close);
+
+    // Je Tabelle und Zeile alle neuen Spalten, die nicht leer sind; bei den
+    // Wohnungen jede Spalte.
+    final gelesen = {
+      for (final MapEntry(key: tabelle, value: spalten) in (await spaltenSeitStand22()).entries)
+        tabelle: {
+          for (final z in await db.customSelect('SELECT rowid AS platz, * FROM $tabelle').get())
+            z.data['platz']: {
+              for (final s in spalten)
+                if (z.data[s] != null) s: z.data[s],
+            },
+        }..removeWhere((_, angaben) => angaben.isEmpty),
+    };
+    expect(gelesen, _angabenStand23);
+
+    // Die Verweise zeigen auf das, wozu sie gehören.
+    Future<Object?> name(String tabelle, String spalte, int id) async => (await db
+            .customSelect('SELECT $spalte AS name FROM $tabelle WHERE id = $id')
+            .getSingle())
+        .data['name'];
+    expect(await name('ausgaben', 'bezeichnung', 1), 'Warmmiete');
+    expect(await name('vertraege', 'name', 1), 'Strom');
+    expect(await name('einnahmen', 'bezeichnung', 6), 'Zinsen & Dividenden');
+    expect(
+      await name('einnahmen', 'bezeichnung', 8),
+      'Altersrente Petra (netto vor Steuer)',
+    );
+    expect(
+      {for (final z in await db.select(db.zaehler).get()) z.id: z.name},
+      {
+        1: 'Strom Haushalt',
+        2: 'Kaltwasser',
+        3: 'Gas Heizung',
+        4: 'Gas Einliegerwohnung',
+        5: 'Warmwasser',
+        6: 'Heizöl Tank',
+        7: 'Strom – Ferienhaus',
+        8: 'Gas – Ferienhaus',
+        9: 'Solar – Ferienhaus',
+        10: 'Garten',
+      },
+    );
+    // Die Nummern der Steuerbelege: Die umgestellte Abrechnung behält ihre.
+    expect(
+      {for (final a in await db.select(db.nebenkosteneckdaten).get()) a.id: a.abrechnungNr},
+      {1: 2, 3: 3, 4: 4, 5: 5},
+    );
+    expect(
+      {
+        for (final e in [
+          Einstellung.nebenkostenHoechsteNr,
+          Einstellung.zaehlerObjekt,
+          Einstellung.heizungMonatsanteile,
+          Einstellung.vorschlaegeAusgeblendet,
+        ])
+          e: await db.einstellung(e),
+      },
+      {
+        Einstellung.nebenkostenHoechsteNr: '5',
+        Einstellung.zaehlerObjekt: '1',
+        Einstellung.heizungMonatsanteile: '175;150;130;80;40;35;30;80;120;160',
+        Einstellung.vorschlaegeAusgeblendet: 'nebenkosten/3',
+      },
+    );
+    expect(db.umstellung, isNull);
+    expect(await db.umstellungsbericht(), isNull);
+  });
+
+  test('zurück auf Stand 22 über die Kopie und wieder vor: Die Kopie ist der Stand von vorher, '
+      'und die beiseitegelegte Datei bringt jede neue Angabe zurück', () async {
+    final neue = await spaltenSeitStand22();
+    final datei = lege(22);
+    final vorDemUpdate = await dateiinhalt(datei, stand: 22);
+    Future<List<Object?>> aufbau(File datei) => rohzugriff(
+          datei,
+          stand: 22,
+          (db) async => [
+            for (final z in await db.runSelect(
+              'SELECT type, name, sql FROM sqlite_master ORDER BY type, name',
+              const [],
+            ))
+              Map.of(z),
+          ],
+        );
+    final aufbauVorDemUpdate = await aufbau(datei);
+
+    Future<Umstellungsbericht?> starte() async {
+      final db = AppDatenbank(NativeDatabase(datei), uhr: () => _uhrBeimOeffnen);
+      try {
+        await db.customSelect('SELECT 1').get();
+        return db.umstellung;
+      } finally {
+        await db.close();
+      }
+    }
+
+    // Das Update, danach alles, was der neue Stand halten kann.
+    expect((await starte())?.von, 22);
+    final kopie = _kopien(ordner).single;
+    expect(_name(kopie), startsWith('finanzplanung-vor-update-schema22-'));
+    final gefuellt = _altstand(23).copySync('${ordner.path}${Platform.pathSeparator}voll.sqlite');
+    await rohzugriff(datei, (db) async {
+      await db.runCustom("ATTACH DATABASE '${_sql(gefuellt.path)}' AS voll");
+      for (final tabelle in neue.keys) {
+        final spalten = [
+          for (final s in await db.runSelect('PRAGMA voll.table_info($tabelle)', const []))
+            s['name'],
+        ].join(', ');
+        await db.runCustom('DELETE FROM $tabelle');
+        await db.runCustom(
+          'INSERT INTO $tabelle ($spalten) SELECT $spalten FROM voll.$tabelle ORDER BY rowid',
+        );
+      }
+      await db.runCustom('DETACH DATABASE voll');
+    });
+    final imNeuenStand = await dateiinhalt(datei);
+    pruefeGefuellt(imNeuenStand, neue);
+    final vorlage = await dateiinhalt(gefuellt);
+    for (final tabelle in neue.keys) {
+      expect(imNeuenStand[tabelle], vorlage[tabelle], reason: tabelle);
+    }
+
+    // Die ältere App erkennt den Stand im Kopf und lässt die Datei, wie sie ist.
+    final bytes = datei.readAsBytesSync();
+    final zuNeu = _VorigerStand(NativeDatabase(datei));
+    await expectLater(
+      zuNeu.customSelect('SELECT 1').get(),
+      throwsA(isA<NeuereDatenbank>()
+          .having((f) => (f.stand, f.erwartet), 'Stände', (23, 22))
+          .having(
+            (f) => '$f',
+            'Text',
+            contains('hat den Stand 23; diese Version der App kennt nur den Stand 22'),
+          )),
+    );
+    await zuNeu.close();
+    expect(datei.readAsBytesSync(), bytes);
+    expect(_kopien(ordner), hasLength(1));
+
+    // Zurück: Die Datei wird umbenannt, die Kopie bekommt ihren Namen.
+    final beiseite = datei.renameSync('${datei.path}.neu');
+    kopie.renameSync(datei.path);
+    expect(_stand(datei), 22);
+    expect(await dateiinhalt(datei, stand: 22), vorDemUpdate);
+    expect(await aufbau(datei), aufbauVorDemUpdate);
+    await rohzugriff(datei, stand: 22, (db) async {
+      await db.runInsert(
+        "INSERT INTO zaehler (name, medium) VALUES ('Zähler von früher', 'Wasser')",
+        const [],
+      );
+      await db.runUpdate(
+        'UPDATE nebenkostenpositionen SET kosten_haus = 3210.5 WHERE id = 1',
+        const [],
+      );
+    });
+    final dazwischen = await dateiinhalt(datei, stand: 22);
+    expect(dazwischen['zaehler'], hasLength(vorDemUpdate['zaehler']!.length + 1));
+
+    // Wieder vor: Jeder Wert von dort bleibt, und es gibt wieder eine Wohnung.
+    expect((await starte())?.von, 22);
+    expect(_stand(_kopien(ordner).single), 22);
+    final wiederVor = await dateiinhalt(datei);
+    for (final MapEntry(key: tabelle, value: zeilen) in dazwischen.entries) {
+      if (_wachsenBeimOeffnen.contains(tabelle)) continue;
+      expect(
+        [
+          for (final z in wiederVor[tabelle]!)
+            {for (final s in zeilen.first.keys) s: z[s]},
+        ],
+        zeilen,
+        reason: tabelle,
+      );
+    }
+    expect(wiederVor['objekte'], hasLength(1));
+    for (final MapEntry(key: tabelle, value: spalten) in neue.entries) {
+      if (tabelle == 'objekte') continue;
+      for (final s in spalten) {
+        expect(
+          {for (final z in wiederVor[tabelle]!) z[s]},
+          {if (zugeordneteSpalten[tabelle] == s) 1 else null},
+          reason: '$tabelle.$s',
+        );
+      }
+    }
+
+    // Die beiseitegelegte Datei öffnet sich ohne Umstellung, mit allem darin.
+    datei.renameSync('${datei.path}.alt');
+    beiseite.renameSync(datei.path);
+    expect(await starte(), isNull);
+    expect(await dateiinhalt(datei), imNeuenStand);
+  });
+
   test('Stand 22: Erklärungen, Haushalt, Personen, Vorauszahlungen und Bewilligungen kommen '
       'unverändert zurück', () async {
     final db = AppDatenbank(NativeDatabase(lege(22)), uhr: () => _uhrBeimOeffnen);
@@ -2436,7 +2665,216 @@ void main() {
       ],
       ['2025'],
     );
-    expect(db.umstellung, isNull);
+    expect((db.umstellung!.von, db.umstellung!.nach), (22, AppDatenbank.schema));
     expect(_stand(File((await db.dateipfad())!)), AppDatenbank.schema);
   });
 }
+
+/// Was `finanzplanung-v23.sqlite` in den Spalten trägt, die mit Stand 23
+/// dazukamen: je Tabelle und Zeile alles, was nicht leer ist. Die Werte sind die
+/// Eingaben aus `tool/altstand_test.dart`.
+final _angabenStand23 = <String, Map<int, Map<String, Object>>>{
+  'objekte': {
+    1: {
+      'id': 1,
+      'name': 'Wohnung',
+      'wohnform': 'Miete',
+      'wohnflaeche': 85.0,
+      'personen': 3,
+      'hauptwohnung': 1,
+      'eingezogen_am': '2020-03-01',
+      'position': 1,
+      'zahlung_ausgabe_id': 1,
+    },
+    2: {
+      'id': 2,
+      'name': 'Ferienhaus',
+      'wohnform': 'Eigentumswohnung',
+      'wohnflaeche': 54.0,
+      'quote': 0.5,
+      'mea_eigen': 84.0,
+      'mea_gesamt': 1000.0,
+      'selbst_bewohnt': 0,
+      'hauptwohnung': 0,
+      'position': 2,
+      'zahlung_vertrag_id': 1,
+    },
+    3: {
+      'id': 3,
+      'name': 'Frühere Wohnung',
+      'wohnform': 'Miete',
+      'hauptwohnung': 0,
+      'nebenkosten_pauschale': 1,
+      'beendet_am': '2020-02-29',
+      'position': 3,
+    },
+  },
+  'nebenkosteneckdaten': {
+    1: {'objekt_id': 1},
+    3: {
+      'objekt_id': 2,
+      'art': 'hausgeld',
+      'abrechnung_vom': '2025-04-15',
+      'zahlungsziel': '2025-06-02',
+      'beglichen_am': '2025-06-02',
+      'beschluss_am': '2025-05-15',
+      'faellig_laut_beschluss': '2025-06-02',
+      'vorauszahlung_summe': 900.0,
+      'vorauszahlung_angerechnet': 880.0,
+      'vorauszahlung_ruecklage': 180.0,
+      'ergebnis_laut_abrechnung': 48.0,
+      'quote': 0.5,
+      'mit_quote': 1,
+      'mea_eigen': 84.0,
+      'mea_gesamt': 1000.0,
+      'paragraf35a_getragen_haushaltsnah': 84.0,
+      'paragraf35a_getragen_handwerker': 60.5,
+    },
+    4: {
+      'objekt_id': 2,
+      'art': 'hausgeld',
+      'berichtigt_id': 3,
+      'abrechnung_vom': '2025-09-01',
+      'beglichen_am': '2025-11-20',
+      'beschluss_am': '2025-10-20',
+      'ergebnis_laut_abrechnung': 36.5,
+      'quote': 0.5,
+      'mea_eigen': 84.0,
+      'mea_gesamt': 1000.0,
+    },
+    5: {
+      'objekt_id': 1,
+      'art': 'beides',
+      'abrechnung_vom': '2025-10-09',
+      'ergebnis_laut_abrechnung': 36.67,
+      'nutzung_von': '2024-02-01',
+      'nutzung_bis': '2024-11-30',
+      'zeitanteil_art': 'monate',
+      'einwendung_am': '2025-10-20',
+      'einwendung_notiz': 'Stellplatz doppelt berechnet',
+      'erledigt_am': '2025-11-03',
+      'erledigt_notiz': 'Berichtigung nicht nötig',
+      'einsicht_verlangt_am': '2025-10-21',
+      'einsicht_genommen_am': '2025-10-28',
+      'verbrauchsanteil_heizung': 70.0,
+      'verbrauchsanteil_warmwasser': 60.0,
+      'verbrauch_geschaetzt': 0,
+      'kuerzung_nicht_nach_verbrauch': 0,
+      'kuerzung_nicht_fernablesbar': 1,
+      'kuerzung_ohne_information': 1,
+      'co2_menge_kg': 9450.0,
+      'co2_kosten': 425.25,
+      'co2_anteil_genannt': 1,
+      'co2_stufe_genannt': 0,
+      'co2_grundlagen_genannt': 1,
+    },
+  },
+  'nebenkostenpositionen': {
+    for (var id = 1; id <= 16; id++) id: {'eckdaten_id': 1},
+    17: {'eckdaten_id': 3, 'katalog': 'verwaltung', 'anteil_laut_abrechnung': 672.0},
+    18: {'eckdaten_id': 3, 'katalog': 'instandhaltung', 'teil': 'aus_ruecklage'},
+    19: {'eckdaten_id': 5, 'katalog': 'nr4', 'zeitanteil': 'voll', 'heizkosten': 1},
+    20: {
+      'eckdaten_id': 5,
+      'katalog': 'nr9',
+      'eigener_wert': 1.0,
+      'gesamtwert': 24.0,
+      'mass_einheit': 'Stellplätze',
+      'anteil_laut_abrechnung': 83.33,
+      'zeitanteil': 'anteilig',
+    },
+  },
+  'zaehler': {
+    for (final id in [1, 2, 3, 5, 6]) id: {'objekt_id': 1},
+    4: {'objekt_id': 1, 'co2_weitere_geraete': 1, 'co2_gewerblich': 0},
+    7: {
+      'objekt_id': 2,
+      'ableseintervall_tage': 0,
+      'mit_quote': 1,
+      'vertrag_id': 1,
+      'vertragsart': 'sondervertrag',
+      'anzahl_zaehlwerke': 3,
+      'zaehlwerk_name': 'Tag',
+      'zaehlwerk2_name': 'Nacht',
+      'zaehlwerk3_name': 'Wochenende',
+      'stand_bei_beginn2': 1640.0,
+      'stand_bei_beginn3': 240.0,
+    },
+    8: {
+      'objekt_id': 2,
+      'abgeschlossen_am': '2025-12-31',
+      'ableseintervall_tage': 60,
+      'verbrauchsprofil': 'heizung',
+      'anteil_gleichmaessig': 0.18,
+      'ausgabe_id': 1,
+      'eichung_bis': '2029-12-31',
+    },
+    9: {
+      'objekt_id': 2,
+      'ableseintervall_tage': 0,
+      'einnahme_id': 6,
+      'richtung': 'einspeisung',
+    },
+    10: {
+      'objekt_id': 1,
+      'ableseintervall_tage': 0,
+      'hauptzaehler_id': 2,
+      'unterzaehler_art': 'abzug',
+      'eichjahr': 2021,
+    },
+  },
+  'zaehlerstaende': {
+    29: {'ablesart': 'versorger', 'stand2': 2050.0, 'stand3': 310.0},
+    30: {
+      'ablesart': 'selbst',
+      'stand2': 2168.2,
+      'neuer_stand2': 1.5,
+      'stand3': 341.7,
+      'neuer_stand3': 0.5,
+    },
+  },
+  'preisstaende': {
+    5: {'abschlaege_jahr': 11, 'mitgeteilt_am': '2024-11-18'},
+  },
+  'preisbestandteile': {
+    10: {'zaehlwerk': 1},
+    11: {'zaehlwerk': 2},
+    12: {'zaehlwerk': 3},
+    13: {'ohne_abzugszaehler': 1},
+  },
+  'lieferungen': {
+    1: {'rechnung_am': '2026-10-14', 'co2_menge_kg': 5320.0, 'co2_kosten': 319.2},
+  },
+  'zaehlerabrechnungen': {
+    3: {
+      'quote': 0.5,
+      'rechnung_am': '2025-09-22',
+      'erhalten_am': '2025-09-25',
+      'zahlungsziel': '2025-10-15',
+      'guthaben_verwendung': 'ausgezahlt',
+      'co2_menge_kg': 498.2,
+      'co2_kosten': 22.4,
+      'anfangsstand2': 1640.0,
+      'endstand2': 2050.0,
+      'anfangsstand3': 240.0,
+      'endstand3': 310.0,
+    },
+  },
+  'abrechnungen': {
+    8: {
+      'herkunft': 'zaehler',
+      'herkunft_kennung': '7/2025-08-31',
+      'herkunft_betrag': 20.2,
+      'herkunft_faellig_am': '2025-10-15',
+    },
+  },
+  'rentenangaben': {
+    2: {'gesetzliche_einnahme_id': 8, 'betriebs_einnahme_id': 8, 'private_einnahme_id': 8},
+  },
+  'vertraege': {
+    1: {'objekt_id': 1},
+  },
+  'ausgaben': {
+    1: {'objekt_id': 1},
+  },
+};

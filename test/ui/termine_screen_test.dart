@@ -106,13 +106,14 @@ void main() {
 
     // 8 Kündigungsfristen, 3 Zählerablesungen, 2 letzte Raten, 3 Sparziele,
     // 5 Abrechnungen, 5 eigene Termine, die Einwendungsfrist der Nebenkosten,
-    // die Abgabefrist der Steuererklärung und drei fällige Jahresbeiträge
+    // die Abgabefrist der Steuererklärung, das Ende der Abrechnungsjahre von drei
+    // Zählern und drei fällige Jahresbeiträge
     // (Kfz-Versicherung am 02.01.2027, Hausrat und Privathaftpflicht am 01.07.2027).
-    expect(find.textContaining('31 Termine und Fristen'), findsOneWidget);
+    expect(find.textContaining('34 Termine und Fristen'), findsOneWidget);
     expect(_kennzahlen(tester), [
-      ('Dringend', '6', 'davon 1 überfällig'),
+      ('Dringend', '8', 'davon 1 überfällig'),
       ('Bald', '7', 'in 31 bis 90 Tagen'),
-      ('Geplant', '18', 'später als 90 Tage'),
+      ('Geplant', '19', 'später als 90 Tage'),
       ('Nächster Termin', '31.12.2026', 'Kündigungsfrist: Internet & Festnetz'),
     ]);
 
@@ -120,8 +121,9 @@ void main() {
     expect(find.text('Abrechnung: Nebenkostenabrechnung'), findsOneWidget);
     expect(find.text('vor 19 Tagen'), findsOneWidget);
     expect(find.text('Überfällig'), findsOneWidget);
-    // Vier Termine am 31.12.: zwei Kündigungsfristen und zwei eigene.
-    expect(find.text('in 28 Tagen'), findsNWidgets(4));
+    // Sechs Termine am 31.12.: zwei Kündigungsfristen, zwei Abrechnungsjahre und
+    // zwei eigene.
+    expect(find.text('in 28 Tagen'), findsNWidgets(6));
     expect(find.text('Freistellungsauftrag & Sparer-Pauschbetrag prüfen'), findsOneWidget);
     // Die nicht berücksichtigte Abrechnung und der gekündigte Vertrag fehlen.
     expect(find.textContaining('Kfz-Steuer-Nachforderung'), findsNothing);
@@ -134,7 +136,7 @@ void main() {
     await _oeffneTermine(tester);
 
     await _tippe(tester, _chip('Dringend'));
-    expect(_zeilen, findsNWidgets(6));
+    expect(_zeilen, findsNWidgets(8));
     expect(find.text('Kündigungsfrist: Fitnessstudio'), findsNothing);
 
     await _tippe(tester, _chip('Bald'));
@@ -197,7 +199,7 @@ void main() {
 
     expect(find.text('Reisepass verlängern'), findsOneWidget);
     expect(find.text('in 38 Tagen'), findsOneWidget);
-    expect(find.textContaining('32 Termine und Fristen'), findsOneWidget);
+    expect(find.textContaining('35 Termine und Fristen'), findsOneWidget);
     expect(_kennzahlen(tester)[1], ('Bald', '8', 'in 31 bis 90 Tagen'));
 
     await tester.enterText(find.byType(TextField).first, 'mobilität');
@@ -273,8 +275,8 @@ void main() {
     expect(find.text('Vorschau: 12 Monate'), findsOneWidget);
     // Die letzte Rate der Küche am 01.06.2028 und das Sparziel zum 31.12.2027
     // liegen jetzt hinter der Vorschau.
-    expect(find.textContaining('29 Termine und Fristen'), findsOneWidget);
-    expect(_kennzahlen(tester)[2], ('Geplant', '16', 'später als 90 Tage'));
+    expect(find.textContaining('32 Termine und Fristen'), findsOneWidget);
+    expect(_kennzahlen(tester)[2], ('Geplant', '17', 'später als 90 Tage'));
     final gespeichert =
         await tester.runAsync(() => db.einstellung(Einstellung.terminVorschauMonate));
     expect(gespeichert, '12');
@@ -781,7 +783,7 @@ void main() {
         [('eigener', '2026-12-31', DateTime.utc(2026, 12, 3), 'Bei beiden Banken', 'Steuer')],
       );
       await _suchen(tester, '');
-      expect(find.textContaining('30 Termine und Fristen'), findsOneWidget);
+      expect(find.textContaining('33 Termine und Fristen'), findsOneWidget);
       expect(_kennzahlen(tester).first.$2, '${int.parse(vorher.first.$2) - 1}');
 
       // „Rückgängig“ nimmt den Haken ohne weitere Meldung zurück.
@@ -1321,8 +1323,8 @@ void main() {
       expect(await tester.runAsync(() => db.select(db.erledigteTermine).get()), isEmpty);
       expect(find.text('Keine Termine für diese Auswahl.'), findsOneWidget);
       await _suchen(tester, '');
-      expect(find.textContaining('30 Termine und Fristen'), findsOneWidget);
-      expect(_kennzahlen(tester).first, ('Dringend', '5', 'in den nächsten 30 Tagen'));
+      expect(find.textContaining('33 Termine und Fristen'), findsOneWidget);
+      expect(_kennzahlen(tester).first, ('Dringend', '7', 'in den nächsten 30 Tagen'));
 
       await _tippe(tester, find.text('Rückgängig'));
       expect(await _postenhaken(tester, db, 'Nebenkostenabrechnung'), (null, null));
@@ -1433,9 +1435,9 @@ void main() {
       });
       await _oeffneTermine(tester);
       expect(find.text(_nebenkosten), findsNothing);
-      expect(find.textContaining('28 Termine und Fristen'), findsOneWidget);
+      expect(find.textContaining('31 Termine und Fristen'), findsOneWidget);
       expect(_kennzahlen(tester).take(2), [
-        ('Dringend', '5', 'in den nächsten 30 Tagen'),
+        ('Dringend', '7', 'in den nächsten 30 Tagen'),
         ('Bald', '5', 'in 31 bis 90 Tagen'),
       ]);
 
@@ -1723,8 +1725,8 @@ void main() {
         });
         await _oeffneTermine(tester);
         if (mitTermin) {
-          expect(find.textContaining('31 Termine und Fristen'), findsOneWidget);
-          expect(_kennzahlen(tester).first, ('Dringend', '6', 'davon 1 überfällig'));
+          expect(find.textContaining('34 Termine und Fristen'), findsOneWidget);
+          expect(_kennzahlen(tester).first, ('Dringend', '8', 'davon 1 überfällig'));
           await _suchen(tester, 'abrechnung: nebenkosten');
           expect(find.text('vor 19 Tagen'), findsOneWidget);
           // Überfällig steht rot da.
@@ -1733,8 +1735,8 @@ void main() {
           expect(find.byTooltip('Abhaken'), findsOneWidget);
         } else {
           // Was vor dem Update fällig war, gilt als erledigt.
-          expect(find.textContaining('30 Termine und Fristen'), findsOneWidget);
-          expect(_kennzahlen(tester).first, ('Dringend', '5', 'in den nächsten 30 Tagen'));
+          expect(find.textContaining('33 Termine und Fristen'), findsOneWidget);
+          expect(_kennzahlen(tester).first, ('Dringend', '7', 'in den nächsten 30 Tagen'));
           expect(find.text(_nebenkosten), findsNothing);
           await _tippe(tester, _chip('Erledigt'));
           expect(find.text(_nebenkosten), findsNothing);

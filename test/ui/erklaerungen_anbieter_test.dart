@@ -1005,7 +1005,8 @@ void main() {
       final r = await u.wert(jahresrahmenProvider(2026));
       expect((r.jahr, r.am), (2026, tag(2027, 2, 3)));
       expect(r.personenDerForm, [p1, p2]);
-      expect((r.ohneZeile.form, r.paragraf35a.single.betrag), (Steuerform.allein, 50));
+      final (:abrechnungId, :betraege) = r.paragraf35a.single;
+      expect((r.ohneZeile.form, abrechnungId, betraege.single.betrag), (Steuerform.allein, 1, 50));
     });
 
     testWidgets('jahresrahmen ist null, solange das Jahr lädt oder nicht lesbar ist',
@@ -1062,7 +1063,7 @@ void main() {
                 .overrideWithValue(GehaltenesSteuerRepository(u.db, name, frei)),
           ]));
     }
-    for (final name in ['eckdaten', 'positionen', 'festgehaltene Belege']) {
+    for (final name in ['abrechnungen', 'positionen', 'festgehaltene Belege']) {
       test(name, () => pruefe((frei) => [
             nebenkostenRepositoryProvider
                 .overrideWithValue(GehaltenesNebenkostenRepository(u.db, name, frei)),

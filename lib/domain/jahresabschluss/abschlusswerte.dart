@@ -7,6 +7,9 @@ import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../konten/kontensumme.dart';
 import '../konten/kontostand.dart' show centVon;
+import '../nebenkosten/nebenkostensummen.dart';
+import '../nebenkosten/nebenkostentexte.dart' show zeitraumkurz;
+import '../nebenkosten/summentexte.dart';
 import '../steuer/bescheidstand.dart' show Bescheidstand;
 import '../vermoegen/jahresendstand.dart';
 import 'archivquelle.dart';
@@ -41,46 +44,101 @@ Ergebniswerte ergebniswerte(Ergebnisstand stand, double? wert, {double? schaetzu
 /// Betrag, Auswahl und Hilfetext des Nebenkostenfelds im Abschlussdialog.
 typedef NebenkostenVorbelegung = ({double? betrag, Ergebnisstand stand, String hilfe});
 
-/// Vorbelegung des Nebenkostenfelds beim Abschluss des Jahres [jahr] aus der
-/// erfassten Abrechnung (Zeitraum [von] bis [bis], [ergebnis]). Sie zählt nur,
-/// wenn ihr Zeitraum im Jahr endet – die Abrechnung des Vorjahrs ist nicht
-/// das Ergebnis dieses Jahres. Nur hier wird so gefiltert: Die laufende Zeile
-/// der Mehrjahresübersicht zeigt weiter, was erfasst ist.
+/// Vorbelegung des Nebenkostenfelds beim Abschluss des Jahres [jahr] aus [alle]n
+/// Abrechnungen, auch den nicht lesbaren. Es zählen nur die, deren Zeitraum im
+/// Jahr endet – die Abrechnung des Vorjahrs ist nicht das Ergebnis dieses Jahres.
+/// Nur hier wird so gefiltert: Die laufende Zeile der Mehrjahresübersicht zeigt
+/// weiter, was erfasst ist.
 NebenkostenVorbelegung nebenkostenVorbelegung({
   required int jahr,
-  required DateTime? von,
-  required DateTime? bis,
-  required bool hatPositionen,
-  required double? ergebnis,
+  required Iterable<Nebenkostenstand> alle,
 }) {
-  if (!hatPositionen) {
+  final erfasst = erfassteAbrechnungen(alle);
+  if (erfasst.isEmpty) {
     return (
       betrag: null,
       stand: Ergebnisstand.entfaellt,
       hilfe: 'Keine Nebenkostenabrechnung erfasst',
     );
   }
-  final spaeter = 'das Ergebnis für $jahr trägst du später im Jahresblatt ein.';
-  if (bis == null) {
-    return (
-      betrag: null,
-      stand: Ergebnisstand.vorlaeufig,
-      hilfe: 'Die erfasste Abrechnung hat keinen Zeitraum – $spaeter',
-    );
-  }
-  final zeitraum = von == null ? 'bis ${datumText(bis)}' : '${datumText(von)}–${datumText(bis)}';
-  if (bis.year != jahr) {
-    return (
-      betrag: null,
-      stand: Ergebnisstand.vorlaeufig,
-      hilfe: 'Die erfasste Abrechnung gilt für $zeitraum – $spaeter',
-    );
-  }
+  final summe = nebenkostensumme(alle, jahr);
+  final gruende = summe.gesamt == 0
+      ? [_keineImJahr(erfasst, jahr)]
+      : _vorlaeufigGruende(summe, jahr);
   return (
-    betrag: ergebnis,
-    stand: Ergebnisstand.endgueltig,
-    hilfe: 'Abrechnung $zeitraum aus „Nebenkosten“',
+    betrag: summe.betrag,
+    stand: gruende.isEmpty ? Ergebnisstand.endgueltig : Ergebnisstand.vorlaeufig,
+    hilfe: switch ((gruende, summe.abrechnungen)) {
+      ([], [final einzige]) => 'Abrechnung ${_zeitraum(einzige)} aus „Nebenkosten“',
+      ([], _) => 'Summe aus ${summe.gesamt} Abrechnungen, die $jahr enden',
+      _ => gruende.join(' '),
+    },
   );
+}
+
+/// Woraus die Summe [s] eines Jahres kommt, für den Vorschlag im Jahresblatt:
+/// „Abrechnung 01.01.2026–31.12.2026: −242,25 €“; `null` ohne Betrag.
+String? ergebnisvorschlag(Nebenkostensumme s) {
+  final betrag = s.betrag;
+  if (betrag == null) return null;
+  final woher = s.gesamt == 1
+      ? 'Abrechnung ${_zeitraum(s.abrechnungen.single)}'
+      : 'Summe aus ${s.gesamt} Abrechnungen, die ${s.jahr} enden';
+  return '$woher: ${euroMitVorzeichen(betrag)}';
+}
+
+String _spaeter(int jahr) => 'das Ergebnis für $jahr trägst du später im Jahresblatt ein.';
+
+/// „01.01.2026–31.12.2026“; ohne Beginn „bis 31.12.2026“.
+String _zeitraum(Nebenkostenabrechnung a) {
+  final (von, bis) = (a.eckdaten.von, a.eckdaten.bis!);
+  return von == null ? 'bis ${datumText(bis)}' : zeitraumkurz(von, bis);
+}
+
+/// Es gibt lesbare Abrechnungen, aber keine endet [jahr].
+String _keineImJahr(List<Nebenkostenstand> erfasst, int jahr) => switch (erfasst) {
+      [final Nebenkostenabrechnung einzige] => einzige.eckdaten.bis == null
+          ? 'Die erfasste Abrechnung hat keinen Zeitraum – ${_spaeter(jahr)}'
+          : 'Die erfasste Abrechnung gilt für ${_zeitraum(einzige)} – ${_spaeter(jahr)}',
+      _ => 'Keine der ${erfasst.length} Abrechnungen endet $jahr – ${_spaeter(jahr)}',
+    };
+
+/// Warum die Summe noch nicht endgültig ist, je Grund ein Satz: Ergebnis fehlt,
+/// Beschluss fehlt, nicht lesbar.
+List<String> _vorlaeufigGruende(Nebenkostensumme s, int jahr) {
+  if (s.gesamt == 1 && s.unlesbar == 0) {
+    final einzige = s.abrechnungen.single;
+    if (s.betrag == null) {
+      return [
+        schluesselFehltNoch(einzige)
+            ? 'Bei der Abrechnung ist ein Schlüssel unvollständig – ${_spaeter(jahr)}'
+            : 'Die Kosten der Abrechnung fehlen noch – ${_spaeter(jahr)}',
+      ];
+    }
+    return [
+      if (s.ohneBeschluss > 0)
+        'Zur Hausgeldabrechnung ist noch kein Beschluss eingetragen – das Ergebnis ist '
+            'vorläufig.',
+    ];
+  }
+  // Ohne jeden Betrag gibt es keine Summe, die vorläufig sein könnte.
+  final folge = s.betrag == null ? _spaeter(jahr) : 'die Summe ist vorläufig.';
+  final welche = switch (s.gesamt) {
+    final gesamt when s.ohneErgebnis < gesamt => '${s.ohneErgebnis} von $gesamt',
+    2 => 'beiden',
+    final gesamt => 'allen $gesamt',
+  };
+  return [
+    if (s.ohneErgebnis > 0) 'Bei $welche Abrechnungen fehlt das Ergebnis – $folge',
+    if (s.ohneBeschluss > 0)
+      'Zu ${s.ohneBeschluss} '
+          '${s.ohneBeschluss == 1 ? 'Hausgeldabrechnung' : 'Hausgeldabrechnungen'} '
+          'ist noch kein Beschluss eingetragen – $folge',
+    if (s.unlesbar == 1)
+      '1 Abrechnung ist nicht lesbar – $folge'
+    else if (s.unlesbar > 1)
+      '${s.unlesbar} Abrechnungen sind nicht lesbar – $folge',
+  ];
 }
 
 /// Hilfetext des Steuerfelds, wenn „laut Bescheid“ von Hand gewählt ist. Das

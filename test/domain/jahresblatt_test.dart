@@ -1,6 +1,10 @@
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/jahresabschluss/jahresblatt.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkostensummen.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'nebenkosten_beispiel.dart';
 
 /// Das Beispiel 2026 aus dem Entwurf: Quelle Ist, zwölf Monate.
 Jahresblatt _blatt({
@@ -78,9 +82,14 @@ void main() {
     List<(String, String, int?)> zeilen(
       List<VorlaeufigesJahr> jahre, {
       Map<int, ({int da, int von})> bescheide = const {},
+      Set<int> ergebnisse = const {},
     }) =>
         [
-          for (final h in vorlaeufigHinweise(jahre, bescheide: bescheide))
+          for (final h in vorlaeufigHinweise(
+            jahre,
+            bescheide: bescheide,
+            nebenkostenergebnisse: ergebnisse,
+          ))
             (h.text, h.status, h.steuerjahr),
         ];
 
@@ -120,6 +129,77 @@ void main() {
         zeilen([...eins, jahr(2025, steuer: true)], bescheide: {2025: (da: 1, von: 2)}).single.$2,
         '2 offen',
       );
+    });
+
+    test('steht das Ergebnis des Jahres fest, ist es nur noch zu übernehmen', () {
+      final eins = [jahr(2026, nebenkosten: true)];
+      const text = 'Jahr 2026: Nebenkosten noch vorläufig';
+      expect(zeilen(eins, ergebnisse: {2026}), [(text, 'Ergebnis übernehmen', null)]);
+      // Ohne Ergebnis und mit dem eines anderen Jahres fehlt weiter die Abrechnung.
+      expect(zeilen(eins), [(text, 'Abrechnung fehlt', null)]);
+      expect(zeilen(eins, ergebnisse: {2025}), [(text, 'Abrechnung fehlt', null)]);
+      // Ohne vorläufiges Jahr gibt es nichts zu übernehmen.
+      expect(zeilen([jahr(2026)], ergebnisse: {2026}), isEmpty);
+    });
+
+    test('sind mehrere Jahre vorläufig, nennt die Zeile nur ihre Zahl', () {
+      final zwei = [jahr(2026, nebenkosten: true), jahr(2025, nebenkosten: true)];
+      const zeile = ('Nebenkosten noch vorläufig: 2025, 2026', '2 offen', null);
+      for (final ergebnisse in [<int>{}, {2025}, {2026}, {2025, 2026}]) {
+        expect(zeilen(zwei, ergebnisse: ergebnisse), [zeile], reason: '$ergebnisse');
+      }
+    });
+
+    test('das Ergebnis der Nebenkosten ändert die Zeile der Steuer nicht', () {
+      expect(
+        zeilen([jahr(2026, steuer: true, nebenkosten: true)], ergebnisse: {2026}),
+        [
+          ('Jahr 2026: Steuer noch vorläufig', 'Bescheid fehlt', 2026),
+          ('Jahr 2026: Nebenkosten noch vorläufig', 'Ergebnis übernehmen', null),
+        ],
+      );
+    });
+  });
+
+  group('jahreMitNebenkostenergebnis', () {
+    Nebenkostenabrechnung miete(int id, double? laut, {int jahr = 2026}) => abrechnung(
+          id,
+          Eckdaten(
+            von: DateTime.utc(jahr),
+            bis: DateTime.utc(jahr, 12, 31),
+            ergebnisLautAbrechnung: laut,
+          ),
+        );
+    Nebenkostenabrechnung hausgeld(int id, {DateTime? beschluss}) => abrechnung(
+          id,
+          Eckdaten(
+            wohnform: Wohnform.eigentumswohnung,
+            von: DateTime.utc(2026),
+            bis: DateTime.utc(2026, 12, 31),
+            ergebnisLautAbrechnung: -100,
+            beschlussAm: beschluss,
+          ),
+        );
+
+    for (final (fall, alle, steht) in [
+      ('ohne Abrechnung', <Nebenkostenstand>[], false),
+      ('nur die des Vorjahrs', [miete(1, -100, jahr: 2025)], false),
+      ('mit Ergebnis', [miete(1, -650.63)], true),
+      ('ausgeglichen', [miete(1, 0)], true),
+      ('ohne Ergebnis', [miete(1, null)], false),
+      ('zwei mit Ergebnis', [miete(1, -100), miete(2, 20)], true),
+      ('einer von zweien fehlt es', [miete(1, -100), miete(2, null)], false),
+      ('Hausgeld ohne Beschluss', [hausgeld(1)], false),
+      ('Hausgeld mit Beschluss', [hausgeld(1, beschluss: DateTime.utc(2027, 5, 20))], true),
+      ('eine daneben nicht lesbar', [miete(1, -100), unlesbar(2)], false),
+    ]) {
+      test(fall, () => expect(jahreMitNebenkostenergebnis([2026], alle), steht ? {2026} : isEmpty));
+    }
+
+    test('je Jahr für sich, nur für die gefragten Jahre', () {
+      final alle = [miete(1, 10, jahr: 2024), miete(2, null, jahr: 2025), miete(3, 30)];
+      expect(jahreMitNebenkostenergebnis([2024, 2025, 2026], alle), {2024, 2026});
+      expect(jahreMitNebenkostenergebnis([2025, 2026], alle), {2026});
     });
   });
 

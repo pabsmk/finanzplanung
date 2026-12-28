@@ -11,8 +11,10 @@ import '../../data/buchungen_repository.dart'
 import '../../data/datenpruefung_repository.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/kredite_repository.dart';
+import '../../data/nebenkosten_repository.dart' show AbrechnungFehlt;
 import '../../data/posten_repository.dart';
 import '../../data/vertraege_repository.dart';
+import '../../data/wohnungen_repository.dart' show WohnungFehlt;
 import '../../data/zahlungsziel.dart';
 import '../../domain/datenpruefung/datenpruefung.dart';
 import '../../domain/konten/konten.dart' show bestandskontoName;
@@ -34,19 +36,20 @@ import '../widgets/formularzeile.dart';
 import '../widgets/hinweisband.dart';
 import '../widgets/rueckfrage.dart';
 import '../widgets/status_chip.dart';
-import '../zaehler/zaehler_hilfen.dart' show Dialogfusstext, auswahlpfeil;
+import '../zaehler/zaehler_anbieter.dart' show zaehlerRepositoryProvider;
+import '../zaehler/zaehler_hilfen.dart' show Dialogfusstext, auswahlpfeil, mengeText;
 import '../zahlungen/zahlungen_anbieter.dart' show festgehaltenProvider;
 import '../zahlungen/zahlungshinweise.dart' show festhaltetext;
 import 'datenpruefung_anbieter.dart';
 import 'einstellung_dialoge.dart' show anzahlText;
 import 'einstellungen_anbieter.dart';
 
-const _einleitung = 'Die App sucht nach Einträgen, die ins Leere zeigen: Zahlungen ohne Vertrag '
-    'oder Kredit, Einträge mit einer Kategorie, die es nicht mehr gibt, und Zeilen ohne ihren '
-    'Haupteintrag.';
+const _einleitung = 'Die App sucht nach Einträgen, die ins Leere zeigen oder nicht '
+    'zusammenpassen: Zahlungen ohne Vertrag oder Kredit, Einträge mit einer Kategorie, die es '
+    'nicht mehr gibt, Zähler und Abrechnungen ohne Wohnung und Zeilen ohne ihren Haupteintrag.';
 
 const _einleitungNachUpdate = 'Nach dem Update hat die App deine Daten geprüft und dabei etwas '
-    'gefunden, das ins Leere zeigt.';
+    'gefunden, das ins Leere zeigt oder nicht zusammenpasst.';
 
 /// Öffnet den Dialog „Daten prüfen“ und endet, wenn er wieder zu ist.
 ///
@@ -374,6 +377,83 @@ String _liste(Befund b) =>
 /// Kategorie mit leerem Namen. Anlegen lässt sich die nicht – nur ersetzen.
 bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
 
+/// So viele Namen nennt eine Karte höchstens; danach steht nur noch die Zahl.
+const _namenHoechstens = 3;
+
+/// Die Namen der Zeilen: „„Strom“, „Gas“ und „Wasser““, ab vier die ersten drei
+/// „und 2 weitere“. Mit [gebuendelt] steht ein mehrfacher Name nur einmal mit
+/// der Anzahl („Zweimal „Betriebskosten 2025““). `einer`: Der Satz danach steht
+/// in der Einzahl.
+({String text, bool einer}) _namen(Befund b, {bool gebuendelt = false}) {
+  final teile = <({String name, int anzahl})>[];
+  for (final z in b.zeilen) {
+    final i = gebuendelt ? teile.indexWhere((t) => t.name == z.bezeichnung) : -1;
+    if (i < 0) {
+      teile.add((name: z.bezeichnung, anzahl: 1));
+    } else {
+      teile[i] = (name: z.bezeichnung, anzahl: teile[i].anzahl + 1);
+    }
+  }
+  String teil(int i, ({String name, int anzahl}) t) {
+    final mal = switch (t.anzahl) {
+      1 => '',
+      2 => 'zweimal ',
+      3 => 'dreimal ',
+      4 => 'viermal ',
+      final n => '$n-mal ',
+    };
+    // Der erste Name beginnt den Satz.
+    final wort = i == 0 && mal.isNotEmpty ? '${mal[0].toUpperCase()}${mal.substring(1)}' : mal;
+    return '$wort„${t.name}“';
+  }
+
+  final weitere = teile.skip(_namenHoechstens).fold(0, (summe, t) => summe + t.anzahl);
+  return (
+    text: aufzaehlung([
+      for (final (i, t) in teile.take(_namenHoechstens).indexed) teil(i, t),
+      if (weitere > 0) '${ganzzahlText(weitere)} weitere',
+    ]),
+    einer: teile.length == 1,
+  );
+}
+
+/// Eine Berichtigung, die auf nichts, auf sich selbst oder im Kreis zeigt, oder
+/// mehrere zu derselben Abrechnung.
+({String titel, String erklaerung}) _berichtigungstext(Befund b) {
+  final n = ganzzahlText(b.zeilen.length);
+  final namen = _namen(b, gebuendelt: true).text;
+  const wahl = 'welche zählt, ist deshalb nicht sicher. Leg fest, welche die ursprüngliche ist.';
+  return switch (b.bezug) {
+    Berichtigungslage.mehrfach => (
+        titel: '$n Abrechnungen berichtigen dieselbe',
+        erklaerung: 'Zu „${b.urspruengliche ?? ''}“ gibt es mehrere Berichtigungen, und jede '
+            'davon zählt. Leg fest, welche gilt.',
+      ),
+    Berichtigungslage.ohneZiel => (
+        titel: 'Berichtigte Abrechnung fehlt',
+        erklaerung: '$namen berichtigt eine Abrechnung, die es nicht mehr gibt. Sie zählt '
+            'weiter; nur der Verweis geht ins Leere.',
+      ),
+    _ when b.zeilen.length == 1 => (
+        titel: 'Eine Abrechnung berichtigt sich selbst',
+        erklaerung: '$namen: Der Verweis auf sich selbst hat keine Bedeutung.',
+      ),
+    _ when b.zeilen.length == 2 => (
+        titel: '2 Abrechnungen berichtigen sich gegenseitig',
+        erklaerung: '$namen: Jede nennt die andere als ursprüngliche; $wahl',
+      ),
+    _ => (
+        titel: '$n Abrechnungen berichtigen sich im Kreis',
+        erklaerung: '$namen: Jede nennt eine andere als ursprüngliche; $wahl',
+      ),
+  };
+}
+
+/// Wie das Feld heißt, das nach einem Zählertausch noch den alten Stand trägt –
+/// so wie im Dialog des Zählers bzw. der Zählerabrechnung.
+String _tauschfeld(Tauschstand t) =>
+    t.befund.abrechnungId == null ? 'Stand bei Beginn' : 'Stand zu Beginn';
+
 /// Wie der Dialog einen Befund nennt und erklärt.
 ({String titel, String erklaerung}) befundText(Befund b) {
   final n = b.zeilen.length;
@@ -624,6 +704,65 @@ bool _ohneName(Befund b) => b.bezug.trim().isEmpty;
           _ => _betragUndZeitraum(b),
         },
       );
+    case Befundart.wohnungUngueltig:
+      if (b.zeilen.isEmpty) {
+        return (
+          titel: 'Keine Wohnung vorhanden',
+          erklaerung: 'Zähler und Abrechnungen gehören zu einer Wohnung oder einem Haus. Die App '
+              'legt eine an; Name und Angaben änderst du danach unter „Zähler & Nebenkosten“.',
+        );
+      }
+      return (
+        titel: '${ganzzahlText(n)} Wohnungen gelten als hauptsächlich bewohnt',
+        erklaerung: '${_namen(b).text}. Das kann nur eine sein; ohne deine Wahl ist offen, '
+            'welche gemeint ist.',
+      );
+    case Befundart.wohnungFehlt:
+      final zaehler = b.bezug == Prueftabelle.zaehler;
+      final namen = _namen(b, gebuendelt: !zaehler);
+      return (
+        titel: zaehler
+            ? '${_anzahl(n, 'Zähler', 'Zähler')} ohne Wohnung'
+            : '${_anzahl(n, 'Abrechnung', 'Abrechnungen')} ohne Wohnung',
+        erklaerung: '${namen.text} ${namen.einer ? 'gehört' : 'gehören'} zu keiner Wohnung und '
+            '${namen.einer ? 'fehlt' : 'fehlen'}, sobald du eine Wohnung auswählst.',
+      );
+    case Befundart.positionOhneAbrechnung:
+      return (
+        titel: '${_anzahl(n, 'Kostenart', 'Kostenarten')} ohne Abrechnung',
+        erklaerung: '${_namen(b).text} ${einer ? 'zählt' : 'zählen'} in keinem Ergebnis, weil die '
+            'Abrechnung dazu fehlt.',
+      );
+    case Befundart.steuernummerDoppelt:
+      final namen = _namen(b, gebuendelt: true);
+      final anfang = '${namen.text} ${namen.einer ? 'ist' : 'sind'} für die §\u00a035a-Belege '
+          'nicht zu unterscheiden';
+      return (
+        titel: '${ganzzahlText(n)} Abrechnungen teilen sich ihre Steuerbelege',
+        erklaerung: b.abhilfen.contains(Abhilfe.trennen)
+            ? '$anfang. Beträge können fehlen oder doppelt zählen. Nach dem Trennen hat jede ihre '
+                'eigenen; die Belege selbst bleiben, wie sie sind.'
+            : '$anfang, und die App kann die Belege nicht sicher zuordnen. Beträge können fehlen '
+                'oder doppelt zählen. Löse das Festhalten an diesen Abrechnungen, prüf hier noch '
+                'einmal und halte sie danach neu fest.',
+      );
+    case Befundart.berichtigungUngueltig:
+      return _berichtigungstext(b);
+    case Befundart.standNachTausch:
+      final t = b.tausch!;
+      final tausch = 'Am ${datumText(t.befund.tauschtag)} wurde der Zähler getauscht.';
+      final ab = 'ab ${datumText(t.beginn)} beginnt aber mit dem Stand des alten Zählers';
+      return t.befund.abrechnungId == null
+          ? (
+              titel: '${b.bezug}: alter Stand nach dem Zählertausch',
+              erklaerung: '$tausch Das Abrechnungsjahr $ab; Verbrauch und Kosten stimmen deshalb '
+                  'nicht.',
+            )
+          : (
+              titel: '${b.bezug}: alter Anfangsstand nach dem Zählertausch',
+              erklaerung: '$tausch Die Abrechnung $ab; Verbrauch und nachgerechneter Betrag '
+                  'stimmen deshalb nicht. Eingetragene Beträge bleiben.',
+            );
   }
 }
 
@@ -781,8 +920,12 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     } on KontoFehlt catch (fehler) {
       // Ebenso das Konto, seit es zur Wahl stand.
       fehlschlag = '$fehler Es wurde nichts zugeordnet.';
+    } on WohnungFehlt catch (fehler) {
+      fehlschlag = '$fehler Es wurde nichts zugeordnet.';
+    } on AbrechnungFehlt catch (fehler) {
+      fehlschlag = '$fehler Es wurde nichts zugeordnet.';
     } catch (fehler) {
-      fehlschlag = '$fehler';
+      fehlschlag = fehlerKurz(fehler);
     }
     if (!mounted) {
       // Ist der Dialog inzwischen zu, bleibt nur die SnackBar.
@@ -1210,6 +1353,177 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
     });
   }
 
+  Future<void> _wohnungAnlegen() => _abhelfen(imDialog: true, () async {
+        final neu = await ref.read(datenpruefungRepositoryProvider).ersteWohnungAnlegen();
+        return neu ? 'Wohnung angelegt.' : 'Nichts angelegt – es gibt schon eine Wohnung.';
+      });
+
+  /// Öffnet den [dialog] und liefert den gewählten Eintrag; `null` bei Abbruch.
+  Future<_Eintrag?> _waehle(_AuswahlDialog dialog) async {
+    final id = await showDialog<int>(context: context, builder: (_) => dialog);
+    if (id == null || !mounted) return null;
+    return dialog.eintraege.where((e) => e.id == id).firstOrNull;
+  }
+
+  /// Die Abrechnungen des Befunds für die Auswahl.
+  List<_Eintrag> _abrechnungenAus(Befund b, Datenbestand bestand) {
+    final ids = _ids(b).toSet();
+    return abrechnungsauswahl(bestand, [
+      for (final a in bestand.abrechnungen)
+        if (ids.contains(a.id)) a,
+    ]);
+  }
+
+  Future<void> _hauptwohnungFestlegen(Befund b, Datenbestand bestand) async {
+    final ids = _ids(b).toSet();
+    final genannte = [
+      for (final w in bestand.wohnungen)
+        if (ids.contains(w.id)) w,
+    ];
+    final wahl = await _waehle(_AuswahlDialog(
+      titel: 'Hauptsächlich bewohnte Wohnung',
+      hinweis: 'Bei den übrigen fällt die Angabe weg. Sonst ändert sich an ihnen nichts.',
+      eintraege: [
+        for (final w in genannte)
+          (
+            id: w.id,
+            name: w.name,
+            zusatz: w.beendet ? 'beendet' : (w.selbstBewohnt ? '' : 'nicht selbst bewohnt'),
+          ),
+      ],
+      knopf: 'Festlegen',
+      // Die, die heute gilt: Beendete und nicht selbst bewohnte zählen nicht.
+      vorwahl: genannte.where((w) => w.selbstBewohnt && !w.beendet).firstOrNull?.id,
+    ));
+    if (wahl == null) return;
+    await _abhelfen(imDialog: true, () async {
+      final n = await ref
+          .read(datenpruefungRepositoryProvider)
+          .hauptsaechlicheWohnungFestlegen(wahl.id);
+      return n == 0
+          ? 'Nichts festgelegt – es gilt nur noch eine Wohnung als hauptsächlich bewohnt.'
+          : '„${wahl.name}“ gilt jetzt als hauptsächlich bewohnt.';
+    });
+  }
+
+  Future<void> _wohnungZuordnen(Befund b, Datenbestand bestand) async {
+    final wahl = await _waehle(_AuswahlDialog(
+      titel: 'Wohnung zuordnen',
+      hinweis: 'Alle hier genannten Einträge gehören danach zu der gewählten Wohnung.',
+      eintraege: [
+        for (final w in bestand.wohnungen)
+          (id: w.id, name: w.name, zusatz: w.beendet ? 'beendet' : ''),
+      ],
+      knopf: 'Zuordnen',
+      vorwahl: bestand.wohnungen.length == 1 ? bestand.wohnungen.single.id : null,
+    ));
+    if (wahl == null) return;
+    await _abhelfen(imDialog: true, () async {
+      final n = await ref
+          .read(datenpruefungRepositoryProvider)
+          .wohnungZuordnen(b.bezug, _ids(b), wohnung: wahl.id);
+      if (n == 0) return 'Nichts zugeordnet – die Einträge haben wieder eine Wohnung.';
+      final was = b.bezug == Prueftabelle.zaehler
+          ? _anzahl(n, 'Zähler', 'Zähler')
+          : _anzahl(n, 'Abrechnung', 'Abrechnungen');
+      return '$was „${wahl.name}“ zugeordnet.';
+    });
+  }
+
+  Future<void> _positionenZuordnen(Befund b, Datenbestand bestand) async {
+    // Das jüngste Ende zuerst; ohne Ende zuletzt.
+    final abrechnungen = [...bestand.abrechnungen]..sort((x, y) {
+        final nachEnde = switch ((x.bis, y.bis)) {
+          (null, null) => 0,
+          (null, _) => 1,
+          (_, null) => -1,
+          (final bx?, final by?) => by.compareTo(bx),
+        };
+        return nachEnde != 0 ? nachEnde : x.id.compareTo(y.id);
+      });
+    final wahl = await _waehle(_AuswahlDialog(
+      titel: 'Abrechnung zuordnen',
+      hinweis: 'Die Kostenarten zählen danach im Ergebnis dieser Abrechnung mit.',
+      eintraege: abrechnungsauswahl(bestand, abrechnungen),
+      knopf: 'Zuordnen',
+    ));
+    if (wahl == null) return;
+    await _abhelfen(imDialog: true, () async {
+      final n = await ref
+          .read(datenpruefungRepositoryProvider)
+          .positionenZuordnen(_ids(b), abrechnung: wahl.id);
+      if (n == 0) return 'Nichts zugeordnet – die Kostenarten haben wieder eine Abrechnung.';
+      return '${_anzahl(n, 'Kostenart', 'Kostenarten')} „${wahl.name}“ zugeordnet.';
+    });
+  }
+
+  Future<void> _positionenLoeschen(Befund b) async {
+    final n = b.zeilen.length;
+    final bestaetigt = await loeschenBestaetigen(
+      context,
+      n == 1 ? 'Kostenart löschen?' : 'Kostenarten löschen?',
+      '${_anzahl(n, 'Kostenart', 'Kostenarten')} ohne Abrechnung ${n == 1 ? 'wird' : 'werden'} '
+          'gelöscht. Das lässt sich nicht rückgängig machen.',
+    );
+    if (!bestaetigt || !mounted) return;
+    await _abhelfen(imDialog: true, () async {
+      final geloescht =
+          await ref.read(datenpruefungRepositoryProvider).positionenLoeschen(_ids(b));
+      if (geloescht == 0) return 'Nichts gelöscht – die Kostenarten haben wieder eine Abrechnung.';
+      return '${_anzahl(geloescht, 'Kostenart', 'Kostenarten')} gelöscht.';
+    });
+  }
+
+  // Ohne Rückfrage: Es ändert sich kein eingetragener Wert.
+  Future<void> _steuerbelegeTrennen(Befund b) => _abhelfen(imDialog: true, () async {
+        final n =
+            await ref.read(datenpruefungRepositoryProvider).steuernummernTrennen(_ids(b));
+        return n == 0
+            ? 'Nichts getrennt – die Angaben haben sich inzwischen geändert.'
+            : 'Steuerbelege getrennt.';
+      });
+
+  // Ohne Rückfrage wie bei den Konten: Es geht nur ein Verweis ohne Bedeutung
+  // verloren.
+  Future<void> _berichtigungLoesen(Befund b) => _abhelfen(imDialog: true, () async {
+        final n =
+            await ref.read(datenpruefungRepositoryProvider).berichtigungLoesen(_ids(b).single);
+        return n == 0
+            ? 'Nichts entfernt – den Verweis gibt es nicht mehr.'
+            : 'Verweis entfernt.';
+      });
+
+  Future<void> _berichtigungFestlegen(Befund b, Datenbestand bestand) async {
+    final ring = b.bezug == Berichtigungslage.ring;
+    final wahl = await _waehle(_AuswahlDialog(
+      titel: ring ? 'Welche ist die ursprüngliche?' : 'Welche Abrechnung gilt?',
+      hinweis: ring
+          ? 'Die gewählte gilt danach nicht mehr als Berichtigung.'
+          : 'Nur die gewählte zählt danach. Die übrigen bleiben als ersetzte Abrechnungen stehen.',
+      eintraege: _abrechnungenAus(b, bestand),
+      knopf: 'Festlegen',
+    ));
+    if (wahl == null) return;
+    await _abhelfen(imDialog: true, () async {
+      final repo = ref.read(datenpruefungRepositoryProvider);
+      final n = ring
+          ? await repo.urspruenglicheFestlegen(_ids(b), urspruenglich: wahl.id)
+          : await repo.geltendeBerichtigungFestlegen(_ids(b), gilt: wahl.id);
+      return n == 0
+          ? 'Nichts festgelegt – die Angaben haben sich inzwischen geändert.'
+          : 'Festgelegt: „${wahl.name}“.';
+    });
+  }
+
+  // Ohne Rückfrage: Der Knopf nennt den alten und den neuen Wert selbst.
+  Future<void> _standBerichtigen(Befund b) => _abhelfen(imDialog: true, () async {
+        final t = b.tausch!;
+        final geaendert = await ref.read(zaehlerRepositoryProvider).stelleTauschRichtig(t.befund);
+        return geaendert
+            ? 'Stand bei „${b.bezug}“ geändert: ${mengeText(t.befund.richtig, t.einheit)}.'
+            : 'Nichts geändert – der Stand passt inzwischen.';
+      });
+
   /// Die Textknöpfe eines Befunds – was die Prüfung als Abhilfe nennt, in der
   /// Reihenfolge anlegen, zuordnen, löschen.
   List<Widget> _knoepfe(Befund b) {
@@ -1297,6 +1611,40 @@ class _DatenpruefungDialogState extends ConsumerState<DatenpruefungDialog> {
             // Kontostände laden.
             knopf('Zur Umbuchung machen …', () => _zurUmbuchung(b),
                 gesperrt: ref.watch(kontostaendeLadenProvider)),
+        ],
+      Befundart.wohnungUngueltig => [
+          if (mit(Abhilfe.festlegen))
+            if (b.zeilen.isEmpty)
+              knopf('Wohnung anlegen', _wohnungAnlegen)
+            else if (bestand != null)
+              knopf('Festlegen …', () => _hauptwohnungFestlegen(b, bestand)),
+        ],
+      Befundart.wohnungFehlt => [
+          // Ohne jede Wohnung gibt es nichts zu wählen; die legt eine andere
+          // Karte an.
+          if (bestand != null && bestand.wohnungen.isNotEmpty && mit(Abhilfe.zuordnen))
+            knopf('Zuordnen …', () => _wohnungZuordnen(b, bestand)),
+        ],
+      Befundart.positionOhneAbrechnung => [
+          if (bestand != null && bestand.abrechnungen.isNotEmpty && mit(Abhilfe.zuordnen))
+            knopf('Zuordnen …', () => _positionenZuordnen(b, bestand)),
+          if (mit(Abhilfe.loeschen)) knopf('Löschen', () => _positionenLoeschen(b), rot: true),
+        ],
+      Befundart.steuernummerDoppelt => [
+          if (mit(Abhilfe.trennen)) knopf('Trennen', () => _steuerbelegeTrennen(b)),
+        ],
+      Befundart.berichtigungUngueltig => [
+          if (bestand != null && mit(Abhilfe.festlegen))
+            knopf('Festlegen …', () => _berichtigungFestlegen(b, bestand)),
+          if (mit(Abhilfe.loeschen)) knopf('Verweis entfernen', () => _berichtigungLoesen(b)),
+        ],
+      Befundart.standNachTausch => [
+          if (b.tausch case final t? when mit(Abhilfe.standBerichtigen))
+            knopf(
+              '${_tauschfeld(t)} ${mengeText(t.befund.richtig, '')} statt '
+              '${mengeText(t.befund.bisher, t.einheit)}',
+              () => _standBerichtigen(b),
+            ),
         ],
     };
   }
@@ -1881,6 +2229,80 @@ class _KontoFestlegenDialogState extends ConsumerState<_KontoFestlegenDialog> {
           const SizedBox(height: Mass.abstand16),
           Hinweisband(typ: StatusTyp.warnung, text: band),
         ],
+      ],
+    );
+  }
+}
+
+/// Ein Eintrag im [_AuswahlDialog].
+typedef _Eintrag = ({int id, String name, String zusatz});
+
+/// Unterdialog mit einer Auswahl aus Wohnungen oder Abrechnungen. Schließt mit
+/// der gewählten id, bei Abbruch mit `null`.
+class _AuswahlDialog extends StatefulWidget {
+  const _AuswahlDialog({
+    required this.titel,
+    required this.hinweis,
+    required this.eintraege,
+    required this.knopf,
+    this.vorwahl,
+  });
+
+  final String titel;
+  final String hinweis;
+
+  /// `zusatz` steht als zweite Zeile unter dem Namen, wenn er nicht leer ist.
+  final List<_Eintrag> eintraege;
+  final String knopf;
+  final int? vorwahl;
+
+  @override
+  State<_AuswahlDialog> createState() => _AuswahlDialogState();
+}
+
+class _AuswahlDialogState extends State<_AuswahlDialog> {
+  final _formular = GlobalKey<FormState>();
+  late int? _wahl = widget.vorwahl;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final wahl = _wahl;
+    return Dialograhmen(
+      titel: widget.titel,
+      formular: _formular,
+      speichernText: widget.knopf,
+      // Wie jede Abhilfe der Datenprüfung: nur per Knopf.
+      enterSpeichert: false,
+      onSpeichern: wahl == null ? null : () => Navigator.of(context).pop(wahl),
+      kinder: [
+        Dialoghinweis(widget.hinweis),
+        RadioGroup<int>(
+          groupValue: wahl,
+          onChanged: (v) => setState(() => _wahl = v),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final e in widget.eintraege)
+                RadioListTile<int>(
+                  value: e.id,
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    e.name,
+                    style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+                  ),
+                  subtitle: e.zusatz.isEmpty
+                      ? null
+                      : Text(
+                          e.zusatz,
+                          style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+                        ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: Mass.abstand16),
       ],
     );
   }

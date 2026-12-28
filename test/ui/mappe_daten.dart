@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/ui/jahresabschluss/checkliste.dart';
 
+import '../data/erste_wohnung.dart';
 import '../fixtures/finanzmappe.dart';
 
 /// Füllt die Datenbank mit den Beispieldaten der Finanzmappe: Personen,
@@ -11,7 +12,9 @@ import '../fixtures/finanzmappe.dart';
 /// Steuerbelege, Lohnsteuerbescheinigungen, Renten, die Annahmen zur Versorgungslücke,
 /// die Angaben zu den Zuschüssen sowie Stichwörter und Importliste des Kontoimports.
 /// Zusammen mit dem Stichtag der Mappe muss die Oberfläche dann dieselben
-/// Werte zeigen wie Excel.
+/// Werte zeigen wie Excel. Zähler und Abrechnung gehören danach zur einzigen
+/// Wohnung, die Kostenpositionen zur Abrechnung 1 – wie nach einer Umstellung.
+/// Ohne Wohnung oder mit mehreren scheitert das Laden.
 Future<void> ladeMappe(AppDatenbank db) async {
   final mappe = Finanzmappe.laden();
 
@@ -56,6 +59,13 @@ Future<void> ladeMappe(AppDatenbank db) async {
   final nebenkosten = mappe.bereich('nebenkosten') as Map<String, dynamic>;
   final eck = nebenkosten['eckdaten'] as Map<String, dynamic>;
   final bau = mappe.bereich('baufinanzierung')['eingaben'] as Map<String, dynamic>;
+
+  // Fläche und Personen stehen auch an der Wohnung, wie nach einer Umstellung.
+  final wohnung = await ersteWohnung(db);
+  await (db.update(db.objekte)..where((o) => o.id.equals(wohnung))).write(ObjekteCompanion(
+    wohnflaeche: Value((eck['wohnflaeche'] as num).toDouble()),
+    personen: Value((eck['personen'] as num).toInt()),
+  ));
 
   await db.batch((b) {
     b.insertAll(db.abrechnungen, [
@@ -116,6 +126,7 @@ Future<void> ladeMappe(AppDatenbank db) async {
           einheit: Value(z['Einheit'] as String? ?? ''),
           abrechnungsbeginn: Value(datumAus(z['Abrechnungsbeginn'])),
           standBeiBeginn: Value((z['Stand bei Beginn'] as num).toDouble()),
+          objektId: Value(wohnung),
         ),
     ]);
     // Der Tarif der Mappe ist der erste und einzige Preisstand jedes Zählers.
@@ -171,6 +182,7 @@ Future<void> ladeMappe(AppDatenbank db) async {
         einheiten: Value((eck['einheiten'] as num).toInt()),
         vorauszahlungMonat: Value((eck['vorauszahlungMonat'] as num).toDouble()),
         vergleichswert: Value((nebenkosten['ergebnis']['vergleichswert'] as num).toDouble()),
+        objektId: Value(wohnung),
       ),
     );
     b.insertAll(db.nebenkostenpositionen, [
@@ -185,6 +197,7 @@ Future<void> ladeMappe(AppDatenbank db) async {
           vorjahrAnteil: Value((z['Vorjahr Anteil'] as num).toDouble()),
           art35a: Value(z['§35a'] as String),
           anteil35a: Value((z['§35a Anteil'] as num).toDouble()),
+          eckdatenId: const Value(1),
         ),
     ]);
     // In der Mappe ist die Baufinanzierung erfasst, aber nicht aktiv.

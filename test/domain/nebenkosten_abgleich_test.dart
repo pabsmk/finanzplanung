@@ -2,6 +2,7 @@
 // Original-Finanzmappe.
 import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkostenfristen.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -45,8 +46,12 @@ void main() {
   Nebenkostenergebnis rechne(Eckdaten e) => berechneNebenkosten(
         eckdaten: e,
         positionen: positionen,
-        quoteHaushaltsnah: parameter.wert('P_HHQuote'),
-        quoteHandwerker: parameter.wert('P_HWQuote'),
+        saetze: (
+          jahr: 2026,
+          haushaltsnah: parameter.wert('P_HHQuote'),
+          handwerker: parameter.wert('P_HWQuote'),
+          vorlaeufig: const {},
+        ),
       );
   final ergebnis = rechne(eckdaten());
 
@@ -56,7 +61,7 @@ void main() {
       expect(ergebnis.vorauszahlungen, zahl(eck['vorauszahlungen']));
       expect(ergebnis.zugangBis, datumAus(eck['zugangBis']));
       expect(eck['frist'], '✔ fristgerecht');
-      expect(ergebnis.frist, Fristpruefung.fristgerecht);
+      expect(zugangspruefung(ergebnis)!.lage, Zugangslage.innerhalb);
       expect(ergebnis.einwendungenBis, datumAus(eck['einwendungenBis']));
     });
 
@@ -69,11 +74,14 @@ void main() {
   });
 
   group('Kostenpositionen (tblNebenkosten)', () {
-    String hinweis(Positionsergebnis p) => switch (p.hinweis) {
-          Pruefhinweis.ok => '✔',
-          Pruefhinweis.nichtUmlagefaehig => '⚠ nicht umlagefähig – Abzug verlangen',
-          Pruefhinweis.starkGestiegen =>
-            '● +${(p.veraenderung! * 100).round()} % ggü. Vorjahr – Belege prüfen',
+    // Die Mappe nennt nur den wichtigsten Hinweis; ihr „In Ordnung“ ist hier die
+    // leere Liste.
+    String hinweis(Positionsergebnis p) => switch (p.hinweise.firstOrNull) {
+          null => '✔',
+          NichtMitgezaehlt(herausgerechnet: true) => '⚠ nicht umlagefähig – Abzug verlangen',
+          Gestiegen(:final veraenderung) =>
+            '● +${(veraenderung * 100).round()} % ggü. Vorjahr – Belege prüfen',
+          final anderer => '$anderer',
         };
 
     for (final (i, z) in zeilen.indexed) {
@@ -101,19 +109,19 @@ void main() {
   group('Ergebnis', () {
     test('Kosten, Vorauszahlungen und Nachzahlung (Testfall 15)', () {
       expect(ergebnis.kostenGesamt, closeTo(zahl(sollErgebnis['kostenGesamt']), 1e-9));
-      expect(ergebnis.nichtUmlagefaehig, zahl(sollErgebnis['nichtUmlagefaehig']));
+      expect(ergebnis.herausgerechnet, zahl(sollErgebnis['nichtUmlagefaehig']));
       expect(ergebnis.abrechenbar, closeTo(zahl(sollErgebnis['abrechenbar']), 1e-9));
-      expect(ergebnis.ergebnis, closeTo(zahl(sollErgebnis['ergebnis']), 1e-9));
-      expect(ergebnis.ergebnis, closeTo(-242.25, 1e-9));
-      expect(ergebnis.ergebnis, closeTo(zahl(mappe.name('NK_Ergebnis')), 1e-9));
-      expect(ergebnis.ergebnisLautVermieter, closeTo(zahl(sollErgebnis['lautVermieter']), 1e-9));
+      expect(ergebnis.nachgerechnet, closeTo(zahl(sollErgebnis['ergebnis']), 1e-9));
+      expect(ergebnis.nachgerechnet, closeTo(-242.25, 1e-9));
+      expect(ergebnis.nachgerechnet, closeTo(zahl(mappe.name('NK_Ergebnis')), 1e-9));
+      expect(ergebnis.ohneHerausrechnen, closeTo(zahl(sollErgebnis['lautVermieter']), 1e-9));
     });
 
-    test('Kosten pro m², Bewertung und empfohlene Vorauszahlung', () {
+    test('Kosten pro m², Bewertung und rechnerische Vorauszahlung', () {
       expect(ergebnis.kostenProQmMonat, closeTo(zahl(sollErgebnis['proQmMonat']), 1e-12));
       expect(sollErgebnis['bewertung'], startsWith('●'));
       expect(ergebnis.ueberVergleichswert, isTrue);
-      expect(ergebnis.empfohleneVorauszahlung, zahl(sollErgebnis['empfohleneVorauszahlung']));
+      expect(ergebnis.rechnerischeVorauszahlung, zahl(sollErgebnis['empfohleneVorauszahlung']));
       expect(ergebnis.anpassung, zahl(sollErgebnis['anpassung']));
     });
 
@@ -125,38 +133,38 @@ void main() {
   });
 
   group('Sonderfälle', () {
-    test('eine Abrechnung nach Ablauf der zwölf Monate ist verspätet', () {
-      final spaet = rechne(eckdaten(erhaltenAm: DateTime.utc(2027, 1, 1)));
-      expect(spaet.frist, Fristpruefung.verspaetet);
-      expect(rechne(eckdaten(erhaltenAm: DateTime.utc(2026, 12, 31))).frist,
-          Fristpruefung.fristgerecht);
+    test('am letzten Tag ist der Zugang noch innerhalb, am Tag danach nicht mehr', () {
+      final danach = zugangspruefung(rechne(eckdaten(erhaltenAm: DateTime.utc(2027, 1, 1))))!;
+      expect(danach.lage, Zugangslage.nachAblauf);
+      expect(danach.betrag, 662.25);
+      final amLetztenTag = rechne(eckdaten(erhaltenAm: DateTime.utc(2026, 12, 31)));
+      expect(zugangspruefung(amLetztenTag)!.lage, Zugangslage.innerhalb);
     });
 
     test('ohne Zugangsdatum ist die Frist offen und es gibt keine Einwendungsfrist', () {
       final offen = berechneNebenkosten(
         eckdaten: Eckdaten(von: DateTime.utc(2025, 1, 1), bis: DateTime.utc(2025, 12, 31)),
         positionen: const [],
-        quoteHaushaltsnah: 0.2,
-        quoteHandwerker: 0.2,
+        saetze: const (jahr: 2026, haushaltsnah: 0.2, handwerker: 0.2, vorlaeufig: {}),
       );
-      expect(offen.frist, Fristpruefung.offen);
+      expect(zugangspruefung(offen), isNull);
       expect(offen.einwendungenBis, isNull);
       expect(offen.kostenProQmMonat, 0);
-      expect(offen.ergebnis, 0);
+      expect(offen.nachgerechnet, 0);
     });
 
     test('im Eigenheim zählt jede Position voll, ohne Fristen und Abzüge', () {
       final eigen = rechne(eckdaten(wohnform: Wohnform.eigenheim));
-      expect(eigen.frist, Fristpruefung.entfaellt);
+      expect(zugangspruefung(eigen), isNull);
       expect(eigen.zugangBis, isNull);
       expect(eigen.einwendungenBis, isNull);
       expect(eigen.kostenGesamt, eigen.kostenHaus);
-      expect(eigen.nichtUmlagefaehig, 0);
-      expect(eigen.ergebnisLautVermieter, isNull);
-      expect(eigen.positionen.every((p) => p.hinweis != Pruefhinweis.nichtUmlagefaehig), isTrue);
+      expect(eigen.herausgerechnet, 0);
+      expect(eigen.ohneHerausrechnen, isNull);
+      expect(eigen.positionen.expand((p) => p.hinweise).whereType<NichtMitgezaehlt>(), isEmpty);
     });
 
-    test('ohne Zeitraum gibt es keine Monate und keine Empfehlung', () {
+    test('ohne Zeitraum gibt es keine Monate und keine rechnerische Vorauszahlung', () {
       final leer = berechneNebenkosten(
         eckdaten: const Eckdaten(wohnflaeche: 85, wohnflaecheHaus: 640),
         positionen: const [
@@ -167,12 +175,11 @@ void main() {
             kostenHaus: 3200,
           ),
         ],
-        quoteHaushaltsnah: 0.2,
-        quoteHandwerker: 0.2,
+        saetze: const (jahr: 2026, haushaltsnah: 0.2, handwerker: 0.2, vorlaeufig: {}),
       );
       expect(leer.monate, 0);
       expect(leer.kostenGesamt, 425);
-      expect(leer.empfohleneVorauszahlung, 0);
+      expect(leer.rechnerischeVorauszahlung, 0);
       expect(leer.positionen.single.veraenderung, isNull);
     });
 
@@ -199,20 +206,19 @@ void main() {
                 vorjahrAnteil: vorjahr,
               ),
             ],
-            quoteHaushaltsnah: 0.2,
-            quoteHandwerker: 0.2,
+            saetze: const (jahr: 2026, haushaltsnah: 0.2, handwerker: 0.2, vorlaeufig: {}),
           );
 
       test('ein Vorjahresanteil unter einem halben Cent zählt wie keiner', () {
         for (final winzig in [1e-307, 1e-15, 0.004]) {
           final e = mit(vorjahr: winzig);
           expect(e.positionen.single.veraenderung, isNull, reason: '$winzig');
-          expect(e.positionen.single.hinweis, Pruefhinweis.ok, reason: '$winzig');
+          expect(e.positionen.single.hinweise, isEmpty, reason: '$winzig');
           expect(e.veraenderungGesamt, isNull, reason: '$winzig');
         }
         final cent = mit(vorjahr: 0.01);
         expect(cent.positionen.single.veraenderung, closeTo(42499, 1e-6));
-        expect(cent.positionen.single.hinweis, Pruefhinweis.starkGestiegen);
+        expect(cent.positionen.single.hinweise.single, isA<Gestiegen>());
         expect(cent.veraenderungGesamt, closeTo(42499, 1e-6));
       });
 
@@ -228,13 +234,13 @@ void main() {
       test('unendliche Kosten haben keine Veränderung', () {
         final e = mit(kosten: double.infinity);
         expect(e.positionen.single.veraenderung, isNull);
-        expect(e.positionen.single.hinweis, Pruefhinweis.ok);
+        expect(e.positionen.single.hinweise, isEmpty);
         expect(e.veraenderungGesamt, isNull);
       });
     });
 
-    test('die empfohlene Vorauszahlung rundet auf volle 5 € auf', () {
-      double empfehlung(double kosten) => berechneNebenkosten(
+    test('die rechnerische Vorauszahlung rundet auf volle 5 € auf', () {
+      double? gerundet(double kosten) => berechneNebenkosten(
             eckdaten: Eckdaten(von: DateTime.utc(2025, 1, 1), bis: DateTime.utc(2025, 12, 31)),
             positionen: [
               Kostenposition(
@@ -244,11 +250,10 @@ void main() {
                 kostenHaus: kosten,
               ),
             ],
-            quoteHaushaltsnah: 0.2,
-            quoteHandwerker: 0.2,
-          ).empfohleneVorauszahlung;
-      expect(empfehlung(1200), 100);
-      expect(empfehlung(1201), 105);
+            saetze: const (jahr: 2026, haushaltsnah: 0.2, handwerker: 0.2, vorlaeufig: {}),
+          ).rechnerischeVorauszahlung;
+      expect(gerundet(1200), 100);
+      expect(gerundet(1201), 105);
     });
   });
 }

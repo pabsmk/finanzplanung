@@ -86,20 +86,21 @@ String sicherungsbeschreibung(Sicherung s) {
 /// aus der Zeit vor den Steuererklärungen sagt, dass Abgaben, Fristen, Bescheide
 /// und die Angaben je Steuerjahr fehlen, ebenso Vorauszahlungen, bewilligte
 /// Leistungen, die Verknüpfungen der Belege und die Angabe zu Kindern, und
-/// bittet, die Form der Erklärung zu prüfen.
+/// bittet, die Form der Erklärung zu prüfen. Eine Sicherung aus der Zeit vor
+/// den Wohnungen sagt, dass weitere Wohnungen und Abrechnungen fehlen.
 @visibleForTesting
 String? umstellungsband(int stand, {int schema = AppDatenbank.schema}) {
   if (stand <= 0 || stand >= schema) return null;
-  final ohneTermine =
-      stand < ersterStandMitErledigtenTerminen && schema >= ersterStandMitErledigtenTerminen;
-  final ohneErklaerungen =
-      stand < ersterStandMitSteuererklaerungen && schema >= ersterStandMitSteuererklaerungen;
-  final erklaerungen = ohneErklaerungen ? ' $_erklaerungenFehlen' : '';
+  bool ohne(int erster) => stand < erster && schema >= erster;
+  final termine = ohne(ersterStandMitErledigtenTerminen);
+  final erklaerungen = ohne(ersterStandMitSteuererklaerungen) ? ' $_erklaerungenFehlen' : '';
+  final wohnungen = ohne(ersterStandMitWohnungen) ? ' $_wohnungenFehlen' : '';
   if (stand < ersterStandMitKonten) {
-    return '$_ohneKonten${ohneTermine ? ' $_termineFehlen' : ''}$erklaerungen';
+    return '$_ohneKonten${termine ? ' $_termineFehlen' : ''}$erklaerungen$wohnungen';
   }
-  if (ohneTermine) return '$_vorTerminen$erklaerungen';
-  return ohneErklaerungen ? _vorErklaerungen : _allgemein;
+  if (termine) return '$_vorTerminen$erklaerungen$wohnungen';
+  if (erklaerungen.isNotEmpty) return '$_vorErklaerungen$wohnungen';
+  return wohnungen.isEmpty ? _allgemein : _vorWohnungen;
 }
 
 const _ohneKonten = 'Die Sicherung stammt aus einer Version vor 1.7.0 und kennt keine Konten. '
@@ -129,6 +130,13 @@ const _vorErklaerungen = 'Die Sicherung stammt aus einer Version vor 1.9.0. Nach
     'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_erklaerungenFehlen Ein '
     'Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als abgegeben.';
 
+const _wohnungenFehlen = 'Weitere Wohnungen und Abrechnungen, Beträge laut Abrechnung, der '
+    'Stand deiner Prüfung und abgeschlossene Zähler sind nicht mehr da.';
+
+const _vorWohnungen = 'Die Sicherung stammt aus einer Version vor 1.10.0. Nach dem '
+    'Wiederherstellen stellt die App sie auf den heutigen Stand um. $_wohnungenFehlen';
+
+/// Für den Fall, dass ein späterer Stand noch keinen eigenen Text hat.
 const _allgemein = 'Die Sicherung stammt aus einer älteren Version der App. Nach dem '
     'Wiederherstellen stellt die App sie auf den heutigen Stand um.';
 

@@ -108,6 +108,7 @@ double betragImJahr({
 }) =>
     betraegeImJahr([
       (
+        posten: null,
         bezeichnung: '',
         intervall: '',
         zahlungenProJahr: zahlungenProJahr,
@@ -121,6 +122,8 @@ double betragImJahr({
 /// Ein wiederkehrender Posten, wie [betraegeImJahr] ihn braucht. [betrag] ist
 /// der Betrag je Zahlung, [zahlungenProJahr] gehört zu [intervall].
 typedef Zahlungsposten = ({
+  /// Die Nummer des Eintrags, aus dem der Abschnitt stammt; null: unbekannt.
+  int? posten,
   String bezeichnung,
   String intervall,
   int? zahlungenProJahr,
@@ -143,8 +146,10 @@ typedef Zahlungsposten = ({
 /// erste Glied keinen Beginn oder ist das Intervall monatlich oder ohne ganze
 /// Monate, zählt jedes Glied für sich nach [betragImJahr].
 ///
-/// Kommen für ein Glied zwei Nachfolger oder zwei Vorgänger in Frage, rät die
-/// Funktion nicht: Dort reißt die Kette, und jede Seite zählt für sich.
+/// Die Abschnitte desselben Eintrags gehören auch dann zusammen, wenn ein
+/// zweiter gleich heißt. Kommen für ein Glied trotzdem zwei Nachfolger oder
+/// zwei Vorgänger in Frage, rät die Funktion nicht: Dort reißt die Kette, und
+/// jede Seite zählt für sich.
 List<double> betraegeImJahr(List<Zahlungsposten> posten, {required int jahr}) {
   final ergebnis = List<double>.filled(posten.length, 0);
 
@@ -184,13 +189,20 @@ List<double> betraegeImJahr(List<Zahlungsposten> posten, {required int jahr}) {
 /// eindeutigen Vorgänger seine Kette, in der Reihenfolge der Indizes, danach
 /// jedes übrige Glied als Kette der Länge 1.
 ///
-/// Ein Glied folgt auf ein anderes, wenn beide dieselbe Bezeichnung und
-/// dasselbe Intervall haben und es am Tag nach dessen Ende beginnt. Kommen für
-/// ein Glied zwei Nachfolger oder zwei Vorgänger in Frage, reißt die Kette
-/// dort, und jede Seite steht für sich.
+/// Ein Glied kann auf ein anderes folgen, wenn beide dieselbe Bezeichnung und
+/// dasselbe Intervall haben und es am Tag nach dessen Ende beginnt. Tragen
+/// beide dabei dieselbe Nummer des Eintrags, sind sie eigene Nachbarn, und die
+/// gehen vor: Hat ein Glied einen eigenen Nachfolger, zählt für es nur dieser;
+/// hat es einen eigenen Vorgänger, zählt nur dieser. Zwei Glieder mit
+/// verschiedenen Nummern oder ohne Nummer – früher geteilte Einträge –
+/// verbinden sich nur, wenn das erste keinen eigenen Nachfolger und das zweite
+/// keinen eigenen Vorgänger hat. So stören sich zwei gleichnamige Einträge
+/// nicht, deren Betrag sich am selben Tag ändert.
+///
+/// Kommen danach für ein Glied noch zwei Nachfolger oder zwei Vorgänger in
+/// Frage, reißt die Kette dort, und jede Seite steht für sich.
 List<List<int>> postenketten(List<Zahlungsposten> posten) {
-  final nachfolger = [for (final _ in posten) <int>[]];
-  final vorgaenger = [for (final _ in posten) <int>[]];
+  final moeglich = <(int, int)>[];
   for (final (i, p) in posten.indexed) {
     final ende = p.ende;
     if (ende == null) continue;
@@ -201,9 +213,25 @@ List<List<int>> postenketten(List<Zahlungsposten> posten) {
       if (q.bezeichnung == p.bezeichnung &&
           q.intervall == p.intervall &&
           nurDatum(beginn) == folgetag) {
-        nachfolger[i].add(j);
-        vorgaenger[j].add(i);
+        moeglich.add((i, j));
       }
+    }
+  }
+  bool eigene(int i, int j) => posten[i].posten != null && posten[i].posten == posten[j].posten;
+  final mitEigenemNachfolger = {
+    for (final (i, j) in moeglich)
+      if (eigene(i, j)) i,
+  };
+  final mitEigenemVorgaenger = {
+    for (final (i, j) in moeglich)
+      if (eigene(i, j)) j,
+  };
+  final nachfolger = [for (final _ in posten) <int>[]];
+  final vorgaenger = [for (final _ in posten) <int>[]];
+  for (final (i, j) in moeglich) {
+    if (eigene(i, j) || !mitEigenemNachfolger.contains(i) && !mitEigenemVorgaenger.contains(j)) {
+      nachfolger[i].add(j);
+      vorgaenger[j].add(i);
     }
   }
   int? weiter(int i) =>

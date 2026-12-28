@@ -3,15 +3,81 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
 import '../../data/db/datenbank.dart';
+import '../../domain/nebenkosten/quote.dart';
 import '../../domain/zaehler/preise.dart';
+import '../../domain/zaehler/stromhinweis.dart';
 import '../design/tokens.dart';
+import '../termine/titelhinweis.dart';
 import '../widgets/datentabelle.dart';
+import '../widgets/hinweisband.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/zweizeilig.dart';
+import 'namenszelle.dart';
 import 'zaehler_anbieter.dart';
 import 'zaehler_hilfen.dart';
 
 const _weiter = Icon(Icons.chevron_right, size: 20, color: AppFarben.textTertiaer);
+
+/// Höhe einer Zeile, je nachdem, ob unter dem Namen noch die Wohnung steht.
+double _zeilenhoehe(Map<int, String> wohnungen) => wohnungen.isEmpty ? 48 : 56;
+
+/// Der ganze Satz des Bands „Jahresabrechnung fehlt“ für die Zähler [namen].
+String fehlendeAbrechnungenText(List<String> namen) {
+  if (namen.length == 1) return 'Beim Zähler „${namen.single}“ fehlt die Jahresabrechnung.';
+  final aufzaehlung = namen.length < 4
+      ? namen.join(', ')
+      : '${namen.take(3).join(', ')} und ${namen.length - 3} weitere';
+  return 'Bei ${namen.length} Zählern fehlt die Jahresabrechnung: $aufzaehlung.';
+}
+
+/// Band in den Bereichen „Zähler“ und „Abrechnungen“, solange [fehlende] nicht
+/// leer ist.
+class FehlendeAbrechnungenBand extends StatelessWidget {
+  const FehlendeAbrechnungenBand({super.key, required this.fehlende, required this.onAbrechnen});
+
+  final List<ZaehlerMitStand> fehlende;
+
+  /// `null`: Der Knopf ist grau.
+  final VoidCallback? onAbrechnen;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: Mass.abstand24),
+        child: Hinweisband(
+          typ: StatusTyp.warnung,
+          text: fehlendeAbrechnungenText([for (final z in fehlende) z.zeile.name]),
+          aktion: 'Jahr abrechnen …',
+          onAktion: onAbrechnen,
+        ),
+      );
+}
+
+/// Ob zu [z] der Hinweis zum Strompreis 2027 gehört.
+bool stromhinweisFuer(ZaehlerMitStand z, DateTime stichtag) => brauchtStromhinweis(
+      medium: z.zeile.medium,
+      istVorrat: z.zeile.istVorrat,
+      istAbgeschlossen: z.istAbgeschlossen,
+      preisstaendeAb: [for (final p in z.preise.staende) p.gueltigAb],
+      stichtag: stichtag,
+    );
+
+/// Band über den Preisen, das zu einem neuen Preisstand führt.
+class Stromhinweisband extends StatelessWidget {
+  const Stromhinweisband({super.key, required this.onNeu});
+
+  final VoidCallback onNeu;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: Mass.abstand24),
+        child: Hinweisband(
+          typ: StatusTyp.info,
+          text: stromhinweisText,
+          aktion: 'Neuer Preisstand',
+          onAktion: onNeu,
+        ),
+      );
+}
 
 /// Der Preisverlauf aller Zähler, neueste Preisstände zuerst (Figma:
 /// „Zähler & Nebenkosten · Preise“, Baustein „Tabelle/Preiszeile“).
@@ -21,9 +87,16 @@ class Preistabelle extends StatelessWidget {
     required this.zaehler,
     required this.stichtag,
     required this.onTap,
+    this.wohnungen = const {},
+    this.leerText = 'Noch keine Preise erfasst.',
   });
 
   final List<ZaehlerMitStand> zaehler;
+
+  /// Je Zähler die Wohnung, die unter seinem Namen steht; leer, wenn nur eine
+  /// zu sehen ist.
+  final Map<int, String> wohnungen;
+  final String leerText;
   final DateTime stichtag;
   final void Function(PreisstandMitZeile preisstand) onTap;
 
@@ -34,7 +107,22 @@ class Preistabelle extends StatelessWidget {
           ? 'neu'
           : anteil == 0
               ? 'unverändert'
-              : prozentMitVorzeichen(anteil);
+              : _verhaeltnis(anteil);
+
+  static String _verhaeltnis(double anteil) =>
+      anteil.isFinite ? prozentMitVorzeichen(anteil) : '–';
+
+  static Widget _abschlag(Preisstand stand) => stand.ohneAbschlag
+      ? const Zweizeilig('–', 'ohne Abschlag', rechts: true, ganz: true)
+      : Zweizeilig(
+          betragText(stand.abschlagMonat),
+          switch (stand.abschlaegeJahr) {
+            null || 12 => 'pro Monat',
+            final anzahl => '$anzahl-mal im Jahr',
+          },
+          rechts: true,
+          ganz: true,
+        );
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +140,7 @@ class Preistabelle extends StatelessWidget {
       rollend: false,
       zeilenhoehe: 56,
       mindestbreite: 1080,
-      leerText: 'Noch keine Preise erfasst.',
+      leerText: leerText,
       spalten: const [
         Tabellenspalte('Gültig ab', breite: 100),
         Tabellenspalte('Zähler'),
@@ -77,27 +165,32 @@ class Preistabelle extends StatelessWidget {
         final hatJahrespreis = stand.bestandteile.any((b) => b.art == Preisart.jeJahr);
         final grundpreisWechsel = aenderung?.grundpreisJahr ?? 0;
         final wirkung = aenderung?.mehrkostenJahr;
-        final (typ, statustext) = stand.gueltigAb.isAfter(stichtag)
-            ? (StatusTyp.info, 'Künftig')
-            : identical(z.preise.am(stichtag), stand)
-                ? (StatusTyp.positiv, 'Aktuell')
-                : (
-                    StatusTyp.neutral,
-                    abgeloest == null ? 'Früher' : 'bis ${datumText(plusTage(abgeloest, -1))}',
-                  );
+        final kuenftig = stand.gueltigAb.isAfter(stichtag);
+        final aktuell = !kuenftig && identical(z.preise.am(stichtag), stand);
+        final (typ, statustext) = switch (z.zeile.abgeschlossenAm) {
+          final letzter? when kuenftig || aktuell =>
+            (StatusTyp.neutral, 'bis ${datumText(letzter)}'),
+          _ when kuenftig => (StatusTyp.info, 'Künftig'),
+          _ when aktuell => (StatusTyp.positiv, 'Aktuell'),
+          _ => (
+              StatusTyp.neutral,
+              abgeloest == null ? 'Früher' : 'bis ${datumText(plusTage(abgeloest, -1))}',
+            ),
+        };
         return [
           Text(datumText(stand.gueltigAb), style: sekundaer),
-          Zweizeilig(
+          Namenszelle(
             z.zeile.name,
-            [
+            unten: [
               if (stand.anbieter.isNotEmpty) stand.anbieter,
               if (stand.tarif.isNotEmpty) stand.tarif,
               if (stand.anbieter.isEmpty && stand.tarif.isEmpty)
                 istVorrat ? 'feste Kosten' : z.zeile.medium,
+              ?wohnungen[z.zeile.id],
             ].join(' · '),
           ),
           if (istVorrat)
-            const Zweizeilig('–', 'aus den Lieferungen', rechts: true)
+            const Zweizeilig('–', 'aus den Lieferungen', rechts: true, ganz: true)
           else
             Zweizeilig(
               preisJeEinheit(
@@ -107,19 +200,23 @@ class Preistabelle extends StatelessWidget {
               ),
               _veraenderung(davor == null, aenderung?.arbeitspreis),
               rechts: true,
+              ganz: true,
             ),
           Zweizeilig(
-            euro(hatJahrespreis ? stand.grundpreisJahr : stand.grundpreisJahr / 12),
+            betragText(hatJahrespreis ? stand.grundpreisJahr : stand.grundpreisJahr / 12),
             '${hatJahrespreis ? 'pro Jahr' : 'pro Monat'}'
-                '${grundpreisWechsel == 0 ? '' : ' · ${prozentMitVorzeichen(grundpreisWechsel)}'}',
+                '${grundpreisWechsel == 0 ? '' : ' · ${_verhaeltnis(grundpreisWechsel)}'}',
             rechts: true,
+            ganz: true,
           ),
           if (istVorrat)
             Text('–', style: sekundaer)
           else
-            Zweizeilig(euro(stand.abschlagMonat), 'pro Monat', rechts: true),
+            _abschlag(stand),
           Text(
-            wirkung == null || wirkung.abs() < 0.005 ? '–' : euroMitVorzeichen(wirkung),
+            wirkung == null || wirkung.abs() < 0.005
+                ? '–'
+                : betragText(wirkung, vorzeichen: true),
             style: text.labelLarge?.copyWith(
               color: (wirkung ?? 0) > 0.005 ? AppFarben.statusKritisch : AppFarben.textPrimaer,
             ),
@@ -140,9 +237,15 @@ class Gutschrifttabelle extends StatelessWidget {
     required this.zaehler,
     required this.onNeu,
     required this.onTap,
+    this.wohnungen = const {},
+    this.leerText = 'Noch keine Boni oder Gutschriften erfasst.',
   });
 
   final List<ZaehlerMitStand> zaehler;
+
+  /// Wie in der [Preistabelle].
+  final Map<int, String> wohnungen;
+  final String leerText;
 
   /// `null`: Es gibt noch keinen Zähler, dem eine Gutschrift gehören könnte.
   final VoidCallback? onNeu;
@@ -162,9 +265,9 @@ class Gutschrifttabelle extends StatelessWidget {
 
     return Datentabelle(
       rollend: false,
-      zeilenhoehe: 48,
+      zeilenhoehe: _zeilenhoehe(wohnungen),
       mindestbreite: 800,
-      leerText: 'Noch keine Boni oder Gutschriften erfasst.',
+      leerText: leerText,
       kopf: Padding(
         padding: const EdgeInsets.fromLTRB(
           Mass.abstand20, Mass.abstand12, Mass.abstand12, Mass.abstand12,
@@ -207,20 +310,19 @@ class Gutschrifttabelle extends StatelessWidget {
         final (:zaehler, :gutschrift) = zeilen[i];
         return [
           Text(datumText(gutschrift.datum), style: sekundaer),
-          Text(
-            zaehler.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer),
+          Namenszelle(zaehler.name, unten: wohnungen[zaehler.id] ?? ''),
+          Titelhinweis(
+            titel: gutschrift.bezeichnung,
+            stil: text.bodyMedium,
+            child: Text(
+              gutschrift.bezeichnung,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+            ),
           ),
           Text(
-            gutschrift.bezeichnung,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
-          ),
-          Text(
-            euro(gutschrift.betrag),
+            betragText(gutschrift.betrag),
             style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer),
           ),
           _weiter,
@@ -233,9 +335,19 @@ class Gutschrifttabelle extends StatelessWidget {
 /// Die Lieferungen der Vorräte, neueste zuerst (Figma: „Zähler & Nebenkosten
 /// · Lieferungen“, Baustein „Tabelle/Lieferungszeile“).
 class Lieferungstabelle extends StatelessWidget {
-  const Lieferungstabelle({super.key, required this.vorraete, required this.onTap});
+  const Lieferungstabelle({
+    super.key,
+    required this.vorraete,
+    required this.onTap,
+    this.wohnungen = const {},
+    this.leerText = 'Noch keine Lieferungen erfasst.',
+  });
 
   final List<ZaehlerMitStand> vorraete;
+
+  /// Wie in der [Preistabelle].
+  final Map<int, String> wohnungen;
+  final String leerText;
   final ValueChanged<LieferungZeile> onTap;
 
   @override
@@ -253,12 +365,9 @@ class Lieferungstabelle extends StatelessWidget {
 
     return Datentabelle(
       rollend: false,
-      zeilenhoehe: 48,
+      zeilenhoehe: _zeilenhoehe(wohnungen),
       mindestbreite: 1000,
-      leerText: vorraete.isEmpty
-          ? 'Lieferungen gehören zu einem Vorrat wie Heizöl oder Pellets – lege ihn im Bereich '
-              '„Zähler“ an.'
-          : 'Noch keine Lieferungen erfasst.',
+      leerText: leerText,
       spalten: const [
         Tabellenspalte('Datum', breite: 100),
         Tabellenspalte('Vorrat'),
@@ -274,16 +383,11 @@ class Lieferungstabelle extends StatelessWidget {
         final (:vorrat, :lieferung) = zeilen[i];
         return [
           Text(datumText(lieferung.datum), style: sekundaer),
-          Text(
-            vorrat.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: text.labelLarge?.copyWith(color: AppFarben.textPrimaer),
-          ),
+          Namenszelle(vorrat.name, unten: wohnungen[vorrat.id] ?? ''),
           Text(mengeText(lieferung.menge, vorrat.einheit), style: primaer),
-          Text(euro(lieferung.betrag), style: primaer),
+          Text(betragText(lieferung.betrag), style: primaer),
           Text(
-            lieferung.menge <= 0
+            lieferung.menge <= 0 || !(lieferung.betrag / lieferung.menge).isFinite
                 ? '–'
                 : preisJeEinheit(
                     lieferung.betrag / lieferung.menge,
@@ -292,7 +396,16 @@ class Lieferungstabelle extends StatelessWidget {
                   ),
             style: sekundaer,
           ),
-          Text(lieferung.notiz, maxLines: 1, overflow: TextOverflow.ellipsis, style: sekundaer),
+          Titelhinweis(
+            titel: lieferung.notiz,
+            stil: sekundaer,
+            child: Text(
+              lieferung.notiz,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: sekundaer,
+            ),
+          ),
           _weiter,
         ];
       },
@@ -303,9 +416,19 @@ class Lieferungstabelle extends StatelessWidget {
 /// Die festgehaltenen Jahresabrechnungen, neueste zuerst (Figma: „Zähler &
 /// Nebenkosten · Abrechnungen“).
 class Abrechnungstabelle extends StatelessWidget {
-  const Abrechnungstabelle({super.key, required this.zaehler, required this.onTap});
+  const Abrechnungstabelle({
+    super.key,
+    required this.zaehler,
+    required this.onTap,
+    this.wohnungen = const {},
+    this.leerText = 'Noch keine Abrechnung festgehalten.',
+  });
 
   final List<ZaehlerMitStand> zaehler;
+
+  /// Wie in der [Preistabelle].
+  final Map<int, String> wohnungen;
+  final String leerText;
   final ValueChanged<ZaehlerabrechnungZeile> onTap;
 
   @override
@@ -322,14 +445,14 @@ class Abrechnungstabelle extends StatelessWidget {
     return Datentabelle(
       rollend: false,
       zeilenhoehe: 56,
-      mindestbreite: 1040,
-      leerText: 'Noch keine Abrechnung festgehalten.',
+      mindestbreite: 1080,
+      leerText: leerText,
       spalten: const [
         Tabellenspalte('Zähler und Zeitraum'),
-        Tabellenspalte('Verbrauch', breite: 130, rechts: true),
-        Tabellenspalte('Abschläge', breite: 150, rechts: true),
-        Tabellenspalte('Kosten', breite: 170, rechts: true),
-        Tabellenspalte('Ergebnis', breite: 120, rechts: true),
+        Tabellenspalte('Verbrauch', breite: 110, rechts: true),
+        Tabellenspalte('Abschläge', breite: 130, rechts: true),
+        Tabellenspalte('Kosten', breite: 160, rechts: true),
+        Tabellenspalte('Ergebnis', breite: 100, rechts: true),
         Tabellenspalte('Status', breite: 140),
         Tabellenspalte('', breite: 20),
       ],
@@ -339,31 +462,51 @@ class Abrechnungstabelle extends StatelessWidget {
         final (:zaehler, :abrechnung) = zeilen[i];
         final a = abrechnung.zeile;
         final v = abrechnung.vergleich;
+        // Der beim Festhalten gemerkte Anteil, nicht der heutige der Wohnung.
+        final quote = abrechnung.quote;
+        double unser(double voll) => quote == null ? voll : voll * quote;
+        final ergebnis = unser(v.ergebnis);
+        final ausgeglichen = istAusgeglichen(ergebnis);
+        final (typ, statustext) = !ergebnis.isFinite
+            ? (StatusTyp.neutral, '–')
+            : ausgeglichen
+                ? (StatusTyp.neutral, 'Ausgeglichen')
+                : ergebnis < 0
+                    ? (StatusTyp.warnung, 'Nachzahlung')
+                    : (StatusTyp.positiv, 'Guthaben');
         return [
-          Zweizeilig(zaehler.name, '${datumText(a.von)} – ${datumText(a.bis)}'),
+          Namenszelle(
+            zaehler.name,
+            unten: [
+              '${datumText(a.von)} – ${datumText(a.bis)}',
+              if (quote != null) 'Anteil ${quotentext(quote)}',
+              ?wohnungen[zaehler.id],
+            ].join(' · '),
+          ),
           Zweizeilig(mengeText(v.verbrauch, zaehler.einheit), '${v.tage} Tage', rechts: true),
           Zweizeilig(
-            euro(v.abschlaege),
+            betragText(unser(v.abschlaege)),
             v.abschlaegeGezahlt == null ? 'laut Preisverlauf' : 'gezahlt',
             rechts: true,
+            ganz: true,
           ),
           Zweizeilig(
-            euro(v.kosten),
+            betragText(unser(v.kosten)),
             v.kostenLautAbrechnung == null
-                ? 'laut App'
-                : 'laut App ${euro(v.kostenLautApp)}',
+                ? 'nachgerechnet'
+                : 'nachgerechnet ${betragText(unser(v.kostenLautApp))}',
             rechts: true,
+            ganz: true,
           ),
           Text(
-            euroMitVorzeichen(v.ergebnis),
+            ausgeglichen ? euro(0) : betragText(ergebnis, vorzeichen: true),
             style: text.labelLarge?.copyWith(
-              color: v.ergebnis < 0 ? AppFarben.statusKritisch : AppFarben.textPrimaer,
+              color: ergebnis < 0 && !ausgeglichen
+                  ? AppFarben.statusKritisch
+                  : AppFarben.textPrimaer,
             ),
           ),
-          StatusChip(
-            typ: v.ergebnis < 0 ? StatusTyp.warnung : StatusTyp.positiv,
-            text: v.ergebnis < 0 ? 'Nachzahlung' : 'Guthaben',
-          ),
+          StatusChip(typ: typ, text: statustext),
           _weiter,
         ];
       },

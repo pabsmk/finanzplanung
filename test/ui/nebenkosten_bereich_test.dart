@@ -1,19 +1,25 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
-import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider, stichtagProvider;
-import 'package:finanzplanung/app/app.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:finanzplanung/app/anbieter.dart' show datenbankProvider;
 import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
-import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkostentexte.dart' show textKabel;
 import 'package:finanzplanung/ui/design/tokens.dart';
-import 'package:finanzplanung/ui/steuer/steuer_anbieter.dart';
-import 'package:finanzplanung/ui/widgets/hinweisband.dart';
+import 'package:finanzplanung/ui/widgets/angabenkarte.dart';
+import 'package:finanzplanung/ui/widgets/betragsfeld.dart';
+import 'package:finanzplanung/ui/widgets/datentabelle.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
+import 'package:finanzplanung/ui/widgets/modulkopf.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
 import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zaehler/abrechnungsliste.dart';
 import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_bereich.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkostenabrechnung_dialoge.dart' show Tastentooltip;
+import 'package:finanzplanung/ui/zaehler/wohnungen_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/wohnungsleiste.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,247 +27,13 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/erste_wohnung.dart';
 import '../fixtures/finanzmappe.dart';
+import 'abrechnungen_daten.dart';
+import 'kostenarten_daten.dart';
 import 'mappe_daten.dart';
+import 'nebenkosten_helfer.dart';
 import 'test_app.dart';
-
-Finder _feld(String bezeichnung) => find.widgetWithText(TextFormField, bezeichnung);
-
-Future<void> _tippe(WidgetTester tester, Finder ziel) async {
-  await tester.ensureVisible(ziel);
-  await tester.pumpAndSettle();
-  await tester.tap(ziel);
-  await tester.pumpAndSettle();
-}
-
-Future<void> _oeffne(WidgetTester tester) async {
-  await _tippe(tester, find.text('Zähler & Nebenkosten'));
-  await _tippe(tester, find.widgetWithText(AuswahlChip, 'Nebenkosten'));
-}
-
-List<(String, String, String)> _kennzahlen(WidgetTester tester) => [
-      for (final k in tester.widgetList<KpiKarte>(find.byType(KpiKarte)))
-        (k.bezeichnung, k.wert, k.zusatz),
-    ];
-
-/// Die Zeilen der Karten „Abrechnung & Eckdaten“ und „Ergebnis“.
-Map<String, String> _zeilen(WidgetTester tester) => {
-      for (final z in tester.widgetList<Kennzahlzeile>(find.byType(Kennzahlzeile)))
-        z.bezeichnung: z.wert,
-    };
-
-int _hinweise(WidgetTester tester, String text) => tester
-    .widgetList<StatusChip>(find.byType(StatusChip))
-    .where((c) => c.text == text)
-    .length;
-
-DateTime _tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
-
-/// Startet die App mit den Beispieldaten, die [eckdaten] der Abrechnung
-/// angepasst, und öffnet die Nebenkosten. Ohne [uhr] ist es der 03.12.2026.
-Future<AppDatenbank> _starte(
-  WidgetTester tester, {
-  NebenkosteneckdatenCompanion? eckdaten,
-  Set<int> abgegeben = const {},
-  Size? fenster,
-  DateTime Function()? uhr,
-  List<Override> ueberschreiben = const [],
-}) async {
-  final db = await starteApp(
-    tester,
-    ueberschreiben: ueberschreiben,
-    uhr: uhr ?? () => DateTime(2026, 12, 3, 8),
-    vorbereiten: (db) async {
-      await ladeMappe(db);
-      if (eckdaten != null) await db.update(db.nebenkosteneckdaten).write(eckdaten);
-      for (final jahr in abgegeben) {
-        await db.into(db.steuererklaerungen).insert(SteuererklaerungenCompanion.insert(
-              steuerjahr: jahr,
-              person: 'Gemeinsam',
-              abgegebenAm: Value(_tag(2026, 5, 4)),
-            ));
-      }
-    },
-  );
-  if (fenster != null) {
-    tester.view.physicalSize = fenster;
-    await tester.pumpAndSettle();
-  }
-  await _oeffne(tester);
-  return db;
-}
-
-const _ohneZugang = NebenkosteneckdatenCompanion(erhaltenAm: Value(null));
-
-/// Führt [schreiben] aus und wartet, bis die Oberfläche es zeigt.
-Future<void> _schreibe(WidgetTester tester, Future<Object?> Function() schreiben) async {
-  await tester.runAsync(schreiben);
-  await tester.pumpAndSettle();
-}
-
-Future<List<SteuerbelegZeile>> _festgehaltene(WidgetTester tester, AppDatenbank db) async =>
-    (await tester.runAsync(
-      () => (db.select(db.steuerbelege)..where((b) => b.herkunft.equals('nebenkosten'))).get(),
-    ))!;
-
-Future<NebenkosteneckdatenZeile> _eckdaten(WidgetTester tester, AppDatenbank db) async =>
-    (await tester.runAsync(() => db.select(db.nebenkosteneckdaten).getSingle()))!;
-
-Future<List<NebenkostenpositionZeile>> _positionen(WidgetTester tester, AppDatenbank db) async =>
-    (await tester.runAsync(() => db.select(db.nebenkostenpositionen).get()))!;
-
-/// Was das Modul Steuer für [jahr] nach § 35a zählt: je Beleg Betrag und ob er
-/// automatisch aus der Abrechnung kommt – dazu das Ergebnis der Schätzung.
-Future<(List<(double, bool)>, double)> _steuer(WidgetTester tester, int jahr) async {
-  final container = ProviderScope.containerOf(tester.element(find.byType(FinanzplanungApp)));
-  final abo = container.listen(steueruebersichtFuerProvider(jahr), (_, _) {});
-  await tester.pumpAndSettle();
-  final u = abo.read().requireValue;
-  final texte = {
-    for (final art in const [Paragraf35a.haushaltsnah, Paragraf35a.handwerker])
-      belegtexte35a(art).beschreibung,
-  };
-  abo.close();
-  return (
-    [
-      for (final b in u.belege)
-        // Die Beispieldaten haben auch eigene Belege dieser Kategorien.
-        if (texte.contains(b.beschreibung)) (b.betrag, b.automatisch),
-    ]..sort((a, b) => a.$1.compareTo(b.$1)),
-    u.schaetzung.erstattung,
-  );
-}
-
-Future<void> _halteFest(WidgetTester tester) async {
-  await _tippe(tester, find.widgetWithText(OutlinedButton, '§ 35a für 2026 festhalten'));
-  await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-}
-
-/// Ändert das Ende des Zeitraums und speichert die Eckdaten.
-Future<void> _aendereZeitraum(WidgetTester tester, [String bis = '30.12.2025']) async {
-  await _tippe(tester, find.text('Eckdaten ändern'));
-  await tester.enterText(_feld('Zeitraum bis'), bis);
-  await _tippe(tester, find.text('Speichern'));
-}
-
-Future<void> _waehleJahr(WidgetTester tester, String text) async {
-  await tester.tap(find.byWidgetPredicate(
-    (w) => w is DropdownButtonFormField && w.decoration.labelText == 'Steuerjahr',
-  ));
-  await tester.pumpAndSettle();
-  await _tippe(tester, find.text(text).last);
-}
-
-/// Was unter „Steuerjahr“ zur Wahl steht.
-List<String> _steuerjahre(WidgetTester tester) {
-  final feld = find.byWidgetPredicate(
-    (w) => w is DropdownButtonFormField && w.decoration.labelText == 'Steuerjahr',
-  );
-  final knopf = tester.widget(find.descendant(
-    of: feld,
-    matching: find.byWidgetPredicate((w) => w is DropdownButton),
-  )) as DropdownButton;
-  return [for (final e in knopf.items!) ((e.child as Padding).child! as Text).data!];
-}
-
-/// Öffnet „Festhalten lösen?“ und bricht ab. Ergibt, ob dort vor Verlust gewarnt
-/// wird; der Knopf ist genau dann rot.
-Future<bool> _warntBeimLoesen(WidgetTester tester) async {
-  await _tippe(tester, find.text('Festhalten lösen'));
-  final knopf = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Lösen'));
-  final rot = knopf.style?.backgroundColor?.resolve({}) == AppFarben.statusKritisch;
-  final warnung = _baender(tester).contains((
-    StatusTyp.warnung,
-    'Diese Belege weichen von der Abrechnung ab, weil du sie oder die Abrechnung geändert hast. '
-        'Änderungen an den Belegen gehen verloren.',
-  ));
-  await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
-  expect(rot, warnung);
-  return warnung;
-}
-
-List<(StatusTyp, String)> _baender(WidgetTester tester) => [
-      for (final b in tester.widgetList<Hinweisband>(find.byType(Hinweisband))) (b.typ, b.text),
-    ];
-
-/// Lässt jedes Ändern der Eckdaten scheitern, bis [_heile] es wieder zulässt.
-Future<void> _stoere(WidgetTester tester, AppDatenbank db) => _schreibe(
-      tester,
-      () => db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON nebenkosteneckdaten '
-          "BEGIN SELECT RAISE(ABORT, 'gestört'); END"),
-    );
-
-Future<void> _heile(WidgetTester tester, AppDatenbank db) =>
-    _schreibe(tester, () => db.customStatement('DROP TRIGGER stoerung'));
-
-final _nichtGespeichert =
-    allOf(startsWith('Das ließ sich nicht speichern. ('), contains('gestört'), endsWith(')'));
-
-void _erwarteSchreibfehler(WidgetTester tester) {
-  final (typ, text) = _baender(tester).single;
-  expect(typ, StatusTyp.kritisch);
-  expect(text, _nichtGespeichert);
-}
-
-/// Prüft, dass [ziel] ganz im sichtbaren Teil des Dialogs steht.
-void _erwarteImBild(WidgetTester tester, Finder ziel) {
-  final sichtbar = _sichtbar(tester);
-  final stelle = tester.getRect(ziel);
-  expect(stelle.top, greaterThanOrEqualTo(sichtbar.top));
-  expect(stelle.bottom, lessThanOrEqualTo(sichtbar.bottom));
-}
-
-/// Der Ausschnitt, in dem der Inhalt des Dialogs rollt.
-Rect _sichtbar(WidgetTester tester) => tester.getRect(
-      find.descendant(of: find.byType(Dialog), matching: find.byType(SingleChildScrollView)).first,
-    );
-
-const _kaestchen = 'Die Kosten der neuen Abrechnung stehen schon da';
-
-const _frage = 'Ist das eine neue Abrechnung?';
-const _loesenTitel = 'Festhalten lösen?';
-final _ja = find.widgetWithText(FilledButton, 'Ja, neue Abrechnung');
-final _nein = find.widgetWithText(TextButton, 'Nein, nur berichtigt');
-
-/// Ein Repository, dessen festgehaltene Belege sich zunächst nicht lesen lassen.
-class _KaputteBelege extends NebenkostenRepository {
-  _KaputteBelege(super.db, this.kaputt);
-
-  final bool Function() kaputt;
-
-  @override
-  Stream<List<SteuerbelegZeile>> beobachteFestgehaltene35a() =>
-      kaputt() ? Stream.error(StateError('kaputt')) : super.beobachteFestgehaltene35a();
-}
-
-/// Hält das Schreiben der Eckdaten an, bis [frei] fertig ist.
-class _LangsameEckdaten extends NebenkostenRepository {
-  _LangsameEckdaten(super.db, this.frei);
-
-  final Completer<void> frei;
-
-  @override
-  Future<void> speichereEckdaten(NebenkosteneckdatenCompanion daten) async {
-    await frei.future;
-    await super.speichereEckdaten(daten);
-  }
-
-  @override
-  Future<int> beginneAbrechnung(
-    NebenkosteneckdatenCompanion eckdaten, {
-    ({int steuerjahr, List<Paragraf35aBetrag> betraege})? vorherFesthalten,
-    Map<int, double>? anteileAlsVorjahr,
-    required DateTime am,
-  }) async {
-    await frei.future;
-    return super.beginneAbrechnung(
-      eckdaten,
-      vorherFesthalten: vorherFesthalten,
-      anteileAlsVorjahr: anteileAlsVorjahr,
-      am: am,
-    );
-  }
-}
 
 void main() {
   final mappe = Finanzmappe.laden();
@@ -270,50 +42,54 @@ void main() {
 
   testWidgets('zeigt die geprüfte Abrechnung der Mappe', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
-    await _oeffne(tester);
+    await oeffneNebenkosten(tester);
 
-    expect(_kennzahlen(tester), [
-      ('Abrechenbare Kosten', euro(zahl('abrechenbar')), 'mein Anteil ohne nicht Umlagefähiges'),
+    expect(kennzahlen(tester), [
+      ('Abrechenbare Kosten', euro(zahl('abrechenbar')), 'dein Anteil ohne Herausgerechnetes'),
       ('Vorauszahlungen', euro(zahl('vorauszahlungen')), '12 Monate × ${euro(340)}'),
+      ('Ergebnis', 'Nachzahlung ${euro(-zahl('ergebnis'))}', 'nachgerechnet'),
       (
-        'Ergebnis',
-        euroMitVorzeichen(zahl('ergebnis')),
-        'Nachzahlung · laut Vermieter ${euroMitVorzeichen(zahl('lautVermieter'))}',
-      ),
-      (
-        'Empfohlene Vorauszahlung',
+        'Rechnerische Vorauszahlung',
         euro(zahl('empfohleneVorauszahlung')),
-        '${euroMitVorzeichen(zahl('anpassung'))} pro Monat',
+        'pro Monat, auf 5\u00A0€ aufgerundet',
       ),
     ]);
     // Testfall 15: 242,25 € Nachzahlung nach Abzug der nicht umlagefähigen Posten.
     expect(euroMitVorzeichen(zahl('ergebnis')), startsWith('-242,25'));
 
-    expect(_zeilen(tester), {
-      'Wohnsituation': 'Miete',
-      'Abrechnungszeitraum': '01.01.2025 – 31.12.2025',
-      'Abrechnung erhalten am': '15.10.2026 · fristgerecht',
-      'Einwendungen möglich bis': '15.10.2027',
-      'Wohnfläche': '85 m² von 640 m²',
+    expect(zeilen(tester), {
+      'Nutzung': 'Gemietet',
+      'Art': 'Betriebs- und Heizkosten zusammen',
+      'Zeitraum': '01.01.2025 – 31.12.2025',
+      'Muss zugehen bis': '31.12.2026',
+      'Abrechnung erhalten am': '15.10.2026 · innerhalb der gerechneten Frist',
+      'Einwendungen beim Vermieter bis': '15.10.2027',
+      'Wohnfläche': '85\u00A0m² von 640\u00A0m²',
       'Personen': '3 von 19',
       'Wohneinheiten im Haus': '8',
       'Vergleichswert pro m² und Monat': euro(zahl('vergleichswert')),
-      'Kosten gesamt (mein Anteil)': euro(zahl('kostenGesamt')),
-      'davon nicht umlagefähig': euro(zahl('nichtUmlagefaehig')),
-      'Laut Vermieter-Abrechnung': euroMitVorzeichen(zahl('lautVermieter')),
+      'Nachgerechnet': 'Nachzahlung ${euro(-zahl('ergebnis'))}',
+      'Ohne Herausrechnen': 'Nachzahlung ${euro(420 - zahl('ergebnis'))}',
+      'Vereinbarte Vorauszahlungen': euro(zahl('vorauszahlungen')),
+      'Kosten (dein Anteil)': euro(zahl('kostenGesamt')),
+      'Davon herausgerechnet': euro(zahl('nichtUmlagefaehig')),
       'Kosten pro m² und Monat': '${euro(zahl('proQmMonat'))} · über Vergleichswert',
-      '§ 35a haushaltsnahe Dienstleistungen': euro(zahl('haushaltsnah')),
-      '§ 35a Handwerkerleistungen': euro(zahl('handwerker')),
-      'Steuerermäßigung daraus (ca.)': euro(zahl('steuerermaessigung')),
+      'Stand': 'Noch nicht abgeschlossen',
+      'Haushaltsnahe Dienstleistungen': euro(zahl('haushaltsnah')),
+      'Handwerkerleistungen': euro(zahl('handwerker')),
+      'Steuerjahr': '2026 · Zugang am 15.10.2026',
+      'Rechnerische Ermäßigung, ohne Höchstbetrag': euro(zahl('steuerermaessigung')),
     });
 
-    // 16 Positionen: Kabel-TV und Verwaltung sind nicht umlagefähig, die
+    // 16 Positionen: Kabel-TV und Verwaltung zählen beim Nachrechnen nicht mit, die
     // Hausreinigung ist um 13 % gestiegen.
-    expect(_hinweise(tester, 'Nicht umlagefähig'), 2);
-    expect(_hinweise(tester, '+13 % ggü. Vorjahr'), 1);
-    expect(_hinweise(tester, 'In Ordnung'), 13);
+    expect(kennzeichen(tester, 'Herausgerechnet'), 2);
+    expect(kennzeichen(tester, '+13 % ggü. Vorjahr'), 1);
+    expect(kennzeichen(tester, 'Kein Hinweis'), 13);
     expect(find.text('16 Positionen'), findsOneWidget);
     expect(find.text(euro(26174)), findsOneWidget);
+    expect(find.text('Davon mitgezählt'), findsOneWidget);
+    expect(find.text('14 Positionen'), findsOneWidget);
     // Testfall 5: Grundsteuer 3.200 € bei 85 von 640 m².
     expect(find.text('§ 2 Nr. 1 · Wohnfläche'), findsOneWidget);
     expect(find.text(euro(425)), findsOneWidget);
@@ -322,314 +98,96 @@ void main() {
 
   testWidgets('Positionen ändern und anlegen wirkt auf das Ergebnis', (tester) async {
     await starteApp(tester, vorbereiten: ladeMappe);
-    await _oeffne(tester);
+    await oeffneNebenkosten(tester);
 
-    // Der Vermieter belegt, dass der Kabelanschluss doch umlagefähig ist.
-    await _tippe(tester, find.text('Kabel-TV (Sammelvertrag)'));
-    expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
-    await _tippe(tester, find.widgetWithText(DropdownButtonFormField<bool>, 'Umlagefähig'));
-    await _tippe(tester, find.text('Ja').last);
-    await _tippe(tester, find.text('Speichern'));
-    expect(_hinweise(tester, 'Nicht umlagefähig'), 1);
-    expect(_kennzahlen(tester).first.$2, euro(zahl('abrechenbar') + 120));
+    // Der Vermieter belegt, dass der Kabelanschluss doch mitzählt.
+    await tippe(tester, find.text('Kabel-TV (Sammelvertrag)'));
+    expect(find.text('Kostenart bearbeiten'), findsOneWidget);
+    await tippe(
+      tester,
+      find.widgetWithText(DropdownButtonFormField<bool>, 'Beim Nachrechnen mitzählen'),
+    );
+    await tippe(tester, find.text('Ja').last);
+    await tippe(tester, find.text('Speichern'));
+    expect(kennzeichen(tester, 'Herausgerechnet'), 1);
+    expect(kennzahlen(tester).first.$2, euro(zahl('abrechenbar') + 120));
 
-    await _tippe(tester, find.text('Neue Kostenart'));
-    await _tippe(tester, find.text('Speichern'));
+    await tippe(tester, find.text('Neue Kostenart'));
+    await tippe(tester, find.text('Speichern'));
     expect(find.text('Pflichtfeld'), findsOneWidget);
     expect(find.text('Bitte eine Zahl angeben'), findsOneWidget);
-    await tester.enterText(_feld('Kostenart'), 'Aufzug');
-    await tester.enterText(_feld('Kosten Haus'), '800');
-    await _tippe(
+    await tester.enterText(eingabefeld('Kostenart'), 'Aufzug');
+    await tester.enterText(eingabefeld('Kosten Haus'), '800');
+    await tippe(
       tester,
-      find.widgetWithText(DropdownButtonFormField<Umlageschluessel>, 'Umlageschlüssel'),
+      find.descendant(of: find.byType(Dialog), matching: find.text('Schlüssel')),
     );
-    await _tippe(tester, find.text('Einheiten').last);
-    await _tippe(tester, find.text('Speichern'));
+    await tippe(tester, find.text('Wohneinheiten').last);
+    await tippe(tester, find.text('Speichern'));
 
     // 800 € auf acht Wohneinheiten.
     expect(find.text('Aufzug'), findsOneWidget);
     expect(find.text(euro(100)), findsOneWidget);
     expect(find.text('17 Positionen'), findsOneWidget);
-    expect(_zeilen(tester)['Kosten gesamt (mein Anteil)'], euro(zahl('kostenGesamt') + 100));
+    expect(zeilen(tester)['Kosten (dein Anteil)'], euro(zahl('kostenGesamt') + 100));
 
-    await _tippe(tester, find.text('Aufzug'));
-    await _tippe(tester, find.text('Löschen'));
-    expect(find.text('Kostenposition löschen?'), findsOneWidget);
-    await _tippe(tester, find.text('Löschen').last);
+    await tippe(tester, find.text('Aufzug'));
+    await tippe(tester, find.text('Löschen'));
+    expect(find.text('Kostenart löschen?'), findsOneWidget);
+    await tippe(tester, find.text('Löschen').last);
     expect(find.text('Aufzug'), findsNothing);
-    await beendeApp(tester);
-  });
-
-  group('Kostenposition: scheitert das Schreiben', () {
-    Future<void> sperre(WidgetTester tester, AppDatenbank db, String vorgang) => _schreibe(
-          tester,
-          () => db.customStatement('CREATE TRIGGER stoerung BEFORE $vorgang ON '
-              "nebenkostenpositionen BEGIN SELECT RAISE(ABORT, 'gestört'); END"),
-        );
-
-    void erwarteFrei(WidgetTester tester) {
-      for (final knopf in [
-        find.widgetWithText(FilledButton, 'Speichern'),
-        find.widgetWithText(TextButton, 'Abbrechen'),
-        find.widgetWithText(TextButton, 'Löschen'),
-      ]) {
-        expect(tester.widget<ButtonStyleButton>(knopf).onPressed, isNotNull);
-      }
-    }
-
-    Finder band() =>
-        find.descendant(of: find.byType(Dialog), matching: find.byType(Hinweisband));
-
-    testWidgets('beim Speichern bleiben Dialog und Eingaben, der zweite Versuch gelingt',
-        (tester) async {
-      final db = await _starte(tester);
-      final vorher = await _positionen(tester, db);
-      await _tippe(tester, find.text('Schornsteinfeger'));
-      const eingaben = {
-        'Kostenart': 'Kaminkehrer',
-        'BetrKV': '§ 2 Nr. 12',
-        'Kosten Haus': '512,50',
-        'Mein Anteil im Vorjahr': '61,20',
-        '§ 35a-Anteil': '80',
-      };
-      for (final MapEntry(key: feld, value: text) in eingaben.entries) {
-        await tester.enterText(_feld(feld), text);
-      }
-      await sperre(tester, db, 'UPDATE');
-      // Im niedrigen Fenster läge das Band sonst unter dem Rand.
-      tester.view.physicalSize = const Size(1100, 460);
-      await tester.pumpAndSettle();
-      await tester.showKeyboard(_feld('Kostenart'));
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-
-      expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
-      final gezeigt = tester.widget<Hinweisband>(band());
-      expect(gezeigt.typ, StatusTyp.kritisch);
-      expect(gezeigt.text, _nichtGespeichert);
-      _erwarteImBild(tester, band());
-      expect(
-        {
-          for (final feld in eingaben.keys)
-            feld: tester.widget<TextFormField>(_feld(feld)).controller!.text,
-        },
-        eingaben,
-      );
-      erwarteFrei(tester);
-      expect(await _positionen(tester, db), vorher);
-
-      // Schon ein Versuch, der an der Prüfung hängen bleibt, nimmt die Meldung weg.
-      await tester.enterText(_feld('Kostenart'), '');
-      await tester.pumpAndSettle();
-      await _tippe(tester, find.text('Speichern'));
-      expect(band(), findsNothing);
-      await tester.enterText(_feld('Kostenart'), 'Kaminkehrer');
-      await tester.pumpAndSettle();
-
-      await _heile(tester, db);
-      await _tippe(tester, find.text('Speichern'));
-      expect(find.byType(Dialog), findsNothing);
-      final danach = await _positionen(tester, db);
-      expect(danach, hasLength(vorher.length));
-      final neu = danach.singleWhere((p) => p.kostenart == 'Kaminkehrer');
-      expect(
-        (neu.betrkv, neu.kostenHaus, neu.vorjahrAnteil, neu.anteil35a),
-        ('§ 2 Nr. 12', 512.5, 61.2, 0.8),
-      );
-      await beendeApp(tester);
-    });
-
-    testWidgets('beim Anlegen bleibt der Dialog offen und nichts entsteht', (tester) async {
-      final db = await _starte(tester);
-      final vorher = await _positionen(tester, db);
-      await sperre(tester, db, 'INSERT');
-      await _tippe(tester, find.text('Neue Kostenart'));
-      await tester.enterText(_feld('Kostenart'), 'Aufzug');
-      await tester.enterText(_feld('Kosten Haus'), '800');
-      await _tippe(tester, find.text('Speichern'));
-      expect(find.text('Neue Kostenposition'), findsOneWidget);
-      expect(tester.widget<Hinweisband>(band()).text, _nichtGespeichert);
-      expect(await _positionen(tester, db), vorher);
-
-      await _heile(tester, db);
-      await _tippe(tester, find.text('Speichern'));
-      expect(find.byType(Dialog), findsNothing);
-      expect(await _positionen(tester, db), hasLength(vorher.length + 1));
-      await beendeApp(tester);
-    });
-
-    testWidgets('beim Löschen bleiben Dialog und Position, der zweite Versuch gelingt',
-        (tester) async {
-      final db = await _starte(tester);
-      final vorher = await _positionen(tester, db);
-      await _tippe(tester, find.text('Schornsteinfeger'));
-      await tester.enterText(_feld('BetrKV'), 'geändert');
-      await sperre(tester, db, 'DELETE');
-      await _tippe(tester, find.text('Löschen'));
-      await _tippe(tester, find.text('Löschen').last);
-
-      expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
-      final gezeigt = tester.widget<Hinweisband>(band());
-      expect(gezeigt.typ, StatusTyp.kritisch);
-      expect(
-        gezeigt.text,
-        allOf(startsWith('Das ließ sich nicht löschen. ('), contains('gestört'), endsWith(')')),
-      );
-      _erwarteImBild(tester, band());
-      expect(tester.widget<TextFormField>(_feld('BetrKV')).controller!.text, 'geändert');
-      erwarteFrei(tester);
-      expect(await _positionen(tester, db), vorher);
-
-      await _heile(tester, db);
-      await _tippe(tester, find.text('Löschen'));
-      await _tippe(tester, find.text('Löschen').last);
-      expect(find.byType(Dialog), findsNothing);
-      expect(
-        await _positionen(tester, db),
-        [for (final p in vorher) if (p.kostenart != 'Schornsteinfeger') p],
-      );
-      await beendeApp(tester);
-    });
-  });
-
-  testWidgets('negative Zahlen der Kostenposition nennen ihren Fehler ungekürzt', (tester) async {
-    final db = await _starte(tester);
-    final vorher = await _positionen(tester, db);
-    await _tippe(tester, find.text('Schornsteinfeger'));
-    tester.view.physicalSize = const Size(1100, 700);
-    await tester.pumpAndSettle();
-    const felder = ['Kosten Haus', 'Mein Anteil im Vorjahr', '§ 35a-Anteil'];
-    for (final feld in felder) {
-      await tester.enterText(_feld(feld), '-5');
-    }
-    await _tippe(tester, find.text('Speichern'));
-    for (final feld in felder) {
-      final fehler = find.descendant(
-        of: _feld(feld),
-        matching: find.text('Der Wert darf nicht negativ sein'),
-      );
-      expect(tester.renderObject<RenderParagraph>(fehler).didExceedMaxLines, isFalse);
-    }
-    expect(await _positionen(tester, db), vorher);
-    await beendeApp(tester);
-  });
-
-  testWidgets('ohne Kostenart rollt der Dialog zum Feld und speichert nichts', (tester) async {
-    final db = await _starte(tester);
-    final vorher = await _positionen(tester, db);
-    await _tippe(tester, find.text('Schornsteinfeger'));
-    await tester.enterText(_feld('Kostenart'), ' ');
-    await tester.enterText(_feld('Kosten Haus'), '');
-    tester.view.physicalSize = const Size(1100, 460);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Speichern'));
-    await tester.pumpAndSettle();
-    expect(tester.getRect(_feld('Kostenart')).top, lessThan(_sichtbar(tester).top));
-    await tester.tap(find.text('Speichern'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
-    _erwarteImBild(tester, _feld('Kostenart'));
-    _erwarteImBild(tester, find.text('Pflichtfeld'));
-    expect(await _positionen(tester, db), vorher);
-    await beendeApp(tester);
-  });
-
-  testWidgets('zu große Kosten meldet ihr Feld, auch wenn § 35a festgehalten ist', (tester) async {
-    final db = await _starte(tester);
-    await _halteFest(tester);
-    const felder = ['Kosten Haus', 'Mein Anteil im Vorjahr'];
-    await _tippe(tester, find.text('Schornsteinfeger'));
-    for (final zahl in ['1${'0' * 15}', '9' * 307, '9' * 320]) {
-      for (final feld in felder) {
-        await tester.enterText(_feld(feld), zahl);
-      }
-      await _tippe(tester, find.text('Speichern'));
-      expect(find.text('Kostenposition bearbeiten'), findsOneWidget);
-      expect(find.text('Die Zahl ist zu groß'), findsNWidgets(2));
-    }
-    for (final feld in felder) {
-      await tester.enterText(_feld(feld), '999.999.999.999.999');
-    }
-    await _tippe(tester, find.text('Speichern'));
-    expect(find.text('Kostenposition bearbeiten'), findsNothing);
-    expect(tester.takeException(), isNull);
-    expect(
-      [for (final p in await _positionen(tester, db)) p.kostenHaus],
-      contains(999999999999999),
-    );
-    // Der Bereich zeichnet weiter und lässt sich bedienen.
-    expect(find.text('Festhalten lösen'), findsOneWidget);
-    expect(find.text('Schornsteinfeger'), findsOneWidget);
     await beendeApp(tester);
   });
 
   testWidgets('zu große Eckdaten meldet ihr Feld, bei der Vorauszahlung in beiden Einheiten',
       (tester) async {
-    final db = await _starte(tester);
-    final vorher = await _eckdaten(tester, db);
+    final db = await starteMappe(tester);
+    final vorher = await leseEckdaten(tester, db);
     const flaechen = ['Meine Wohnfläche', 'Gesamtwohnfläche Haus', 'Vergleichswert pro m²'];
     const vorauszahlung = 'Vorauszahlung pro Monat';
-    await _tippe(tester, find.text('Eckdaten ändern'));
+    await tippe(tester, find.text('Eckdaten ändern'));
     for (final zahl in ['1${'0' * 15}', '9' * 307, '9' * 320]) {
       for (final feld in [...flaechen, vorauszahlung]) {
-        await tester.enterText(_feld(feld), zahl);
+        await tester.enterText(eingabefeld(feld), zahl);
       }
-      await _tippe(tester, find.text('Speichern'));
+      await tippe(tester, find.text('Speichern'));
       expect(find.text('Die Zahl ist zu groß'), findsNWidgets(4));
     }
     for (final feld in flaechen) {
-      await tester.enterText(_feld(feld), '999.999.999.999.999');
+      await tester.enterText(eingabefeld(feld), '999.999.999.999.999');
     }
     // Im Monat noch erlaubt, im Jahr zu groß.
-    await tester.enterText(_feld(vorauszahlung), '100.000.000.000.000');
-    await _tippe(tester, find.text('Speichern'));
+    await tester.enterText(eingabefeld(vorauszahlung), '100.000.000.000.000');
+    await tippe(tester, find.text('Speichern'));
     expect(find.text('Die Zahl ist zu groß'), findsOneWidget);
-    await tester.tap(find.text('pro Monat'));
+    // „pro Monat“ heißt auch die Vereinbarung darüber.
+    await tester.tap(
+      find.descendant(of: find.byType(Betragsfeld), matching: find.text('pro Monat')),
+    );
     await tester.pumpAndSettle();
-    await _tippe(tester, find.text('Speichern'));
+    await tippe(tester, find.text('Speichern'));
     expect(find.text('Die Zahl ist zu groß'), findsOneWidget);
-    expect(await _eckdaten(tester, db), vorher);
+    expect(await leseEckdaten(tester, db), vorher);
 
-    await tester.enterText(_feld(vorauszahlung), '999.999.999.999.999');
-    await _tippe(tester, find.text('Speichern'));
+    await tester.enterText(eingabefeld(vorauszahlung), '999.999.999.999.999');
+    await tippe(tester, find.text('Speichern'));
     expect(find.text('Eckdaten ändern'), findsOneWidget);
-    expect((await _eckdaten(tester, db)).wohnflaeche, 999999999999999);
+    expect((await leseEckdaten(tester, db)).wohnflaeche, 999999999999999);
     expect(tester.takeException(), isNull);
     expect(find.textContaining('∞'), findsNothing);
     await beendeApp(tester);
   });
 
-  testWidgets('ein winziger Vorjahresanteil lässt die Position stehen und wieder öffnen',
-      (tester) async {
-    final db = await _starte(tester);
-    for (final stellen in [306, 14]) {
-      await _tippe(tester, find.text('Schornsteinfeger'));
-      await tester.enterText(_feld('Mein Anteil im Vorjahr'), '0,${'0' * stellen}1');
-      await _tippe(tester, find.text('Speichern'));
-      expect(find.text('Kostenposition bearbeiten'), findsNothing);
-      expect(tester.takeException(), isNull);
-      expect(find.byType(ErrorWidget), findsNothing);
-      expect(find.textContaining('9223372036854775807'), findsNothing);
-      expect(find.text('Schornsteinfeger'), findsOneWidget);
-    }
-    await _tippe(tester, find.text('Schornsteinfeger'));
-    await tester.enterText(_feld('Mein Anteil im Vorjahr'), '10');
-    await _tippe(tester, find.text('Speichern'));
-    expect(
-      (await _positionen(tester, db))
-          .singleWhere((p) => p.kostenart == 'Schornsteinfeger')
-          .vorjahrAnteil,
-      10,
-    );
-    await beendeApp(tester);
-  });
-
   testWidgets('eine winzige Wohnfläche des Hauses lässt den Bereich zeichnen', (tester) async {
-    await _starte(tester);
-    await _tippe(tester, find.text('Eckdaten ändern'));
-    await tester.enterText(_feld('Gesamtwohnfläche Haus'), '0,${'0' * 304}1');
-    await _tippe(tester, find.text('Speichern'));
+    await starteMappe(tester);
+    await tippe(tester, find.text('Eckdaten ändern'));
+    await tester.enterText(eingabefeld('Gesamtwohnfläche Haus'), '0,${'0' * 304}1');
+    await tippe(tester, find.text('Speichern'));
+    expect(find.text('Größer als das ganze Haus'), findsOneWidget);
+    // Auch die eigene Wohnung ist winzig: Dann ist nichts daran falsch.
+    await tester.enterText(eingabefeld('Meine Wohnfläche'), '0,${'0' * 304}1');
+    await tippe(tester, find.text('Speichern'));
+    expect(find.byType(Dialog), findsNothing);
     expect(tester.takeException(), isNull);
     expect(find.byType(ErrorWidget), findsNothing);
     expect(find.textContaining('∞'), findsNothing);
@@ -637,32 +195,11 @@ void main() {
     await beendeApp(tester);
   });
 
-  testWidgets('der § 35a-Anteil einer Position ist höchstens 100 %', (tester) async {
-    final db = await _starte(tester);
-    final vorher = await _positionen(tester, db);
-    await _tippe(tester, find.text('Schornsteinfeger'));
-    for (final zahl in ['100,01', '101', '1${'0' * 15}']) {
-      await tester.enterText(_feld('§ 35a-Anteil'), zahl);
-      await _tippe(tester, find.text('Speichern'));
-      expect(find.text('Kostenposition bearbeiten'), findsOneWidget, reason: zahl);
-      expect(
-        find.descendant(of: _feld('§ 35a-Anteil'), matching: find.text('Höchstens 100')),
-        findsOneWidget,
-        reason: zahl,
-      );
-    }
-    expect(await _positionen(tester, db), vorher);
-    await tester.enterText(_feld('§ 35a-Anteil'), '100');
-    await _tippe(tester, find.text('Speichern'));
-    expect(find.text('Kostenposition bearbeiten'), findsNothing);
-    await beendeApp(tester);
-  });
-
   testWidgets('zu viele Personen oder Wohneinheiten melden ihr Feld', (tester) async {
-    final db = await _starte(tester);
-    final vorher = await _eckdaten(tester, db);
+    final db = await starteMappe(tester);
+    final vorher = await leseEckdaten(tester, db);
     const felder = ['Personen im Haushalt', 'Personen im Haus', 'Wohneinheiten im Haus'];
-    await _tippe(tester, find.text('Eckdaten ändern'));
+    await tippe(tester, find.text('Eckdaten ändern'));
     for (final (zahl, meldung) in [
       ('1${'0' * 15}', 'Die Zahl ist zu groß'),
       ('9223372036854775807', 'Die Zahl ist zu groß'),
@@ -673,85 +210,99 @@ void main() {
       ('', 'Ganze Zahl ab 1'),
     ]) {
       for (final feld in felder) {
-        await tester.enterText(_feld(feld), zahl);
+        await tester.enterText(eingabefeld(feld), zahl);
       }
-      await _tippe(tester, find.text('Speichern'));
+      await tippe(tester, find.text('Speichern'));
       expect(find.text(meldung), findsNWidgets(3), reason: zahl);
     }
-    expect(await _eckdaten(tester, db), vorher);
+    expect(await leseEckdaten(tester, db), vorher);
     for (final feld in felder) {
-      await tester.enterText(_feld(feld), '9' * 15);
+      await tester.enterText(eingabefeld(feld), '9' * 15);
     }
-    await _tippe(tester, find.text('Speichern'));
-    expect((await _eckdaten(tester, db)).personen, 999999999999999);
+    await tippe(tester, find.text('Speichern'));
+    expect((await leseEckdaten(tester, db)).personen, 999999999999999);
     expect(tester.takeException(), isNull);
     await beendeApp(tester);
   });
 
   testWidgets('Eckdaten steuern Fristen und Umlage', (tester) async {
-    await starteApp(tester, vorbereiten: ladeMappe);
-    await _oeffne(tester);
+    await starteApp(tester, uhr: () => DateTime(2027, 1, 20, 8), vorbereiten: ladeMappe);
+    await oeffneNebenkosten(tester);
 
-    await _tippe(tester, find.text('Eckdaten ändern'));
-    await tester.enterText(_feld('Zeitraum bis'), '31.12.2024');
-    await tester.enterText(_feld('Personen im Haus'), '0');
-    await _tippe(tester, find.text('Speichern'));
+    await tippe(tester, find.text('Eckdaten ändern'));
+    await tester.enterText(eingabefeld('Zeitraum bis'), '31.12.2024');
+    await tester.enterText(eingabefeld('Personen im Haus'), '0');
+    await tippe(tester, find.text('Speichern'));
     expect(find.text('Liegt vor dem Beginn'), findsOneWidget);
     expect(find.text('Ganze Zahl ab 1'), findsOneWidget);
 
-    await tester.enterText(_feld('Zeitraum bis'), '31.12.2025');
-    await tester.enterText(_feld('Personen im Haus'), '19');
+    await tester.enterText(eingabefeld('Zeitraum bis'), '31.12.2025');
+    await tester.enterText(eingabefeld('Personen im Haus'), '19');
     // Zugang erst nach dem 31.12.2026: zu spät.
-    await tester.enterText(_feld('Abrechnung erhalten am'), '15.01.2027');
-    await _tippe(tester, find.text('Speichern'));
-    // Der Zugang ist geändert, und die Abrechnung hat Beträge nach § 35a.
-    expect(find.text(_frage), findsOneWidget);
-    await _tippe(tester, _nein);
-    expect(_zeilen(tester)['Abrechnung erhalten am'], '15.01.2027 · verspätet');
-    expect(_zeilen(tester)['Einwendungen möglich bis'], '15.01.2028');
+    await tester.enterText(eingabefeld('Abrechnung erhalten am'), '15.01.2027');
+    await tippe(tester, find.text('Speichern'));
+    expect(
+      zeilen(tester)['Abrechnung erhalten am'],
+      '15.01.2027 · nach Ablauf der gerechneten Frist',
+    );
+    expect(zeilen(tester)['Einwendungen beim Vermieter bis'], '15.01.2028');
 
     // Die neue Frist steht auch bei den Terminen und führt zurück ins Modul.
-    await _tippe(tester, find.text('Termine & Fristen'));
+    await tippe(tester, find.text('Termine & Fristen'));
     await tester.enterText(find.byType(TextField).first, 'Einwendungsfrist');
     await tester.pumpAndSettle();
     expect(find.text('15.01.2028'), findsOneWidget);
-    await _tippe(tester, find.text('Einwendungsfrist Nebenkostenabrechnung'));
-    await _tippe(tester, find.widgetWithText(AuswahlChip, 'Nebenkosten'));
+    await tippe(tester, find.text('Einwendungsfrist Nebenkostenabrechnung'));
+    await tippe(tester, find.widgetWithText(AuswahlChip, 'Nebenkosten'));
 
-    // Im Eigenheim gibt es weder Fristen noch nicht umlagefähige Posten.
-    await _tippe(tester, find.text('Eckdaten ändern'));
-    await _tippe(tester, find.widgetWithText(DropdownButtonFormField<Wohnform>, 'Wohnsituation'));
-    await _tippe(tester, find.text('Eigenheim').last);
-    await _tippe(tester, find.text('Speichern'));
-    expect(find.text(_frage), findsNothing);
-    final zeilen = _zeilen(tester);
-    expect(zeilen['Wohnsituation'], 'Eigenheim');
-    expect(zeilen.containsKey('Abrechnung erhalten am'), isFalse);
-    expect(zeilen.containsKey('Laut Vermieter-Abrechnung'), isFalse);
-    expect(zeilen['Kosten gesamt (mein Anteil)'], euro(26174));
-    expect(_hinweise(tester, 'Nicht umlagefähig'), 0);
+    // Im eigenen Haus gibt es weder Fristen noch Herausgerechnetes.
+    await tippe(tester, find.text('Eckdaten ändern'));
+    await tippe(tester, find.widgetWithText(DropdownButtonFormField<Wohnform>, 'Nutzung'));
+    expect(find.text('Eigentumswohnung'), findsOneWidget);
+    await tippe(tester, find.text('Eigenes Haus').last);
+    await tippe(tester, find.text('Speichern'));
+    final gezeigt = zeilen(tester);
+    expect(gezeigt['Nutzung'], 'Eigenes Haus');
+    expect(gezeigt.containsKey('Abrechnung erhalten am'), isFalse);
+    expect(gezeigt.containsKey('Muss zugehen bis'), isFalse);
+    expect(gezeigt['Kosten'], euro(26174));
+    expect(kennzeichen(tester, 'Herausgerechnet'), 0);
     await beendeApp(tester);
   });
 
   testWidgets('ohne Positionen bietet der Leerzustand die üblichen Kostenarten an', (tester) async {
     await starteApp(tester);
-    await _oeffne(tester);
+    await oeffneNebenkosten(tester);
 
-    expect(find.text('Noch keine Kostenpositionen'), findsOneWidget);
-    expect(_zeilen(tester)['Abrechnung erhalten am'], 'noch offen');
-    expect(_kennzahlen(tester).first.$2, euro(0));
-    // Ohne Kosten und Vorauszahlungen ist das Ergebnis weder Guthaben noch Nachzahlung.
-    expect(_kennzahlen(tester)[2].$3, 'ausgeglichen');
+    expect(find.text('Noch keine Abrechnung'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(Leerzustand),
+        matching: find.widgetWithText(FilledButton, 'Neue Abrechnung'),
+      ),
+      findsOneWidget,
+    );
+    expect(kennzahlen(tester), isEmpty);
 
-    await _tippe(tester, find.text('Übliche Kostenarten anlegen'));
-    expect(find.text('Noch keine Kostenpositionen'), findsNothing);
+    await tippe(tester, find.text('Übliche Kostenarten anlegen'));
+    expect(find.text('Noch keine Abrechnung'), findsNothing);
+    expect(zeilen(tester)['Abrechnung erhalten am'], 'noch offen');
+    expect(kennzahlen(tester), [
+      ('Abrechenbare Kosten', '–', 'noch nicht eingetragen'),
+      ('Vorauszahlungen', '–', 'keine eingetragen'),
+      ('Ergebnis', '–', 'noch kein Ergebnis'),
+      ('Rechnerische Vorauszahlung', '–', 'noch nicht zu rechnen'),
+    ]);
     expect(find.text('16 Positionen'), findsOneWidget);
     expect(find.text('Grundsteuer'), findsOneWidget);
-    // Ohne Vorjahreswerte gibt es nur den Hinweis auf nicht Umlagefähiges.
-    expect(_hinweise(tester, 'Nicht umlagefähig'), 2);
-    expect(_hinweise(tester, 'In Ordnung'), 14);
-    expect(find.text('Prüftipps'), findsOneWidget);
-    expect(_baender(tester), [
+    // Ohne Vorjahreswerte gibt es nur die Hinweise auf Herausgerechnetes.
+    expect(kennzeichen(tester, 'Steht nicht im Katalog'), 1);
+    expect(kennzeichen(tester, 'Herausgerechnet'), 1);
+    expect(find.text('Herausgerechnet'), findsNWidgets(2));
+    expect(kennzeichen(tester, 'Kein Hinweis'), 14);
+    expect(find.text('Gut zu wissen'), findsOneWidget);
+    expect(baender(tester), [
+      (StatusTyp.info, 'Zeitraum fehlt noch.'),
       (
         StatusTyp.info,
         'Die Kosten der Abrechnung fehlen noch. Bis du sie einträgst, sagt das Ergebnis nichts '
@@ -761,834 +312,637 @@ void main() {
     await beendeApp(tester);
   });
 
-  group('§ 35a festhalten', () {
-    testWidgets('ersetzt die automatischen Belege, Lösen stellt sie wieder her', (tester) async {
-      final db = await _starte(tester);
-      final vorher = await _steuer(tester, 2026);
-      expect(vorher.$1, [(120.0, true), (765.0, true)]);
-      expect(
-        tester.widget<Tooltip>(find.ancestor(
-          of: find.text('§ 35a für 2026 festhalten'),
-          matching: find.byType(Tooltip),
-        )).message,
-        'Legt die Beträge als Belege im Modul Steuer an. Sie bleiben, wenn du die nächste '
-        'Abrechnung einträgst.',
-      );
-
-      await _halteFest(tester);
-      expect(find.text('2 Belege für 2026 angelegt.'), findsOneWidget);
-      expect(_zeilen(tester)['§ 35a festgehalten'], 'für 2026 · am 03.12.2026');
-      expect(_zeilen(tester).containsKey('Nicht als Beleg da'), isFalse);
-      expect(_baender(tester), isEmpty);
-      final belege = await _festgehaltene(tester, db);
-      expect(belege.map((b) => (b.steuerjahr, b.datum)).toSet(), {(2026, _tag(2026, 10, 15))});
-      // Dieselben Beträge, jeder einmal, jetzt von Hand änderbar.
-      final fest = await _steuer(tester, 2026);
-      expect(fest.$1, [(120.0, false), (765.0, false)]);
-      expect(fest.$2, closeTo(vorher.$2, 0.005));
-
-      await _tippe(tester, find.text('Festhalten lösen'));
-      expect(find.text(_loesenTitel), findsOneWidget);
-      expect(
-        find.text('Die App löscht 2 Belege dieser Abrechnung aus dem Modul Steuer. Danach zählen '
-            'wieder die Beträge, die hier stehen, im Steuerjahr 2026.'),
-        findsOneWidget,
-      );
-      // Unverändert: weder Warnung noch anderes Jahr noch Abgabe.
-      expect(_baender(tester), isEmpty);
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Lösen'));
-      expect(find.text('Festhalten gelöst.'), findsOneWidget);
-      expect(find.text('§ 35a für 2026 festhalten'), findsOneWidget);
-      expect(_zeilen(tester).containsKey('§ 35a festgehalten'), isFalse);
-      expect(await _festgehaltene(tester, db), isEmpty);
-      expect((await _eckdaten(tester, db)).paragraf35aFestgehaltenAm, isNull);
-      final danach = await _steuer(tester, 2026);
-      expect(danach.$1, vorher.$1);
-      expect(danach.$2, closeTo(vorher.$2, 0.005));
-      await beendeApp(tester);
-    });
-
-    testWidgets('für ein anderes, schon abgegebenes Jahr', (tester) async {
-      final db = await _starte(tester, abgegeben: {2025});
-      await _tippe(tester, find.text('§ 35a für 2026 festhalten'));
-      expect(find.text('2026 – Abrechnung erhalten am 15.10.2026'), findsOneWidget);
-      expect(find.text('Die Wahl gilt für alle Beträge dieser Abrechnung.'), findsOneWidget);
-      expect(_baender(tester), isEmpty);
-      await _waehleJahr(tester, '2025 – Zeitraum der Abrechnung');
-      const abgegeben = (
-        StatusTyp.neutral,
-        'Für 2025 ist schon eine Erklärung abgegeben. Die Schätzung vom Tag der Abgabe ändert '
-            'sich nicht.',
-      );
-      expect(_baender(tester), [abgegeben]);
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-      expect(find.text('2 Belege für 2025 angelegt.'), findsOneWidget);
-      expect(_zeilen(tester)['§ 35a festgehalten'], 'für 2025 · am 03.12.2026');
-      expect((await _steuer(tester, 2025)).$1, [(120.0, false), (765.0, false)]);
-      expect((await _steuer(tester, 2026)).$1, isEmpty);
-
-      await _tippe(tester, find.text('Festhalten lösen'));
-      expect(_baender(tester), [
-        (StatusTyp.info, 'Bisher zählen die Belege für 2025, danach für 2026.'),
-        abgegeben,
-      ]);
-      // Abbrechen und Escape lassen die Belege stehen.
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
-      expect(await _festgehaltene(tester, db), hasLength(2));
-      await _tippe(tester, find.text('Festhalten lösen'));
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.text(_loesenTitel), findsNothing);
-      expect(await _festgehaltene(tester, db), hasLength(2));
-      await beendeApp(tester);
-    });
-
-    testWidgets('ohne Zugang muss das Jahr gewählt werden', (tester) async {
-      final db = await _starte(tester, eckdaten: _ohneZugang);
-      expect(_baender(tester), [
-        (
-          StatusTyp.warnung,
-          'Ohne „Abrechnung erhalten am“ zählen die § 35a-Beträge in keinem Steuerjahr. Trag das '
-              'Datum in den Eckdaten ein oder halte die Beträge für ein Jahr fest.',
-        ),
-      ]);
-      await _tippe(tester, find.text('§ 35a festhalten'));
-      expect(
-        find.text('Das Datum, an dem du die Abrechnung bekommen hast, fehlt. Wähle das '
-            'Steuerjahr selbst.'),
-        findsOneWidget,
-      );
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-      expect(find.text('Bitte ein Steuerjahr wählen'), findsOneWidget);
-      expect(await _festgehaltene(tester, db), isEmpty);
-      await _waehleJahr(tester, '2025 – Zeitraum der Abrechnung');
-      expect(find.text('Bitte ein Steuerjahr wählen'), findsNothing);
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-      expect(find.text('2 Belege für 2025 angelegt.'), findsOneWidget);
-      expect(_baender(tester), isEmpty);
-
-      await _tippe(tester, find.text('Festhalten lösen'));
-      expect(
-        find.text('Die App löscht 2 Belege dieser Abrechnung aus dem Modul Steuer. Ohne '
-            '„Abrechnung erhalten am“ zählen die Beträge danach in keinem Steuerjahr.'),
-        findsOneWidget,
-      );
-      expect(_baender(tester), isEmpty);
-      await beendeApp(tester);
-    });
-
-    testWidgets('Escape und Abbrechen im Dialog schreiben nichts', (tester) async {
-      final db = await _starte(tester);
-      await _tippe(tester, find.text('§ 35a für 2026 festhalten'));
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.text('§ 35a-Beträge festhalten'), findsNothing);
-      await _tippe(tester, find.text('§ 35a für 2026 festhalten'));
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
-      expect(await _festgehaltene(tester, db), isEmpty);
-      expect((await _eckdaten(tester, db)).paragraf35aFestgehaltenAm, isNull);
-      await beendeApp(tester);
-    });
-
-    for (final (wohnform, hinweise) in const [
-      (
-        'Miete',
-        [
-          'Vorgabe ist das Jahr, in dem du die Abrechnung bekommen hast. Laufende Leistungen wie '
-              'Reinigung darfst du auch im Jahr der Vorauszahlungen ansetzen, aber nie doppelt.',
-          'Weist die Abrechnung die Beträge nicht getrennt aus, bitte den Vermieter um eine '
-              'Bescheinigung nach § 35a EStG.',
-        ],
-      ),
-      (
-        'Eigenheim',
-        [
-          'Bei eigenen Rechnungen zählt das Jahr, in dem du bezahlt hast, in einer '
-              'Eigentümergemeinschaft in der Regel das Jahr des Beschlusses über die Abrechnung. '
-              'Setz keinen Betrag doppelt an.',
-          'Weist eine Abrechnung der Eigentümergemeinschaft die Beträge nicht getrennt aus, bitte '
-              'den Verwalter um eine Bescheinigung nach § 35a EStG.',
-        ],
-      ),
+  group('Kennzahl der Vorauszahlungen ohne Zeitraum', () {
+    for (final (nutzung, laden, bezeichnung) in [
+      ('gemietet', ladeMietwohnung, 'Vorauszahlungen'),
+      ('Eigentumswohnung', ladeHausgeld, 'Vorschüsse'),
+      ('eigenes Haus', ladeHauskosten, 'Vorauszahlungen'),
     ]) {
-      testWidgets('Hinweise bei $wohnform', (tester) async {
-        await _starte(
-          tester,
-          eckdaten: NebenkosteneckdatenCompanion(
-            wohnform: Value(wohnform),
-            bis: Value(_tag(2026, 6, 30)),
-          ),
-        );
-        await _tippe(tester, find.text('§ 35a für 2026 festhalten'));
-        expect(
-          find.text('2026 – erhalten am 15.10.2026, auch Zeitraum der Abrechnung'),
-          findsOneWidget,
-        );
-        for (final hinweis in hinweise) {
-          expect(find.text(hinweis), findsOneWidget);
-        }
-        await beendeApp(tester);
-      });
-    }
-
-    testWidgets('geänderte und gelöschte Belege', (tester) async {
-      final db = await _starte(tester);
-      await _halteFest(tester);
-      Future<void> aendere(double betrag, SteuerbelegeCompanion daten) => _schreibe(
-            tester,
-            () => (db.update(db.steuerbelege)
-                  ..where((b) => b.herkunft.equals('nebenkosten') & b.betrag.equals(betrag)))
-                .write(daten),
-          );
-      Future<bool> warnt() => _warntBeimLoesen(tester);
-
-      // Weniger als ein Cent ist keine Abweichung.
-      await aendere(765, const SteuerbelegeCompanion(betrag: Value(765.001)));
-      expect(_baender(tester), isEmpty);
-      expect(await warnt(), isFalse);
-      await aendere(765.001, const SteuerbelegeCompanion(betrag: Value(700)));
-      expect(_baender(tester), [
-        (
-          StatusTyp.info,
-          'Die festgehaltenen Belege weichen von der Abrechnung ab: Dienstleistungen '
-              '${euro(700)} statt ${euro(765)}. Hast du sie selbst geändert, ist nichts zu tun. '
-              'Sonst löse das Festhalten und halte die Beträge neu fest.',
-        ),
-      ]);
-      expect(await warnt(), isTrue);
-      await aendere(700, const SteuerbelegeCompanion(betrag: Value(765)));
-      expect(await warnt(), isFalse);
-
-      for (final (daten, zurueck) in [
-        (
-          const SteuerbelegeCompanion(person: Value('Person 2')),
-          const SteuerbelegeCompanion(person: Value('Gemeinsam')),
-        ),
-        (
-          const SteuerbelegeCompanion(erstattung: Value(10)),
-          const SteuerbelegeCompanion(erstattung: Value(0)),
-        ),
-        (
-          const SteuerbelegeCompanion(belegVorhanden: Value(false)),
-          const SteuerbelegeCompanion(belegVorhanden: Value(true)),
-        ),
-        (
-          SteuerbelegeCompanion(datum: Value(_tag(2026, 10, 16))),
-          SteuerbelegeCompanion(datum: Value(_tag(2026, 10, 15))),
-        ),
-        (
-          const SteuerbelegeCompanion(notiz: Value('geprüft')),
-          const SteuerbelegeCompanion(
-            notiz: Value('aus der Nebenkostenabrechnung 01.01.2025 – 31.12.2025'),
-          ),
-        ),
+      for (final (fall, monat, zusatz) in [
+        ('ein monatlicher Betrag nennt seine Rechnung', 160.0, '0 Monate × ${euro(160)}'),
+        ('ohne monatlichen Betrag ist keine eingetragen', 0.0, 'keine eingetragen'),
       ]) {
-        await aendere(765, daten);
-        expect(await warnt(), isTrue, reason: '$daten');
-        await aendere(765, zurueck);
-        expect(await warnt(), isFalse, reason: '$zurueck');
-      }
-
-      await _schreibe(
-        tester,
-        () => (db.delete(db.steuerbelege)
-              ..where((b) => b.herkunft.equals('nebenkosten') & b.betrag.equals(120)))
-            .go(),
-      );
-      expect(_zeilen(tester)['Nicht als Beleg da'], 'Handwerkerleistungen ${euro(120)}');
-      expect(_baender(tester), isEmpty);
-      await _tippe(tester, find.text('Festhalten lösen'));
-      expect(find.textContaining('Die App löscht 1 Beleg dieser Abrechnung'), findsOneWidget);
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
-
-      await _schreibe(
-        tester,
-        () => (db.delete(db.steuerbelege)..where((b) => b.herkunft.equals('nebenkosten'))).go(),
-      );
-      expect(_zeilen(tester)['§ 35a festgehalten'], 'am 03.12.2026 · keine Belege mehr da');
-      expect(_zeilen(tester).containsKey('Nicht als Beleg da'), isFalse);
-      expect(_baender(tester), isEmpty);
-      await _tippe(tester, find.text('Festhalten lösen'));
-      expect(
-        find.text('Danach zählen wieder die Beträge, die hier stehen, im Steuerjahr 2026.'),
-        findsOneWidget,
-      );
-      await beendeApp(tester);
-    });
-
-    testWidgets('ein nachgetragener Zugang ist keine Änderung der Belege', (tester) async {
-      final db = await _starte(tester, eckdaten: _ohneZugang);
-      await _tippe(tester, find.text('§ 35a festhalten'));
-      await _waehleJahr(tester, '2025 – Zeitraum der Abrechnung');
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-      expect(await _warntBeimLoesen(tester), isFalse);
-
-      await _schreibe(
-        tester,
-        () => NebenkostenRepository(db).speichereEckdaten(
-          NebenkosteneckdatenCompanion(erhaltenAm: Value(_tag(2026, 10, 15))),
-        ),
-      );
-      expect((await _festgehaltene(tester, db)).first.datum, _tag(2026, 12, 3));
-      expect(await _warntBeimLoesen(tester), isFalse);
-      // Ein drittes Datum hat jemand von Hand eingetragen.
-      await _schreibe(
-        tester,
-        () => (db.update(db.steuerbelege)..where((b) => b.herkunft.equals('nebenkosten')))
-            .write(SteuerbelegeCompanion(datum: Value(_tag(2026, 11, 1)))),
-      );
-      expect(await _warntBeimLoesen(tester), isTrue);
-      await beendeApp(tester);
-    });
-
-    testWidgets('eine danach geänderte Abrechnung lässt die Warnung erscheinen', (tester) async {
-      final db = await _starte(tester);
-      await _halteFest(tester);
-      expect(await _warntBeimLoesen(tester), isFalse);
-      await _schreibe(
-        tester,
-        () => (db.update(db.nebenkostenpositionen)..where((p) => p.art35a.equals('Handwerker')))
-            .write(const NebenkostenpositionenCompanion(kostenHaus: Value(5000))),
-      );
-      expect((await _festgehaltene(tester, db)).map((b) => b.betrag), contains(120));
-      expect(await _warntBeimLoesen(tester), isTrue);
-      await beendeApp(tester);
-    });
-
-    testWidgets('ohne Zugang steht auch das Jahr nach dem Zeitraum zur Wahl', (tester) async {
-      final db = await _starte(tester, eckdaten: _ohneZugang);
-      await _tippe(tester, find.text('§ 35a festhalten'));
-      expect(_steuerjahre(tester), ['2025 – Zeitraum der Abrechnung', '2026']);
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
-
-      // Nach einer Änderung am Repository gilt beim nächsten Öffnen der neue Stand.
-      final repo = NebenkostenRepository(db);
-      await _schreibe(
-        tester,
-        () => repo.speichereEckdaten(
-          NebenkosteneckdatenCompanion(erhaltenAm: Value(_tag(2026, 10, 15))),
-        ),
-      );
-      await _tippe(tester, find.text('§ 35a für 2026 festhalten'));
-      expect(_steuerjahre(tester), [
-        '2026 – Abrechnung erhalten am 15.10.2026',
-        '2025 – Zeitraum der Abrechnung',
-      ]);
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen'));
-      await _schreibe(tester, () => repo.speichereEckdaten(_ohneZugang));
-
-      await _tippe(tester, find.text('§ 35a festhalten'));
-      await _waehleJahr(tester, '2026');
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-      expect(find.text('2 Belege für 2026 angelegt.'), findsOneWidget);
-      expect((await _festgehaltene(tester, db)).map((b) => b.steuerjahr).toSet(), {2026});
-      await beendeApp(tester);
-    });
-
-    testWidgets('ein Folgejahr nach dem Stichtag steht nicht zur Wahl', (tester) async {
-      await _starte(tester, eckdaten: _ohneZugang, uhr: () => DateTime(2025, 12, 3, 8));
-      await _tippe(tester, find.text('§ 35a festhalten'));
-      expect(_steuerjahre(tester), ['2025 – Zeitraum der Abrechnung']);
-      await beendeApp(tester);
-    });
-
-    testWidgets('weichen beide Arten ab, nennt das Band sie nacheinander', (tester) async {
-      final db = await _starte(tester);
-      await _halteFest(tester);
-      for (final (alt, neu) in [(765.0, 700.0), (120.0, 100.0)]) {
-        await _schreibe(
-          tester,
-          () => (db.update(db.steuerbelege)
-                ..where((b) => b.herkunft.equals('nebenkosten') & b.betrag.equals(alt)))
-              .write(SteuerbelegeCompanion(betrag: Value(neu))),
-        );
-      }
-      (StatusTyp, String) abweichung(double dienste, double handwerker) => (
-            StatusTyp.info,
-            'Die festgehaltenen Belege weichen von der Abrechnung ab: Dienstleistungen '
-                '${euro(700)} statt ${euro(dienste)}, Handwerkerleistungen ${euro(100)} statt '
-                '${euro(handwerker)}. Hast du sie selbst geändert, ist nichts zu tun. Sonst löse '
-                'das Festhalten und halte die Beträge neu fest.',
+        testWidgets('$nutzung: $fall', (tester) async {
+          await starteApp(
+            tester,
+            uhr: () => DateTime(2028, 1, 5, 8),
+            vorbereiten: (db) => laden(
+              db,
+              mehr: NebenkosteneckdatenCompanion(
+                von: const Value(null),
+                bis: const Value(null),
+                vorauszahlungMonat: Value(monat),
+                vorauszahlungSumme: const Value(null),
+                vorauszahlungAngerechnet: const Value(null),
+                vorauszahlungRuecklage: const Value(null),
+              ),
+            ),
           );
-      expect(_baender(tester), [abweichung(765, 120)]);
-
-      // Ohne Kosten steht deren Band zuerst.
-      await _schreibe(
-        tester,
-        () => db
-            .update(db.nebenkostenpositionen)
-            .write(const NebenkostenpositionenCompanion(kostenHaus: Value(0))),
-      );
-      expect(_baender(tester), [
-        (
-          StatusTyp.info,
-          'Die Kosten der Abrechnung fehlen noch. Bis du sie einträgst, sagt das Ergebnis nichts '
-              'aus.',
-        ),
-        abweichung(0, 0),
-      ]);
-      await beendeApp(tester);
-    });
-
-    testWidgets('ohne Beträge nach § 35a gibt es nichts festzuhalten', (tester) async {
-      final db = await _starte(tester);
-      expect(find.text('§ 35a für 2026 festhalten'), findsOneWidget);
-      await _schreibe(
-        tester,
-        () => db
-            .update(db.nebenkostenpositionen)
-            .write(const NebenkostenpositionenCompanion(art35a: Value('–'))),
-      );
-      final zeilen = _zeilen(tester);
-      expect(zeilen['§ 35a haushaltsnahe Dienstleistungen'], euro(0));
-      expect(zeilen['§ 35a Handwerkerleistungen'], euro(0));
-      expect(find.text('Ergebnis'), findsWidgets);
-      expect(find.textContaining('festhalten'), findsNothing);
-      expect(find.text('Festhalten lösen'), findsNothing);
-      await beendeApp(tester);
-    });
-
-    testWidgets('mit nur einer Art entsteht ein Beleg', (tester) async {
-      final db = await _starte(tester);
-      await _schreibe(
-        tester,
-        () => (db.delete(db.nebenkostenpositionen)..where((p) => p.art35a.equals('Handwerker')))
-            .go(),
-      );
-      await _halteFest(tester);
-      expect(find.text('1 Beleg für 2026 angelegt.'), findsOneWidget);
-      expect((await _festgehaltene(tester, db)).single.betrag, 765);
-      await beendeApp(tester);
-    });
-
-    testWidgets('das gewählte Jahr bleibt, wenn bei offenem Dialog das Jahr wechselt',
-        (tester) async {
-      var jetzt = DateTime(2026, 12, 31, 23, 50);
-      final db = await _starte(
-        tester,
-        uhr: () => jetzt,
-        eckdaten: const NebenkosteneckdatenCompanion(
-          erhaltenAm: Value(null),
-          von: Value(null),
-          bis: Value(null),
-        ),
-      );
-      await _tippe(tester, find.text('§ 35a festhalten'));
-      // Ohne Zugang und Zeitraum steht hinter dem Jahr kein Grund.
-      await _waehleJahr(tester, '2025');
-      jetzt = DateTime(2027, 1, 1, 0, 1);
-      ProviderScope.containerOf(tester.element(find.byType(FinanzplanungApp)))
-          .invalidate(stichtagProvider);
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.text('2025').hitTestable(), findsOneWidget);
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-      expect(find.text('2 Belege für 2025 angelegt.'), findsOneWidget);
-      expect(_zeilen(tester)['§ 35a festgehalten'], 'für 2025 · am 01.01.2027');
-      expect((await _festgehaltene(tester, db)).map((b) => b.steuerjahr).toSet(), {2025});
-      await beendeApp(tester);
-    });
-
-    testWidgets('scheitert das Schreiben, sagen es Dialog und Meldung', (tester) async {
-      final db = await _starte(tester);
-      await _stoere(tester, db);
-      await _halteFest(tester);
-      _erwarteSchreibfehler(tester);
-      expect(find.text('§ 35a-Beträge festhalten'), findsOneWidget);
-      expect(await _festgehaltene(tester, db), isEmpty);
-      await _heile(tester, db);
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-      expect(find.text('2 Belege für 2026 angelegt.'), findsOneWidget);
-
-      await _stoere(tester, db);
-      await _tippe(tester, find.text('Festhalten lösen'));
-      await _tippe(tester, find.widgetWithText(FilledButton, 'Lösen'));
-      expect(find.text('Festhalten gelöst.'), findsNothing);
-      final meldung = find.descendant(of: find.byType(SnackBar), matching: find.byType(Text));
-      expect(tester.widget<Text>(meldung).data, _nichtGespeichert);
-      expect(await _festgehaltene(tester, db), hasLength(2));
-      await beendeApp(tester);
-    });
-
-    testWidgets('unlesbare Belege werden gemeldet, auch beim Speichern der Eckdaten',
-        (tester) async {
-      var kaputt = true;
-      final db = await starteApp(
-        tester,
-        uhr: () => DateTime(2026, 12, 3, 8),
-        vorbereiten: ladeMappe,
-        ueberschreiben: [
-          nebenkostenRepositoryProvider
-              .overrideWith((ref) => _KaputteBelege(ref.watch(datenbankProvider), () => kaputt)),
-        ],
-      );
-      await _oeffne(tester);
-      expect(_baender(tester), [
-        (StatusTyp.kritisch, 'Ob die § 35a-Beträge festgehalten sind, ließ sich nicht lesen.'),
-      ]);
-      expect(find.text('§ 35a für 2026 festhalten'), findsNothing);
-
-      const band = 'Die bisherige Abrechnung ließ sich nicht lesen. Gespeichert wurde nichts. '
-          'Bitte noch einmal speichern.';
-      await _aendereZeitraum(tester);
-      expect(find.text(band), findsOneWidget);
-      expect((await _eckdaten(tester, db)).bis, _tag(2025, 12, 31));
-      kaputt = false;
-      // Der alte Fehler zählt nicht mehr: Schon der nächste Versuch gelingt.
-      await _tippe(tester, find.text('Speichern'));
-      expect(find.text(band), findsNothing);
-      expect(find.text(_frage), findsOneWidget);
-      await _tippe(tester, _nein);
-      expect((await _eckdaten(tester, db)).bis, _tag(2025, 12, 30));
-      await beendeApp(tester);
-    });
+          await oeffneNebenkosten(tester);
+          final karten = kennzahlen(tester);
+          expect(karten[1], (bezeichnung, '–', zusatz));
+          if (nutzung != 'Eigentumswohnung') {
+            expect(karten[3], ('Rechnerische Vorauszahlung', '–', 'noch nicht zu rechnen'));
+          }
+          await beendeApp(tester);
+        });
+      }
+    }
   });
 
-  group('neue Abrechnung', () {
-    const kostensatz = 'Die Kosten setzt die App dann auf 0 €, dein bisheriger Anteil wird zum '
-        'Vorjahr.';
-
-    testWidgets('hält vorher fest, leert die Kosten und füllt das Vorjahr', (tester) async {
-      final db = await _starte(tester);
-      final vorher = await _positionen(tester, db);
-      final alteNr = (await _eckdaten(tester, db)).abrechnungNr;
-      await _aendereZeitraum(tester);
+  group('Eckdaten ändern', () {
+    testWidgets('ein anderer Zeitraum überschreibt weder Kosten noch Belege', (tester) async {
+      final db = await starteMappe(tester);
+      await halteFest(tester);
+      final vorher = await leseEckdaten(tester, db);
+      final positionen = await lesePositionen(tester, db);
+      final belege = await festgehalteneBelege(tester, db);
+      await aendereZeitraum(tester);
+      expect(find.byType(Dialog), findsNothing);
       expect(
-        find.text('Du hast Zeitraum oder Zugang geändert. Bei einer neuen Abrechnung hält die '
-            'App vorher die § 35a-Beträge der bisherigen fest: zusammen ${euro(885)} für 2026.'),
-        findsOneWidget,
+        await leseEckdaten(tester, db),
+        vorher.copyWith(bis: Value(tag(2025, 12, 30)), art: const Value('beides')),
       );
-      expect(find.text(kostensatz), findsOneWidget);
-      await _tippe(tester, _ja);
-
-      expect(
-        find.text('2 Belege für 2026 angelegt. Trag jetzt die Kosten der neuen Abrechnung ein.'),
-        findsOneWidget,
-      );
-      expect(find.text('Eckdaten ändern'), findsOneWidget);
-      final nachher = await _positionen(tester, db);
-      expect(nachher.map((p) => p.kostenHaus).toSet(), {0.0});
-      // Grundsteuer: 3.200 € auf 85 von 640 m².
-      expect(vorher.first.kostenHaus, 3200);
-      expect(nachher.first.vorjahrAnteil, closeTo(425, 0.005));
-      final eckdaten = await _eckdaten(tester, db);
-      expect(eckdaten.bis, _tag(2025, 12, 30));
-      expect(eckdaten.abrechnungNr, isNot(alteNr));
-      expect(eckdaten.paragraf35aFestgehaltenAm, isNull);
-      expect(await _festgehaltene(tester, db), hasLength(2));
-      expect((await _steuer(tester, 2026)).$1, [(120.0, false), (765.0, false)]);
-      expect(_baender(tester).single.$2, startsWith('Die Kosten der Abrechnung fehlen noch.'));
+      expect(await lesePositionen(tester, db), positionen);
+      expect(await festgehalteneBelege(tester, db), belege);
       await beendeApp(tester);
     });
 
-    testWidgets('eine Position ohne Kosten behält kein altes Vorjahr',
-        (tester) async {
-      final db = await _starte(tester);
-      await _schreibe(
-        tester,
-        () => (db.update(db.nebenkostenpositionen)..where((p) => p.kostenart.equals('Grundsteuer')))
-            .write(const NebenkostenpositionenCompanion(kostenHaus: Value(0))),
-      );
-      await _aendereZeitraum(tester);
-      await _tippe(tester, _ja);
-      // 410 € standen dort; ohne Anteil gibt es keinen Vorjahreswert.
-      expect((await _positionen(tester, db)).first.vorjahrAnteil, isNull);
-      await beendeApp(tester);
-    });
-
-    testWidgets('nach dem Festhalten bleiben die Belege stehen', (tester) async {
-      final db = await _starte(tester);
-      await _halteFest(tester);
-      await _aendereZeitraum(tester);
-      expect(
-        find.text('Du hast Zeitraum oder Zugang geändert. Bei einer neuen Abrechnung bleiben die '
-            'festgehaltenen § 35a-Belege der bisherigen stehen. Hast du nur berichtigt, ändert '
-            'sich an den Belegen nichts.'),
-        findsOneWidget,
-      );
-      expect(find.text('Dann bleiben die Kosten, wie sie sind.'), findsOneWidget);
-      await _tippe(tester, _ja);
-      expect(find.text('Trag jetzt die Kosten der neuen Abrechnung ein.'), findsOneWidget);
-      expect(await _festgehaltene(tester, db), hasLength(2));
-      expect((await _eckdaten(tester, db)).paragraf35aFestgehaltenAm, isNull);
-      expect((await _positionen(tester, db)).map((p) => p.kostenHaus).toSet(), {0.0});
-      await beendeApp(tester);
-    });
-
-    testWidgets('mit Kästchen bleiben die Kosten, und nichts wird festgehalten', (tester) async {
-      final db = await _starte(tester, eckdaten: _ohneZugang);
-      final vorher = await _positionen(tester, db);
-      await _aendereZeitraum(tester);
-      expect(
-        find.text('Dann bleiben die Kosten, wie sie sind, und für die bisherige Abrechnung hält '
-            'die App nichts fest. Fehlen ihre § 35a-Beträge, trag sie im Modul „Steuer“ als '
-            'Beleg ein.'),
-        findsOneWidget,
-      );
-      await _tippe(tester, find.text(_kaestchen));
-      expect(find.text(kostensatz), findsNothing);
-      expect(find.text('Steuerjahr'), findsNothing);
-      await _tippe(tester, _ja);
-      expect(find.text('Neue Abrechnung begonnen.'), findsOneWidget);
-      expect(await _positionen(tester, db), vorher);
-      expect(await _festgehaltene(tester, db), isEmpty);
-      await beendeApp(tester);
-    });
-
-    testWidgets('mit Kästchen wird auch bei bekanntem Zugang nichts festgehalten',
-        (tester) async {
-      final db = await _starte(tester);
-      final vorher = await _positionen(tester, db);
-      final alteNr = (await _eckdaten(tester, db)).abrechnungNr ?? 1;
-      await _aendereZeitraum(tester);
-      await _tippe(tester, find.text(_kaestchen));
-      await _tippe(tester, _ja);
-      expect(find.text('Neue Abrechnung begonnen.'), findsOneWidget);
-      // Dort stehen schon die Kosten der neuen Abrechnung.
-      expect(await _festgehaltene(tester, db), isEmpty);
-      expect(await _positionen(tester, db), vorher);
-      expect((await _eckdaten(tester, db)).abrechnungNr, alteNr + 1);
-      await beendeApp(tester);
-    });
-
-    for (final neu in [true, false]) {
-      testWidgets(
-          'ein beim Speichern geöffneter Kalender hält „Eckdaten ändern“ nicht offen: '
-          '${neu ? 'neue Abrechnung' : 'gleicher Zeitraum'}', (tester) async {
-        final frei = Completer<void>();
-        final db = await _starte(tester, ueberschreiben: [
-          nebenkostenRepositoryProvider
-              .overrideWith((ref) => _LangsameEckdaten(ref.watch(datenbankProvider), frei)),
-        ]);
-        final vorher = await _positionen(tester, db);
-        final alteNr = (await _eckdaten(tester, db)).abrechnungNr ?? 1;
-        if (neu) {
-          await _aendereZeitraum(tester);
-          await _tippe(tester, find.text(_kaestchen));
-          await _tippe(tester, _ja);
-        } else {
-          await _tippe(tester, find.text('Eckdaten ändern'));
-          await _tippe(tester, find.text('Speichern'));
-        }
-        await _tippe(tester, find.byTooltip('Kalender öffnen').first);
-        expect(find.byType(DatePickerDialog), findsOneWidget);
-
-        frei.complete();
-        await tester.pumpAndSettle();
-        // Offen fragte „Speichern“ noch einmal und leerte die neuen Kosten.
-        expect(tester.takeException(), isNull);
-        expect(find.byType(Dialog), findsNothing);
-        expect(
-          find.text('Neue Abrechnung begonnen.'),
-          neu ? findsOneWidget : findsNothing,
-        );
-        expect((await _eckdaten(tester, db)).abrechnungNr ?? 1, neu ? alteNr + 1 : alteNr);
-        expect(await _positionen(tester, db), vorher);
-        await beendeApp(tester);
-      });
-    }
-
-    for (final neu in [true, false]) {
-      testWidgets(
-          'scheitert erst das Schließen, meldet „Eckdaten ändern“ kein gescheitertes Speichern: '
-          '${neu ? 'neue Abrechnung' : 'gleicher Zeitraum'}', (tester) async {
-        final frei = Completer<void>();
-        final db = await _starte(tester, ueberschreiben: [
-          nebenkostenRepositoryProvider
-              .overrideWith((ref) => _LangsameEckdaten(ref.watch(datenbankProvider), frei)),
-        ]);
-        final alteNr = (await _eckdaten(tester, db)).abrechnungNr ?? 1;
-        await _tippe(tester, find.text('Eckdaten ändern'));
-        if (neu) await tester.enterText(_feld('Zeitraum bis'), '30.12.2025');
-        final fehler = druecke(tester, 'Speichern');
-        await tester.pumpAndSettle();
-        if (neu) {
-          await _tippe(tester, find.text(_kaestchen));
-          await _tippe(tester, _ja);
-        }
-        await legeStoerendeSeiteDarueber(tester);
-        frei.complete();
-        await tester.pumpAndSettle();
-
-        expect(find.textContaining('Das ließ sich nicht speichern.'), findsNothing);
-        expect(fehler, hasLength(1));
-        expect((await _eckdaten(tester, db)).abrechnungNr ?? 1, neu ? alteNr + 1 : alteNr);
-        await beendeApp(tester);
-      });
-    }
-
-    testWidgets('bei „Nein, nur berichtigt“ bleibt das Kästchen ohne Folge', (tester) async {
-      final db = await _starte(tester);
-      final eckdaten = await _eckdaten(tester, db);
-      final positionen = await _positionen(tester, db);
-      await _aendereZeitraum(tester);
-      await _tippe(tester, find.text(_kaestchen));
-      await _tippe(tester, _nein);
-      expect(find.byType(SnackBar), findsNothing);
-      expect(await _eckdaten(tester, db), eckdaten.copyWith(bis: Value(_tag(2025, 12, 30))));
-      expect(await _positionen(tester, db), positionen);
-      expect(await _festgehaltene(tester, db), isEmpty);
+    testWidgets('ein eingetragener Zeitraum lässt sich nicht leeren', (tester) async {
+      final db = await starteMappe(tester);
+      final vorher = await leseEckdaten(tester, db);
+      await aendereZeitraum(tester, '');
+      expect(find.text('Bitte ein Datum angeben'), findsOneWidget);
+      expect(await leseEckdaten(tester, db), vorher);
       await beendeApp(tester);
     });
 
     testWidgets('scheitert das Schreiben, bleibt der Dialog offen und sagt es', (tester) async {
-      final db = await _starte(tester);
-      final positionen = await _positionen(tester, db);
-      await _stoere(tester, db);
-      for (final antwort in [_nein, _ja]) {
-        if (antwort == _nein) {
-          await _aendereZeitraum(tester);
-        } else {
-          await _tippe(tester, find.text('Speichern'));
-        }
-        await _tippe(tester, antwort);
-        _erwarteSchreibfehler(tester);
-        expect(find.text('30.12.2025'), findsOneWidget);
-        expect((await _eckdaten(tester, db)).bis, _tag(2025, 12, 31));
-        expect(await _positionen(tester, db), positionen);
-        expect(await _festgehaltene(tester, db), isEmpty);
-      }
-      await _heile(tester, db);
-      await _tippe(tester, find.text('Speichern'));
-      await _tippe(tester, _ja);
-      expect(await _festgehaltene(tester, db), hasLength(2));
+      final db = await starteMappe(tester);
+      await tester.runAsync(() => db.customStatement(
+            'CREATE TRIGGER stoerung BEFORE UPDATE ON nebenkosteneckdaten '
+            "BEGIN SELECT RAISE(ABORT, 'gestört'); END",
+          ));
+      await aendereZeitraum(tester);
+      erwarteSchreibfehler(tester);
+      expect(find.text('30.12.2025'), findsOneWidget);
+      expect((await leseEckdaten(tester, db)).bis, tag(2025, 12, 31));
+      await tester.runAsync(() => db.customStatement('DROP TRIGGER stoerung'));
+      await tippe(tester, find.text('Speichern'));
+      await tippe(tester, find.text('Nur Tage ändern'));
+      expect((await leseEckdaten(tester, db)).bis, tag(2025, 12, 30));
       await beendeApp(tester);
     });
 
-    for (final (wahl, belege, meldung) in const [
-      (
-        '2025 – Zeitraum der Abrechnung',
-        2,
-        '2 Belege für 2025 angelegt. Trag jetzt die Kosten der neuen Abrechnung ein.',
-      ),
-      ('nicht festhalten', 0, 'Trag jetzt die Kosten der neuen Abrechnung ein.'),
-    ]) {
-      testWidgets('ohne Zugang mit der Wahl „$wahl“', (tester) async {
-        final db = await _starte(tester, eckdaten: _ohneZugang);
-        await _aendereZeitraum(tester);
-        expect(
-          find.text('Du hast Zeitraum oder Zugang geändert. Die bisherige Abrechnung hat '
-              '§ 35a-Beträge von zusammen ${euro(885)}, aber kein Datum unter „Abrechnung '
-              'erhalten am“. Wähle, für welches Steuerjahr die App sie bei einer neuen '
-              'Abrechnung festhält.'),
-          findsOneWidget,
+    testWidgets('ein beim Speichern geöffneter Kalender hält den Dialog nicht offen',
+        (tester) async {
+      final frei = Completer<void>();
+      await starteMappe(tester, ueberschreiben: [
+        nebenkostenRepositoryProvider
+            .overrideWith((ref) => LangsameEckdaten(ref.watch(datenbankProvider), frei)),
+      ]);
+      await tippe(tester, find.text('Eckdaten ändern'));
+      await tippe(tester, find.text('Speichern'));
+      await tippe(tester, find.byTooltip('Kalender öffnen').first);
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert erst das Schließen, meldet er kein gescheitertes Speichern',
+        (tester) async {
+      final frei = Completer<void>();
+      await starteMappe(tester, ueberschreiben: [
+        nebenkostenRepositoryProvider
+            .overrideWith((ref) => LangsameEckdaten(ref.watch(datenbankProvider), frei)),
+      ]);
+      await tippe(tester, find.text('Eckdaten ändern'));
+      final fehler = druecke(tester, 'Speichern');
+      await tester.pumpAndSettle();
+      await legeStoerendeSeiteDarueber(tester);
+      frei.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Das ließ sich nicht speichern.'), findsNothing);
+      expect(fehler, hasLength(1));
+      await beendeApp(tester);
+    });
+  });
+
+  group('Neue Kostenart', () {
+    testWidgets('gilt der gewählten Abrechnung, nicht der zuletzt beendeten', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        final wohnung = await ersteWohnung(db);
+        await trageAbrechnungEin(db, 1, wohnung: wohnung, jahr: 2024);
+        await trageAbrechnungEin(db, 2, wohnung: wohnung, jahr: 2025, handwerker: 90);
+      });
+      await oeffneNebenkosten(tester);
+      // Die erste Kostenart einer Abrechnung ohne Tabelle, dann die nächste.
+      waehleAbrechnung(tester, 1);
+      await tester.pumpAndSettle();
+      expect(find.text('Noch keine Kostenpositionen'), findsOneWidget);
+      for (final art in ['Aufzug', 'Gartenpflege']) {
+        await tippe(tester, find.widgetWithText(OutlinedButton, 'Neue Kostenart'));
+        await tester.enterText(eingabefeld('Kostenart'), art);
+        await tester.enterText(eingabefeld('Kosten Haus'), '1200');
+        await tippe(tester, find.text('Speichern'));
+        expect(find.text('Noch keine Kostenpositionen'), findsNothing);
+        expect(find.text(art), findsOneWidget);
+      }
+      expect(
+        [for (final p in await lesePositionen(tester, db)) (p.kostenart, p.eckdatenId)],
+        [('Schornsteinfeger', 2), ('Aufzug', 1), ('Gartenpflege', 1)],
+      );
+
+      waehleAbrechnung(tester, null);
+      await tester.pumpAndSettle();
+      expect(find.byType(Abrechnungsuebersicht), findsOneWidget);
+      expect(find.text('Neue Kostenart'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('behält nach dem Speichern den Fokus, und die gehaltene Taste öffnet nichts',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await trageAbrechnungEin(db, 1, wohnung: await ersteWohnung(db), jahr: 2025);
+      });
+      await oeffneNebenkosten(tester);
+      expect(find.text('Noch keine Kostenpositionen'), findsOneWidget);
+      final knopf = find.text('Neue Kostenart');
+      await tester.ensureVisible(knopf);
+      Focus.of(tester.element(knopf)).requestFocus();
+      await tester.pumpAndSettle();
+      // Mit der ersten Kostenart weicht der Leerzustand der Tabelle.
+      for (final art in ['Aufzug', 'Gartenpflege']) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsOneWidget, reason: art);
+        await tester.enterText(eingabefeld('Kostenart'), art);
+        await tester.enterText(eingabefeld('Kosten Haus'), '1200');
+        await tester.pumpAndSettle();
+        Focus.of(tester.element(find.text('Speichern'))).requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsNothing, reason: art);
+        expect(find.text(art), findsOneWidget);
+        expect(Focus.of(tester.element(knopf)).hasPrimaryFocus, isTrue, reason: art);
+        for (var i = 0; i < 3; i++) {
+          await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+          expect(find.byType(Dialog), findsNothing, reason: art);
+        }
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      }
+      expect(
+        [for (final p in await lesePositionen(tester, db)) p.kostenart],
+        ['Aufzug', 'Gartenpflege'],
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('bleibt im schmalen Fenster stehen, wenn die Tabelle rollt', (tester) async {
+      await starteMappe(tester, fenster: const Size(1100, 700));
+      final knopf = find.widgetWithText(OutlinedButton, 'Neue Kostenart');
+      await tester.ensureVisible(knopf);
+      await tester.pumpAndSettle();
+      final vorher = tester.getRect(knopf);
+      expect(vorher.right, lessThan(1100 - Mass.abstand24));
+      final spalte = tester.getRect(find.text('Kosten Haus'));
+      await tester.drag(find.text('Kosten Haus'), const Offset(-150, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('Kosten Haus')).left, lessThan(spalte.left - 50));
+      expect(tester.getRect(knopf), vorher);
+      await beendeApp(tester);
+    });
+  });
+
+  group('Kostenpositionen', () {
+    const wartung = 'Wartung der gemeinsamen Heizungs- und Warmwasseranlage im Nebengebäude';
+
+    /// Der Tooltip des Kennzeichens [text].
+    String tooltip(WidgetTester tester, String text) => tester
+        .widget<Tastentooltip>(find.ancestor(
+          of: find.byWidgetPredicate((w) => w is StatusChip && w.text == text),
+          matching: find.byType(Tastentooltip),
+        ))
+        .text
+        .replaceAll('\u00A0', ' ');
+
+    testWidgets('ein bei großer Schrift gekürzter Spaltenkopf steht ganz im Tooltip',
+        (tester) async {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final hinweis =
+          find.byWidgetPredicate((w) => w is Tooltip && w.message == 'Veränderung');
+      await starteApp(tester, vorbereiten: ladeMietwohnung);
+      await oeffneNebenkosten(tester);
+      expect(hinweis, findsNothing);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      await tester.pumpAndSettle();
+      expect(hinweis, findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('jedes Kennzeichen nennt im Tooltip seinen ganzen Text und alles Weitere',
+        (tester) async {
+      await starteApp(tester, uhr: () => DateTime(2026, 12, 3, 8), vorbereiten: (db) async {
+        await ladeMietwohnung(db);
+        await db.delete(db.nebenkostenpositionen).go();
+        await trageKostenartEin(
+          db, wartung, 97600,
+          schluessel: 'Wohnfläche',
+          mehr: const NebenkostenpositionenCompanion(
+            betrkv: Value('§ 2 Nr. 4a'),
+            anteilLautAbrechnung: Value(12412),
+            vorjahrAnteil: Value(10000),
+          ),
         );
-        await _tippe(tester, _ja);
-        expect(find.text('Bitte ein Steuerjahr wählen'), findsOneWidget);
-        expect(find.text(_frage), findsOneWidget);
-        await _waehleJahr(tester, wahl);
-        await _tippe(tester, _ja);
-        expect(find.text(meldung), findsOneWidget);
-        final angelegt = await _festgehaltene(tester, db);
-        expect(angelegt, hasLength(belege));
-        expect(angelegt.every((b) => b.steuerjahr == 2025), isTrue);
-        expect((await _positionen(tester, db)).map((p) => p.kostenHaus).toSet(), {0.0});
+        for (final (name, katalog, mitzaehlen, schluessel) in [
+          ('Kabel-TV', 'kabel_grundgebuehr', false, 'Direkt / Verbrauch'),
+          ('Verwaltung', 'verwaltung', true, 'Direkt / Verbrauch'),
+          ('Glasfaser', 'glasfaser', true, 'Direkt / Verbrauch'),
+          ('Alarmanlage', null, false, 'Direkt / Verbrauch'),
+          ('Stellplatz', null, true, 'Eigener Schlüssel'),
+        ]) {
+          await trageKostenartEin(
+            db, name, 120,
+            schluessel: schluessel,
+            mehr: NebenkostenpositionenCompanion(
+              katalog: Value(katalog),
+              umlagefaehig: Value(mitzaehlen),
+            ),
+          );
+        }
+        await trageKostenartEin(
+          db, 'Hausreinigung', 456,
+          mehr: const NebenkostenpositionenCompanion(vorjahrAnteil: Value(400)),
+        );
+      });
+      await oeffneNebenkosten(tester);
+      final chips = [
+        for (final c in tester.widgetList<StatusChip>(
+          find.descendant(of: find.byType(Datentabelle), matching: find.byType(StatusChip)),
+        ))
+          (c.typ, c.text.replaceAll('\u00A0', ' ')),
+      ];
+      final abweichung = chips.first.$2;
+      expect(abweichung, startsWith('Weicht ab: '));
+      expect(chips.skip(1), [
+        (StatusTyp.warnung, 'Kabel: nicht mehr im Katalog'),
+        (StatusTyp.info, 'Steht nicht im Katalog'),
+        (StatusTyp.info, 'Glasfaser: über 60 €'),
+        (StatusTyp.warnung, 'Herausgerechnet'),
+        (StatusTyp.warnung, 'Schlüssel unvollständig'),
+        (StatusTyp.warnung, '+14 % ggü. Vorjahr'),
+      ]);
+
+      String voll(String text) => tooltip(
+            tester,
+            tester
+                .widgetList<StatusChip>(find.byType(StatusChip))
+                .map((c) => c.text)
+                .firstWhere((t) => t.replaceAll('\u00A0', ' ') == text),
+          );
+      final erster = voll(abweichung).split('\n\n');
+      expect(erster, [
+        abweichung,
+        'Laut Abrechnung 12.412,00 €, nachgerechnet 11.971,25 €.',
+        '+20 % ggü. Vorjahr',
+        'Vorjahr 10.000,00 €, jetzt 11.971,25 €.',
+      ]);
+      expect(voll('Kabel: nicht mehr im Katalog').split('\n\n'), [
+        'Kabel: nicht mehr im Katalog · herausgerechnet',
+        textKabel.replaceAll('\u00A0', ' '),
+        'Zählt beim Nachrechnen nicht mit.',
+      ]);
+      expect(
+        voll('Herausgerechnet'),
+        'Herausgerechnet\n\nZählt beim Nachrechnen nicht mit.',
+      );
+      expect(
+        voll('Schlüssel unvollständig'),
+        'Schlüssel unvollständig\n\nOhne vollständigen Schlüssel ist dein Anteil 0 €.',
+      );
+
+      // Gekürztes steht ganz im Tooltip.
+      expect(tooltipMit(wartung), findsOneWidget);
+      final laut = 'Laut Abrechnung ${euro(12412)}';
+      final text = tester.renderObject<RenderParagraph>(find.text(laut));
+      expect(text.didExceedMaxLines ? tooltipMit(laut) : find.text(laut), findsOneWidget);
+      // Ein eigener Vorjahreswert braucht keine Herkunft.
+      expect(find.text(euro(10000)), findsOneWidget);
+      expect(tooltipMit('aus der Abrechnung 2024'), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ein übernommener Vorjahreswert nennt seine Abrechnung', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await ladeMietwohnung(db);
+        await trageAbrechnungEin(db, 2, wohnung: await ersteWohnung(db), jahr: 2024);
+        await trageKostenartEin(db, 'Hausreinigung', 200, eckdaten: 2);
+      });
+      await oeffneNebenkosten(tester);
+      waehleAbrechnung(tester, 1);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: tooltipMit('aus der Abrechnung 2024'),
+          matching: find.text(euro(200)),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('+57 % ggü. Vorjahr'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Herausgerechnetes gibt es nur die Summe', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await ladeMietwohnung(db);
+        await db.update(db.nebenkostenpositionen).write(
+              const NebenkostenpositionenCompanion(umlagefaehig: Value(true)),
+            );
+      });
+      await oeffneNebenkosten(tester);
+      expect(find.text('6 Positionen'), findsOneWidget);
+      expect(find.text('Davon mitgezählt'), findsNothing);
+      await tippe(tester, find.text('6 Positionen'));
+      expect(find.byType(Dialog), findsNothing);
+      await beendeApp(tester);
+    });
+
+    for (final (laden, text) in [
+      (ladeMietwohnung, 'Trag die Positionen deiner Abrechnung ein.'),
+      (ladeHausgeld, 'Trag die Positionen deiner Abrechnung ein.'),
+      (ladeHauskosten, 'Trag deine Hauskosten ein.'),
+    ]) {
+      testWidgets('ohne Kostenart: $text', (tester) async {
+        await starteApp(tester, vorbereiten: (db) async {
+          await laden(
+            db,
+            mehr: const NebenkosteneckdatenCompanion(ergebnisLautAbrechnung: Value(null)),
+          );
+          await db.delete(db.nebenkostenpositionen).go();
+        });
+        await oeffneNebenkosten(tester);
+        expect(find.text('Noch keine Kostenpositionen'), findsOneWidget);
+        expect(find.textContaining(text), findsOneWidget);
+        await tippe(tester, find.text('Übliche Kostenarten anlegen'));
+        expect(find.byType(Datentabelle), findsOneWidget);
+        await beendeApp(tester);
+      });
+    }
+  });
+
+  group('Zeile der Wohnung', () {
+    Future<AppDatenbank> starte(
+      WidgetTester tester,
+      Future<void> Function(AppDatenbank db) vorbereiten, {
+      List<Override> ueberschreiben = const [],
+    }) async {
+      final db = await starteApp(
+        tester,
+        vorbereiten: vorbereiten,
+        ueberschreiben: ueberschreiben,
+      );
+      await oeffneNebenkosten(tester);
+      return db;
+    }
+
+    Future<void> eine(AppDatenbank db) async =>
+        trageAbrechnungEin(db, 1, wohnung: await ersteWohnung(db), jahr: 2026);
+
+    Future<void> macheUnlesbar(AppDatenbank db) => db.customUpdate(
+          "UPDATE nebenkosteneckdaten SET von = 'kaputt'",
+          updates: {db.nebenkosteneckdaten},
+        );
+
+    final bereiche = find.widgetWithText(AuswahlChip, 'Nebenkosten');
+    final zeile = find.byType(Wohnungszeile);
+
+    for (final (fall, vorbereiten, ziel, abstand) in [
+      ('über einer Abrechnung', eine, find.byType(Card), 24.0),
+      ('im Leerzustand', (AppDatenbank db) async {}, find.byType(Leerzustand), 24.0),
+      (
+        'bei einer Pauschale',
+        (AppDatenbank db) => db
+            .update(db.objekte)
+            .write(const ObjekteCompanion(nebenkostenPauschale: Value(true))),
+        find.textContaining('Bei einer Pauschale'),
+        24.0,
+      ),
+      (
+        'über der Auswahl',
+        (AppDatenbank db) async {
+          await eine(db);
+          await trageAbrechnungEin(db, 2, wohnung: await ersteWohnung(db), jahr: 2025);
+        },
+        find.byType(Abrechnungsauswahl),
+        16.0,
+      ),
+      (
+        'über einer nicht lesbaren',
+        (AppDatenbank db) async {
+          await eine(db);
+          await macheUnlesbar(db);
+        },
+        find.textContaining('konnte nicht berechnet werden'),
+        24.0,
+      ),
+    ]) {
+      testWidgets('steht $fall', (tester) async {
+        await starte(tester, vorbereiten);
+        expect(zeile, findsOneWidget);
+        final lage = tester.getRect(zeile);
+        expect(lage.height, greaterThanOrEqualTo(40));
+        expect(lage.top, moreOrLessEquals(tester.getRect(bereiche).bottom + 24, epsilon: 4.1));
+        final darunter = tester.getRect(
+          find.descendant(of: find.byType(NebenkostenBereich), matching: ziel).first,
+        );
+        expect(darunter.top, moreOrLessEquals(lage.bottom + abstand, epsilon: 0.1));
         await beendeApp(tester);
       });
     }
 
-    testWidgets('ohne Zugang steht auch hier das Jahr nach dem Zeitraum zur Wahl',
-        (tester) async {
-      final db = await _starte(tester, eckdaten: _ohneZugang);
-      await _aendereZeitraum(tester);
-      expect(
-        _steuerjahre(tester),
-        ['2025 – Zeitraum der Abrechnung', '2026', 'nicht festhalten'],
-      );
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen').last);
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen').last);
+    testWidgets('steht über der Liste, auch wenn sich keine lesen lässt', (tester) async {
+      final db = await starte(tester, (db) async {
+        await eine(db);
+        await trageAbrechnungEin(db, 2, wohnung: await ersteWohnung(db), jahr: 2025);
+      });
+      waehleAbrechnung(tester, null);
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 2; i++) {
+        final liste = tester.getRect(find.byType(Abrechnungsuebersicht));
+        expect(liste.top, moreOrLessEquals(tester.getRect(zeile).bottom + 16, epsilon: 0.1));
+        await schreibe(tester, () => macheUnlesbar(db));
+      }
+      expect(find.text('Abrechnung nicht lesbar'), findsNWidgets(2));
+      await beendeApp(tester);
+    });
 
-      // Zur Wahl stehen immer die Jahre der gespeicherten Abrechnung.
-      await _schreibe(
+    testWidgets('was fehlt, folgt ihr ohne Abstand', (tester) async {
+      await starteApp(tester, uhr: () => DateTime(2028, 1, 5, 8), vorbereiten: eine);
+      await oeffneNebenkosten(tester);
+      final satz = find.text('Für 2027 ist noch keine Abrechnung angelegt.');
+      final unter = tester.getRect(zeile).bottom;
+      expect(tester.getRect(satz).center.dy, moreOrLessEquals(unter + 20, epsilon: 4.1));
+      await beendeApp(tester);
+    });
+
+    testWidgets('gibt es nur im Bereich „Nebenkosten“ und nur bei einer Wohnung', (tester) async {
+      await starte(tester, eine);
+      expect(zeile, findsOneWidget);
+      await tippe(tester, find.widgetWithText(AuswahlChip, 'Abrechnungen'));
+      expect(zeile, findsNothing);
+      await beendeApp(tester);
+
+      final db = await starte(tester, ladeVierAbrechnungen);
+      for (final id in [null, 2]) {
+        ProviderScope.containerOf(tester.element(find.byType(NebenkostenBereich)))
+            .read(wohnungsspeicherProvider.notifier)
+            .zeige(id);
+        await tester.pumpAndSettle();
+        expect(zeile, findsNothing);
+        expect(find.byType(Wohnungsleiste), findsOneWidget);
+      }
+      // Ohne Zeile und ohne Fehlendes beginnt der Inhalt gleich 24 unter den Bereichen.
+      await schreibe(tester, () => db.delete(db.nebenkostenpositionen).go());
+      await schreibe(tester, () => db.delete(db.nebenkosteneckdaten).go());
+      await schreibe(
         tester,
-        () => NebenkostenRepository(db).speichereEckdaten(
-          NebenkosteneckdatenCompanion(
-            von: Value(_tag(2023, 7, 1)),
-            bis: Value(_tag(2024, 6, 30)),
-          ),
-        ),
+        () => db.update(db.objekte).write(const ObjekteCompanion(wohnform: Value('Miete'))),
       );
-      await _aendereZeitraum(tester);
-      expect(_steuerjahre(tester), [
-        '2023 – Zeitraum der Abrechnung',
-        '2024 – Zeitraum der Abrechnung',
-        '2025',
-        'nicht festhalten',
+      expect(
+        tester.getRect(find.byType(Leerzustand)).top,
+        moreOrLessEquals(tester.getRect(bereiche).bottom + 24, epsilon: 4.1),
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('ändert die Wohnung und legt die zweite an', (tester) async {
+      final db = await starte(tester, eine);
+      await tippe(
+        tester,
+        find.descendant(of: zeile, matching: find.widgetWithText(TextButton, 'Angaben ergänzen')),
+      );
+      expect(find.text('Wohnung bearbeiten'), findsOneWidget);
+      await tester.enterText(eingabefeld('Personen im Haushalt'), '2');
+      await tippe(tester, find.text('Speichern'));
+      // Der Dialog fragt noch, ob die Abrechnung das übernehmen soll.
+      expect(find.text('Auch für die Abrechnung übernehmen?'), findsOneWidget);
+      await tippe(tester, find.text('Speichern').last);
+      expect(find.descendant(of: zeile, matching: find.text('Ändern')), findsOneWidget);
+      expect(
+        find.descendant(of: zeile, matching: find.textContaining('2 Personen')),
+        findsOneWidget,
+      );
+
+      await tippe(
+        tester,
+        find.descendant(of: zeile, matching: find.byTooltip('Weitere Aktionen')),
+      );
+      await tippe(tester, find.text('Weitere Wohnung oder Haus'));
+      await tester.enterText(eingabefeld('Name'), 'Ferienhaus');
+      await tippe(tester, find.text('Speichern'));
+      expect(await tester.runAsync(() => db.select(db.objekte).get()), hasLength(2));
+      // Ab jetzt wählt die Leiste; die Zeile gibt es nicht mehr.
+      expect(zeile, findsNothing);
+      expect(find.byType(Wohnungsleiste), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('sind die Wohnungen nicht lesbar, sind beide Knöpfe im Leerzustand gesperrt',
+        (tester) async {
+      final db = await starte(tester, (_) async {}, ueberschreiben: [
+        wohnungenProvider.overrideWith((ref) => Stream.error(Exception('Datei ist gesperrt'))),
       ]);
-      await _waehleJahr(tester, '2025');
-      await _tippe(tester, _ja);
-      expect((await _festgehaltene(tester, db)).map((b) => b.steuerjahr).toSet(), {2025});
+      expect(zeile, findsNothing);
+      for (final text in ['Neue Abrechnung', 'Übliche Kostenarten anlegen']) {
+        final knopf = find.descendant(
+          of: find.byType(Leerzustand),
+          matching: find.ancestor(
+            of: find.text(text),
+            matching: find.bySubtype<ButtonStyleButton>(),
+          ),
+        );
+        expect(tester.widget<ButtonStyleButton>(knopf).onPressed, isNull, reason: text);
+        expect(
+          find.ancestor(of: knopf, matching: tooltipMit(wohnungenUnlesbarText)),
+          findsOneWidget,
+          reason: text,
+        );
+      }
+      expect(await tester.runAsync(() => db.select(db.nebenkosteneckdaten).get()), isEmpty);
       await beendeApp(tester);
     });
 
-    testWidgets('Abbrechen, Escape und die Eingabetaste schreiben nichts', (tester) async {
-      final db = await _starte(tester);
-      final eckdaten = await _eckdaten(tester, db);
-      final positionen = await _positionen(tester, db);
-      await _aendereZeitraum(tester);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.text(_frage), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.text(_frage), findsNothing);
-      // Der Dialog dahinter bleibt mit der Eingabe offen.
-      expect(find.text('30.12.2025'), findsOneWidget);
-      await _tippe(tester, find.text('Speichern'));
-      await _tippe(tester, find.widgetWithText(TextButton, 'Abbrechen').last);
-      expect(find.text(_frage), findsNothing);
-      expect(await _eckdaten(tester, db), eckdaten);
-      expect(await _positionen(tester, db), positionen);
-      expect(await _festgehaltene(tester, db), isEmpty);
+    testWidgets('ohne Kennzahlen bleibt über den Bereichen nur ein Abstand', (tester) async {
+      double abstand() =>
+          tester.getRect(bereiche).top - tester.getRect(find.byType(Modulkopf)).bottom;
+      await starte(tester, (_) async {});
+      expect(find.byType(KpiKarte), findsNothing);
+      expect(abstand(), moreOrLessEquals(24, epsilon: 4.1));
+      await beendeApp(tester);
+
+      await starte(tester, eine);
+      final karte = tester.getRect(
+        find.ancestor(of: find.byType(KpiKarte).first, matching: find.byType(IntrinsicHeight)),
+      );
+      expect(abstand(), moreOrLessEquals(24 + karte.height + 24, epsilon: 4.1));
       await beendeApp(tester);
     });
 
-    testWidgets('eine Berichtigung lässt festgehaltene Belege, wie sie sind', (tester) async {
-      final db = await _starte(tester);
-      await _halteFest(tester);
-      final belege = await _festgehaltene(tester, db);
-      await _aendereZeitraum(tester);
-      await _tippe(tester, _nein);
-      expect((await _eckdaten(tester, db)).bis, _tag(2025, 12, 30));
-      expect(await _festgehaltene(tester, db), belege);
-      expect(_zeilen(tester)['§ 35a festgehalten'], 'für 2026 · am 03.12.2026');
+    testWidgets('passt mit langem Namen und großer Schrift in 1100 × 700', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await starteApp(tester, vorbereiten: (db) async {
+        await eine(db);
+        await db.update(db.objekte).write(const ObjekteCompanion(
+              name: Value('Ferienwohnung Müritz mit Bootssteg, Gartenhaus und Stellplatz am See'),
+              wohnflaeche: Value(78.5),
+              personen: Value(2),
+            ));
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await oeffneNebenkosten(tester);
+      expect(tester.takeException(), isNull);
+      final menue = find.descendant(of: zeile, matching: find.byTooltip('Weitere Aktionen'));
+      expect(tester.getRect(menue).right, lessThanOrEqualTo(1100 - 24));
       await beendeApp(tester);
     });
   });
 
   testWidgets('bei 1100 × 700 sind alle Knöpfe erreichbar und die Zeilen vollständig',
       (tester) async {
-    final db = await _starte(
+    final db = await starteMappe(
       tester,
-      eckdaten: _ohneZugang,
+      eckdaten: ohneZugang,
       abgegeben: {2025},
       fenster: const Size(1100, 700),
     );
-    await _tippe(tester, find.text('§ 35a festhalten'));
-    await _waehleJahr(tester, '2025 – Zeitraum der Abrechnung');
-    await _tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
-    await _schreibe(
+    await tippe(tester, find.text('§ 35a festhalten'));
+    await waehleJahr(tester, '2025 – Zeitraum der Abrechnung');
+    await tippe(tester, find.widgetWithText(FilledButton, 'Festhalten'));
+    await schreibe(
       tester,
       () => (db.delete(db.steuerbelege)..where((b) => b.herkunft.equals('nebenkosten'))).go(),
     );
     // Der Wert braucht zwei Zeilen; keine Bezeichnung endet mit „…“.
     final wert = find.text('am 03.12.2026 · keine Belege mehr da');
     expect(tester.getSize(wert).height, greaterThan(30));
-    for (final z in find.byType(Kennzahlzeile).evaluate()) {
-      for (final text in find
-          .descendant(of: find.byWidget(z.widget), matching: find.byType(Text))
-          .evaluate()) {
-        expect((text.widget as Text).overflow, isNull);
-      }
+    final texte = find.descendant(of: find.byType(Angabenkarte), matching: find.byType(Text));
+    expect(zeilen(tester), isNotEmpty);
+    expect(texte, findsWidgets);
+    // Nur das Kennzeichen hält seinen Text in einer Zeile.
+    for (final element in texte.evaluate()) {
+      if (element.findAncestorWidgetOfExactType<StatusChip>() != null) continue;
+      final text = element.widget as Text;
+      expect(text.overflow, isNull);
     }
-    await _tippe(tester, find.text('Festhalten lösen'));
-    await _tippe(tester, find.widgetWithText(FilledButton, 'Lösen'));
-    await _aendereZeitraum(tester);
-    for (final knopf in ['Abbrechen', 'Nein, nur berichtigt', 'Ja, neue Abrechnung']) {
-      await tester.ensureVisible(find.text(knopf).last);
-      await tester.pumpAndSettle();
-      expect(find.text(knopf).last.hitTestable(), findsOneWidget, reason: knopf);
-    }
+    await tippe(tester, find.text('Festhalten lösen'));
+    await tippe(tester, find.widgetWithText(FilledButton, 'Lösen'));
     await beendeApp(tester);
   });
 }

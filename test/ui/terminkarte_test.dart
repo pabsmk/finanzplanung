@@ -844,7 +844,7 @@ void main() {
         expect(tester.getSize(karte).width, breite);
         expect(tester.getBottomLeft(karte).dy, lessThanOrEqualTo(fenster.height));
         expect(find.byType(StatusChip), findsNWidgets(6));
-        expect(find.text('+ 25 weitere Termine'), findsOneWidget);
+        expect(find.text('+ 28 weitere Termine, davon 2 dringend'), findsOneWidget);
         // Die Zeilen sind gleich hoch wie im Entwurf, gleich wie schmal.
         for (final zeile in tester.widgetList<InkWell>(find.descendant(
           of: karte,
@@ -857,33 +857,33 @@ void main() {
   });
 
   group('mit den Beispieldaten der Mappe', () {
-    _karteTest('zeigt die Karte die sechs dringenden Termine und „+ 25 weitere Termine“',
-        (tester) async {
+    _karteTest(
+        'zeigt die Karte die sechs nächsten Termine und „+ 28 weitere Termine, davon 2 '
+        'dringend“', (tester) async {
       await _zeige(tester, vorbereiten: ladeMappe);
 
       expect(_zeilen(tester), [
         'Abrechnung: Nebenkostenabrechnung',
         'Kündigungsfrist: Internet & Festnetz',
         'Kündigungsfrist: Streaming-Abo',
+        'Abrechnungsjahr endet: Kaltwasser',
+        'Abrechnungsjahr endet: Gas Heizung',
         'Freistellungsauftrag & Sparer-Pauschbetrag prüfen',
-        'Zählerstände zum Jahresende ablesen',
-        'Beitrag fällig: Kfz-Versicherung (${euro(540)})',
       ]);
       expect(_chip(tester, 'Abrechnung: Nebenkostenabrechnung'),
           ('Überfällig', StatusTyp.kritisch, 'vor 19 Tagen'));
       for (final b in [
         'Kündigungsfrist: Internet & Festnetz',
         'Kündigungsfrist: Streaming-Abo',
+        'Abrechnungsjahr endet: Kaltwasser',
+        'Abrechnungsjahr endet: Gas Heizung',
         'Freistellungsauftrag & Sparer-Pauschbetrag prüfen',
-        'Zählerstände zum Jahresende ablesen',
       ]) {
         expect(_chip(tester, b), ('in 28 Tagen', StatusTyp.warnung, 'Dringend'), reason: b);
       }
-      expect(_chip(tester, 'Beitrag fällig: Kfz-Versicherung (${euro(540)})'),
-          ('in 30 Tagen', StatusTyp.warnung, 'Dringend'));
       expect(find.text('14.11.2026 · Abrechnungen'), findsOneWidget);
-      expect(find.text('02.01.2027 · Verträge'), findsOneWidget);
-      expect(find.text('+ 25 weitere Termine'), findsOneWidget);
+      expect(find.text('31.12.2026 · Zähler'), findsNWidgets(2));
+      expect(find.text('+ 28 weitere Termine, davon 2 dringend'), findsOneWidget);
       expect(find.text(_satz), findsNothing);
     });
 
@@ -892,7 +892,7 @@ void main() {
 
       await _tippe(tester, find.text('Kündigungsfrist: Internet & Festnetz'));
       await _tippe(tester, find.text('Abrechnung: Nebenkostenabrechnung'));
-      await _tippe(tester, find.text('+ 25 weitere Termine'));
+      await _tippe(tester, find.text('+ 28 weitere Termine, davon 2 dringend'));
       expect(ziele, ['vertraege', 'jahresplan', 'termine']);
 
       await _tippe(tester, find.text('Freistellungsauftrag & Sparer-Pauschbetrag prüfen'));

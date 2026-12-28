@@ -17,6 +17,7 @@ import '../../domain/steuer/vorauszahlungen.dart';
 import '../design/tokens.dart';
 import '../einstellungen/einstellungen_anbieter.dart';
 import '../shell/modulkuerzel.dart';
+import '../termine/terminziel.dart' show Nebenkostenziel;
 import '../termine/titelhinweis.dart';
 import '../widgets/aufzaehlung.dart';
 import '../widgets/datentabelle.dart';
@@ -32,7 +33,8 @@ import '../widgets/suche_und_filter.dart';
 import '../widgets/tabellenkopf.dart';
 import '../widgets/wertetabelle.dart';
 import '../widgets/zeitraumwahl.dart';
-import '../zaehler/nebenkosten_anbieter.dart' show paragraf35aStandProvider;
+import '../zaehler/nebenkosten_anbieter.dart'
+    show nebenkostenuebersichtProvider, paragraf35aStaendeProvider;
 import 'belegausgabe.dart';
 import 'erklaerungen_anbieter.dart';
 import 'erklaerungskarte.dart';
@@ -1063,7 +1065,8 @@ final _erzeugteNotiz = RegExp(
 /// Die kleine zweite Zeile eines Belegs: seine Notiz, davor die Herkunft, wenn
 /// er festgehalten ist oder zu einer [quelle] gehört, die es noch gibt. Was die
 /// App beim Festhalten selbst als Notiz eingetragen hat, sagt dasselbe und steht
-/// nicht doppelt da.
+/// nicht doppelt da. Der Zusatz zur Nebenkostenabrechnung steht hinter der
+/// Herkunft und vor der eigenen Notiz.
 String belegzeile(Steuerbeleg b, {Belegquelle? quelle}) {
   final festgehalten = !b.automatisch && b.herkunft == belegherkunftNebenkosten;
   final herkunft = festgehalten
@@ -1073,10 +1076,13 @@ String belegzeile(Steuerbeleg b, {Belegquelle? quelle}) {
           Zahlungsquelle() => 'aus einer Vertragszahlung',
           null => null,
         };
-  if (herkunft == null) return b.notiz;
+  if (herkunft == null) {
+    return b.anzeigezusatz.isEmpty ? b.notiz : '${b.notiz} · ${b.anzeigezusatz}';
+  }
   final notiz = b.notiz.trim();
   return [
     herkunft,
+    if (b.anzeigezusatz.isNotEmpty) b.anzeigezusatz,
     if (notiz.isNotEmpty && !(festgehalten && _erzeugteNotiz.hasMatch(notiz))) notiz,
   ].join(' · ');
 }
@@ -1084,7 +1090,10 @@ String belegzeile(Steuerbeleg b, {Belegquelle? quelle}) {
 /// Modul Steuer nach den Figma-Screens „Steuer · …“: Schätzung der
 /// Einkommensteuer je Anlage und die Belegsammlung des Steuerjahres.
 class SteuerScreen extends ConsumerStatefulWidget {
-  const SteuerScreen({super.key});
+  const SteuerScreen({super.key, this.onNebenkostenOeffnen});
+
+  /// Öffnet die Abrechnung eines automatischen Belegs; ohne fehlt der Knopf dazu.
+  final ValueChanged<Nebenkostenziel>? onNebenkostenOeffnen;
 
   @override
   ConsumerState<SteuerScreen> createState() => _SteuerScreenState();
@@ -1129,10 +1138,33 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
     Steuerbeleg? bisher,
     Belegquelle? quelle,
   }) async {
-    if (bisher?.automatisch ?? false) {
-      return _melden(
-        'Dieser Beleg stammt aus der Nebenkostenabrechnung und wird dort geändert.',
-      );
+    if (bisher != null && bisher.automatisch) {
+      final zuNebenkosten = widget.onNebenkostenOeffnen;
+      final id = bisher.abrechnungId;
+      final abrechnung =
+          id == null ? null : ref.read(nebenkostenuebersichtProvider).value?.mit(id);
+      // Der Knopf führt zur Abrechnung genau dieses Belegs; eine frühere Meldung
+      // davor führte zu einer anderen.
+      final melder = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+      melder.showSnackBar(SnackBar(
+        // Auch mit dem Knopf verschwindet sie von selbst.
+        persist: false,
+        content: const Text(
+          'Dieser Beleg stammt aus der Nebenkostenabrechnung und wird dort geändert.',
+        ),
+        action: zuNebenkosten == null
+            ? null
+            : SnackBarAction(
+                label: 'Zur Abrechnung',
+                onPressed: () => zuNebenkosten((
+                  nebenkosten: true,
+                  objektId: abrechnung?.wohnung?.id,
+                  abrechnungId: abrechnung?.id,
+                  zaehlerId: null,
+                )),
+              ),
+      ));
+      return;
     }
     final stichtag = ref.read(stichtagProvider);
     final jahr = await showDialog<int>(
@@ -1143,8 +1175,11 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
         namen: u.namen,
         zweiErklaerungen: u.zweiErklaerungen,
         mitPerson2: !u.ohnePerson2,
-        laufendeAbrechnung: bisher != null &&
-            (ref.read(paragraf35aStandProvider).value?.belege.any((b) => b.id == bisher.id) ??
+        abrechnungVorhanden: bisher != null &&
+            (ref
+                    .read(paragraf35aStaendeProvider)
+                    .value
+                    ?.any((n) => n.belege.any((b) => b.id == bisher.id)) ??
                 false),
         vorgabeDatum: stichtag.year == u.steuerjahr ? stichtag : datum(u.steuerjahr, 12, 31),
       ),
@@ -1311,7 +1346,7 @@ class _SteuerScreenState extends ConsumerState<SteuerScreen> {
   Widget build(BuildContext context) {
     // Ohne lesbares Planjahr fehlt oft schon das Steuerjahr, und die Übersicht
     // lädt ohne Ende. Woran es liegt, sagt der Stand der Nebenkosten.
-    final paragraf35a = ref.watch(paragraf35aStandProvider);
+    final paragraf35a = ref.watch(paragraf35aStaendeProvider);
     if (paragraf35a.error case final PlanjahrUnlesbar fehler) {
       return _fehlerseite(Planjahrfehler(fehler: fehler));
     }
@@ -1878,7 +1913,12 @@ class _Zweizeilen extends StatelessWidget {
         ),
         if (unten.isNotEmpty)
           untenGanz
-              ? Tooltip(message: unten, excludeFromSemantics: true, child: zweite)
+              ? Tooltip(
+                  message: unten,
+                  excludeFromSemantics: true,
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: zweite,
+                )
               : zweite,
       ],
     );

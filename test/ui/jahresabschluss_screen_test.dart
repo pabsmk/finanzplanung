@@ -30,6 +30,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fixtures/finanzmappe.dart';
+import 'abrechnungen_daten.dart';
 import 'bescheid_daten.dart';
 import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
@@ -904,6 +905,7 @@ void main() {
             NebenkostenpositionenCompanion.insert(
               kostenart: 'Grundsteuer',
               schluessel: 'Direkt / Verbrauch',
+              eckdatenId: const Value(1),
             ),
           ),
     );
@@ -916,6 +918,69 @@ void main() {
     expect(find.text('keine Abrechnung erfasst'), findsNothing);
     await beendeApp(tester);
   });
+
+  for (final (fall, abrechnungen, kaputt, bezeichnung, wert) in [
+    (
+      'eine Abrechnung',
+      [(2026, -50.0)],
+      null,
+      'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
+      euroMitVorzeichen(-50),
+    ),
+    (
+      'zwei im Jahr',
+      [(2026, -50.0), (2026, 20.0)],
+      null,
+      'Nebenkosten 2026 (2 Abrechnungen): Guthaben\u00A0(+)\u00A0/ Nachzahlung\u00A0(–)',
+      euroMitVorzeichen(-30),
+    ),
+    (
+      'drei im Bestand, eine im Jahr',
+      [(2026, -50.0), (2025, 20.0), (2024, 30.0)],
+      null,
+      'Nebenkosten 2026: Guthaben\u00A0(+)\u00A0/ Nachzahlung\u00A0(–)',
+      euroMitVorzeichen(-50),
+    ),
+    (
+      'eine von zweien nicht lesbar',
+      [(2026, -50.0), (2026, 20.0)],
+      2,
+      'Nebenkosten 2026 (1 von 2 Abrechnungen): '
+          'Guthaben\u00A0(+)\u00A0/ Nachzahlung\u00A0(–)',
+      euroMitVorzeichen(-50),
+    ),
+    (
+      'beide ohne Ergebnis',
+      [(2026, null), (2026, null)],
+      null,
+      'Nebenkosten: Guthaben (+) / Nachzahlung (–)',
+      'offen – bei 2 Abrechnungen fehlt das Ergebnis',
+    ),
+  ]) {
+    testWidgets('Jahreswerte, Nebenkosten: $fall', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        for (final (i, (jahr, laut)) in abrechnungen.indexed) {
+          await trageAbrechnungEin(db, i + 1, wohnung: 1, jahr: jahr, laut: laut);
+        }
+        if (kaputt != null) {
+          await db.customStatement(
+            "UPDATE nebenkosteneckdaten SET von = 'kaputt' WHERE id = $kaputt",
+          );
+        }
+      });
+      await _oeffne(tester);
+      for (final breite in [1440.0, 1100.0]) {
+        tester.view.physicalSize = Size(breite, 700);
+        await tester.pumpAndSettle();
+        final zeile = find.ancestor(
+          of: find.text(bezeichnung),
+          matching: find.byType(Kennzahlzeile),
+        );
+        expect(find.descendant(of: zeile, matching: find.text(wert)), findsOneWidget);
+      }
+      await beendeApp(tester);
+    });
+  }
 
   testWidgets('ohne Steuerangaben passen die Karten des Abschlusses in ein schmales Fenster',
       (tester) async {

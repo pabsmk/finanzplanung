@@ -63,8 +63,11 @@ void main() {
     addTearDown(lage.close);
     addTearDown(faellig.close);
     await allesAndereGeladen();
-    for (var versuch = 0; faellig.read() == null; versuch++) {
-      if (versuch == 500) fail('Darauf hat der Test vergeblich gewartet.');
+    final uhr = Stopwatch()..start();
+    while (faellig.read() == null) {
+      if (uhr.elapsed >= const Duration(seconds: 20)) {
+        fail('Darauf hat der Test vergeblich gewartet.');
+      }
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(lage.read().lage, Jahresendlage.festhalten);

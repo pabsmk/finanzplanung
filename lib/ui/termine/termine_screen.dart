@@ -37,6 +37,10 @@ import '../widgets/ohne_tastenwiederholung.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/suche_und_filter.dart';
 import '../widgets/zweizeilig.dart';
+import '../zaehler/nebenkosten_anbieter.dart'
+    show nebenkostenuebersichtProvider, nichtLesbareAbrechnungenProvider;
+import '../zaehler/pruefung_dialog.dart';
+import '../zaehler/wohnungen_anbieter.dart' show wohnungenProvider;
 import '../zaehler/zaehler_anbieter.dart';
 import '../zuschuesse/bewilligungen_anbieter.dart' show bewilligungenProvider;
 import 'benachrichtigungen_anbieter.dart';
@@ -71,10 +75,6 @@ enum _Filter {
       };
 }
 
-/// Ob [t] länger zurückliegt, als die Vorschau zeigt – das gibt es nur unter
-/// „Eigene Termine“.
-bool _vergangen(Termin t) => t.tage < -rueckschauTage;
-
 /// Eine Zeile des Verlaufs: ein abgehakter Termin, eine abgegebene
 /// Steuererklärung, eine bezahlte Vorauszahlung oder ein abgehakter einmaliger
 /// Posten – bei den drei letzten steht der Haken an der Erklärung, an der Rate
@@ -100,11 +100,18 @@ String _postennotiz(AbrechnungZeile a) => postenHakenMitBetrag(a)
 
 /// Text des Bands über der Liste, wenn Termine der Arten [fehlend] fehlen, weil
 /// sich ihre Quelle nicht lesen lässt; `null`, wenn keine fehlen. Ohne lesbare
-/// Vorauszahlungen rechnet kein Steuerjahr, deshalb nennt es auch dessen Fristen.
-String? _fehlbandText(Set<Terminart> fehlend) {
+/// Vorauszahlungen, Abrechnungen oder Wohnungen rechnet kein Steuerjahr, deshalb
+/// nennt es auch dessen Fristen, aber nur einmal.
+/// [unlesbareAbrechnungen] zählt die der Nebenkosten; [ohneWohnungen] heißt, dass
+/// sich die Wohnungen nicht lesen lassen.
+String? _fehlbandText(
+  Set<Terminart> fehlend, {
+  required int unlesbareAbrechnungen,
+  required bool ohneWohnungen,
+}) {
   const auchAbgabefristen =
       'Die Termine dazu fehlen hier, auch Abgabefristen der Steuererklärung können fehlen.';
-  return switch ((
+  final steuerUndZuschuesse = switch ((
     fehlend.contains(Terminart.steuervorauszahlung),
     fehlend.contains(Terminart.weiterantrag),
   )) {
@@ -115,6 +122,20 @@ String? _fehlbandText(Set<Terminart> fehlend) {
       'Die Bewilligungen ließen sich nicht lesen. Die Termine dazu fehlen hier.',
     (false, false) => null,
   };
+  final saetze = [
+    ?steuerUndZuschuesse,
+    if (unlesbareAbrechnungen == 1)
+      '1 Nebenkostenabrechnung ließ sich nicht lesen. Ihre Fristen fehlen hier.'
+    else if (unlesbareAbrechnungen > 1)
+      '$unlesbareAbrechnungen Nebenkostenabrechnungen ließen sich nicht lesen. Ihre Fristen '
+          'fehlen hier.',
+    if (ohneWohnungen)
+      'Die Wohnungen ließen sich nicht lesen. Erwartete Abrechnungen fehlen hier.',
+    if ((unlesbareAbrechnungen > 0 || ohneWohnungen) &&
+        !fehlend.contains(Terminart.steuervorauszahlung))
+      'Auch Abgabefristen der Steuererklärung können fehlen.',
+  ];
+  return saetze.isEmpty ? null : saetze.join(' ');
 }
 
 String _monateText(int monate) => monate == 1 ? '1 Monat' : '$monate Monate';
@@ -137,6 +158,7 @@ class TermineScreen extends ConsumerStatefulWidget {
     required this.onAusgabenOeffnen,
     required this.onSteuerOeffnen,
     this.onBewilligungenOeffnen,
+    this.onNebenkostenOeffnen,
   });
 
   /// Wechselt in das Modul, aus dem ein Termin stammt.
@@ -151,6 +173,10 @@ class TermineScreen extends ConsumerStatefulWidget {
   /// Öffnet „Zuschüsse“ an der Karte „Bewilligte Leistungen“; ohne öffnet
   /// [onModulOeffnen] das Modul am Anfang.
   final VoidCallback? onBewilligungenOeffnen;
+
+  /// Öffnet „Zähler & Nebenkosten“ an der Abrechnung oder am Zähler; ohne öffnet
+  /// [onModulOeffnen] das Modul am Anfang.
+  final ValueChanged<Nebenkostenziel>? onNebenkostenOeffnen;
 
   @override
   ConsumerState<TermineScreen> createState() => _TermineScreenState();
@@ -226,6 +252,15 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       zurKarte();
       return;
     }
+    final zuNebenkosten = widget.onNebenkostenOeffnen;
+    if (zuNebenkosten != null) {
+      final wohnungen = ref.read(zaehlerwohnungenProvider);
+      final ziel = nebenkostenzielVon(termin.eintrag, wohnungen: wohnungen);
+      if (ziel != null) {
+        zuNebenkosten(ziel);
+        return;
+      }
+    }
     final modul = modulFuer(termin.eintrag.quelle);
     if (modul != null) widget.onModulOeffnen(modul);
   }
@@ -253,8 +288,9 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
   /// Hakt [termin] über den Dialog ab; mit [laeuftWeiter] als „Frist geprüft
   /// – läuft weiter“. Den Termin eines einmaligen Postens hakt der Dialog des
   /// Postens ab: Sein Haken steht am Posten, nicht unter den erledigten
-  /// Terminen. Ebenso trägt die Steuererklärung ihre Abgabe selbst und eine
-  /// Vorauszahlung den Tag ihrer Zahlung.
+  /// Terminen. Ebenso trägt die Steuererklärung ihre Abgabe selbst, eine
+  /// Vorauszahlung den Tag ihrer Zahlung und eine Nebenkostenabrechnung den
+  /// Abschluss ihrer Prüfung.
   Future<void> _abhaken(Termin termin, {bool laeuftWeiter = false}) async {
     if (termin.eintrag.art == Terminart.abrechnung) {
       final posten = ref
@@ -277,6 +313,18 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     if (termin.eintrag.art == Terminart.steuervorauszahlung) {
       // Der Dialog liest die Rate selbst und meldet, wenn es sie nicht mehr gibt.
       await zeigeRateBezahlt(context, int.parse(termin.eintrag.kennung!));
+      return;
+    }
+    if (termin.eintrag.art
+        case Terminart.einwendungsfrist || Terminart.beschlussPruefen) {
+      // Haken und Prüfstand gehören zusammen; Meldung und „Rückgängig“ kommen
+      // aus dem Dialog der Abrechnung.
+      await zeigePruefungDialog(
+        context,
+        ref,
+        eckdatenId: termin.eintrag.abrechnungId!,
+        vorgang: Pruefvorgang.abschliessen,
+      );
       return;
     }
     VertragMitStand? vertrag;
@@ -464,6 +512,8 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
     required List<ZaehlerMitStand>? zaehler,
     required List<TerminZeile>? eigene,
     required List<Bewilligung>? bewilligungen,
+    required Set<int>? abrechnungen,
+    required Set<int>? wohnungen,
   }) {
     final art = Terminart.values.asNameMap()[e.art];
     bool fehlt(Iterable<int>? ids) => ids != null && !ids.any((id) => '$id' == e.kennung);
@@ -477,8 +527,22 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       Terminart.eigener when fehlt(eigene?.map((t) => t.id)) => 'Termin gelöscht',
       Terminart.weiterantrag when fehlt(bewilligungen?.map((b) => b.id)) =>
         'Bewilligung gelöscht',
+      // Ohne Kennung gehört ein Haken zur ersten Abrechnung oder zu einer
+      // früheren; welche das war, ist nicht bekannt.
+      Terminart.einwendungsfrist || Terminart.beschlussPruefen
+          when e.kennung.isNotEmpty && fehlt(abrechnungen) =>
+        'Abrechnung gelöscht',
+      Terminart.abrechnungszugang
+          when wohnungen != null && _wohnungFehlt(e.kennung, wohnungen) =>
+        'Wohnung gelöscht',
       _ => null,
     };
+  }
+
+  /// Ob es die Wohnung aus der Kennung „2/beides“ nicht mehr gibt.
+  static bool _wohnungFehlt(String kennung, Set<int> wohnungen) {
+    final id = int.tryParse(kennung.split('/').first);
+    return id != null && id > 0 && !wohnungen.contains(id);
   }
 
   /// Der Verlauf: die abgehakten Termine [erledigte], die [abgaben] der
@@ -655,7 +719,15 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
         for (final r in ratenquelle.value ?? const <Vorauszahlungslage>[])
           if (r.rate.bezahltAm != null) r,
     ];
-    final fehlband = _fehlbandText(ref.watch(fehlendeTerminartenProvider));
+    final wohnungen = ref.watch(wohnungenProvider);
+    final fehlband = _fehlbandText(
+      ref.watch(fehlendeTerminartenProvider),
+      unlesbareAbrechnungen: ref.watch(nichtLesbareAbrechnungenProvider).value?.length ?? 0,
+      ohneWohnungen: wohnungen.hasError,
+    );
+    final alleWohnungen = wohnungen.hasError ? null : wohnungen.value;
+    // Gelesen werden sie erst beim Klick; so stehen sie dann schon fest.
+    ref.watch(zaehlerwohnungenProvider);
     final leer = liste.termine.isEmpty &&
         eigene.isEmpty &&
         erledigte.isEmpty &&
@@ -674,6 +746,7 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
       final zaehler = ref.watch(zaehleruebersichtProvider);
       final eigeneQuelle = ref.watch(eigeneTermineProvider);
       final bewilligungen = ref.watch(bewilligungenProvider);
+      final abrechnungen = ref.watch(nebenkostenuebersichtProvider);
       final zeilen = _verlauf(
         [for (final e in erledigte) if (_imVerlauf(e, erledigte)) e],
         abgaben,
@@ -687,6 +760,10 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
           bewilligungen: bewilligungen.isLoading || bewilligungen.hasError
               ? null
               : bewilligungen.requireValue,
+          abrechnungen: abrechnungen.isLoading || abrechnungen.hasError
+              ? null
+              : {for (final s in abrechnungen.requireValue.staende) s.id},
+          wohnungen: wohnungen.isLoading ? null : alleWohnungen?.map((w) => w.id).toSet(),
         ),
       );
       tabelle = _Verlaufstabelle(
@@ -710,6 +787,7 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
               (suchtext.isEmpty ||
                   trifft(t.eintrag.bezeichnung) ||
                   trifft(t.eintrag.bereich) ||
+                  trifft(t.eintrag.zusatz) ||
                   trifft(zeileVon(t)?.notiz)))
             t,
       ];
@@ -717,6 +795,10 @@ class _TermineScreenState extends ConsumerState<TermineScreen> {
         termine: sichtbar,
         erledigt: erledigt,
         zeileVon: zeileVon,
+        wohnungsnamen: {
+          if (alleWohnungen case final alle? when alle.length > 1)
+            for (final w in alle) w.name,
+        },
         vertragVon: (t) => _vertragZu(t, vertraege.value),
         gesperrt: {
           for (final t in sichtbar)
@@ -963,6 +1045,7 @@ class _Termintabelle extends StatelessWidget {
     required this.termine,
     required this.erledigt,
     required this.zeileVon,
+    required this.wohnungsnamen,
     required this.vertragVon,
     required this.gesperrt,
     required this.leerText,
@@ -980,6 +1063,10 @@ class _Termintabelle extends StatelessWidget {
 
   /// Der eigene Termin hinter einer Zeile; `null` bei allen anderen.
   final TerminZeile? Function(Termin) zeileVon;
+
+  /// Die Namen, die am Anfang einer kleinen Zeile stehen können; leer, solange
+  /// es nur eine Wohnung gibt.
+  final Set<String> wohnungsnamen;
 
   /// Der Vertrag hinter einer Kündigungsfrist; `null`, wenn es ihn nicht gibt.
   final VertragMitStand? Function(Termin) vertragVon;
@@ -1006,6 +1093,23 @@ class _Termintabelle extends StatelessWidget {
             notiz: zeile.notiz,
           );
     final titel = t.eintrag.bezeichnung;
+    if (zeile == null) {
+      if (t.eintrag.quelle case Terminquelle.zaehler || Terminquelle.nebenkosten) {
+        final klein = t.eintrag.zusatz;
+        final inhalt = klein == null
+            ? Text(titel, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont)
+            : _MitZusatz(titel: titel, zusatz: klein, wohnungsnamen: wohnungsnamen, stil: betont);
+        // Der ganze Titel steht auch dann da, wenn die Zeile ihn kürzt.
+        if (t.eintrag.hinweis case final hinweis?) {
+          return Tooltip(
+            message: '$titel\n\n$hinweis',
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: inhalt,
+          );
+        }
+        return Titelhinweis(titel: titel, stil: betont, child: inhalt);
+      }
+    }
     final zelle = zusatz == null
         ? Text(titel, maxLines: 1, overflow: TextOverflow.ellipsis, style: betont)
         : Zweizeilig(titel, zusatz);
@@ -1031,7 +1135,7 @@ class _Termintabelle extends StatelessWidget {
       );
     }
     // Was vergangen ist, mahnt nicht mehr und wird nicht mehr abgehakt.
-    if (!(t.eintrag.art?.abhakbar ?? false) || _vergangen(t)) {
+    if (!(t.eintrag.art?.abhakbar ?? false) || istVergangen(t)) {
       return const SizedBox.shrink();
     }
     if (t.eintrag.art != Terminart.kuendigungsfrist) {
@@ -1105,7 +1209,7 @@ class _Termintabelle extends StatelessWidget {
         // länger zurückliegen, als die Vorschau zeigt, gelten als vergangen.
         final (typ, status) = erledigt.contains(t)
             ? (StatusTyp.positiv, 'Erledigt')
-            : _vergangen(t)
+            : istVergangen(t)
                 ? (StatusTyp.neutral, 'Vergangen')
                 : dringlichkeitsstatus(t.dringlichkeit);
         return [
@@ -1122,6 +1226,83 @@ class _Termintabelle extends StatelessWidget {
             const Icon(Icons.chevron_right, size: 20, color: AppFarben.textTertiaer),
         ];
       },
+    );
+  }
+}
+
+/// Ein Termin mit seiner kleinen Zeile. Beginnt sie mit dem Namen einer Wohnung,
+/// wird zuerst dieser gekürzt, höchstens bis auf [_mindestname]; erst danach endet
+/// der Rest mit „…“. So bleibt zu lesen, um welche Abrechnung es geht.
+class _MitZusatz extends StatelessWidget {
+  const _MitZusatz({
+    required this.titel,
+    required this.zusatz,
+    required this.wohnungsnamen,
+    required this.stil,
+  });
+
+  final String titel;
+  final String zusatz;
+  final Set<String> wohnungsnamen;
+  final TextStyle? stil;
+
+  // Bei der kleinsten Fensterbreite bleibt so neben dem Namen Platz für das ganze
+  // „ursprüngliche Abrechnung“.
+  static const _mindestname = 56.0;
+
+  /// Name und Rest samt Trennzeichen; von zwei passenden Namen gilt der längere.
+  (String, String)? get _geteilt {
+    final passende = [
+      for (final name in wohnungsnamen)
+        if (zusatz.startsWith('$name · ')) name,
+    ]..sort((a, b) => b.length.compareTo(a.length));
+    final name = passende.firstOrNull;
+    return name == null ? null : (name, zusatz.substring(name.length));
+  }
+
+  Text _einzeilig(String text, TextStyle? stil) =>
+      Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: stil);
+
+  @override
+  Widget build(BuildContext context) {
+    final klein =
+        Theme.of(context).textTheme.bodySmall?.copyWith(color: AppFarben.textSekundaer);
+    double breite(String text) {
+      final maler = TextPainter(
+        text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(klein)),
+        maxLines: 1,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final gemessen = maler.width.ceilToDouble();
+      maler.dispose();
+      return gemessen;
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _einzeilig(titel, stil),
+        if (_geteilt case (final name, final rest))
+          LayoutBuilder(
+            builder: (context, grenzen) {
+              final ganz = breite(name);
+              final platz = grenzen.maxWidth - breite(rest);
+              return Row(
+                children: [
+                  SizedBox(
+                    width: math.min(ganz, math.max(platz, _mindestname)),
+                    child: _einzeilig(name, klein),
+                  ),
+                  Expanded(child: _einzeilig(rest, klein)),
+                ],
+              );
+            },
+          )
+        else
+          _einzeilig(zusatz, klein),
+      ],
     );
   }
 }

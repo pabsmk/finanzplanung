@@ -1,11 +1,15 @@
 // Werte zum Jahresende, Steuer und Nebenkosten, Warnungen und Rücknahme des
 // Jahresabschlusses.
+import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkostensummen.dart';
 import 'package:finanzplanung/domain/steuer/bescheidstand.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../fixtures/finanzmappe.dart';
+import 'nebenkosten_beispiel.dart';
 
 /// Die Werte von heute in den Beispielen.
 const _heute = (vermoegen: 72640.0, liquide: 19310.0, kontostand: 2510.4, sparziele: 6700.0);
@@ -213,13 +217,18 @@ void main() {
     });
 
     NebenkostenVorbelegung vorbelegung({DateTime? von, DateTime? bis, bool positionen = true}) =>
-        nebenkostenVorbelegung(
-          jahr: 2026,
-          von: von,
-          bis: bis,
-          hatPositionen: positionen,
-          ergebnis: 84.2,
-        );
+        nebenkostenVorbelegung(jahr: 2026, alle: [
+          abrechnung(
+            1,
+            Eckdaten(
+              wohnform: Wohnform.miete,
+              von: von,
+              bis: bis,
+              ergebnisLautAbrechnung: positionen ? 84.2 : null,
+            ),
+            positionen: [if (positionen) position(100)],
+          ),
+        ]);
 
     test('eine Abrechnung bis zum 31.12. des Jahres ist das Ergebnis laut Abrechnung', () {
       expect(vorbelegung(von: DateTime.utc(2026), bis: DateTime.utc(2026, 12, 31)), (
@@ -254,13 +263,20 @@ void main() {
       expect(mappe.planjahr, 2026);
       expect(weitere['nebenkosten'], isNotNull);
 
-      final v = nebenkostenVorbelegung(
-        jahr: mappe.planjahr,
-        von: datumAus(eck['von']),
-        bis: datumAus(eck['bis']),
-        hatPositionen: mappe.zeilen('tblNebenkosten').any((z) => z['Schlüssel'] != null),
-        ergebnis: (weitere['nebenkosten'] as num).toDouble(),
-      );
+      final v = nebenkostenVorbelegung(jahr: mappe.planjahr, alle: [
+        abrechnung(
+          1,
+          Eckdaten(
+            wohnform: Wohnform.miete,
+            von: datumAus(eck['von']),
+            bis: datumAus(eck['bis']),
+            ergebnisLautAbrechnung: (weitere['nebenkosten'] as num).toDouble(),
+          ),
+          positionen: [
+            if (mappe.zeilen('tblNebenkosten').any((z) => z['Schlüssel'] != null)) position(100),
+          ],
+        ),
+      ]);
       expect((v.betrag, v.stand), (null, Ergebnisstand.vorlaeufig));
       expect(v.hilfe, contains('01.01.2025–31.12.2025'));
     });
@@ -272,6 +288,157 @@ void main() {
         hilfe: 'Die erfasste Abrechnung hat keinen Zeitraum – das Ergebnis für 2026 trägst du '
             'später im Jahresblatt ein.',
       ));
+    });
+
+    group('mehrere Nebenkostenabrechnungen', () {
+      Nebenkostenabrechnung miete(int id, double? laut, {int jahr = 2026}) => abrechnung(
+            id,
+            Eckdaten(
+              von: DateTime.utc(jahr),
+              bis: DateTime.utc(jahr, 12, 31),
+              ergebnisLautAbrechnung: laut,
+            ),
+          );
+      Nebenkostenabrechnung hausgeld(int id, double laut) => abrechnung(
+            id,
+            Eckdaten(
+              wohnform: Wohnform.eigentumswohnung,
+              von: DateTime.utc(2026),
+              bis: DateTime.utc(2026, 12, 31),
+              ergebnisLautAbrechnung: laut,
+            ),
+          );
+      const spaeter = 'das Ergebnis für 2026 trägst du später im Jahresblatt ein.';
+
+      for (final (name, alle, betrag, stand, hilfe) in [
+        (
+          'keine im Jahr',
+          [miete(1, 1, jahr: 2023), miete(2, 2, jahr: 2024), miete(3, 3, jahr: 2025)],
+          null,
+          Ergebnisstand.vorlaeufig,
+          'Keine der 3 Abrechnungen endet 2026 – $spaeter',
+        ),
+        (
+          'alle mit Ergebnis',
+          [miete(1, -100), miete(2, -100), miete(3, -20)],
+          -220.0,
+          Ergebnisstand.endgueltig,
+          'Summe aus 3 Abrechnungen, die 2026 enden',
+        ),
+        (
+          'nur eine davon im Jahr',
+          [miete(1, 45, jahr: 2025), miete(2, -120)],
+          -120.0,
+          Ergebnisstand.endgueltig,
+          'Abrechnung 01.01.2026–31.12.2026 aus „Nebenkosten“',
+        ),
+        (
+          'eine ohne Ergebnis',
+          [miete(1, -100), miete(2, -120), miete(3, null)],
+          -220.0,
+          Ergebnisstand.vorlaeufig,
+          'Bei 1 von 3 Abrechnungen fehlt das Ergebnis – die Summe ist vorläufig.',
+        ),
+        (
+          'beide ohne Ergebnis',
+          [miete(1, null), miete(2, null)],
+          null,
+          Ergebnisstand.vorlaeufig,
+          'Bei beiden Abrechnungen fehlt das Ergebnis – $spaeter',
+        ),
+        (
+          'alle drei ohne Ergebnis',
+          [miete(1, null), miete(2, null), miete(3, null)],
+          null,
+          Ergebnisstand.vorlaeufig,
+          'Bei allen 3 Abrechnungen fehlt das Ergebnis – $spaeter',
+        ),
+        (
+          'Hausgeld ohne Beschluss daneben',
+          [miete(1, -120), hausgeld(2, -100)],
+          -220.0,
+          Ergebnisstand.vorlaeufig,
+          'Zu 1 Hausgeldabrechnung ist noch kein Beschluss eingetragen – die Summe ist '
+              'vorläufig.',
+        ),
+        (
+          'zweimal Hausgeld ohne Beschluss',
+          [hausgeld(1, -120), hausgeld(2, -100)],
+          -220.0,
+          Ergebnisstand.vorlaeufig,
+          'Zu 2 Hausgeldabrechnungen ist noch kein Beschluss eingetragen – die Summe ist '
+              'vorläufig.',
+        ),
+        (
+          'nur eine, Hausgeld ohne Beschluss',
+          [hausgeld(1, -100)],
+          -100.0,
+          Ergebnisstand.vorlaeufig,
+          'Zur Hausgeldabrechnung ist noch kein Beschluss eingetragen – das Ergebnis ist '
+              'vorläufig.',
+        ),
+        (
+          'eine nicht lesbar',
+          [miete(1, -100), unlesbar(2)],
+          -100.0,
+          Ergebnisstand.vorlaeufig,
+          '1 Abrechnung ist nicht lesbar – die Summe ist vorläufig.',
+        ),
+        (
+          'zwei nicht lesbar',
+          [miete(1, -100), unlesbar(2), unlesbar(3)],
+          -100.0,
+          Ergebnisstand.vorlaeufig,
+          '2 Abrechnungen sind nicht lesbar – die Summe ist vorläufig.',
+        ),
+        (
+          'mehrere Gründe stehen hintereinander',
+          [miete(1, null), hausgeld(2, -100), unlesbar(3)],
+          -100.0,
+          Ergebnisstand.vorlaeufig,
+          'Bei 1 von 3 Abrechnungen fehlt das Ergebnis – die Summe ist vorläufig. '
+              'Zu 1 Hausgeldabrechnung ist noch kein Beschluss eingetragen – die Summe ist '
+              'vorläufig. 1 Abrechnung ist nicht lesbar – die Summe ist vorläufig.',
+        ),
+      ]) {
+        test(name, () {
+          expect(
+            nebenkostenVorbelegung(jahr: 2026, alle: alle),
+            (betrag: betrag, stand: stand, hilfe: hilfe),
+          );
+        });
+      }
+
+      test('Kosten oder Schlüssel einer einzigen fehlen', () {
+        String hilfe(Kostenposition p) => nebenkostenVorbelegung(jahr: 2026, alle: [
+              abrechnung(
+                1,
+                Eckdaten(von: DateTime.utc(2026), bis: DateTime.utc(2026, 12, 31)),
+                positionen: [p],
+              ),
+            ]).hilfe;
+        expect(hilfe(position(0)), 'Die Kosten der Abrechnung fehlen noch – $spaeter');
+        expect(
+          hilfe(position(100, schluessel: Umlageschluessel.miteigentumsanteile)),
+          'Bei der Abrechnung ist ein Schlüssel unvollständig – $spaeter',
+        );
+      });
+
+      test('Vorschlag im Jahresblatt', () {
+        String? vorschlag(List<Nebenkostenstand> alle) =>
+            ergebnisvorschlag(nebenkostensumme(alle, 2026));
+        expect(vorschlag([]), isNull);
+        expect(vorschlag([miete(1, null)]), isNull);
+        expect(vorschlag([miete(1, 45, jahr: 2025)]), isNull);
+        expect(
+          vorschlag([miete(1, -242.25)]),
+          'Abrechnung 01.01.2026–31.12.2026: ${euroMitVorzeichen(-242.25)}',
+        );
+        expect(
+          vorschlag([miete(1, -100), miete(2, -100), miete(3, -20)]),
+          'Summe aus 3 Abrechnungen, die 2026 enden: ${euroMitVorzeichen(-220)}',
+        );
+      });
     });
 
     test('ohne Positionen gibt es keine Abrechnung', () {

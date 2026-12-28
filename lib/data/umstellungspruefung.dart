@@ -55,7 +55,7 @@ class Umstellungspruefung {
     'zaehlergutschriften': 'Gutschriften der Zähler',
     'lieferungen': 'Lieferungen',
     'zaehlerabrechnungen': 'Jahresabrechnungen der Zähler',
-    'nebenkosteneckdaten': 'Eckdaten der Nebenkosten',
+    'nebenkosteneckdaten': 'Abrechnungen der Nebenkosten',
     'nebenkostenpositionen': 'Kostenpositionen der Nebenkosten',
     'baufinanzierungen': 'Baufinanzierung',
     'jahre': 'Mehrjahresübersicht',
@@ -85,6 +85,7 @@ class Umstellungspruefung {
     'steuerpersonen': 'Steuerangaben je Person',
     'steuervorauszahlungen': 'Vorauszahlungen ans Finanzamt',
     'bewilligungen': 'Bewilligungen',
+    'objekte': 'Wohnungen und Häuser',
   };
 
   /// Befund, wenn SQLite an der Datei etwas auszusetzen hat.

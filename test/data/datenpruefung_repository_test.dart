@@ -7,16 +7,22 @@ import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/einstellungen_repository.dart';
+import 'package:finanzplanung/data/erledigte_termine_repository.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/data/posten_repository.dart';
 import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/data/wohnungen_repository.dart' show WohnungFehlt;
+import 'package:finanzplanung/data/zaehler_repository.dart';
 import 'package:finanzplanung/data/zahlungsziel.dart';
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
 import 'package:finanzplanung/domain/konten/konten.dart'
     show bestandskontoName, gegenkontoKeines, kontoartGirokonto, kontoartTagesgeld;
+import 'package:finanzplanung/domain/nebenkosten/nebenkostensummen.dart' show zaehlendeAbrechnungen;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../ui/mappe_daten.dart';
+import 'erste_wohnung.dart';
 
 void main() {
   // Einige Tests öffnen neben der Datenbank im Arbeitsspeicher eine Datei.
@@ -59,8 +65,11 @@ void main() {
             gezahltVon: const Value(gezahltVonPerson1),
           ));
 
-  Future<int> zaehler(String name) =>
-      db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: name, medium: 'Strom'));
+  Future<int> zaehler(String name) async => db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: name,
+        medium: 'Strom',
+        objektId: Value(await ersteWohnung(db)),
+      ));
 
   Future<int> preisstand(int zaehlerId) async {
     final id = await db.into(db.preisstaende).insert(
@@ -97,6 +106,9 @@ void main() {
       Prueftabelle.stichworte: db.stichworte,
       Prueftabelle.importzeilen: db.importzeilen,
       Prueftabelle.zaehler: db.zaehler,
+      Prueftabelle.objekte: db.objekte,
+      Prueftabelle.nebenkosteneckdaten: db.nebenkosteneckdaten,
+      Prueftabelle.nebenkostenpositionen: db.nebenkostenpositionen,
       Prueftabelle.zaehlerstaende: db.zaehlerstaende,
       Prueftabelle.preisstaende: db.preisstaende,
       Prueftabelle.preisbestandteile: db.preisbestandteile,
@@ -839,7 +851,8 @@ void main() {
     // an der etwas nicht stimmt.
     await db.customStatement('PRAGMA ignore_check_constraints = ON');
     await db.customStatement(
-      "INSERT INTO zaehler (name, medium, ist_vorrat) VALUES ('Strom', 'Strom', 7)",
+      'INSERT INTO zaehler (name, medium, ist_vorrat, objekt_id) '
+      "VALUES ('Strom', 'Strom', 7, ${await ersteWohnung(db)})",
     );
     await db.customStatement('PRAGMA ignore_check_constraints = OFF');
 
@@ -879,7 +892,8 @@ void main() {
     await zahlung(zahlungsartVertrag, 'Strom alt', tag(1, 15), 49);
     await db.customStatement('PRAGMA ignore_check_constraints = ON');
     await db.customStatement(
-      "INSERT INTO zaehler (name, medium, ist_vorrat) VALUES ('Strom', 'Strom', 7)",
+      'INSERT INTO zaehler (name, medium, ist_vorrat, objekt_id) '
+      "VALUES ('Strom', 'Strom', 7, ${await ersteWohnung(db)})",
     );
     await db.customStatement('PRAGMA ignore_check_constraints = OFF');
     await db.customStatement("UPDATE zahlungen SET datum = 'kein Datum'");
@@ -2239,6 +2253,701 @@ void main() {
           repo.zahlungenZuordnen([id], kredit: true, name: 'Auto'), throwsA(anything));
       expect((await zahlungen())[id], (zahlungsartVertrag, 'Leasing', gezahltVonPerson1));
       expect(await belege(), vorher);
+    });
+  });
+
+  group('Wohnungen, Abrechnungen und Zähler', () {
+    /// Eine Abrechnung über das ganze [jahr].
+    Future<int> abrechnung(
+      int id, {
+      int jahr = 2025,
+      int? wohnung = 1,
+      int? nummer,
+      int? berichtigt,
+      double? ergebnis,
+      bool festgehalten = false,
+      DateTime? zugang,
+    }) =>
+        db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+              id: Value(id),
+              von: Value(DateTime.utc(jahr)),
+              bis: Value(DateTime.utc(jahr, 12, 31)),
+              art: const Value('betriebskosten'),
+              objektId: Value(wohnung),
+              abrechnungNr: Value(nummer),
+              berichtigtId: Value(berichtigt),
+              ergebnisLautAbrechnung: Value(ergebnis),
+              paragraf35aFestgehaltenAm: Value(festgehalten ? DateTime.utc(2026, 11, 20) : null),
+              erhaltenAm: Value(zugang),
+            ));
+
+    Future<int> position(String kostenart, int? abrechnung) =>
+        db.into(db.nebenkostenpositionen).insert(NebenkostenpositionenCompanion.insert(
+              kostenart: kostenart,
+              schluessel: 'Wohnfläche',
+              kostenHaus: const Value(120),
+              eckdatenId: Value(abrechnung),
+            ));
+
+    Future<int> beleg(double betrag, {int nummer = 1, int? jahr}) =>
+        db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: DateTime.utc(2026, 11, 20),
+              beschreibung: 'Haushaltsnahe Dienstleistungen',
+              steuerkategorie: '§ 35a',
+              betrag: betrag,
+              herkunft: const Value(belegherkunftNebenkosten),
+              nebenkostenNr: Value(nummer),
+              zeitraumVon: Value(jahr == null ? null : DateTime.utc(jahr)),
+              zeitraumBis: Value(jahr == null ? null : DateTime.utc(jahr, 12, 31)),
+            ));
+
+    Future<int> wohnung(String name, {bool haupt = false, int position = 2}) =>
+        db.into(db.objekte).insert(ObjekteCompanion.insert(
+              name: name,
+              hauptwohnung: Value(haupt),
+              position: Value(position),
+            ));
+
+    /// Alle Zeilen der Tabelle, Spalte für Spalte, nach ihrer id.
+    Future<Map<int, Map<String, Object?>>> zeilen(String tabelle) async => {
+          for (final z in await db.customSelect('SELECT * FROM $tabelle').get())
+            z.data['id'] as int: z.data,
+        };
+
+    /// Führt [abhilfe] aus und erwartet, dass sich in [tabelle] genau die
+    /// genannten Spalten geändert haben.
+    Future<void> aendertNur(
+      String tabelle,
+      Future<Object> Function() abhilfe,
+      Object ergebnis,
+      Map<int, Map<String, Object?>> aenderungen,
+    ) async {
+      final vorher = await zeilen(tabelle);
+      expect(await abhilfe(), ergebnis);
+      expect(await zeilen(tabelle), {
+        for (final MapEntry(key: id, value: zeile) in vorher.entries)
+          id: {...zeile, ...?aenderungen[id]},
+      });
+    }
+
+    /// Die Kennungen als ein Text: In einem Record verglichen sind zwei Listen nie
+    /// gleich.
+    String nummern(Befund b) => ids(b).join(', ');
+
+    Future<List<Befundart>> arten() async => [for (final b in await repo.pruefe()) b.art];
+
+    const eckdaten = Prueftabelle.nebenkosteneckdaten;
+
+    test('eine neue Datenbank hat auch nach dem zweiten Öffnen eine Wohnung', () async {
+      final ordner = Directory.systemTemp.createTempSync('finanzplanung-datenpruefung');
+      addTearDown(() => ordner.deleteSync(recursive: true));
+      final datei = File('${ordner.path}${Platform.pathSeparator}finanzplanung.sqlite');
+      for (var i = 0; i < 2; i++) {
+        final auf = AppDatenbank(NativeDatabase(datei));
+        final pruefung = DatenpruefungRepository(auf);
+        expect(await pruefung.pruefe(), isEmpty);
+        expect((await pruefung.ladeBestand()).wohnungen, hasLength(1));
+        await auf.close();
+      }
+    });
+
+    test('was die Prüfung liest', () async {
+      final z = await zaehler('Strom');
+      await db.customStatement('UPDATE zaehler SET vertrag_id = 1, einnahme_id = 2 WHERE id = $z');
+      final ferienhaus = await wohnung('Ferienhaus', position: 0);
+      await db.customStatement(
+        "UPDATE objekte SET beendet_am = '2026-01-31', selbst_bewohnt = 0 WHERE id = $ferienhaus",
+      );
+      await abrechnung(1, ergebnis: -90, zugang: DateTime.utc(2027, 2, 3), nummer: null);
+      await abrechnung(2, nummer: 2, ergebnis: 12.5);
+      await abrechnung(3, nummer: 3, zugang: DateTime.utc(2027, 2, 3), berichtigt: 2);
+      await abrechnung(4, nummer: 4, festgehalten: true);
+      await db.customStatement(
+        "UPDATE $eckdaten SET wohnform = 'Eigentumswohnung', beschluss_am = '2027-05-20', "
+        'ergebnis_laut_abrechnung = -90 WHERE id = 4',
+      );
+      await db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+            id: const Value(5),
+            objektId: const Value(1),
+            abrechnungNr: const Value(5),
+          ));
+      await db.customStatement("UPDATE $eckdaten SET wohnform = 'Eigentumswohnung' WHERE id = 5");
+
+      final bestand = await repo.ladeBestand();
+      expect(bestand.wohnungen, [
+        (
+          id: ferienhaus,
+          name: 'Ferienhaus',
+          hauptsaechlich: false,
+          selbstBewohnt: false,
+          beendet: true,
+        ),
+        (id: 1, name: 'Wohnung', hauptsaechlich: true, selbstBewohnt: true, beendet: false),
+      ]);
+      expect(bestand.abrechnungen.map((a) => (a.titel, a.zusatz)), [
+        ('Betriebskosten 2025', 'Zugang 03.02.2027 · laut Abrechnung Nachzahlung 90,00\u00a0€'),
+        ('Betriebskosten 2025', 'ohne Zugang · laut Abrechnung Guthaben 12,50\u00a0€'),
+        ('Betriebskosten 2025', 'Zugang 03.02.2027 · ohne Betrag laut Abrechnung'),
+        ('Hausgeldabrechnung 2025',
+            'Beschluss 20.05.2027 · laut Abrechnung Nachschuss 90,00\u00a0€'),
+        ('Hausgeldabrechnung ohne Zeitraum', 'ohne Beschluss und Betrag'),
+      ]);
+      // Eine leere Nummer heißt 1.
+      expect(bestand.abrechnungen.map((a) => (a.nummer, a.berichtigt, a.festgehalten)), [
+        (1, null, false),
+        (2, null, false),
+        (3, 2, false),
+        (4, null, true),
+        (5, null, false),
+      ]);
+      expect(bestand.abrechnungen.first.bis, DateTime.utc(2025, 12, 31));
+      expect(bestand.zaehler.single.verbindungen, 2);
+    });
+
+    test('ein unlesbarer Wert gilt als leer und hält die Prüfung nicht auf', () async {
+      await abrechnung(1, zugang: DateTime.utc(2027, 2, 3), ergebnis: -90);
+      await db.customStatement(
+        "UPDATE $eckdaten SET von = 'gestern', bis = '2025-13-01', erhalten_am = '2027-02', "
+        "ergebnis_laut_abrechnung = 'viel', abrechnung_nr = 'x', berichtigt_id = 'y'",
+      );
+      final z = await zaehler('Strom');
+      await db.customStatement(
+        "UPDATE zaehler SET abrechnungsbeginn = '01.01.2027', stand_bei_beginn = 'x' "
+        'WHERE id = $z',
+      );
+      await db.customStatement(
+        "INSERT INTO zaehlerstaende (zaehler_id, datum, stand, neuer_stand) "
+        "VALUES ($z, 'gestern', 1600, 5), ($z, '2026-12-31', 1600, 'neu')",
+      );
+
+      expect(await repo.pruefe(), isEmpty);
+      final a = (await repo.ladeBestand()).abrechnungen.single;
+      expect((a.titel, a.zusatz), ('Betriebskosten ohne Zeitraum', 'ohne Zugang und Betrag'));
+      expect((a.von, a.bis, a.nummer, a.berichtigt), (null, null, 1, null));
+
+      await db.customStatement("UPDATE objekte SET beendet_am = 'gestern'");
+      expect((await repo.ladeBestand()).wohnungen.single.beendet, isFalse);
+    });
+
+    test('an Verträgen und Ausgaben ist eine unbekannte Wohnung kein Befund', () async {
+      await vertrag('Strom');
+      await db.into(db.ausgaben).insert(AusgabenCompanion.insert(
+            bezeichnung: 'Hausrat',
+            kategorie: 'Versicherungen',
+            art: 'Fix',
+            betrag: 10,
+            intervall: 'monatlich',
+          ));
+      for (final wohnung in ['NULL', '77']) {
+        await db.customStatement('UPDATE vertraege SET objekt_id = $wohnung');
+        await db.customStatement('UPDATE ausgaben SET objekt_id = $wohnung');
+        expect(await repo.pruefe(), isEmpty, reason: wohnung);
+      }
+    });
+
+    test('die erste Wohnung entsteht nur, wenn es keine gibt', () async {
+      expect(await repo.ersteWohnungAnlegen(), isFalse);
+      await (db.delete(db.objekte)).go();
+      expect(await arten(), [Befundart.wohnungUngueltig]);
+      final gemeldet = db.select(db.objekte).watch();
+      final namen = expectLater(
+        gemeldet.map((w) => w.map((w) => w.name).toList()),
+        emitsInOrder([
+          <String>[],
+          ['Wohnung'],
+        ]),
+      );
+      await pumpEventQueue();
+      expect(await repo.ersteWohnungAnlegen(), isTrue);
+      await namen;
+      expect(await arten(), isEmpty);
+      expect(await repo.ersteWohnungAnlegen(), isFalse);
+      expect(await db.select(db.objekte).get(), hasLength(1));
+    });
+
+    test('nur die gewählte Wohnung gilt danach als hauptsächlich bewohnt', () async {
+      final ferienhaus = await wohnung('Ferienhaus', haupt: true);
+      final dritte = await wohnung('Wohnung Lindenstraße');
+      expect(await arten(), [Befundart.wohnungUngueltig]);
+      expect(await repo.hauptsaechlicheWohnungFestlegen(99), 0);
+      await aendertNur('objekte', () => repo.hauptsaechlicheWohnungFestlegen(ferienhaus), 1, {
+        1: {'hauptwohnung': 0},
+      });
+      expect(await arten(), isEmpty);
+      // Behoben: Auch eine andere Wahl ändert nichts mehr.
+      await aendertNur('objekte', () => repo.hauptsaechlicheWohnungFestlegen(dritte), 0, {});
+    });
+
+    test('scheitert das Festlegen der Wohnung mittendrin, behalten alle ihr Merkmal', () async {
+      final ferienhaus = await wohnung('Ferienhaus', haupt: true);
+      // Da hat die andere ihr Merkmal in derselben Transaktion schon verloren.
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON objekte '
+          "WHEN NEW.id = $ferienhaus BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+      final vorher = await zeilen('objekte');
+      await expectLater(repo.hauptsaechlicheWohnungFestlegen(ferienhaus), throwsA(anything));
+      expect(await zeilen('objekte'), vorher);
+    });
+
+    test('nur Zähler und Abrechnungen ohne Wohnung bekommen die gewählte', () async {
+      final strom = await zaehler('Strom');
+      final gas = await zaehler('Gas');
+      final wasser = await zaehler('Wasser');
+      final ferienhaus = await wohnung('Ferienhaus');
+      await db.customStatement('UPDATE zaehler SET objekt_id = NULL WHERE id = $gas');
+      await db.customStatement('UPDATE zaehler SET objekt_id = 77 WHERE id = $wasser');
+      await abrechnung(1, wohnung: null, nummer: 1);
+      await abrechnung(2, wohnung: 77, jahr: 2026, nummer: 2);
+      final befunde = await repo.pruefe();
+      expect(befunde.map((b) => (b.bezug, nummern(b))), [
+        (eckdaten, '1, 2'),
+        (Prueftabelle.zaehler, '$gas, $wasser'),
+      ]);
+
+      await expectLater(
+        repo.wohnungZuordnen(Prueftabelle.zaehler, [gas], wohnung: 77),
+        throwsA(isA<WohnungFehlt>()),
+      );
+      await expectLater(
+        repo.wohnungZuordnen(Prueftabelle.vertraege, [gas], wohnung: 1),
+        throwsArgumentError,
+      );
+      await aendertNur(
+        Prueftabelle.zaehler,
+        () => repo.wohnungZuordnen(
+          Prueftabelle.zaehler,
+          [strom, gas, wasser],
+          wohnung: ferienhaus,
+        ),
+        2,
+        {
+          gas: {'objekt_id': ferienhaus},
+          wasser: {'objekt_id': ferienhaus},
+        },
+      );
+      await aendertNur(eckdaten, () => repo.wohnungZuordnen(eckdaten, [1, 2], wohnung: 1), 2, {
+        1: {'objekt_id': 1},
+        2: {'objekt_id': 1},
+      });
+      expect(await arten(), isEmpty);
+      expect(await repo.wohnungZuordnen(eckdaten, [1, 2], wohnung: ferienhaus), 0);
+    });
+
+    test('Kostenarten ohne Abrechnung lassen sich zuordnen und löschen', () async {
+      await abrechnung(2, nummer: 2);
+      final hat = await position('Aufzug', 2);
+      final leer = await position('Müll', null);
+      final erste = await position('Aufzug', 1);
+      final fehlt = await position('Grundsteuer', 7);
+      final weg = await position('Hauswart', 9);
+      expect((await repo.pruefe()).map((b) => (b.bezug, nummern(b))), [
+        ('7', '$fehlt'),
+        ('9', '$weg'),
+      ]);
+      await expectLater(
+        repo.positionenZuordnen([fehlt], abrechnung: 9),
+        throwsA(isA<AbrechnungFehlt>()),
+      );
+      await abrechnung(3, jahr: 2026, nummer: 3);
+      await aendertNur(
+        Prueftabelle.nebenkostenpositionen,
+        () => repo.positionenZuordnen([hat, leer, erste, fehlt], abrechnung: 3),
+        1,
+        {
+          fehlt: {'eckdaten_id': 3},
+        },
+      );
+      expect(await repo.positionenZuordnen([fehlt], abrechnung: 2), 0);
+      // Was zur ersten Abrechnung zählt, bleibt – auch ohne deren Zeile.
+      expect(await repo.positionenLoeschen([hat, leer, erste, weg]), 1);
+      expect((await zeilen(Prueftabelle.nebenkostenpositionen)).keys, [hat, leer, erste, fehlt]);
+      expect(await repo.positionenLoeschen([weg]), 0);
+      expect(await arten(), isEmpty);
+    });
+
+    test('ohne Abrechnung bleiben die Kostenarten der ersten stehen', () async {
+      final erste = await position('Grundsteuer', 1);
+      final weg = await position('Hauswart', 9);
+      final leer = await position('Müll', null);
+      expect((await repo.pruefe()).map((b) => b.bezug), ['9']);
+      expect(await repo.positionenLoeschen([erste, weg, leer]), 1);
+      expect((await zeilen(Prueftabelle.nebenkostenpositionen)).keys, [erste, leer]);
+    });
+
+    test('scheitert das Zuordnen mittendrin, bleibt alles, wie es war', () async {
+      await abrechnung(1, nummer: 1, wohnung: null);
+      await abrechnung(2, jahr: 2026, nummer: 2, wohnung: null);
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON $eckdaten '
+          "WHEN NEW.id = 2 BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+      final vorher = await zeilen(eckdaten);
+      await expectLater(
+          repo.wohnungZuordnen(eckdaten, [1, 2], wohnung: 1), throwsA(anything));
+      expect(await zeilen(eckdaten), vorher);
+    });
+
+    group('Berichtigungen', () {
+      Future<double> summe() async {
+        final alle = await db.select(db.nebenkosteneckdaten).get();
+        final zaehlend = zaehlendeAbrechnungen(
+          alle.map((a) => (id: a.id, berichtigtId: a.berichtigtId)),
+        );
+        return [
+          for (final a in alle)
+            if (zaehlend.contains(a.id)) a.ergebnisLautAbrechnung!,
+        ].fold<double>(0, (x, y) => x + y);
+      }
+
+      for (final (gilt, danach, aenderung) in [
+        (3, -90.0, {3: {'berichtigt_id': 2}}),
+        (2, -120.0, {2: {'berichtigt_id': 3}}),
+      ]) {
+        test('von zweien zu derselben zählt danach nur die gewählte: $gilt', () async {
+          await abrechnung(1, nummer: 1, ergebnis: -300);
+          await abrechnung(2, nummer: 2, berichtigt: 1, ergebnis: -120);
+          await abrechnung(3, nummer: 3, berichtigt: 1, ergebnis: -90);
+          final befund = (await repo.pruefe()).single;
+          expect((befund.bezug, nummern(befund)), (Berichtigungslage.mehrfach, '2, 3'));
+          expect(await summe(), -210);
+
+          // Eine, die gar nicht zur Wahl stand, und eine veraltete Auswahl.
+          expect(await repo.geltendeBerichtigungFestlegen([2, 3], gilt: 1), 0);
+          expect(await repo.geltendeBerichtigungFestlegen([1, 2, 3], gilt: 3), 0);
+          await aendertNur(
+            eckdaten,
+            () => repo.geltendeBerichtigungFestlegen([2, 3], gilt: gilt),
+            1,
+            aenderung,
+          );
+          expect(await summe(), danach);
+          expect(await repo.pruefe(), isEmpty);
+          expect(await repo.geltendeBerichtigungFestlegen([2, 3], gilt: gilt), 0);
+        });
+      }
+
+      test('von dreien ändern sich zwei Verweise – beide oder keiner', () async {
+        await abrechnung(1, nummer: 1, ergebnis: -300);
+        await abrechnung(2, nummer: 2, berichtigt: 1, ergebnis: -120);
+        await abrechnung(3, nummer: 3, berichtigt: 1, ergebnis: -90);
+        await abrechnung(4, nummer: 4, berichtigt: 1, ergebnis: -60);
+        final vorher = await zeilen(eckdaten);
+        // Je einmal scheitert der eine und der andere Schreibvorgang.
+        for (final id in [3, 4]) {
+          await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON $eckdaten '
+              "WHEN NEW.id = $id BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+          await expectLater(
+            repo.geltendeBerichtigungFestlegen([2, 3, 4], gilt: 3),
+            throwsA(anything),
+          );
+          expect(await zeilen(eckdaten), vorher);
+          await db.customStatement('DROP TRIGGER stoerung');
+        }
+        await aendertNur(
+          eckdaten,
+          () => repo.geltendeBerichtigungFestlegen([2, 3, 4], gilt: 3),
+          2,
+          {
+            4: {'berichtigt_id': 2},
+            3: {'berichtigt_id': 4},
+          },
+        );
+        expect(await summe(), -90);
+        expect(await repo.pruefe(), isEmpty);
+      });
+
+      for (final (urspruenglich, zaehlt) in [(1, 2), (2, 1)]) {
+        test('im Kreis ist danach die gewählte die ursprüngliche: $urspruenglich', () async {
+          await abrechnung(1, nummer: 1, berichtigt: 2);
+          await abrechnung(2, nummer: 2, berichtigt: 1);
+          await abrechnung(3, nummer: 3, jahr: 2026);
+          expect((await repo.pruefe()).single.bezug, Berichtigungslage.ring);
+          expect(await repo.urspruenglicheFestlegen([1, 2, 3], urspruenglich: 1), 0);
+          expect(await repo.urspruenglicheFestlegen([1, 2], urspruenglich: 3), 0);
+          await aendertNur(
+            eckdaten,
+            () => repo.urspruenglicheFestlegen([1, 2], urspruenglich: urspruenglich),
+            1,
+            {
+              urspruenglich: {'berichtigt_id': null},
+            },
+          );
+          final alle = await db.select(db.nebenkosteneckdaten).get();
+          expect(
+            zaehlendeAbrechnungen(alle.map((a) => (id: a.id, berichtigtId: a.berichtigtId))),
+            {zaehlt, 3},
+          );
+          expect(await repo.pruefe(), isEmpty);
+          expect(await repo.urspruenglicheFestlegen([1, 2], urspruenglich: urspruenglich), 0);
+        });
+      }
+
+      test('gelöst wird nur ein Verweis ins Leere oder auf sich selbst', () async {
+        await abrechnung(1, nummer: 1, berichtigt: 1);
+        await abrechnung(2, nummer: 2, berichtigt: 77);
+        await abrechnung(3, nummer: 3, jahr: 2026);
+        await abrechnung(4, nummer: 4, jahr: 2026, berichtigt: 3);
+        for (final id in [1, 2]) {
+          await aendertNur(eckdaten, () => repo.berichtigungLoesen(id), 1, {
+            id: {'berichtigt_id': null},
+          });
+          expect(await repo.berichtigungLoesen(id), 0);
+        }
+        await aendertNur(eckdaten, () => repo.berichtigungLoesen(3), 0, {});
+        await aendertNur(eckdaten, () => repo.berichtigungLoesen(4), 0, {});
+        expect(await repo.pruefe(), isEmpty);
+      });
+    });
+
+    group('Steuerbelege trennen', () {
+      const steuerbelege = 'steuerbelege';
+
+      Future<int> hoechste() async =>
+          int.parse(await db.einstellung(Einstellung.nebenkostenHoechsteNr));
+
+      test('die festgehaltene behält Nummer und Belege', () async {
+        await abrechnung(1);
+        await abrechnung(2, jahr: 2026, nummer: 1, festgehalten: true);
+        await beleg(40);
+        await beleg(10, nummer: 6);
+        final befund = (await repo.pruefe()).single;
+        expect((befund.art, nummern(befund)), (Befundart.steuernummerDoppelt, '1, 2'));
+        expect(befund.abhilfen, {Abhilfe.trennen});
+
+        final belegeVorher = await zeilen(steuerbelege);
+        // Höher als jede vergebene, auch als die des Belegs ohne Abrechnung.
+        await aendertNur(eckdaten, () => repo.steuernummernTrennen([1, 2]), 1, {
+          1: {'abrechnung_nr': 7},
+        });
+        expect(await hoechste(), 7);
+        expect(await zeilen(steuerbelege), belegeVorher);
+        expect(await repo.pruefe(), isEmpty);
+        expect(await repo.steuernummernTrennen([1, 2]), 0);
+      });
+
+      test('ohne festgehaltene behält die erste die Nummer', () async {
+        await abrechnung(1, nummer: 1);
+        await abrechnung(2, jahr: 2026, nummer: 1);
+        await abrechnung(3, jahr: 2027, nummer: 1);
+        // Eine veraltete Karte kennt die dritte noch nicht.
+        expect(await repo.steuernummernTrennen([1, 2]), 0);
+        await aendertNur(eckdaten, () => repo.steuernummernTrennen([1, 2, 3]), 2, {
+          2: {'abrechnung_nr': 4},
+          3: {'abrechnung_nr': 5},
+        });
+        expect(await repo.pruefe(), isEmpty);
+      });
+
+      test('zwei festgehaltene bekommen die Belege ihres Zeitraums', () async {
+        await abrechnung(1, nummer: 1, festgehalten: true);
+        await abrechnung(2, jahr: 2026, nummer: 1, festgehalten: true);
+        final alt = await beleg(40, jahr: 2025);
+        final neu = await beleg(60, jahr: 2026);
+        final vorher = await zeilen(steuerbelege);
+        await aendertNur(eckdaten, () => repo.steuernummernTrennen([1, 2]), 1, {
+          2: {'abrechnung_nr': 3},
+        });
+        // Nur die Nummer des einen Belegs ist anders; die Summe bleibt 100 €.
+        expect(await zeilen(steuerbelege), {
+          alt: vorher[alt],
+          neu: {...vorher[neu]!, 'nebenkosten_nr': 3},
+        });
+        expect((await belegeDerAbrechnung(db, 1)).map((b) => b.betrag), [40]);
+        expect((await belegeDerAbrechnung(db, 3)).map((b) => b.betrag), [60]);
+        expect(await repo.pruefe(), isEmpty);
+      });
+
+      test('unter dreien behält die erste festgehaltene die Nummer, nicht die erste', () async {
+        await abrechnung(1, nummer: 1);
+        await abrechnung(2, jahr: 2026, nummer: 1, festgehalten: true);
+        await abrechnung(3, jahr: 2027, nummer: 1, festgehalten: true);
+        final bleibt = await beleg(40, jahr: 2026);
+        final geht = await beleg(60, jahr: 2027);
+        await aendertNur(eckdaten, () => repo.steuernummernTrennen([1, 2, 3]), 2, {
+          1: {'abrechnung_nr': 4},
+          3: {'abrechnung_nr': 5},
+        });
+        final belege = await zeilen(steuerbelege);
+        expect([for (final id in [bleibt, geht]) belege[id]!['nebenkosten_nr']], [1, 5]);
+        expect(await repo.pruefe(), isEmpty);
+      });
+
+      test('sind die Belege nicht eindeutig, bleibt alles – bis beide gelöst sind', () async {
+        await abrechnung(1, nummer: 1, festgehalten: true);
+        await abrechnung(2, jahr: 2026, nummer: 1, festgehalten: true);
+        await beleg(40, jahr: 2025);
+        await beleg(60);
+        expect((await repo.pruefe()).single.abhilfen, isEmpty);
+        final belegeVorher = await zeilen(steuerbelege);
+        final hoechsteVorher = await db.einstellung(Einstellung.nebenkostenHoechsteNr);
+        await aendertNur(eckdaten, () => repo.steuernummernTrennen([1, 2]), 0, {});
+        expect(await zeilen(steuerbelege), belegeVorher);
+        expect(await db.einstellung(Einstellung.nebenkostenHoechsteNr), hoechsteVorher);
+
+        final nebenkosten = NebenkostenRepository(db);
+        await nebenkosten.loeseParagraf35a(1);
+        await nebenkosten.loeseParagraf35a(2);
+        expect((await repo.pruefe()).single.abhilfen, {Abhilfe.trennen});
+      });
+
+      test('scheitert es beim Beleg, behält auch die Abrechnung ihre Nummer', () async {
+        await abrechnung(1, nummer: 1, festgehalten: true);
+        await abrechnung(2, jahr: 2026, nummer: 1, festgehalten: true);
+        await beleg(60, jahr: 2026);
+        await db.customStatement('CREATE TRIGGER stoerung BEFORE UPDATE ON steuerbelege '
+            "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+        final vorher = await zeilen(eckdaten);
+        final hoechsteVorher = await db.einstellung(Einstellung.nebenkostenHoechsteNr);
+        await expectLater(repo.steuernummernTrennen([1, 2]), throwsA(anything));
+        expect(await zeilen(eckdaten), vorher);
+        expect(await db.einstellung(Einstellung.nebenkostenHoechsteNr), hoechsteVorher);
+      });
+
+      test('abgehakte Einwendungsfristen bleiben abgehakt', () async {
+        await abrechnung(1, nummer: 1, zugang: DateTime.utc(2026, 10, 15));
+        await abrechnung(2, jahr: 2026, nummer: 1, zugang: DateTime.utc(2027, 10, 20));
+        final haken = ErledigteTermineRepository(db);
+        for (final id in [1, 2]) {
+          await haken.pruefungAbschliessen(
+            eckdatenId: id,
+            am: DateTime.utc(2027, 11, 1),
+            bezeichnung: 'Einwendungsfrist',
+          );
+        }
+        final vorher = await zeilen('erledigte_termine');
+        expect(vorher, hasLength(2));
+
+        expect(await repo.steuernummernTrennen([1, 2]), 1);
+
+        expect(await zeilen('erledigte_termine'), vorher);
+        for (final a in await db.select(db.nebenkosteneckdaten).get()) {
+          final schluessel = schluesselDerPruefung(a)!;
+          expect(schluessel.kennung, a.id == 1 ? '' : '2');
+          expect(await haken.finde(schluessel), isNotNull);
+        }
+      });
+    });
+
+    group('Zählertausch', () {
+      final silvester = DateTime.utc(2026, 12, 31);
+      final neujahr = DateTime.utc(2027);
+
+      test('nach dem Löschen der Folgeabrechnung gilt der alte Stand – gefunden und behoben',
+          () async {
+        final strom = await zaehler('Strom');
+        await (db.update(db.zaehler)..where((z) => z.id.equals(strom))).write(ZaehlerCompanion(
+          einheit: const Value('kWh'),
+          abrechnungsbeginn: Value(DateTime.utc(2026)),
+          standBeiBeginn: const Value(400),
+        ));
+        final zaehlerRepo = ZaehlerRepository(db);
+        // Abgerechnet bis Silvester und danach bis Mai, erst dann der Tausch.
+        await zaehlerRepo.speichereAbrechnung(
+          zaehlerId: strom,
+          von: DateTime.utc(2026),
+          bis: silvester,
+          anfangsstand: 400,
+          endstand: 1600,
+        );
+        await zaehlerRepo.speichereAbrechnung(
+          zaehlerId: strom,
+          von: neujahr,
+          bis: DateTime.utc(2027, 5, 1),
+          anfangsstand: 1600,
+          endstand: 2000,
+        );
+        final folge = (await db.select(db.zaehlerabrechnungen).get()).last.id;
+        final ablesung = await (db.select(db.zaehlerstaende)
+              ..where((s) => s.datum.equalsValue(silvester)))
+            .getSingleOrNull();
+        await zaehlerRepo.speichereStand(
+          zaehlerId: strom,
+          datum: silvester,
+          stand: 1600,
+          neuerStand: 5,
+          id: ablesung?.id,
+        );
+        await zaehlerRepo.loescheAbrechnung(folge);
+
+        final befund = (await repo.pruefe()).single;
+        expect(befund.art, Befundart.standNachTausch);
+        expect((befund.tausch!.befund.bisher, befund.tausch!.befund.richtig), (1600, 5));
+        expect((befund.tausch!.beginn, befund.tausch!.einheit), (neujahr, 'kWh'));
+
+        await aendertNur(
+          Prueftabelle.zaehler,
+          () => zaehlerRepo.stelleTauschRichtig(befund.tausch!.befund),
+          true,
+          {
+            strom: {'stand_bei_beginn': 5.0},
+          },
+        );
+        expect(await repo.pruefe(), isEmpty);
+        expect(await zaehlerRepo.stelleTauschRichtig(befund.tausch!.befund), isFalse);
+      });
+
+      test('ein abgeschlossener Zähler wird mitgeprüft und lässt sich beheben', () async {
+        final strom = await zaehler('Strom');
+        await (db.update(db.zaehler)..where((z) => z.id.equals(strom))).write(ZaehlerCompanion(
+          objektId: const Value(null),
+          abrechnungsbeginn: Value(neujahr),
+          standBeiBeginn: const Value(1600),
+          abgeschlossenAm: Value(DateTime.utc(2027, 3)),
+        ));
+        await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+              zaehlerId: strom,
+              datum: silvester,
+              stand: 1600,
+              neuerStand: const Value(5),
+            ));
+        final befunde = await repo.pruefe();
+        expect(befunde.map((b) => (b.art, nummern(b))), [
+          (Befundart.wohnungFehlt, '$strom'),
+          (Befundart.standNachTausch, '$strom'),
+        ]);
+
+        await aendertNur(
+          Prueftabelle.zaehler,
+          () => ZaehlerRepository(db).stelleTauschRichtig(befunde.last.tausch!.befund),
+          true,
+          {
+            strom: {'stand_bei_beginn': 5.0},
+          },
+        );
+        expect(await repo.wohnungZuordnen(Prueftabelle.zaehler, [strom], wohnung: 1), 1);
+        expect(await repo.pruefe(), isEmpty);
+      });
+
+      /// Öffnet eine Kopie der Datenbank aus dem Stand 22, nachdem [vorher] sie
+      /// in diesem Stand geändert hat, und prüft sie.
+      Future<List<Befund>> umgestellt(List<String> vorher) async {
+        final ordner = Directory.systemTemp.createTempSync('finanzplanung-datenpruefung');
+        final datei = File('test/fixtures/schema/finanzplanung-v22.sqlite')
+            .copySync('${ordner.path}${Platform.pathSeparator}finanzplanung.sqlite');
+        // `setup` läuft vor der Umstellung.
+        final auf = AppDatenbank(
+          NativeDatabase(datei, setup: (roh) => vorher.forEach(roh.execute)),
+        );
+        try {
+          return await DatenpruefungRepository(auf).pruefe();
+        } finally {
+          await auf.close();
+          ordner.deleteSync(recursive: true);
+        }
+      }
+
+      test('ein Tausch am Tag vor dem Beginn steht nach der Umstellung da', () async {
+        final befund = (await umgestellt([
+          'UPDATE zaehler SET abrechnungsbeginn = \'2027-01-01\', stand_bei_beginn = 1600 '
+              'WHERE id = 1',
+          'INSERT INTO zaehlerstaende (zaehler_id, datum, stand, notiz, neuer_stand) '
+              "VALUES (1, '2026-12-31', 1600, '', 5)",
+        ]))
+            .single;
+        expect((befund.art, befund.bezug), (Befundart.standNachTausch, 'Strom Haushalt'));
+        expect(befund.tausch!.befund.richtig, 5);
+      });
+
+      test('Kostenarten ohne Eckdaten sind nach der Umstellung kein Befund', () async {
+        expect(await umgestellt(['DELETE FROM nebenkosteneckdaten']), isEmpty);
+      });
     });
   });
 }

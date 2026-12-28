@@ -215,6 +215,7 @@ void main() {
       DateTime? ende,
     }) =>
         (
+          posten: null,
           bezeichnung: bezeichnung,
           intervall: intervall,
           zahlungenProJahr: intervalle[intervall],

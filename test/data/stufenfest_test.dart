@@ -9,6 +9,8 @@ import 'package:finanzplanung/data/seed/parameterlieferungen.dart';
 import 'package:finanzplanung/data/umstellungspruefung.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
+
 typedef _Zeilen = List<Map<String, Object?>>;
 
 typedef _Parameterzeile = (String schluessel, int jahr, double wert, String bez, String hinweis);
@@ -403,7 +405,7 @@ void main() {
 
     test('am Altstand 15, wie Version 1.1.0 ihn hinterlässt, ergänzt das erste Öffnen nur '
         'Einstellungen, die Parameterwerte der Lieferung, leere neue Spalten und neue '
-        'Tabellen, leer bis auf das Bestandskonto', () async {
+        'Tabellen, leer bis auf das Bestandskonto und die erste Wohnung', () async {
       File('test/fixtures/schema/finanzplanung-v15.sqlite').copySync(datei.path);
       late Map<String, _Zeilen> vorher;
 
@@ -428,20 +430,27 @@ void main() {
           'steuerpersonen': 0,
           'steuervorauszahlungen': 0,
           'bewilligungen': 0,
+          'objekte': 1,
         },
       );
       for (final tabelle
           in vorher.keys.where((t) => t != 'einstellungen' && t != 'parameterwerte')) {
-        // Spalten, die eine spätere Umstellung angehängt hat, stehen leer.
+        // Spalten, die eine spätere Umstellung angehängt hat, stehen leer – bis
+        // auf die Zuordnung zur ersten Wohnung und zur ersten Abrechnung.
+        final zuordnung = zugeordneteSpalten[tabelle];
         final alt = vorher[tabelle]!;
         expect(nachher[tabelle], hasLength(alt.length), reason: tabelle);
         for (final (i, zeile) in nachher[tabelle]!.indexed) {
           expect({for (final s in alt[i].keys) s: zeile[s]}, alt[i], reason: tabelle);
           expect(
-            [for (final s in zeile.keys) if (!alt[i].containsKey(s)) zeile[s]],
+            [
+              for (final s in zeile.keys)
+                if (!alt[i].containsKey(s) && s != zuordnung) zeile[s],
+            ],
             everyElement(isNull),
             reason: tabelle,
           );
+          if (zuordnung != null) expect(zeile[zuordnung], 1, reason: tabelle);
         }
       }
       // Die vorhandenen Parameterwerte stehen unverändert vorn, dahinter genau

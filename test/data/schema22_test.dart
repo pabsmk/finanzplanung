@@ -179,9 +179,11 @@ Future<void> _erwarteAufbau(AppDatenbank db) async {
   }
   for (final MapEntry(key: tabelle, value: neu) in _neueSpalten.entries) {
     final spalten = await _roh(db, 'PRAGMA table_info("$tabelle")');
-    final hinten = spalten.skip(spalten.length - neu.length).toList();
-    expect([for (final s in hinten) (s['name'], s['type'])], neu, reason: tabelle);
-    for (final s in hinten) {
+    // Dahinter dürfen Spalten späterer Stände kommen.
+    final ab = spalten.indexWhere((s) => s['name'] == neu.first.$1);
+    final eigene = spalten.sublist(ab, ab + neu.length);
+    expect([for (final s in eigene) (s['name'], s['type'])], neu, reason: tabelle);
+    for (final s in eigene) {
       expect((s['notnull'], s['dflt_value'], s['pk']), (0, null, 0),
           reason: '$tabelle.${s['name']}');
     }
@@ -224,11 +226,10 @@ void main() {
       ];
 
   group('eine neue Datenbank', () {
-    test('hat Stand 22, die fünf Tabellen leer und die Einstellung haushaltsform leer', () async {
+    test('hat die fünf Tabellen leer und die Einstellung haushaltsform leer', () async {
       final db = AppDatenbank(NativeDatabase.memory(), uhr: _uhr);
       addTearDown(db.close);
 
-      expect(AppDatenbank.schema, 22);
       expect((await _roh(db, 'PRAGMA user_version')).single.values.single, AppDatenbank.schema);
       expect(await _tabellen(db), containsAll(_aufbauNeu.keys));
       await _erwarteLeer(db);
@@ -278,7 +279,15 @@ void main() {
       expect(alt, isNotEmpty, reason: tabelle);
       final nachher = await _roh(db, 'SELECT * FROM $tabelle ORDER BY rowid');
       final leer = {for (final (spalte, _) in _neueSpalten[tabelle] ?? const []) spalte: null};
-      expect(nachher, [for (final z in alt) {...z, ...leer}], reason: tabelle);
+      // Spalten späterer Stände gehören nicht hierher.
+      final erwartet = [for (final z in alt) {...z, ...leer}];
+      expect(
+        [
+          for (final z in nachher) {for (final s in erwartet.first.keys) s: z[s]},
+        ],
+        erwartet,
+        reason: tabelle,
+      );
     }
 
     // Der Haken an der Steuererklärung bleibt, wo er ist; eine Zeile bei den

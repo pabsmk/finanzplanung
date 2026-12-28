@@ -2,14 +2,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format.dart';
+import '../../domain/jahresabschluss/abschlusswerte.dart';
 import '../../domain/jahresabschluss/jahresblatt.dart';
 import '../../domain/konten/kontostand.dart' show istGueltigerBetrag;
 import '../design/tokens.dart';
 import '../widgets/dialograhmen.dart';
+import '../zaehler/nebenkosten_anbieter.dart';
 import 'jahresabschluss_anbieter.dart';
 
 /// Dialog „Nebenkosten J: Ergebnis laut Abrechnung“. Trägt das endgültige
-/// Ergebnis ein; die Schätzung vom Abschluss bleibt zum Vergleich.
+/// Ergebnis ein; die Schätzung vom Abschluss bleibt zum Vergleich. Enden in dem
+/// Jahr erfasste Abrechnungen, schlägt er ihre Summe vor.
 class ErgebnisDialog extends ConsumerStatefulWidget {
   const ErgebnisDialog({super.key, required this.blatt});
 
@@ -56,6 +59,57 @@ class _ErgebnisDialogState extends ConsumerState<ErgebnisDialog> {
     if (mounted) schliesseDialog(context);
   }
 
+  /// Der Vorschlag über dem Feld; leer, solange das Jahr kein Ergebnis hat.
+  List<Widget> _vorschlag(TextTheme text) {
+    final jahr = widget.blatt.jahr;
+    final summe = ref.watch(nebenkostensummeProvider(jahr));
+    if (summe.hasError) {
+      return [
+        Padding(
+          padding: const EdgeInsets.only(bottom: Mass.abstand20),
+          child: Text(
+            'Die Summe der Abrechnungen lässt sich gerade nicht berechnen.',
+            style: text.bodyMedium?.copyWith(color: AppFarben.textSekundaer),
+          ),
+        ),
+      ];
+    }
+    final betrag = summe.value?.betrag;
+    final satz = summe.value == null ? null : ergebnisvorschlag(summe.requireValue);
+    if (betrag == null || satz == null) return const [];
+    final vorbelegung = nebenkostenVorbelegung(
+      jahr: jahr,
+      alle: ref.watch(nebenkostenuebersichtProvider).value?.staende ?? const [],
+    );
+    final eingegeben = zahlAusText(_betrag.text);
+    return [
+      Text(satz, style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer)),
+      if (vorbelegung.stand == Ergebnisstand.vorlaeufig)
+        Padding(
+          padding: const EdgeInsets.only(top: Mass.abstand4),
+          child: Text(
+            vorbelegung.hilfe,
+            style: text.bodySmall?.copyWith(color: AppFarben.textSekundaer),
+          ),
+        ),
+      const SizedBox(height: Mass.abstand4),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton(
+          onPressed: eingegeben != null && zahlText(eingegeben) == zahlText(betrag)
+              ? null
+              : () {
+                  _keines = false;
+                  // Zeichnet über den Zuhörer am Feld neu.
+                  _betrag.text = zahlText(betrag);
+                },
+          child: const Text('Übernehmen'),
+        ),
+      ),
+      const SizedBox(height: Mass.abstand20),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -82,6 +136,7 @@ class _ErgebnisDialogState extends ConsumerState<ErgebnisDialog> {
           'Trag das Ergebnis laut Abrechnung ein.',
           if (schaetzung != null) 'Die Schätzung bleibt zum Vergleich stehen.',
         ].join(' ')),
+        ..._vorschlag(text),
         TextFormField(
           controller: _betrag,
           autofocus: true,

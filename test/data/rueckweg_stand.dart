@@ -26,29 +26,110 @@ DateTime rueckwegUhr() => DateTime(2027, 3, 15, 10);
 const Terminschluessel wohngeldhaken =
     (art: Terminart.weiterantrag, kennung: '1', anlass: '2027-12-31');
 
-/// Legt eine Kopie der Vorlage mit Stand 22 in den [ordner].
-File vorlageIn(Directory ordner) => File('test/fixtures/schema/finanzplanung-v22.sqlite')
-    .copySync('${ordner.path}${Platform.pathSeparator}finanzplanung.sqlite');
+/// Legt eine Kopie der Vorlage mit dem [stand] in den [ordner].
+File vorlageIn(Directory ordner, {int stand = 23}) =>
+    File('test/fixtures/schema/finanzplanung-v$stand.sqlite')
+        .copySync('${ordner.path}${Platform.pathSeparator}finanzplanung.sqlite');
 
 /// Öffnet die Datei, ohne beim Öffnen etwas zu ergänzen: Was danach darin
 /// steht, haben allein die Anweisungen des Tests geschrieben.
 class _OhneErgaenzen implements QueryExecutorUser {
+  _OhneErgaenzen(this.schemaVersion);
+
   @override
-  int get schemaVersion => 22;
+  final int schemaVersion;
 
   @override
   Future<void> beforeOpen(QueryExecutor executor, OpeningDetails details) async {}
 }
 
-/// Führt [arbeit] an der [datei] aus, wie sie ist, und schließt sie danach.
-Future<T> rohzugriff<T>(File datei, Future<T> Function(QueryExecutor db) arbeit) async {
+/// Führt [arbeit] an der [datei] im [stand] aus, wie sie ist, und schließt sie
+/// danach.
+Future<T> rohzugriff<T>(
+  File datei,
+  Future<T> Function(QueryExecutor db) arbeit, {
+  int stand = 23,
+}) async {
+  expect(AppDatenbank.standImKopf(datei.path), stand);
   final db = NativeDatabase(datei);
   try {
-    await db.ensureOpen(_OhneErgaenzen());
+    await db.ensureOpen(_OhneErgaenzen(stand));
     return await arbeit(db);
   } finally {
     await db.close();
   }
+}
+
+/// Jede Zeile jeder Tabelle, mit ihrem Platz in der Tabelle.
+Future<Map<String, List<Map<String, Object?>>>> dateiinhalt(File datei, {int stand = 23}) =>
+    rohzugriff(datei, stand: stand, (db) async {
+      return {
+        for (final t in await _tabellennamen(db))
+          t: [
+            for (final z in await db.runSelect(
+              'SELECT rowid AS platz, * FROM "$t" ORDER BY rowid',
+              const [],
+            ))
+              Map.of(z),
+          ],
+      };
+    });
+
+Future<List<String>> _tabellennamen(QueryExecutor db) async => [
+      for (final t in await db.runSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+        'ORDER BY name',
+        const [],
+      ))
+        t['name']! as String,
+    ];
+
+/// Die Spalten, die mit Stand 23 dazukamen, je Tabelle; bei einer neuen Tabelle
+/// alle. Sie ergeben sich aus den beiden Vorlagen, damit keine vergessen wird.
+Future<Map<String, List<String>>> spaltenSeitStand22() async {
+  final ordner = Directory.systemTemp.createTempSync('finanzplanung-spalten');
+  try {
+    Future<Map<String, List<String>>> spalten(int stand) => rohzugriff(
+          vorlageIn(Directory('${ordner.path}/$stand')..createSync(), stand: stand),
+          stand: stand,
+          (db) async => {
+            for (final t in await _tabellennamen(db))
+              t: [
+                for (final s in await db.runSelect('PRAGMA table_info("$t")', const []))
+                  s['name']! as String,
+              ],
+          },
+        );
+    final vorher = await spalten(22);
+    final neu = {
+      for (final MapEntry(key: tabelle, value: namen) in (await spalten(23)).entries)
+        tabelle: [
+          for (final s in namen)
+            if (!(vorher[tabelle]?.contains(s) ?? false)) s,
+        ],
+    }..removeWhere((_, namen) => namen.isEmpty);
+    expect(neu['objekte'], hasLength(16));
+    expect(neu.values.fold(0, (summe, namen) => summe + namen.length), 16 + 102);
+    return neu;
+  } finally {
+    ordner.deleteSync(recursive: true);
+  }
+}
+
+/// Prüft, dass jede der [spalten] in den Zeilen [inhalt] ihrer Tabelle
+/// wenigstens einen Wert hat – sonst prüfte ein Vergleich für sie nichts.
+void pruefeGefuellt(
+  Map<String, List<Map<String, Object?>>> inhalt,
+  Map<String, List<String>> spalten,
+) {
+  expect(
+    [
+      for (final MapEntry(key: tabelle, value: namen) in spalten.entries)
+        for (final s in namen)
+          if (inhalt[tabelle]!.every((z) => z[s] == null || z[s] == '')) '$tabelle.$s',
+    ],
+    isEmpty,
+  );
 }
 
 /// Nummern der Zeilen, die ein Test anlegt oder auf die etwas verweist.
@@ -90,7 +171,7 @@ Future<T> neueVersion<T>(File datei, Future<T> Function(AppDatenbank db) arbeit)
     // denselben Stand.
     expect(db.umstellung, isNull);
     expect(await db.umstellungsbericht(), isNull);
-    expect((await db.customSelect('PRAGMA user_version').getSingle()).data.values.single, 22);
+    expect((await db.customSelect('PRAGMA user_version').getSingle()).data.values.single, 23);
     expect([for (final f in datei.parent.listSync()) f.uri.pathSegments.last],
         ['finanzplanung.sqlite']);
     return await arbeit(db);
@@ -385,11 +466,13 @@ Future<void> ohneNeueEingaben(File datei) => rohzugriff(datei, (db) async {
         ),
         1,
       );
-      expect(
-        await db.runSelect(
-          "SELECT wert FROM einstellungen WHERE schluessel = 'wohngeld_geprueft_ab'",
-          const [],
-        ),
-        isEmpty,
-      );
+      // Die Vorlage kennt die Einstellung schon.
+      expect(await loescheWohngeldpruefung(db), 1);
     });
+
+/// Entfernt die Einstellung zum geprüften Wohngeld, als hätte die Datei sie nie
+/// gekannt; ergibt die Zahl der gelöschten Zeilen.
+Future<int> loescheWohngeldpruefung(QueryExecutor db) => db.runDelete(
+      "DELETE FROM einstellungen WHERE schluessel = 'wohngeld_geprueft_ab'",
+      const [],
+    );

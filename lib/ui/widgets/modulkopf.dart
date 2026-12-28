@@ -92,6 +92,9 @@ class Leerzustand extends StatelessWidget {
     required this.aktion,
     required this.onAktion,
     this.aktionIcon = Icons.add,
+    this.zweiteAktion,
+    this.onZweiteAktion,
+    this.sperrgrund,
   });
 
   final IconData icon;
@@ -105,8 +108,29 @@ class Leerzustand extends StatelessWidget {
   /// Icon des Buttons – das Plus fürs Anlegen, sonst passend zur Aktion.
   final IconData aktionIcon;
 
+  /// Beschriftung eines zweiten Buttons neben dem ersten; er erscheint nur
+  /// zusammen mit [onZweiteAktion].
+  final String? zweiteAktion;
+  final VoidCallback? onZweiteAktion;
+
+  /// Warum gerade nichts geht: Dann sind beide Buttons ausgegraut, und der Grund
+  /// steht als Tooltip daran. Der zweite erscheint auch ohne [onZweiteAktion].
+  final String? sperrgrund;
+
+  Widget _mitGrund(Widget knopf) => switch (sperrgrund) {
+        null => knopf,
+        final grund => Tooltip(message: grund, child: knopf),
+      };
+
   @override
   Widget build(BuildContext context) {
+    final gesperrt = sperrgrund != null;
+    final knopf = _mitGrund(FilledButton.icon(
+      onPressed: gesperrt ? null : onAktion,
+      icon: Icon(aktionIcon, size: 20),
+      label: Text(aktion),
+    ));
+    final zweite = zweiteAktion;
     final text = Theme.of(context).textTheme;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
@@ -137,11 +161,21 @@ class Leerzustand extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: Mass.abstand12),
-              FilledButton.icon(
-                onPressed: onAktion,
-                icon: Icon(aktionIcon, size: 20),
-                label: Text(aktion),
-              ),
+              if (zweite != null && (onZweiteAktion != null || gesperrt))
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: Mass.abstand8,
+                  runSpacing: Mass.abstand8,
+                  children: [
+                    knopf,
+                    _mitGrund(OutlinedButton(
+                      onPressed: gesperrt ? null : onZweiteAktion,
+                      child: Text(zweite),
+                    )),
+                  ],
+                )
+              else
+                knopf,
             ],
           ),
         ),

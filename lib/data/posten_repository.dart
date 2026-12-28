@@ -291,8 +291,9 @@ class PostenRepository {
   }
 
   /// Löscht den Posten samt seinen Betragsänderungen – in einem Zug. Was auf
-  /// ihn verweist, bleibt und verliert nur den Verweis: Vorauszahlungen stehen
-  /// danach ohne Ausgabe da, bewilligte Leistungen ohne Einnahme.
+  /// ihn verweist, bleibt und verliert nur den Verweis: Vorauszahlungen und
+  /// Wohnungen stehen danach ohne Ausgabe da, bewilligte Leistungen und Renten
+  /// ohne Einnahme, Zähler ohne die eine oder die andere.
   Future<void> loeschen(Posten p) async {
     final id = p.id;
     if (id == null) return;
@@ -318,14 +319,16 @@ class PostenRepository {
   /// letzten und die Notizen aller Glieder. Jedes weitere Glied wird zu einer
   /// Betragsänderung ab seinem Beginn – auch bei gleichem Betrag, damit die
   /// Rechnung genau dieselbe bleibt –, seine eigenen Betragsänderungen hängen
-  /// am ersten. Dorthin zeigen danach auch die Vorauszahlungen oder bewilligten
-  /// Leistungen, die auf ein weiteres Glied verwiesen. Sind die Einträge keine
+  /// am ersten. Dorthin zeigt danach auch alles, was auf ein weiteres Glied
+  /// verwies: Vorauszahlungen, Wohnungen und Zähler bei Ausgaben, bewilligte
+  /// Leistungen, Renten und Zähler bei Einnahmen. Sind die Einträge keine
   /// zusammenführbare Kette mehr, wirft es [PostenketteGeaendert] und ändert
   /// nichts.
   ///
   /// Eine Kette bilden nur Ausgaben mit demselben Zielkonto (oder alle ohne):
   /// Das Zielkonto gilt für den ganzen Verlauf, also bleibt es nach dem
-  /// Zusammenführen eindeutig dasjenige aller Glieder.
+  /// Zusammenführen eindeutig dasjenige aller Glieder. Die Wohnung dagegen
+  /// trennt keine Kette: Es gilt die des ersten Glieds, das eine nennt.
   Future<int> zusammenfuehren(Postenart art, List<int> ids) => _db.transaction(() async {
         final (posten, staende) = await _postenMitStaenden(art);
         final jeZielkonto = <int?, List<Posten>>{};
@@ -371,7 +374,11 @@ class PostenRepository {
             }
           case Postenart.ausgabe:
             await (_db.update(_db.ausgaben)..where((a) => a.id.equals(erstesId)))
-                .write(AusgabenCompanion(ende: ende, notiz: notiz));
+                .write(AusgabenCompanion(
+              ende: ende,
+              notiz: notiz,
+              objektId: Value(await _wohnungDerKette(ids)),
+            ));
             for (final g in glieder.skip(1)) {
               await (_db.update(_db.ausgabenstaende)..where((s) => s.ausgabeId.equals(g.id!)))
                   .write(AusgabenstaendeCompanion(ausgabeId: Value(erstesId)));
@@ -388,20 +395,42 @@ class PostenRepository {
         return geloescht;
       });
 
-  // Die beiden Hilfen öffnen keinen eigenen Zug; sie laufen in dem der
+  // Die drei Hilfen öffnen keinen eigenen Zug; sie laufen in dem der
   // öffentlichen Methode, die sie ruft.
 
-  /// Setzt den Verweis aller Vorauszahlungen auf die Ausgabe [von] auf [nach].
+  /// Die Wohnung der ersten Ausgabe aus [ids], die eine nennt, in der
+  /// Reihenfolge von [ids]; `null`, wenn keine eine nennt.
+  Future<int?> _wohnungDerKette(List<int> ids) async {
+    final zeilen = await (_db.select(_db.ausgaben)..where((a) => a.id.isIn(ids))).get();
+    final wohnungen = {for (final z in zeilen) z.id: z.objektId};
+    return ids.map((id) => wohnungen[id]).nonNulls.firstOrNull;
+  }
+
+  /// Setzt jeden Verweis auf die Ausgabe [von] auf [nach]: Vorauszahlungen,
+  /// Zähler und Wohnungen.
   Future<void> _ausgabenverweise({required int von, required int? nach}) async {
     await (_db.update(_db.steuervorauszahlungen)..where((r) => r.ausgabeId.equals(von)))
         .write(SteuervorauszahlungenCompanion(ausgabeId: Value(nach)));
+    await (_db.update(_db.zaehler)..where((z) => z.ausgabeId.equals(von)))
+        .write(ZaehlerCompanion(ausgabeId: Value(nach)));
+    await (_db.update(_db.objekte)..where((o) => o.zahlungAusgabeId.equals(von)))
+        .write(ObjekteCompanion(zahlungAusgabeId: Value(nach)));
   }
 
-  /// Setzt den Verweis aller bewilligten Leistungen auf die Einnahme [von] auf
-  /// [nach].
+  /// Setzt jeden Verweis auf die Einnahme [von] auf [nach]: bewilligte
+  /// Leistungen, Zähler und Renten. Die drei Renten einer Person jede für
+  /// sich, denn sie dürfen verschiedene Einnahmen nennen.
   Future<void> _einnahmeverweise({required int von, required int? nach}) async {
     await (_db.update(_db.bewilligungen)..where((b) => b.einnahmeId.equals(von)))
         .write(BewilligungenCompanion(einnahmeId: Value(nach)));
+    await (_db.update(_db.zaehler)..where((z) => z.einnahmeId.equals(von)))
+        .write(ZaehlerCompanion(einnahmeId: Value(nach)));
+    await (_db.update(_db.rentenangaben)..where((r) => r.gesetzlicheEinnahmeId.equals(von)))
+        .write(RentenangabenCompanion(gesetzlicheEinnahmeId: Value(nach)));
+    await (_db.update(_db.rentenangaben)..where((r) => r.betriebsEinnahmeId.equals(von)))
+        .write(RentenangabenCompanion(betriebsEinnahmeId: Value(nach)));
+    await (_db.update(_db.rentenangaben)..where((r) => r.privateEinnahmeId.equals(von)))
+        .write(RentenangabenCompanion(privateEinnahmeId: Value(nach)));
   }
 
   /// Alle Posten der [art] nach id samt ihren Betragsänderungen – direkt aus

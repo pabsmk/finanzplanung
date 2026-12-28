@@ -5,6 +5,14 @@ import '../domain/steuer/erklaerung.dart' show erklaerungAusKennung;
 import '../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../domain/termine/termine.dart';
 import 'db/datenbank.dart';
+import 'nebenkosten_repository.dart'
+    show
+        Einsicht,
+        eckdatenSichernIn,
+        mitEinsicht,
+        notizOderLeer,
+        schluesselDerPruefung,
+        vorhandeneEckdatenIn;
 
 /// Lesen und Ändern des Verlaufs der erledigten Termine.
 ///
@@ -12,7 +20,8 @@ import 'db/datenbank.dart';
 /// gelöscht werden; einen Fremdschlüssel gibt es nicht, weil die Kennung auf
 /// verschiedene Tabellen zeigt. Der Haken an einer Kündigungsfrist und die
 /// Prüfung „Frist geprüft“ am Vertrag gehören zusammen: Jede Methode, die
-/// beide berührt, ändert sie in einem Zug.
+/// beide berührt, ändert sie in einem Zug. Ebenso der Haken an der Prüfung einer
+/// Abrechnung der Nebenkosten und ihr Prüfstand.
 class ErledigteTermineRepository {
   ErledigteTermineRepository(this._db);
 
@@ -53,7 +62,8 @@ class ErledigteTermineRepository {
   /// stehen, obwohl der Verlauf den Haken zeigt.
   ///
   /// Einen einmaligen Posten hakt man am Posten ab, die Steuererklärung an der
-  /// Erklärung und eine Vorauszahlung an der Rate; dafür wirft dies
+  /// Erklärung, eine Vorauszahlung an der Rate und die Prüfung einer Abrechnung
+  /// der Nebenkosten mit [pruefungAbschliessen]; dafür wirft dies
   /// [ArgumentError], ohne etwas zu schreiben.
   Future<int> abhaken({
     required Terminschluessel schluessel,
@@ -68,6 +78,11 @@ class ErledigteTermineRepository {
     }
     if (schluessel.art == Terminart.steuererklaerung) throw _anDerErklaerung();
     if (schluessel.art == Terminart.steuervorauszahlung) throw _anDerRate();
+    if (schluessel.art
+        case Terminart.einwendungsfrist || Terminart.beschlussPruefen) {
+      throw ArgumentError.value(schluessel.art.name, 'schluessel',
+          'Die Prüfung schließt man an der Abrechnung ab');
+    }
     _pruefeAnlass(schluessel.anlass);
     return _db.transaction(() => _abhaken(
           schluessel,
@@ -80,7 +95,8 @@ class ErledigteTermineRepository {
 
   /// Ändert Datum und Notiz des Eintrags [id]. Wirft [StateError], wenn es
   /// ihn nicht mehr gibt, und [ArgumentError], wenn der Haken zu einer
-  /// Steuererklärung gehört ([gehoertZurErklaerung]).
+  /// Steuererklärung gehört ([gehoertZurErklaerung]). Ist damit die Prüfung einer
+  /// Abrechnung abgeschlossen, bekommt sie Datum und Notiz ebenfalls.
   Future<void> aendern(int id, {required DateTime erledigtAm, required String notiz}) =>
       _db.transaction(() async {
         final zeile = await _zeile(id);
@@ -91,12 +107,17 @@ class ErledigteTermineRepository {
           erledigtAm: Value(nurDatum(erledigtAm)),
           notiz: Value(notiz.trim()),
         ));
+        final abrechnung = await _abrechnungZu(zeile);
+        if (abrechnung?.erledigtAm != null) {
+          await _schreibePruefstand(abrechnung!.id, am: erledigtAm, notiz: notiz);
+        }
       });
 
   /// Nimmt den Haken [id] zurück – auch wenn es seine Quelle nicht mehr gibt –
   /// und gibt die gelöschte Zeile zurück; `null`, wenn es sie nicht gab. Bei
   /// einer Kündigungsfrist nimmt das im selben Zug „Frist geprüft“ am Vertrag
-  /// zurück, sofern die Prüfung genau diesem Ende gilt.
+  /// zurück, sofern die Prüfung genau diesem Ende gilt; bei einer Abrechnung ist
+  /// ihre Prüfung wieder offen.
   ///
   /// Gehört der Haken zu einer Steuererklärung ([gehoertZurErklaerung]), wirft
   /// dies [ArgumentError], ohne etwas zu schreiben.
@@ -167,6 +188,45 @@ class ErledigteTermineRepository {
             .go();
       });
 
+  /// Schließt die Prüfung der Abrechnung [eckdatenId] ab, mit [einsicht] samt
+  /// beiden Tagen der Belegeinsicht. Hat sie einen Prüftermin, steht er unter
+  /// [bezeichnung] abgehakt im Verlauf, auch wenn die Frist längst vorbei ist;
+  /// ohne ihn bleibt [bezeichnung] unbenutzt. Wirft `AbrechnungFehlt`, wenn es die
+  /// Abrechnung nicht gibt.
+  Future<void> pruefungAbschliessen({
+    required int eckdatenId,
+    required DateTime am,
+    required String bezeichnung,
+    String notiz = '',
+    Einsicht? einsicht,
+  }) =>
+      _db.transaction(() async {
+        final e = await eckdatenSichernIn(_db, eckdatenId);
+        await _schreibePruefstand(eckdatenId, am: am, notiz: notiz, einsicht: einsicht);
+        final schluessel = schluesselDerPruefung(e);
+        if (schluessel == null) return;
+        await _abhaken(
+          schluessel,
+          erledigtAm: am,
+          notiz: notiz,
+          bezeichnung: bezeichnung,
+          bereich: Terminquelle.nebenkosten.bereich,
+        );
+      });
+
+  /// Öffnet die Prüfung der Abrechnung [eckdatenId] wieder und nimmt den Haken an
+  /// ihrem Prüftermin zurück. Hat die erste Abrechnung bisher nur Kostenarten,
+  /// geschieht nichts.
+  Future<void> pruefungOeffnen(int eckdatenId) => _db.transaction(() async {
+        final e = await vorhandeneEckdatenIn(_db, eckdatenId);
+        if (e == null) return;
+        await _schreibePruefstand(eckdatenId, am: null, notiz: '');
+        final schluessel = schluesselDerPruefung(e);
+        if (schluessel == null) return;
+        await (_db.delete(_db.erledigteTermine)..where((t) => _zumSchluessel(t, schluessel)))
+            .go();
+      });
+
   // Die privaten Hilfen öffnen keinen eigenen Zug; sie laufen im Zug der
   // öffentlichen Methode, die sie ruft.
 
@@ -197,7 +257,56 @@ class ErledigteTermineRepository {
     return bisher.id;
   }
 
+  Future<void> _schreibePruefstand(
+    int eckdatenId, {
+    required DateTime? am,
+    required String notiz,
+    Einsicht? einsicht,
+  }) =>
+      (_db.update(_db.nebenkosteneckdaten)..where((e) => e.id.equals(eckdatenId))).write(
+        mitEinsicht(
+          NebenkosteneckdatenCompanion(
+            erledigtAm: Value(am == null ? null : nurDatum(am)),
+            erledigtNotiz: notizOderLeer(notiz),
+          ),
+          einsicht,
+        ),
+      );
+
+  /// Die Abrechnung, zu deren heutigem Prüftermin der Haken [zeile] gehört. Lässt
+  /// sie sich nicht lesen, hat aber einen Prüfstand, wirft dies den Lesefehler:
+  /// Sonst wäre der Haken geändert und die Prüfung bliebe, wie sie war.
+  Future<NebenkosteneckdatenZeile?> _abrechnungZu(ErledigterTerminZeile zeile) async {
+    final schluessel = schluesselAus(
+      art: zeile.art,
+      kennung: zeile.kennung,
+      anlass: zeile.anlass,
+    );
+    if (schluessel == null) return null;
+    final id = switch ((schluessel.art, int.tryParse(schluessel.kennung))) {
+      (Terminart.einwendungsfrist, _) when schluessel.kennung.isEmpty => 1,
+      (Terminart.einwendungsfrist || Terminart.beschlussPruefen, final nummer?) => nummer,
+      _ => null,
+    };
+    if (id == null) return null;
+    final eckdaten = _db.nebenkosteneckdaten;
+    try {
+      final e = await (_db.select(eckdaten)..where((e) => e.id.equals(id))).getSingleOrNull();
+      // Der Vergleich der Schlüssel verwirft auch „01“ und „1“ an der ersten.
+      return e != null && schluesselDerPruefung(e) == schluessel ? e : null;
+    } catch (_) {
+      final roh = await _db.customSelect(
+        'SELECT erledigt_am FROM nebenkosteneckdaten WHERE id = ?',
+        variables: [Variable.withInt(id)],
+      ).getSingle();
+      if (roh.data['erledigt_am'] == null) return null;
+      rethrow;
+    }
+  }
+
   Future<void> _zuruecknehmen(ErledigterTerminZeile zeile) async {
+    final abrechnung = await _abrechnungZu(zeile);
+    if (abrechnung != null) await _schreibePruefstand(abrechnung.id, am: null, notiz: '');
     await (_db.delete(_db.erledigteTermine)..where((e) => e.id.equals(zeile.id))).go();
     // Die Kennung zählt nur in der Schreibweise, die auch der Schlüssel des
     // Vertrags trägt; „01“ oder „+1“ gehören nicht zu Vertrag 1.
@@ -214,9 +323,6 @@ class ErledigteTermineRepository {
           ..where((v) => v.id.equals(vertragId) & v.fristGeprueftBis.equalsValue(ende)))
         .write(const VertraegeCompanion(fristGeprueftBis: Value(null)));
   }
-
-  static Expression<bool> _zumSchluessel($ErledigteTermineTable e, Terminschluessel s) =>
-      e.art.equals(s.art.name) & e.kennung.equals(s.kennung) & e.anlass.equals(s.anlass);
 
   /// Ob eine Steuererklärung abgegeben ist, sagt allein ihr eigener Stand; ein
   /// Haken daneben widerspräche ihm. Die früheren Haken ändert nur noch das
@@ -235,4 +341,77 @@ class ErledigteTermineRepository {
       throw ArgumentError.value(anlass, 'anlass', 'kein Tag JJJJ-MM-TT');
     }
   }
+}
+
+Expression<bool> _zumSchluessel($ErledigteTermineTable e, Terminschluessel s) =>
+    e.art.equals(s.art.name) & e.kennung.equals(s.kennung) & e.anlass.equals(s.anlass);
+
+ErledigteTermineCompanion _mitSchluessel(Terminschluessel s) => ErledigteTermineCompanion(
+      art: Value(s.art.name),
+      kennung: Value(s.kennung),
+      anlass: Value(s.anlass),
+    );
+
+/// Gibt dem Haken [alt] den Schlüssel [neu]; ohne [neu] verschwindet er. Steht
+/// dort schon einer, weicht dieser, und der eigene behält seine Nummer. Ohne
+/// eigene Transaktion.
+Future<void> hakenUmhaengenIn(
+  AppDatenbank db,
+  Terminschluessel alt,
+  Terminschluessel? neu,
+) async {
+  final haken = db.erledigteTermine;
+  final eigener = await (db.select(haken)..where((e) => _zumSchluessel(e, alt)))
+      .getSingleOrNull();
+  if (eigener == null || alt == neu) return;
+  await (db.delete(haken)..where((e) => _zumSchluessel(e, neu ?? alt))).go();
+  if (neu == null) return;
+  await (db.update(haken)..where((e) => e.id.equals(eigener.id))).write(_mitSchluessel(neu));
+}
+
+/// Die Haken an einer Einwendungsfrist ohne Kennung, die zu keiner heutigen
+/// Abrechnung gehören. Den Schlüssel ohne Kennung trägt sonst nur die erste.
+Future<List<ErledigterTerminZeile>> freieHakenOhneKennung(AppDatenbank db) async {
+  final haken = await (db.select(db.erledigteTermine)
+        ..where((e) => e.art.equals(Terminart.einwendungsfrist.name) & e.kennung.equals('')))
+      .get();
+  if (haken.isEmpty) return const [];
+  final NebenkosteneckdatenZeile? erste;
+  try {
+    erste = await (db.select(db.nebenkosteneckdaten)..where((e) => e.id.equals(1)))
+        .getSingleOrNull();
+  } catch (_) {
+    // Jeder kann zu ihr gehören, solange ihr Prüftermin nicht bekannt ist.
+    return const [];
+  }
+  final vergeben = erste == null ? null : schluesselDerPruefung(erste);
+  return [
+    for (final h in haken)
+      if (vergeben == null || !_istHaken(h, vergeben)) h,
+  ];
+}
+
+bool _istHaken(ErledigterTerminZeile h, Terminschluessel s) =>
+    h.art == s.art.name && h.kennung == s.kennung && h.anlass == s.anlass;
+
+/// Gibt einem früheren Haken ohne Kennung am selben Tag den Schlüssel [neu] der
+/// Abrechnung [eckdatenId] und sagt, ob es einen gab. Er behält Nummer, Datum und
+/// Notiz. Hat die Abrechnung schon einen eigenen, auch an einem anderen Tag, bleibt
+/// es bei dem. Ohne eigene Transaktion.
+Future<bool> altenHakenUebernehmenIn(
+  AppDatenbank db, {
+  required int eckdatenId,
+  required Terminschluessel neu,
+}) async {
+  if (eckdatenId == 1 || neu.art != Terminart.einwendungsfrist) return false;
+  final eigene = await (db.select(db.erledigteTermine)
+        ..where((e) => e.art.equals(neu.art.name) & e.kennung.equals(neu.kennung)))
+      .get();
+  if (eigene.isNotEmpty) return false;
+  final alter =
+      (await freieHakenOhneKennung(db)).where((h) => h.anlass == neu.anlass).firstOrNull;
+  if (alter == null) return false;
+  await (db.update(db.erledigteTermine)..where((e) => e.id.equals(alter.id)))
+      .write(_mitSchluessel(neu));
+  return true;
 }

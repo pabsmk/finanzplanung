@@ -121,9 +121,9 @@ enum Modul {
     'Zähler & Nebenkosten',
     Icons.speed_outlined,
     Modulgruppe.vermoegenWohnen,
-    zweck: 'Zählerstände, Prognose der Jahresabrechnung, Nebenkostenprüfung',
-    eingaben: 'Zähler, Zählerstände, Nebenkosten',
-    ergebnisse: 'Verbrauch, Prognose Guthaben oder Nachzahlung, Umlage, § 35a',
+    zweck: 'Wohnungen, Zählerstände, Prognose der Jahresabrechnung, Nebenkosten und Hausgeld',
+    eingaben: 'Wohnungen, Zähler, Zählerstände, Abrechnungen',
+    ergebnisse: 'Verbrauch, Prognose Guthaben oder Nachzahlung, Ergebnis je Abrechnung, § 35a',
     excelBlaetter: 'Zähler & Tarife, Zählerstände, Verbrauchsanalyse, Nebenkosten',
   ),
   steuer(

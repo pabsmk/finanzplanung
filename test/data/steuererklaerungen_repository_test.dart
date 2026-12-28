@@ -13,6 +13,7 @@ import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/domain/steuer/steuerposten.dart' show vomBescheidAngelegt;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
 import 'steuererwartung_daten.dart';
 
 const _gemeinsam = Belegperson.gemeinsam;
@@ -50,7 +51,7 @@ Jahresrahmen _rahmen({
         personenDerForm: form.erklaerungspersonen,
       ),
       ohneZeile: _angaben(form, kinder: kinder),
-      paragraf35a: _paragraf35a,
+      paragraf35a: const [(abrechnungId: 1, betraege: _paragraf35a)],
       am: _heute,
     );
 
@@ -199,9 +200,10 @@ void main() {
         archiv: archiv,
       );
 
-  Future<void> zugang35a() => db.into(db.nebenkosteneckdaten).insert(
+  Future<void> zugang35a() async => db.into(db.nebenkosteneckdaten).insert(
         NebenkosteneckdatenCompanion(
           id: const Value(1),
+          objektId: Value(await ersteWohnung(db)),
           erhaltenAm: Value(DateTime.utc(2026, 9, 3)),
         ),
       );
@@ -759,6 +761,140 @@ void main() {
       await alterHaken(jahr: 2025);
       await repo.alterHakenAendern(_rahmen(jahr: 2025), am: _abgabetag);
       expect((await zeile(_gemeinsam, 2025))!.abgegebenAm, _abgabetag);
+      expect(await db.select(db.steuerbelege).get(), isEmpty);
+    });
+  });
+
+  group('Mehrere Nebenkostenabrechnungen:', () {
+    Jahresrahmen mitDrei(Jahresrahmen r) => Jahresrahmen(
+          jahr: r.jahr,
+          erwartung: r.erwartung,
+          ohneZeile: r.ohneZeile,
+          paragraf35a: const [
+            (abrechnungId: 1, betraege: _paragraf35a),
+            (abrechnungId: 2, betraege: [(art: Paragraf35a.handwerker, betrag: 64.04)]),
+            (abrechnungId: 3, betraege: [(art: Paragraf35a.handwerker, betrag: 12)]),
+          ],
+          am: r.am,
+        );
+    final zusammen = mitDrei(_rahmen());
+    final einzeln = mitDrei(_einzeln);
+
+    /// Drei Abrechnungen: Zugang und Beschluss 2026, Zugang 2027.
+    Future<void> dreiAbrechnungen() async {
+      final wohnung = await ersteWohnung(db);
+      for (final (nr, art, zugang, beschluss) in [
+        (1, 'beides', DateTime.utc(2026, 9, 3), null),
+        (2, 'hausgeld', null, DateTime.utc(2026, 5, 20)),
+        (3, 'heizkosten', DateTime.utc(2027, 1, 8), null),
+      ]) {
+        await db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion(
+              id: Value(nr),
+              objektId: Value(wohnung),
+              abrechnungNr: Value(nr),
+              wohnform: Value(nr == 2 ? 'Eigentumswohnung' : 'Miete'),
+              art: Value(art),
+              erhaltenAm: Value(zugang),
+              beschlussAm: Value(beschluss),
+            ));
+      }
+    }
+
+    Future<Object?> gibGemeinsamAb() => gibAb(rahmen: zusammen);
+
+    final vorgaenge = <String, (bool, Future<Object?> Function())>{
+      'Abgabe eintragen': (false, gibGemeinsamAb),
+      'Abgabe ändern': (
+        true,
+        () => repo.abgabeAendern(
+              zusammen,
+              person: _gemeinsam,
+              am: _abgabetag,
+              beratung: false,
+            ),
+      ),
+      'Abgabe einer Person zurücknehmen': (
+        true,
+        () => repo.abgabeZuruecknehmen(einzeln, person: _p1),
+      ),
+      'früheren Haken ändern': (
+        true,
+        () => repo.alterHakenAendern(zusammen, am: _abgabetag),
+      ),
+      'keine Erklärung für eine Person': (
+        true,
+        () => repo.keineErklaerungSetzen(einzeln, person: _p1, am: _heute),
+      ),
+      'Bescheid eintragen': (false, () => trageEin(1, rahmen: zusammen)),
+    };
+
+    for (final MapEntry(key: name, value: (mitHaken, vorgang)) in vorgaenge.entries) {
+      test('$name hält beide des Jahres fest, die dritte bleibt offen', () async {
+        await dreiAbrechnungen();
+        if (mitHaken) await alterHaken();
+        await vorgang();
+        final belege = await db.select(db.steuerbelege).get();
+        expect(
+          [for (final b in belege) (b.nebenkostenNr, b.betrag, b.steuerjahr)],
+          [(1, 96.5, 2026), (2, 64.04, 2026)],
+        );
+        final eckdaten = await db.select(db.nebenkosteneckdaten).get();
+        expect(
+          [for (final e in eckdaten) e.paragraf35aFestgehaltenAm],
+          [_heute, _heute, null],
+        );
+        // Ein weiteres Speichern legt nichts doppelt an.
+        if ((await zeile())?.abgegebenAm != null) {
+          await repo.abgabeAendern(
+            zusammen,
+            person: _gemeinsam,
+            am: _abgabetag,
+            beratung: true,
+          );
+        }
+        expect(await db.select(db.steuerbelege).get(), hasLength(2));
+      });
+
+      test('$name: scheitert die zweite, ist gar nichts geschrieben', () async {
+        await dreiAbrechnungen();
+        if (mitHaken) await alterHaken();
+        await db.customStatement(
+          'CREATE TRIGGER stoerung BEFORE INSERT ON steuerbelege '
+          "WHEN NEW.nebenkosten_nr = 2 BEGIN SELECT RAISE(ABORT, 'Platte voll'); END",
+        );
+        await scheitert(
+          vorgang,
+          predicate((f) => '$f'.contains('Platte voll')),
+        );
+        expect(await db.select(db.steuerbelege).get(), isEmpty);
+      });
+    }
+
+    test('ein Bescheid lässt sich ändern und hält dabei nur einmal fest', () async {
+      await trageEin(100, rahmen: zusammen);
+      expect(await db.select(db.steuerbelege).get(), isEmpty);
+      await dreiAbrechnungen();
+      for (final ergebnis in [100.0, 110.0]) {
+        await repo.bescheidAendern(
+          zusammen,
+          person: _gemeinsam,
+          bescheid: _bescheid(ergebnis),
+        );
+        expect(await db.select(db.steuerbelege).get(), hasLength(2));
+      }
+    });
+
+    test('nicht selbst bewohnt oder ersetzt: beim Schreiben noch einmal geprüft', () async {
+      await dreiAbrechnungen();
+      final ferienhaus = await db.into(db.objekte).insert(ObjekteCompanion.insert(
+            name: 'Ferienhaus',
+            selbstBewohnt: const Value(false),
+          ));
+      await (db.update(db.nebenkosteneckdaten)..where((e) => e.id.equals(2)))
+          .write(NebenkosteneckdatenCompanion(objektId: Value(ferienhaus)));
+      await (db.update(db.nebenkosteneckdaten)..where((e) => e.id.equals(3)))
+          .write(const NebenkosteneckdatenCompanion(berichtigtId: Value(1)));
+      await gibGemeinsamAb();
       expect(await db.select(db.steuerbelege).get(), isEmpty);
     });
   });
@@ -1457,7 +1593,7 @@ void main() {
       jahr: 2026,
       erwartung: keineErwartung,
       ohneZeile: _angaben(Steuerform.zusammen),
-      paragraf35a: _paragraf35a,
+      paragraf35a: const [(abrechnungId: 1, betraege: _paragraf35a)],
       am: _heute,
     );
     for (final vorgang in <Future<Object?> Function()>[

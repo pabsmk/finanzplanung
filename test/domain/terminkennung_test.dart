@@ -1,6 +1,8 @@
 // Art, Kennung und Anlass der Termine: daran erkennt die App einen abgehakten
 // Termin wieder, auch wenn er umbenannt wird oder sein Datum wandert.
 import 'package:finanzplanung/core/format.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkostenfristen.dart';
 import 'package:finanzplanung/domain/termine/termine.dart';
 import 'package:finanzplanung/domain/vertraege/vertragsfristen.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,6 +135,28 @@ final jeArt = <Terminart, Termineintrag>{
     tag: tag(2027, 4, 1),
     bewilligtBis: tag(2027, 5, 31),
   ),
+  Terminart.abrechnungszugang: Termineintrag.abrechnungszugang(
+    bezeichnung: 'Nebenkostenabrechnung 2026 muss zugehen bis',
+    frist: tag(2027, 12, 31),
+    kennung: '1/beides',
+  ),
+  Terminart.beschlussPruefen: Termineintrag.beschlussPruefen(
+    bezeichnung: 'Beschluss zur Jahresabrechnung prüfen',
+    klageBis: tag(2027, 6, 21),
+    beschlussAm: tag(2027, 5, 20),
+    abrechnungId: 2,
+  ),
+  Terminart.abrechnungsjahrEndet: Termineintrag.abrechnungsjahrEndet(
+    zaehler: 'Strom',
+    ende: tag(2026, 12, 31),
+    zaehlerId: 8,
+  ),
+  Terminart.jahresrechnungErwartet: Termineintrag.jahresrechnungErwartet(
+    zaehler: 'Strom',
+    erwartetBis: tag(2027, 2, 11),
+    ende: tag(2026, 12, 31),
+    zaehlerId: 8,
+  ),
 };
 
 void main() {
@@ -166,6 +190,10 @@ void main() {
         'steuernachzahlung',
         'steuervorauszahlung',
         'weiterantrag',
+        'abrechnungszugang',
+        'beschlussPruefen',
+        'abrechnungsjahrEndet',
+        'jahresrechnungErwartet',
       ]);
     });
 
@@ -187,6 +215,8 @@ void main() {
           Terminart.steuernachzahlung,
           Terminart.steuervorauszahlung,
           Terminart.weiterantrag,
+          Terminart.abrechnungszugang,
+          Terminart.beschlussPruefen,
         },
       );
     });
@@ -306,6 +336,26 @@ void main() {
           art: Terminart.weiterantrag,
           kennung: '3',
           anlass: '2027-05-31',
+        ),
+        Terminart.abrechnungszugang: (
+          art: Terminart.abrechnungszugang,
+          kennung: '1/beides',
+          anlass: '2027-12-31',
+        ),
+        Terminart.beschlussPruefen: (
+          art: Terminart.beschlussPruefen,
+          kennung: '2',
+          anlass: '2027-05-20',
+        ),
+        Terminart.abrechnungsjahrEndet: (
+          art: Terminart.abrechnungsjahrEndet,
+          kennung: '8',
+          anlass: '2026-12-31',
+        ),
+        Terminart.jahresrechnungErwartet: (
+          art: Terminart.jahresrechnungErwartet,
+          kennung: '8',
+          anlass: '2026-12-31',
         ),
       });
     });
@@ -662,6 +712,23 @@ void main() {
       }
     });
 
+    test('der Prüftermin einer Abrechnung ergibt den Schlüssel seines Hakens', () {
+      Terminschluessel von(int id, Eckdaten eckdaten) =>
+          terminschluessel(prueftermin(id: id, eckdaten: eckdaten)!);
+      final gemietet = Eckdaten(erhaltenAm: tag(2026, 10, 15));
+
+      // Die erste Abrechnung trägt den Schlüssel, den die Terminliste schon kennt.
+      expect(von(1, gemietet), Termineintrag.einwendungsfrist(tag(2027, 10, 15)).schluessel);
+      expect(
+        von(2, gemietet),
+        (art: Terminart.einwendungsfrist, kennung: '2', anlass: '2027-10-15'),
+      );
+      expect(
+        von(1, Eckdaten(wohnform: Wohnform.eigentumswohnung, beschlussAm: tag(2027, 5, 20))),
+        (art: Terminart.beschlussPruefen, kennung: '1', anlass: '2027-05-20'),
+      );
+    });
+
     test('schluesselAus kennt nur die Arten der App', () {
       expect(
         schluesselAus(art: 'kuendigungsfrist', kennung: '3', anlass: '2027-05-31'),
@@ -705,6 +772,10 @@ void main() {
         Terminart.steuernachzahlung: 'Steuerjahr 2026',
         Terminart.steuervorauszahlung: '–',
         Terminart.weiterantrag: 'bewilligt bis 31.05.2027',
+        Terminart.abrechnungszugang: '31.05.2027',
+        Terminart.beschlussPruefen: 'Beschluss vom 31.05.2027',
+        Terminart.abrechnungsjahrEndet: '–',
+        Terminart.jahresrechnungErwartet: '–',
       });
     });
 

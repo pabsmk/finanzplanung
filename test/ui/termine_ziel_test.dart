@@ -149,4 +149,61 @@ void main() {
     // Ein anderer Termin der Zuschüsse öffnet das Modul am Anfang.
     expect(oeffnetBewilligungen(mit(null)), isFalse);
   });
+
+  group('Zähler & Nebenkosten', () {
+    final tag = DateTime.utc(2027, 12, 31);
+    Nebenkostenziel ziel({int? objekt, int? abrechnung, int? zaehler}) => (
+          nebenkosten: zaehler == null,
+          objektId: objekt,
+          abrechnungId: abrechnung,
+          zaehlerId: zaehler,
+        );
+
+    test('jeder Termin nennt seine Abrechnung, seine Wohnung oder seinen Zähler', () {
+      final abrechnungsjahr =
+          Termineintrag.abrechnungsjahrEndet(zaehler: 'Gas', ende: tag, zaehlerId: 7);
+      for (final (eintrag, erwartet) in [
+        (Termineintrag.einwendungsfrist(tag, abrechnungId: 3, wohnungId: 2),
+            ziel(objekt: 2, abrechnung: 3)),
+        (
+          Termineintrag.beschlussPruefen(
+            bezeichnung: 'Beschluss prüfen',
+            klageBis: tag,
+            beschlussAm: DateTime.utc(2027, 12, 1),
+            abrechnungId: 4,
+            wohnungId: 2,
+          ),
+          ziel(objekt: 2, abrechnung: 4)
+        ),
+        (
+          Termineintrag.abrechnungszugang(
+            bezeichnung: 'muss zugehen bis',
+            frist: tag,
+            kennung: '2/beides',
+            wohnungId: 2,
+          ),
+          ziel(objekt: 2)
+        ),
+        (abrechnungsjahr, ziel(objekt: 5, zaehler: 7)),
+        (
+          Termineintrag.jahresrechnungErwartet(
+            zaehler: 'Gas', erwartetBis: tag, ende: DateTime.utc(2027, 11, 19), zaehlerId: 7,
+          ),
+          ziel(objekt: 5, zaehler: 7)
+        ),
+      ]) {
+        expect(nebenkostenzielVon(eintrag, wohnungen: const {7: 5}), erwartet,
+            reason: eintrag.bezeichnung);
+      }
+      // Ist die Wohnung des Zählers noch nicht bekannt, stehen alle da.
+      expect(nebenkostenzielVon(abrechnungsjahr), ziel(zaehler: 7));
+    });
+
+    test('ein eigener Termin hat dort kein Ziel', () {
+      final eintrag = Termineintrag.eigener(
+        id: 1, datum: tag, termin: 'Zählerstand notieren', bereich: 'Zähler',
+      );
+      expect(nebenkostenzielVon(eintrag), isNull);
+    });
+  });
 }

@@ -13,6 +13,7 @@ import 'package:finanzplanung/data/vermoegen_repository.dart';
 import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart' show Abrechnungsart;
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/design/tokens.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
@@ -887,15 +888,18 @@ void main() {
       await starteApp(tester, uhr: _uhr14022027, vorbereiten: (db) async {
         await _nurPlanjahr(db);
         final nk = NebenkostenRepository(db);
-        await nk.speichereEckdaten(NebenkosteneckdatenCompanion(
-          von: Value(DateTime.utc(2025)),
-          bis: Value(DateTime.utc(2025, 12, 31)),
-        ));
+        final id = await nk.legeAbrechnungAn(
+          wohnungId: (await db.select(db.objekte).getSingle()).id,
+          art: Abrechnungsart.beides,
+          zeitraum: (von: DateTime.utc(2025), bis: DateTime.utc(2025, 12, 31)),
+          kostenarten: Kostenartenwahl.keine,
+          am: DateTime.utc(2027, 2, 14),
+        );
         await nk.speicherePosition(NebenkostenpositionenCompanion.insert(
           kostenart: 'Grundsteuer',
           schluessel: 'Direkt / Verbrauch',
           kostenHaus: const Value(480),
-        ));
+        ), eckdatenId: id);
       });
       tester.view.physicalSize = const Size(1100, 700);
       await tester.pumpAndSettle();
@@ -1010,16 +1014,22 @@ void main() {
         vorbereiten: (db) async {
           await _nurPlanjahr(db);
           final nk = NebenkostenRepository(db);
-          await nk.speichereEckdaten(NebenkosteneckdatenCompanion(
-            von: Value(DateTime.utc(2026)),
-            bis: Value(DateTime.utc(2026, 12, 31)),
-            vorauszahlungMonat: const Value(50),
-          ));
+          final id = await nk.legeAbrechnungAn(
+            wohnungId: (await db.select(db.objekte).getSingle()).id,
+            art: Abrechnungsart.beides,
+            zeitraum: (von: DateTime.utc(2026), bis: DateTime.utc(2026, 12, 31)),
+            kostenarten: Kostenartenwahl.keine,
+            am: DateTime.utc(2027, 2, 14),
+          );
+          await nk.speichereEckdaten(
+            id,
+            const NebenkosteneckdatenCompanion(vorauszahlungMonat: Value(50)),
+          );
           await nk.speicherePosition(NebenkostenpositionenCompanion.insert(
             kostenart: 'Grundsteuer',
             schluessel: 'Direkt / Verbrauch',
             kostenHaus: const Value(480),
-          ));
+          ), eckdatenId: id);
         },
       );
       await _oeffneAbschluss(tester);

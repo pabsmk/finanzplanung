@@ -10,9 +10,12 @@ import 'package:finanzplanung/data/seed/steuerparameter_2026.dart';
 import 'package:finanzplanung/data/seed/steuerparameter_2027.dart';
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkostenfristen.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkostentexte.dart';
 import 'package:finanzplanung/domain/parameter/parametersatz.dart';
 import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/domain/termine/termine.dart' show inVorschau, rueckschauTage;
+import 'package:finanzplanung/domain/zaehler/jahresrechnung.dart';
 import 'package:finanzplanung/domain/zuschuesse/bewilligung.dart';
 import 'package:finanzplanung/domain/zuschuesse/wohngeldregeln.dart';
 import 'package:finanzplanung/ui/hilfe/hilfethemen.dart';
@@ -21,6 +24,7 @@ import 'package:finanzplanung/ui/shell/modul.dart';
 import 'package:finanzplanung/ui/shell/seitenleiste.dart';
 import 'package:finanzplanung/ui/widgets/fortschrittsbalken.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/zaehler/zaehler_hilfen.dart' show standhinweisText;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -187,15 +191,27 @@ const _sicherungVorTerminen = 'Eine Sicherung aus einer Version vor 1.8.0 kennt 
 
 const _sicherungVorErklaerungen = 'Eine Sicherung aus einer Version vor 1.9.0 kennt keine Abgaben '
     'und Bescheide deiner Steuererklärungen: Danach sind sie, die Fristen, die je Steuerjahr '
-    'festgehaltenen Angaben zu Haushalt und Personen und das Festhalten der § 35a-Beträge nicht '
-    'mehr da; ein Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als abgegeben. '
-    'Auch Vorauszahlungen, bewilligte Leistungen, die Verknüpfung von Belegen mit Zahlungen und '
-    'Buchungen und die Angabe, ob jemand Kinder hat oder hatte, fehlen dann. Prüfe danach im Modul '
-    'Steuer, ob die Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
+    'festgehaltenen Angaben zu Haushalt und Personen und das Festhalten der §\u00A035a-Beträge '
+    'nicht mehr da; ein Haken am Termin „Steuererklärung“ aus der Zeit davor gilt weiter als '
+    'abgegeben. Auch Vorauszahlungen, bewilligte Leistungen, die Verknüpfung von Belegen mit '
+    'Zahlungen und Buchungen und die Angabe, ob jemand Kinder hat oder hatte, fehlen dann. Prüfe '
+    'danach im Modul Steuer, ob die Angabe zu gemeinsamer oder eigener Erklärung noch stimmt.';
+
+const _sicherungVorWohnungen = 'Eine Sicherung aus einer Version vor 1.10.0 kennt eine Wohnung '
+    'und höchstens eine Abrechnung der Nebenkosten: Weitere Wohnungen und Abrechnungen, Beträge '
+    'laut Abrechnung, der Stand deiner Prüfung und abgeschlossene Zähler sind danach nicht mehr '
+    'da.';
 
 const _verknuepfungen = 'Seit 1.7.1 meldet es auch ein Konto, das mit mehreren '
     'Vermögenspositionen verknüpft ist; „Verknüpfung entfernen“ lässt es an der ersten. Auch '
     'dafür öffnet es sich nicht von selbst.';
+
+const _meldungenWohnungen = 'Seit 1.10.0 meldet es auch Zähler und Abrechnungen ohne Wohnung, '
+    'Kostenarten ohne Abrechnung, mehrere hauptsächlich bewohnte Wohnungen, ungültige '
+    'Berichtigungen und Abrechnungen, die sich ihre Steuerbelege teilen. Wurde ein Zähler am '
+    'letzten Tag des Abrechnungsjahres getauscht und beginnt das neue Jahr mit dem Stand des '
+    'alten, bietet es den Stand des neuen Zählers an; geändert wird er erst mit deinem Klick. '
+    'Dafür öffnet es sich von selbst.';
 
 // Der Weg zurück hängt daran, ob das Update die Datenbank umgestellt hat: Nur dann gibt es
 // eine Kopie vor dem Update, und nur die dieses Updates passt.
@@ -206,12 +222,12 @@ const _wegZurueck = 'Zurück zu einer älteren Version: Hat das Update die Daten
     'trägst du dort eine Abgabe ein, hält sie die Schätzung ohne Vorauszahlungen fest; das ändert '
     'sich später nicht von selbst. Führ in 1.7.0 dann unter „Daten prüfen“ keine geteilten '
     'Ausgaben zusammen: Es beachtet ihre Zielkonten nicht, sie gingen verloren. Hat das Update '
-    'umgestellt – so von 1.8.0 oder 1.8.1 auf 1.9.0 –, öffnet die ältere Version die Datei nicht, '
-    'sondern meldet, dass die Datenbank aus einer neueren Version stammt. Zurück geht es dann nur '
-    'von Hand: Schließ die App, benenne finanzplanung.sqlite im Datenordner um und gib der Kopie '
-    'vom Stand vor diesem Update (finanzplanung-vor-update-…) den Namen finanzplanung.sqlite. Was '
-    'du seit dem Update eingegeben hast, fehlt dann. Eine ältere Kopie gehört zu einem früheren '
-    'Update und enthält dessen Stand.';
+    'umgestellt – so von 1.9.0 oder 1.9.1 auf 1.10.0 –, öffnet die ältere Version die Datei '
+    'nicht, sondern meldet, dass die Datenbank aus einer neueren Version stammt. Zurück geht es '
+    'dann nur von Hand: Schließ die App, benenne finanzplanung.sqlite im Datenordner um und gib '
+    'der Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…) den Namen '
+    'finanzplanung.sqlite. Was du seit dem Update eingegeben hast, fehlt dann. Eine ältere Kopie '
+    'gehört zu einem früheren Update und enthält dessen Stand.';
 
 const _neueMeldungen = 'Seit 1.6.0 meldet es auch Buchungen mit unbekanntem Typ, eine Kategorie '
     '„Umbuchung“ in deinen Listen und Stichwörter, deren gemerkter Vertrag oder Kredit fehlt, und '
@@ -363,36 +379,43 @@ const _erklaerungLohn = 'Fehlt die Lohnsteuerbescheinigung noch, übernimmst du 
     'tatsächliche Steuer fällt damit meist höher aus. Auch Kinderfreibeträge und den '
     'Altersentlastungsbetrag rechnet die App nicht.';
 
-const _erklaerungHoechstbetraege = 'Bei zwei Erklärungen rechnet die App § 35a, Kinderbetreuung '
-    'und Schulgeld je Person mit höchstens dem halben Höchstbetrag. Auch das ist eine Annahme. '
-    'Nicht verheiratete Paare können dem Finanzamt beim Höchstbetrag nach § 35a gemeinsam eine '
-    'andere Aufteilung anzeigen; bei Einzug oder Auszug im Laufe des Jahres können andere '
-    'Höchstbeträge gelten. Für Ehegatten mit getrennten Erklärungen ist die Hälfte eine '
-    'vorsichtige Annahme. Bar bezahlte Rechnungen zählen nicht. § 35a und die Förderung einer '
-    'energetischen Sanierung (§ 35c) schließen sich für dieselbe Maßnahme aus.';
+const _erklaerungHoechstbetraege = 'Bei zwei Erklärungen rechnet die App §\u00A035a, '
+    'Kinderbetreuung und Schulgeld je Person mit höchstens dem halben Höchstbetrag. Auch das ist '
+    'eine Annahme. Nicht verheiratete Paare können dem Finanzamt beim Höchstbetrag nach §\u00A035a '
+    'gemeinsam eine andere Aufteilung anzeigen; bei Einzug oder Auszug im Laufe des Jahres können '
+    'andere Höchstbeträge gelten. Für Ehegatten mit getrennten Erklärungen ist die Hälfte eine '
+    'vorsichtige Annahme. Bar bezahlte Rechnungen zählen nicht. §\u00A035a und die Förderung einer '
+    'energetischen Sanierung (§\u00A035c) schließen sich für dieselbe Maßnahme aus.';
 
-const _erklaerungNebenkosten = 'Die § 35a-Beträge der Nebenkostenabrechnung erscheinen von selbst '
-    'als Belege in dem Jahr, in dem du die Abrechnung bekommen hast; ohne dieses Datum zählen sie '
-    'in keinem Jahr. Halte sie in „Zähler & Nebenkosten“ mit „§ 35a für … festhalten“ fest, bevor '
-    'du die nächste Abrechnung einträgst. Mit der Abgabe oder dem Bescheid für dieses Jahr '
-    'geschieht das von selbst. Fehlt das Datum, heißt der Knopf „§ 35a festhalten“, und du wählst '
-    'das Steuerjahr selbst: ein Jahr des Abrechnungszeitraums oder, sobald es begonnen hat, das '
-    'Jahr danach. Eine Vorgabe gibt es dann nicht. Laufende Leistungen wie Reinigung darfst du '
-    'auch im Jahr der Vorauszahlungen ansetzen, aber nie doppelt. Festgehaltene Belege kannst du '
-    'ändern, einer Person zuordnen oder löschen; ein gelöschter Betrag zählt in keinem Jahr mehr, '
-    'und die App legt ihn nicht wieder an. „Festhalten lösen“ löscht die festgehaltenen Belege; '
-    'danach zählen wieder die Beträge der Abrechnung. Hat die Abrechnung § 35a-Beträge oder sind '
-    'schon welche festgehalten und änderst du einen eingetragenen Zeitraum oder Zugang, fragt die '
-    'App, ob es eine neue Abrechnung ist: Dann setzt sie die Kosten auf 0 € und nimmt deinen '
-    'Anteil als Vorjahr – außer die neuen Kosten stehen schon da. Sonst fragt sie nicht, und die '
-    'bisherigen Kosten bleiben stehen.';
+const _erklaerungNebenkosten = 'Die §\u00A035a-Beträge jeder Abrechnung aus „Zähler & Nebenkosten“ '
+    'erscheinen von selbst als Belege: bei einer gemieteten Wohnung in dem Jahr, in dem du die '
+    'Abrechnung bekommen hast, beim Hausgeld im Jahr des Beschlusses, beim eigenen Haus im Jahr '
+    'des eingetragenen Datums. Ohne diesen Tag zählen sie in keinem Jahr. Hast du eingetragen, was '
+    'ihr selbst getragen habt, zählt genau dieser Betrag. Neue Kostenarten beginnen mit 0 % '
+    'Arbeitskosten; trag den Anteil aus deiner Abrechnung ein. Bei Miete und Hausgeld wählst du, '
+    'ob laufende Leistungen im Jahr der Vorauszahlung oder zusammen mit der Abrechnung zählen; '
+    'dieselben Kosten stehen nur in einem Jahr. Einmalige Leistungen rechnet die App bei Mietern '
+    'im Jahr des Zugangs. Beim Hausgeld gilt: Einmalige Leistungen zählen im Jahr des Beschlusses. '
+    'Das Steuerjahr gilt für alle Beträge einer Abrechnung; ändere es bei Bedarf am einzelnen '
+    'Beleg. Festgehalten werden die Beträge je Abrechnung mit „§ 35a für … festhalten“; mit der '
+    'Abgabe oder dem Bescheid für dieses Jahr geschieht das von selbst. Fehlt der Tag, heißt der '
+    'Knopf „§ 35a festhalten“, und du wählst das Steuerjahr selbst: ein Jahr des '
+    'Abrechnungszeitraums oder, sobald es begonnen hat, das Jahr danach. Eine Vorgabe gibt es dann '
+    'nicht. Angesetzt wird, was du selbst für einen Haushalt getragen hast, den du dort führst. '
+    'Hast du von Miteigentümern Geld zurückbekommen, ist rechtlich offen, ob das den Betrag '
+    'mindert. Für eine Wohnung, in der ihr nicht selbst wohnt, hält die App nichts fest. Die '
+    'Höchstbeträge gelten einmal je Haushalt für alle selbst genutzten Wohnungen zusammen. Ob das '
+    'Finanzamt die Kosten anerkennt, hängt von Nachweis und Einzelfall ab. Festgehaltene Belege '
+    'kannst du ändern, einer Person zuordnen oder löschen; ein gelöschter Betrag zählt in keinem '
+    'Jahr mehr, und die App legt ihn nicht wieder an. „Festhalten lösen“ löscht die festgehaltenen '
+    'Belege; danach zählen wieder die Beträge der Abrechnung.';
 
 const _belegAnlegen = 'Aus einer Ausgabe im Haushaltsbuch oder einer Zahlung auf einen Vertrag '
     'machst du mit „Als Steuerbeleg …“ einen Beleg: Öffne die Buchung oder Zahlung und wähle die '
     'Steuerkategorie. Datum, Betrag und Beschreibung sind schon eingetragen; die Person kommt vom '
     'Inhaber des Kontos. Zählt nur ein Teil, trag nur den Teil ein. Je Buchung oder Zahlung gibt '
     'es einen Beleg. Danach heißt der Knopf „Steuerbeleg öffnen“. Nebenkosten an den Vermieter '
-    'erfasst du nicht als Beleg: Ihre § 35a-Beträge kommen aus der Nebenkostenabrechnung.';
+    'erfasst du nicht als Beleg: Ihre §\u00A035a-Beträge kommen aus der Nebenkostenabrechnung.';
 
 const _belegKopie = 'Der Beleg ist eine eigene Kopie: Änderst du die Buchung oder Zahlung, bleibt '
     'er, wie er ist. Löschst du sie, bleibt er ebenfalls und zählt weiter, außer du setzt den '
@@ -445,8 +468,10 @@ const _sparzulage = 'Die Arbeitnehmersparzulage nennt „Zuschüsse“ nur als H
     'nicht mit.';
 
 const _vorlaeufigBis = 'Die Steuer bleibt „vorläufig“, bis im Modul „Steuer“ oder im Jahresblatt '
-    'jeder erwartete Bescheid eingetragen ist, die Nebenkosten, bis du im Jahresblatt das Ergebnis '
-    'laut Abrechnung einträgst – so lange erinnert das Dashboard daran.';
+    'jeder erwartete Bescheid eingetragen ist, die Nebenkosten, bis du im Jahresblatt das '
+    'Ergebnis laut Abrechnung einträgst – so lange erinnert das Dashboard daran. Enden mehrere '
+    'Abrechnungen im selben Jahr, zählt ihre Summe. Im Jahresblatt schlägt die App sie dir mit '
+    'einem Knopf vor; eingetragen wird sie erst, wenn du sie übernimmst und speicherst.';
 
 const _erklaerung = [
   _erklaerungKarte,
@@ -501,6 +526,24 @@ const _termineBewilligungen = 'Vor dem Ende einer bewilligten Leistung steht hie
     'rückwirkend möglich sein. Endet die verknüpfte Einnahme am selben Tag, entfällt „Einnahme '
     'endet“. Ist ein Folgebescheid eingetragen, steht „Einnahme endet“ wieder da, damit du die '
     'Einnahme anpassen kannst.';
+
+const _termineNebenkosten = 'Zu den Nebenkosten stehen hier bei einer gemieteten Wohnung '
+    '„Nebenkostenabrechnung … muss zugehen bis“ und nach dem Zugang die Einwendungsfrist, bei '
+    'einer Eigentumswohnung „Beschluss zur Jahresabrechnung prüfen“. Der erste Termin erscheint '
+    'auch für einen Zeitraum, zu dem du noch keine Abrechnung angelegt hast, und bleibt '
+    'überfällig stehen, bis du Zugang, Ergebnis oder Kosten einträgst oder ihn abhakst; für einen '
+    'Zeitraum ohne Abrechnung längstens zwölf Monate. Alle drei haben ein Häkchen. Hakst du die '
+    'Einwendungsfrist oder „Beschluss zur Jahresabrechnung prüfen“ ab, ist damit auch die Prüfung '
+    'an der Abrechnung abgeschlossen; nimmst du den Haken zurück, ist sie wieder offen. '
+    '„Abrechnungsjahr endet: …“ nennt den letzten Tag im Abrechnungsjahr eines Zählers. Danach '
+    'steht „Jahresrechnung erwartet: …“ da, bei Strom und Gas mit dem Tag 42 Tage nach dem Ende: '
+    'Bis zu diesem Tag soll dir der Versorger die Rechnung zur Verfügung stellen. Bei den übrigen '
+    'Zählern sind es 90 Tage: Das ist eine Erinnerung der App, keine gesetzliche Frist. Diese '
+    'beiden haben kein Häkchen; hältst du die Jahresabrechnung fest, erledigt sich die erwartete '
+    'Rechnung, sonst verlässt sie die Liste 30 Tage nach ihrem Tag. Die Fristen sind rechnerisch '
+    'ermittelt, ohne Gewähr. Fällt der letzte Tag für Zugang oder Einwendungen auf ein Wochenende '
+    'oder einen Feiertag, nennt der Termin den nächsten Werktag dazu; regionale Feiertage kennt '
+    'die App nicht.';
 
 const _pflegebeitrag = 'Auf die gesetzliche Rente zahlst du einen Pflegebeitrag, ohne Kinder mit '
     'einem Zuschlag. Unter „Einstellungen › Personen“ gibst du je Person mit „Hat oder hatte '
@@ -632,6 +675,153 @@ const _zuschuesse = [
   _zuKindergeld,
   _zuRiester,
 ];
+
+const _woZuordnung = 'Unter „Zähler & Nebenkosten“ gehört jeder Zähler, jeder Vorrat und jede '
+    'Abrechnung zu einer Wohnung oder einem Haus. Die erste Wohnung legt die App selbst an; nach '
+    'dem Update gehören deine Zähler und deine Abrechnung zu ihr. Solange es bei einer bleibt, '
+    'siehst du davon nur eine Zeile im Bereich „Nebenkosten“: Mit „Ändern“ – solange Wohnfläche '
+    'und Personen fehlen, heißt es „Angaben ergänzen“ – trägst du Name, Wohnfläche, Personen und '
+    'Einzug ein; über „Weitere Wohnung oder Haus“ im Menü daneben kommt eine zweite dazu. Ab zwei '
+    'wählst du oben „Alle“ oder eine Wohnung, und die App merkt sich die Wahl; „Verwalten …“ '
+    'zeigt auch die beendeten. Eine Wohnung, zu der noch Zähler, Vorräte oder Abrechnungen '
+    'gehören, lässt sich nicht löschen, aber beenden: Nach einem Auszug oder Verkauf wählst du '
+    '„Beenden …“ und den letzten Tag. Alles Eingetragene bleibt, und du kannst sie wieder öffnen. '
+    'Zähler und Vorräte, die du dabei mit abgeschlossen hast, öffnest du dann einzeln.';
+
+const _woNutzung = '„Nutzung“ sagt, ob ihr mietet oder ob euch die Wohnung gehört: „Gemietet“, '
+    '„Eigenes Haus“ oder „Eigentumswohnung“. Eine gemietete Eigentumswohnung ist „Gemietet“. '
+    'Danach richten sich Felder, Fristen und Hinweise einer Abrechnung. Änderst du die Angaben '
+    'der Wohnung, bleiben vorhandene Abrechnungen, wie sie sind; nur für die jüngste fragt die '
+    'App, ob sie das übernehmen soll. „Hier wohnen wir hauptsächlich“ gilt für höchstens eine '
+    'Wohnung; beendest du sie, wählt die App keine andere von selbst. Wohngeld knüpft an deinen '
+    'Lebensmittelpunkt an, das Melderecht an die vorwiegend benutzte Wohnung. Die Angaben hier '
+    'sind nur Bezeichnungen in der App und ändern weder Meldung noch Bescheid.';
+
+const _woAnteil = 'Gehört euch nur ein Teil, trägst du euren Anteil als Bruch ein, etwa 1 von 2. '
+    'Gerechnet wird mit eurem Anteil, und zwar nur im Verhältnis unter euch Eigentümern. Habt ihr '
+    'etwas anderes vereinbart, trag die vereinbarte Quote ein. Bei Zählern wirkt der Anteil nur '
+    'mit dem Schalter „Mit unserem Anteil rechnen“. Miteigentumsanteile sind etwas anderes: Nach '
+    'ihnen werden die Kosten im Haus verteilt, etwa 87 von 1.000. Ohne andere Regelung gelten die '
+    'Miteigentumsanteile laut Grundbuch; Teilungserklärung oder Beschluss können etwas anderes '
+    'bestimmen. Für §\u00A035a rechnet die App zunächst mit beidem, bis du einträgst, was ihr '
+    'selbst bezahlt habt; dann zählt genau dieser Betrag.';
+
+const _woAbrechnung = 'Mit „Neue Abrechnung“ legst du für jeden Zeitraum eine eigene an; die '
+    'früheren bleiben stehen. Vorgeschlagen werden die zwölf Monate nach der letzten derselben '
+    'Art. Kostenarten übernimmt die App auf Wunsch von der letzten, die Kosten trägst du neu ein. '
+    'Der Zeitraum umfasst in der Regel höchstens zwölf Monate. Eine einmalige Verlängerung zur '
+    'Umstellung kann vereinbart sein. Rechnet dein Vermieter alles zusammen ab, zählt dieser '
+    'Zeitraum auch für die Heizkosten. Bekommst du zwei getrennte Abrechnungen, leg sie einzeln '
+    'an. Eine Abrechnung zählt in dem Jahr, in dem ihr Zeitraum endet; Startseite und '
+    'Jahresabschluss nennen die Summe. Trägst du an einer vorhandenen andere Tage ein, fragt die '
+    'App, ob das eine weitere ist oder ob du nur die Tage änderst.';
+
+const _woNachtragen = 'Ältere Abrechnungen trägst du ebenso nach. Wähle „keine – nur das '
+    'Ergebnis“, wenn dir Zeitraum, Vorauszahlungen und der Betrag aus dem Schreiben genügen. '
+    'Findet die App Steuerbelege aus diesem Zeitraum, fragt sie, ob sie dazugehören; so zählt '
+    'nichts doppelt. „Alle anzeigen“ listet die Abrechnungen nach Jahren. Löschst du eine, '
+    'entscheidet in der Rückfrage der Haken zum Mitlöschen über ihre festgehaltenen Steuerbelege: '
+    'Ohne ihn bleiben sie und zählen weiter. Zählten dieselben Beträge sonst doppelt, etwa neben '
+    'einer berichtigten Abrechnung, ist er schon gesetzt.';
+
+const _woErgebnis = '„Laut Abrechnung“ ist der Betrag aus dem Schreiben, „Nachgerechnet“ das, was '
+    'die App aus den Kostenarten und deinen Angaben rechnet. Ist beides da, zählt der Betrag laut '
+    'Abrechnung, und der Unterschied steht daneben. Ein Unterschied sagt nicht, wer sich '
+    'verrechnet hat. „Ohne Herausrechnen“ zeigt das nachgerechnete Ergebnis mit allen '
+    'Kostenarten. „Laut Abrechnung angerechnet“ füllst du nur aus, wenn die Abrechnung andere '
+    'Vorauszahlungen nennt als vereinbart. Einen Rückstand bei den Vorauszahlungen zeigt die App '
+    'getrennt; im Ergebnis steckt er nicht.';
+
+const _woFristen = 'Bei einer gemieteten Wohnung rechnet die App zwei Fristen. Zwölf Monate nach '
+    'dem Ende des Zeitraums liegt der letzte Tag für den Zugang: Bis zu diesem Tag muss dir die '
+    'Abrechnung nach dem Gesetz zugegangen sein. Ob sie rechtzeitig war, hängt vom tatsächlichen '
+    'Zugang ab, nicht vom Datum im Briefkopf. Zwölf Monate nach dem Zugang liegt der letzte Tag '
+    'für Einwendungen: Bis zu diesem vorsichtig gerechneten Tag müssen Einwendungen beim '
+    'Vermieter sein. Ausnahmen gibt es etwa bei formellen Mängeln oder wenn du eine Verspätung '
+    'nicht zu vertreten hast. Beide Tage sind rechnerisch ermittelt, ohne Gewähr. Auf der Karte '
+    '„Prüfung“ hältst du eine Einwendung fest und schließt die Prüfung mit „Prüfung abschließen '
+    '…“ ab; das ändert keine Frist, erledigt aber den Termin. „Wieder öffnen“ holt ihn zurück. Du '
+    'kannst die Belege zur Abrechnung einsehen; der Vermieter darf sie auch elektronisch '
+    'bereitstellen.';
+
+const _woHausgeld = 'Beim Hausgeld rechnet die App Kostenanteil und Beitrag zur '
+    'Erhaltungsrücklage gegen die beschlossenen Vorschüsse; heraus kommt ein Nachschuss oder eine '
+    'Überdeckung. Maßgeblich ist der Beschluss der Eigentümerversammlung, nicht die Abrechnung '
+    'allein. Rückständige Vorschüsse trägst du getrennt ein. Bis der Beschluss eingetragen ist, '
+    'steht das Ergebnis als „vorläufig“ da. Den Zahlungstermin legen die Eigentümer im Beschluss '
+    'fest. Steht dort kein Datum, trag den Termin ein, den die Verwaltung nennt. Ab dem Beschluss '
+    'nennt die App den letzten Tag für eine Klage und für die Begründung, rechnerisch ermittelt, '
+    'ohne Gewähr; gemeint ist der Eingang bei Gericht. Ob eine Klage die Frist wahrt, beurteilt '
+    'die App nicht. Das Gesetz nennt keinen letzten Tag für die Jahresabrechnung.';
+
+const _woPauschale = 'Zahlst du eine Pauschale, wähle das an der Wohnung. Bei einer Pauschale '
+    'gibt es keine jährliche Abrechnung. Eine Erhöhung setzt eine Vereinbarung im Mietvertrag und '
+    'eine begründete Erklärung in Textform voraus. Abrechnungen aus der Zeit davor behalten ihre '
+    'Fristen.';
+
+const _woBerichtigung = 'Bekommst du eine berichtigte Abrechnung, setz in „Neue Abrechnung“ den '
+    'Haken bei „Berichtigt eine vorhandene Abrechnung“. Sie übernimmt Zeitraum, Vorauszahlungen '
+    'und Kosten; danach zählt nur noch sie, die ursprüngliche bleibt lesbar. Die Fristen der '
+    'ursprünglichen bleiben daneben stehen. Sind deren §\u00A035a-Beträge schon festgehalten, '
+    'tauschst du sie mit „Ersetzen …“ aus.';
+
+const _woUmzug = 'Bist du im Zeitraum ein- oder ausgezogen, trägst du in den Eckdaten unter '
+    '„Genutzt von“ und „Genutzt bis“ deine Tage ein, und die App teilt die Kosten nach Tagen oder '
+    'nach Monaten. Kosten nach Verbrauch und mit eigenem Schlüssel zählen voll, solange du an der '
+    'Kostenart nichts anderes wählst; beim eigenen Haus wird dann alles aufgeteilt. Die Aufteilung '
+    'ist ein Rechenanhalt der App. Nennt die Abrechnung einen Betrag, geht er vor. Bei Ein- oder '
+    'Auszug werden Verbrauchskosten nach der Zwischenablesung und Grundkosten nach Gradtagszahlen '
+    'oder Zeit verteilt. Dein Vertrag kann etwas anderes vorsehen.';
+
+const _woKatalog = 'Bei einer gemieteten Wohnung folgt die Liste der Kostenarten der '
+    'Betriebskostenverordnung. Eine Kostenart trägst du nur, wenn sie vereinbart ist, sonstige '
+    'Betriebskosten nur bei Vereinbarung der einzelnen Art. Grundgebühren für den Kabelanschluss '
+    'stehen für Zeiten ab dem 1. Juli 2024 nicht mehr im Katalog. Betriebsstrom und eigene '
+    'Verträge sind davon nicht erfasst. „Herausgerechnet“ heißt: Diese Position zählt beim '
+    'Nachrechnen nicht mit. Was in der Tabelle neben einer Kostenart steht, ist ein Hinweis zum '
+    'Nachsehen, kein Urteil über die Abrechnung.';
+
+const _wohnungen = [
+  _woZuordnung,
+  _woNutzung,
+  _woAnteil,
+  _woAbrechnung,
+  _woNachtragen,
+  _woErgebnis,
+  _woFristen,
+  _woHausgeld,
+  _woPauschale,
+  _woBerichtigung,
+  _woUmzug,
+  _woKatalog,
+];
+
+const _zaAbrechnung = 'Unter „Abrechnungen“ hältst du die Jahresabrechnung fest – das stellt den '
+    'Zähler auf das nächste Abrechnungsjahr um. Nach dem Ende des Abrechnungsjahres steht am '
+    'Zähler „Rechnung erwartet“, später „Abrechnung fehlt“; „Jahr abrechnen …“ führt dich dann '
+    'durch alle Zähler, denen sie fehlt. Beim Abschlag trägst du unter „Zahlungen im Jahr“ ein, '
+    'wie viele es sind, etwa 11, oder wählst „Ohne Abschlag“. Darunter steht „Anhalt für den '
+    'Abschlag“, ein Anhalt aus deinem letzten Verbrauch und deinen Preisen. Den Abschlag legt der '
+    'Versorger fest. Der Anhalt wird auf 5\u00A0€ aufgerundet. Umfasst die letzte Abrechnung '
+    'weniger als 350 oder mehr als 380 Tage, nimmt er die Hochrechnung; bei Wasser und den übrigen '
+    'Medien ist dieser Rechenweg eine Annahme der App. Für 2027 gilt ein niedrigerer '
+    'Stromsteuersatz, befristet auf dieses Jahr. Andere Preisbestandteile können sich gleichzeitig '
+    'ändern, deshalb trägst du den neuen Arbeitspreis selbst ein.';
+
+const _zaTausch = 'Wird ein Zähler getauscht, trägst du an diesem Tag eine Ablesung mit beiden '
+    'Ständen ein: dem letzten des alten und dem ersten des neuen Zählers. Fällt der Tausch auf '
+    'den letzten Tag des Abrechnungsjahres, beginnt das neue Jahr mit dem Stand des neuen '
+    'Zählers. An einer Ablesung kannst du festhalten, ob du selbst abgelesen hast, der Stand vom '
+    'Versorger kommt oder geschätzt ist; an den Zahlen ändert das nichts. Beim Zähler stellst du '
+    'mit „Ablesen alle … Tage“ auch ein, wie oft du ablesen willst, oder mit „nicht erinnern“, '
+    'dass kein Ablesetermin kommt; ohne eigene Angabe gilt „Ableseintervall“ aus den '
+    'Einstellungen. Ein hier eingetragener Stand ersetzt nicht die Meldung an den Versorger. Ohne '
+    'Zählerstand zum Stichtag verteilt oder schätzt die App den Verbrauch rechnerisch; dein '
+    'Versorger kann andere Erfahrungswerte verwenden. Brauchst du einen Zähler oder Vorrat nicht '
+    'mehr, etwa nach einem Umzug, wähle „Abschließen …“: Er zählt danach nicht mehr mit und hat '
+    'keine Termine, alles Erfasste bleibt lesbar, und mit „Wieder öffnen“ läuft er weiter. Fehlt '
+    'an einem abgeschlossenen Zähler noch der letzte Stand oder die Schlussabrechnung, trägst du '
+    'sie dort nach. Bei einem neuen Anbieter genügt ein neuer Preisstand.';
 
 /// Gibt dem einzigen Konto einer neuen Datenbank einen Anfangsstand.
 Future<void> _mitAnfangsstand(AppDatenbank db) => db.update(db.konten).write(KontenCompanion(
@@ -947,8 +1137,8 @@ void main() {
       final tastatur = hilfethemen.singleWhere((t) => t.titel == 'Tastatur und schnelle Eingabe');
       expect(
         tastatur.text.replaceAll('\n', ' '),
-        contains('außer beim Abschließen eines Jahres, beim Übernehmen einmaliger Posten, beim '
-            'Speicherort und beim Einlesen eines Kontoauszugs;'),
+        contains('außer beim Abschließen eines Jahres, beim Beenden einer Wohnung, beim Übernehmen '
+            'einmaliger Posten, beim Speicherort und beim Einlesen eines Kontoauszugs;'),
       );
       expect(tastatur.text, isNot(contains('Übernehmen von Abrechnungen')));
     });
@@ -986,13 +1176,14 @@ void main() {
           hilfethemen.singleWhere((t) => t.titel == 'Termine und Benachrichtigungen');
       expect(termine.module, [Modul.termine]);
       final absaetze = termine.text.split('\n\n');
-      expect(absaetze, hasLength(6));
+      expect(absaetze, hasLength(7));
       // Die Sätze stehen in dieser Reihenfolge: was die Liste sammelt, die Glocke, die
       // Gruppen, das Abhaken, die Wiederholung, der Zahltag.
       final folge = [
         'fällige Beiträge („Beitrag fällig“), fällige und endende Einnahmen und Ausgaben,',
-        'Steuerfristen, Vorauszahlungen ans Finanzamt, das Ende bewilligter Leistungen und '
-            'eigene Termine in einer Liste;',
+        'Abrechnungen, Fristen der Nebenkosten, erwartete Jahresrechnungen, Steuerfristen, '
+            'Vorauszahlungen ans Finanzamt, das Ende bewilligter Leistungen und eigene Termine '
+            'in einer Liste;',
         'ein Klick auf einen Termin öffnet das Modul, aus dem er kommt.',
         'Windows erinnert dann am Tag selbst und – wählbar – bis 60 Tage vorher, auch wenn die '
             'App geschlossen ist.',
@@ -1016,10 +1207,11 @@ void main() {
             'geprüft – läuft weiter“ am Vertrag –, sonst „Erledigt“.',
         'Nach „Erledigt“ steht am Vertrag „Frist geprüft“.',
         'trägst du mit „Gekündigt“ das Enddatum ein.',
-        'Ablesungen, Vorräte und „Beitrag fällig“ erledigen sich durch deine Eingaben von '
-            'selbst;',
-        'letzte Raten und Sparziele verschwinden 30 Tage nach ihrem Datum, „Vertrag endet“ '
-            'sowie fällige und endende Einnahmen und Ausgaben am Tag danach.',
+        'Ablesungen, Vorräte, „Jahresrechnung erwartet“ und „Beitrag fällig“ erledigen sich '
+            'durch deine Eingaben von selbst;',
+        'letzte Raten und Sparziele verschwinden 30 Tage nach ihrem Datum, „Vertrag endet“, '
+            '„Abrechnungsjahr endet“ sowie fällige und endende Einnahmen und Ausgaben am Tag '
+            'danach.',
         'Diese Termine haben kein Häkchen.',
         'Einmalige Posten aus dem Jahresplan stehen hier als „Abrechnung: …“.',
         'Ihr Häkchen ist dasselbe wie in der Liste „Einmalige Posten“',
@@ -1084,6 +1276,7 @@ void main() {
       expect(absaetze[3], endsWith('Zahlungscheck der Verträge.'));
       expect(absaetze[4], _termineVorauszahlungen);
       expect(absaetze[5], _termineBewilligungen);
+      expect(absaetze[6], _termineNebenkosten);
     });
 
     test('Planen nennt den Zahltag aus dem Vertragsjahr und „Frist geprüft“ ohne Verlängerung',
@@ -1110,7 +1303,8 @@ void main() {
         'beim Abhaken nicht', () {
       final tastatur = hilfethemen.last.text.replaceAll('\n', ' ');
       expect(tastatur, contains('in der Notiz eines Vertrags beginnt sie eine neue Zeile, ebenso '
-          'in der Notiz eines eigenen Termins, nicht aber in der Notiz beim Abhaken; in '
+          'in der Notiz eines eigenen Termins und zur Prüfung einer Abrechnung, nicht aber '
+          'in der Notiz beim Abhaken; in '
           'Rückfragen bestätigt sie nichts.'));
     });
 
@@ -1189,8 +1383,9 @@ void main() {
             'Bearbeiten, „Alle Termine“ zeigt die ganze Liste.',
         'Abgehakt wird unter „Termine & Fristen“.',
         'Die Hinweise stehen in zwei Gruppen: Unter „Zu erledigen“ steht, was eine Frist hat oder '
-            'etwas von dir braucht – etwa eine Kündigungsfrist, eine fehlende Rate oder ein '
-            'überfälliger einmaliger Posten –, unter „Lage“, wie es um Rente, Versicherungen, '
+            'etwas von dir braucht – etwa eine Kündigungsfrist, eine fehlende Rate, ein '
+            'überfälliger einmaliger Posten oder eine fehlende Jahresabrechnung eines Zählers –, '
+            'unter „Lage“, wie es um Rente, Versicherungen, '
             'Notgroschen und Szenarien steht;',
         'in jeder Gruppe kommt das Dringendste zuerst, die Erinnerung an den Stand zum Jahresende '
             'steht immer ganz oben.',
@@ -1277,7 +1472,6 @@ void main() {
       for (final falsch in [
         'Einmalige Abrechnungen',
         'einmalige Abrechnungen',
-        'Neue Abrechnung',
         'Abrechnung bearbeiten',
         'Abrechnungen zählen im Monat',
         'bevor es das Abhaken gab',
@@ -1290,6 +1484,11 @@ void main() {
         expect(alle, isNot(contains(falsch)), reason: falsch);
       }
       expect(hilfeKontenImPlan, isNot(contains('Erledigt am')));
+      // „Neue Abrechnung“ heißt nur der Knopf im Bereich „Nebenkosten“.
+      expect(
+        [for (final t in hilfethemen) if (t.text.contains('Neue Abrechnung')) t.titel],
+        ['Wohnungen und Abrechnungen'],
+      );
     });
 
     test('das Thema zum rückwirkenden Einrichten steht hinter Buchen und hat acht Absätze', () {
@@ -1364,12 +1563,13 @@ void main() {
       );
       final daten = thema('Daten, Sicherung und Updates').text;
       expect(daten, contains('liegen. $_sicherungVorKonten $_sicherungVorTerminen '
-          '$_sicherungVorErklaerungen\n\n'));
-      // Die Meldung zu verknüpften Konten steht seitdem zwischen den Meldungen
-      // und dem Weg zurück zu einer älteren Version.
-      expect(daten, contains('nicht von selbst. $_neueMeldungen $_verknuepfungen Zurück zu einer'));
+          '$_sicherungVorErklaerungen $_sicherungVorWohnungen\n\n'));
+      // Die Meldungen zu verknüpften Konten und zu Wohnungen stehen zwischen den
+      // übrigen Meldungen und dem Weg zurück zu einer älteren Version.
+      expect(daten, contains('nicht von selbst. $_neueMeldungen $_verknuepfungen '
+          '$_meldungenWohnungen Zurück zu einer'));
       // Der Weg zurück steht an derselben Stelle, vor dem Satz zum zweiten Start.
-      expect(daten, contains('$_verknuepfungen $_wegZurueck Ein zweiter Start holt'));
+      expect(daten, contains('$_meldungenWohnungen $_wegZurueck Ein zweiter Start holt'));
     });
 
     test('der Weg zurück hängt daran, ob das Update die Datenbank umgestellt hat', () {
@@ -1377,7 +1577,7 @@ void main() {
       expect(daten, contains('Zurück zu einer älteren Version: Hat das Update die Datenbank nicht '
           'umgestellt'));
       expect(daten, contains('an der Datei ist nichts zu tun.'));
-      expect(daten, contains('Hat das Update umgestellt – so von 1.8.0 oder 1.8.1 auf 1.9.0 –, '
+      expect(daten, contains('Hat das Update umgestellt – so von 1.9.0 oder 1.9.1 auf 1.10.0 –, '
           'öffnet die ältere Version die Datei nicht'));
       expect(daten, contains('Zurück geht es dann nur von Hand:'));
       expect(daten, contains('Kopie vom Stand vor diesem Update (finanzplanung-vor-update-…)'));
@@ -1444,18 +1644,80 @@ void main() {
       expect('1.7.1'.allMatches(alle), hasLength(2));
       expect(alle, contains('Seit 1.7.1 meldet es auch'));
       expect(alle, contains('so von 1.7.0 auf 1.7.1 –,'));
-      expect('1.8.0'.allMatches(alle), hasLength(2));
+      expect('1.8.0'.allMatches(alle), hasLength(1));
       expect(alle, contains('Sicherung aus einer Version vor 1.8.0 kennt'));
-      expect('1.8.1'.allMatches(alle), hasLength(1));
-      expect(alle, isNot(contains('1.9.1')));
+      expect(alle, isNot(contains('1.8.1')));
+      expect('1.9.1'.allMatches(alle), hasLength(1));
       expect('1.9.0'.allMatches(alle), hasLength(2));
       expect(alle, contains('Sicherung aus einer Version vor 1.9.0 kennt'));
-      expect(alle, contains('so von 1.8.0 oder 1.8.1 auf 1.9.0 –,'));
+      expect(alle, contains('so von 1.9.0 oder 1.9.1 auf 1.10.0 –,'));
+      expect('1.10.0'.allMatches(alle), hasLength(4));
+      expect(alle, contains('Sicherung aus einer Version vor 1.10.0 kennt'));
+      expect(alle, contains('Seit 1.10.0 meldet es auch'));
+      expect(alle, contains('Mit 1.10.0 ändern sich einige Angaben'));
+      expect(
+        alle,
+        contains('steht statt eines Betrags ein Hinweis. In „Ablesungen“ und „Verbrauch je '
+            'Monat“ steht der Verbrauch bis zur ersten Ablesung auch, nachdem das Jahr '
+            'abgerechnet ist. Neue Termine zu Nebenkosten und Zählern kommen dazu,'),
+      );
     });
 
     test('README: Zahl der Themen und die Sätze, die von der App abhängen', () {
       final liesmich = File('README.md').readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
       expect(liesmich, contains('eine Kurzanleitung in ${hilfethemen.length} Themen mit Sprung'));
+      // Die Umstellung der Datenbank, ihre Kopie und wer keine Jahresabrechnung festhält.
+      for (final satz in [
+        '**Neu in $appVersion.**',
+        'Die Datenbank hat Stand ${AppDatenbank.schema} (eine neue Tabelle und neue Spalten an '
+            'zwölf vorhandenen;',
+        'Das Update auf 1.10.0 stellt auf Stand 23 um.',
+        'Von 1.10.0 zurück zu 1.9.0 oder 1.9.1 geht es nur über die Kopie:',
+        '`finanzplanung-vor-update-schema22-<Datum>.sqlite`',
+        'hältst du keine fest, kannst du beim Zähler den Abrechnungsbeginn auf das laufende '
+            'Jahr stellen.',
+        // Was sich ohne neue Eingabe ändert, unter den Namen der App.
+        '„Kosten gesamt (mein Anteil)“ „Kosten (dein Anteil)“',
+        '„Wohnsituation“ heißt „Nutzung“ mit „Gemietet“ und „Eigenes Haus“;',
+        'für 2027 bei Handwerkerleistungen mit „vorläufig“',
+        'Der Dialog der Eckdaten ist in Abschnitte gegliedert, und ohne Zeitraum sagt ein Band '
+            'über der Abrechnung „Zeitraum und Vorauszahlung fehlen noch.“ oder „Zeitraum fehlt '
+            'noch.“',
+        'und, sobald eingetragen, „Laut Abrechnung“;',
+        '„Nebenkosten: Ergebnis laut Abrechnung eintragen …“ im Jahresblatt',
+        'Im Dialog der Ablesung steht neu, dass ein hier eingetragener Stand die Meldung an den '
+            'Versorger nicht ersetzt.',
+        'Berichtigst du das Ende einer festgehaltenen Jahresabrechnung, zieht die mit ihr '
+            'entstandene Ablesung mit; danach und nach dem Löschen einer von mehreren bestimmt '
+            'die späteste Abrechnung, wann das Abrechnungsjahr beginnt.',
+        'solange kein Preisstand für 2027 eingetragen ist.',
+        'wenn am selben Tag auch beim anderen ein neuer Betrag beginnt, wenn der andere an '
+            'diesem Tag beginnt oder am Tag davor endet:',
+        'Solche Einnahmen und Ausgaben ohne Beginn haben gar keinen Termin „fällig“ mehr,',
+        'steht an deren Ende nur noch „Weiterantrag“ und nicht mehr zusätzlich „Einnahme endet“.',
+        'In „Ablesungen“ und „Verbrauch je Monat“ steht der Verbrauch bis zur ersten Ablesung '
+            'mit seinen Kosten auch, nachdem das Jahr abgerechnet ist; bisher fehlte er dort '
+            'nach der ersten Jahresabrechnung.',
+        'und öffnet sich dafür nach dem Update von selbst;',
+        'beim „Ergebnis“ mit „noch kein Ergebnis“ statt der Vorauszahlung als Guthaben.',
+        'Unter „Rechnerische Vorauszahlung“ steht nicht mehr der Unterschied zur bisherigen, '
+            'sondern „pro Monat, auf 5 € aufgerundet“.',
+        'Beim eigenen Haus ohne Vorauszahlung heißt das „Ergebnis“ „Kosten 3.000,00 €“ statt '
+            '„Nachzahlung“,',
+        'auch auf der Startseite; dort steht die Zeile dann ohne Warnfarbe unter „… weitere in '
+            'Ordnung“ statt unter „Lage“. Die Zeile im Jahresabschluss bleibt.',
+        'Ohne eingetragene Vorauszahlung steht unter „Vorauszahlungen“ bei jeder Nutzung (bei der '
+            'Eigentumswohnung unter „Vorschüsse“) „–“ mit „keine eingetragen“ statt 0,00 €.',
+        'Ist eine monatliche eingetragen und fehlt der Zeitraum, steht dort „–“ über „0 Monate × '
+            '160,00 €“ statt 0,00 €; auch „Rechnerische Vorauszahlung“ zeigt dann „–“ statt '
+            '0,00 €.',
+        'Sind die Nebenkosten eines abgeschlossenen Jahres noch vorläufig und liegt das Ergebnis '
+            'der Abrechnung schon vor, steht auf der Startseite „Ergebnis übernehmen“ statt '
+            '„Abrechnung fehlt“ und in der Kurzinfo der Mehrjahresübersicht „Nebenkosten: '
+            'Ergebnis noch nicht übernommen“.',
+      ]) {
+        expect(liesmich, contains(satz), reason: satz);
+      }
       // Ein Haken an einer Rate trägt nur den Tag der Zahlung ein.
       expect(liesmich, contains('dieselbe Angabe wie „bezahlt am“ an der Rate, ohne Notiz.'));
       // Was sich nach dem Eintragen von selbst ändert.
@@ -1499,20 +1761,23 @@ void main() {
     });
 
     test('das Thema zur Steuererklärung steht hinter dem Jahreswechsel, mit seinen Modulen', () {
-      expect(hilfethemen, hasLength(14));
-      expect(hilfethemen[8].titel, 'Jahreswechsel und Archiv');
-      expect(hilfethemen[9].titel, 'Steuererklärung');
-      expect(hilfethemen[9].module, [Modul.steuer, Modul.termine, Modul.zaehler]);
-      expect(hilfethemen[10].titel, 'Vorauszahlungen ans Finanzamt');
-      expect(hilfethemen[10].module, [Modul.steuer, Modul.termine, Modul.posten]);
-      expect(hilfethemen[11].titel, 'Zuschüsse und bewilligte Leistungen');
-      expect(hilfethemen[11].module, [Modul.zuschuesse, Modul.termine]);
-      expect(hilfethemen[12].titel, 'Daten, Sicherung und Updates');
+      expect(hilfethemen, hasLength(15));
+      expect(hilfethemen[6].titel, 'Zähler, Preise und Vorräte');
+      expect(hilfethemen[7].titel, 'Wohnungen und Abrechnungen');
+      expect(hilfethemen[7].module, [Modul.zaehler, Modul.termine]);
+      expect(hilfethemen[9].titel, 'Jahreswechsel und Archiv');
+      expect(hilfethemen[10].titel, 'Steuererklärung');
+      expect(hilfethemen[10].module, [Modul.steuer, Modul.termine, Modul.zaehler]);
+      expect(hilfethemen[11].titel, 'Vorauszahlungen ans Finanzamt');
+      expect(hilfethemen[11].module, [Modul.steuer, Modul.termine, Modul.posten]);
+      expect(hilfethemen[12].titel, 'Zuschüsse und bewilligte Leistungen');
+      expect(hilfethemen[12].module, [Modul.zuschuesse, Modul.termine]);
+      expect(hilfethemen[13].titel, 'Daten, Sicherung und Updates');
     });
 
     test('Vorauszahlungen und Zuschüsse haben alle Absätze in ihrer Reihenfolge', () {
-      expect(hilfethemen[10].text.split('\n\n'), _vorauszahlungen);
-      expect(hilfethemen[11].text.split('\n\n'), _zuschuesse);
+      expect(hilfethemen[11].text.split('\n\n'), _vorauszahlungen);
+      expect(hilfethemen[12].text.split('\n\n'), _zuschuesse);
     });
 
     test('was die Hilfe zu Zuschüssen und bewilligten Leistungen sagt, tut die App auch', () {
@@ -1556,15 +1821,15 @@ void main() {
     });
 
     test('das Thema zur Steuererklärung hat alle Absätze in ihrer Reihenfolge', () {
-      expect(hilfethemen[9].text.split('\n\n'), _erklaerung);
+      expect(hilfethemen[10].text.split('\n\n'), _erklaerung);
     });
 
     test('unter „Steuererklärung“ stehen Bescheid, Abgabe und § 35a mit ihren Vorbehalten', () {
-      final text = hilfethemen[9].text;
+      final text = hilfethemen[10].text;
       for (final begriff in [
         'Bescheid',
         'Abgabe',
-        '§ 35a',
+        '§\u00A035a',
         'maßgeblich ist der Bescheid',
         'Maßgeblich ist die Rechtsbehelfsbelehrung',
         'die App sagt nicht, was günstiger ist',
@@ -1577,7 +1842,7 @@ void main() {
     });
 
     test('was die Hilfe zu Art, Vorschau und Nebenkosten sagt, tut die App auch', () {
-      final text = hilfethemen[9].text;
+      final text = hilfethemen[10].text;
 
       // Ohne jede Wahl gilt eine gemeinsame Erklärung, und zwar nicht als Annahme.
       Formergebnis form({required bool zusammen}) => steuerformFuer(
@@ -1607,18 +1872,6 @@ void main() {
       expect(jahre(2025), [2025]);
       expect(jahre(2026), [2025, 2026]);
       expect(text, contains('oder, sobald es begonnen hat, das Jahr danach'));
-
-      // Nach einer neuen Abrechnung fragt die App nur, wenn etwas verloren gehen könnte.
-      bool fraglich({required bool hatBetraege, DateTime? zugang}) => neueAbrechnungFraglich(
-            alt: (von: null, bis: null, zugang: zugang),
-            neu: (von: null, bis: null, zugang: DateTime(2027, 10, 15)),
-            festgehalten: false,
-            hatBetraege: hatBetraege,
-          );
-      expect(fraglich(hatBetraege: true, zugang: DateTime(2026, 10, 15)), isTrue);
-      expect(fraglich(hatBetraege: false, zugang: DateTime(2026, 10, 15)), isFalse);
-      expect(fraglich(hatBetraege: true), isFalse);
-      expect(text, contains('und änderst du einen eingetragenen Zeitraum oder Zugang'));
     });
 
     test('kein Thema verneint die Pflicht zur Abgabe oder rät zu einer Art der Erklärung', () {
@@ -1626,17 +1879,165 @@ void main() {
         final text = thema.text.toLowerCase();
         for (final falsch in ['keine pflicht', 'keine abgabepflicht', 'nicht abgeben musst',
             'lohnt sich', 'empfehl', 'besser gemeinsam', 'besser getrennt', 'hast anspruch',
-            'senkt die schätzung']) {
+            'senkt die schätzung', 'objekt', 'hauptwohnung', 'nicht umlagefähig',
+            'fristgerecht', 'du musst', 'unzulässig']) {
           expect(text, isNot(contains(falsch)), reason: '${thema.titel}: $falsch');
         }
       }
+    });
+
+    test('zu Terminen, Zählern und Wohnungen heißt nichts „verspätet“', () {
+      for (final thema in hilfethemen.sublist(5, 8)) {
+        expect(thema.text.toLowerCase(), isNot(contains('verspätet')), reason: thema.titel);
+      }
+    });
+
+    test('das Thema zu Wohnungen und Abrechnungen hat alle Absätze in ihrer Reihenfolge', () {
+      expect(hilfethemen[7].text.split('\n\n'), _wohnungen);
+      final zaehler = hilfethemen[6].text.split('\n\n');
+      expect(zaehler, hasLength(4));
+      expect(zaehler[1], endsWith('führst du als Vorrat mit Lieferungen und Bestand.'));
+      expect(zaehler.sublist(2), [_zaAbrechnung, _zaTausch]);
+    });
+
+    test('die Rechtssätze der Hilfe gleichen denen im Modul', () {
+      String ohneZwang(String text) => text.replaceAll('\u00A0', ' ');
+      /// Der Text bis zum Ende des [n]-ten Satzes.
+      String saetze(String text, int n) =>
+          RegExp(r'[^.]+\.').allMatches(text).take(n).map((m) => m[0]!).join();
+      final wohnungen = ohneZwang(hilfethemen[7].text);
+      for (final satz in [
+        textZugangsfrist,
+        textEinwendungsfrist,
+        saetze(textEinsicht, 1),
+        textZeitraumZuLang,
+        textArtZusammen,
+        textQuote,
+        saetze(textVerteilung, 1),
+        textPauschale,
+        textEinAuszug,
+        textKabel,
+        textBeschluss,
+        textFaelligkeitHausgeld,
+        saetze(textMerktermin, 1),
+        'Ob eine Klage die Frist wahrt, beurteilt die App nicht.',
+        'gemeint ist der Eingang bei Gericht',
+      ]) {
+        expect(wohnungen, contains(ohneZwang(satz)));
+      }
+      expect(wohnungen, contains('Beide Tage sind rechnerisch ermittelt, ohne Gewähr.'));
+      expect(
+        klagefristText(DateTime.utc(2027, 5, 20), stichtag: DateTime.utc(2027, 5, 21)),
+        allOf(
+          contains('gemeint ist der Eingang bei Gericht'),
+          contains('Ob eine Klage die Frist wahrt, beurteilt die App nicht.'),
+        ),
+      );
+      final steuer = ohneZwang(hilfethemen[10].text);
+      expect(steuer, contains(ohneZwang(text35aHoechstbetrag)));
+      expect(steuer, contains(ohneZwang(text35aGetragen)));
+      for (final nutzung in [Wohnform.miete, Wohnform.eigentumswohnung]) {
+        final text = steuerjahrText(nutzung);
+        expect(steuer, contains(ohneZwang(text.substring(text.indexOf('Einmalige')))));
+      }
+      expect(hilfethemen[6].text, contains(standhinweisText));
+    });
+
+    test('„§“ und seine Zahl trennt kein Zeilenende, nur Knöpfe heißen wie im Modul', () {
+      for (final thema in hilfethemen) {
+        final ohneKnoepfe = thema.text
+            .replaceAll('„§ 35a für … festhalten“', '')
+            .replaceAll('„§ 35a festhalten“', '');
+        expect(ohneKnoepfe, isNot(contains('§ ')), reason: thema.titel);
+      }
+    });
+
+    test('was die Hilfe zu Anteil, § 35a und Einzug sagt, tut die App auch', () {
+      Nebenkostenergebnis rechne(
+        Wohnform nutzung,
+        Umlageschluessel schluessel, {
+        DateTime? nutzungVon,
+        double? getragen,
+      }) =>
+          berechneNebenkosten(
+            eckdaten: Eckdaten(
+              wohnform: nutzung,
+              von: DateTime.utc(2026),
+              bis: DateTime.utc(2026, 12, 31),
+              meaEigen: 87,
+              meaGesamt: 1000,
+              quote: 0.5,
+              nutzungVon: nutzungVon,
+              getragenHandwerker: getragen,
+            ),
+            positionen: [
+              Kostenposition(
+                kostenart: 'Wartung',
+                umlagefaehig: true,
+                schluessel: schluessel,
+                kostenHaus: 10000,
+                art35a: Paragraf35a.handwerker,
+                anteil35a: 1,
+              ),
+            ],
+            saetze: (jahr: 2027, haushaltsnah: 0.2, handwerker: 0.2, vorlaeufig: const {}),
+          );
+
+      // 10.000 € × 87/1.000 × ½, bis ein selbst getragener Betrag dasteht.
+      double betrag({double? getragen}) => rechne(
+            Wohnform.eigentumswohnung,
+            Umlageschluessel.miteigentumsanteile,
+            getragen: getragen,
+          ).betrag35a(Paragraf35a.handwerker);
+      expect(betrag(), 435);
+      expect(betrag(getragen: 100), 100);
+      expect(_woAnteil, contains('rechnet die App zunächst mit beidem'));
+
+      // Nach Verbrauch zählt voll, nur beim eigenen Haus wird nach der Zeit geteilt.
+      double anteil(Wohnform nutzung) =>
+          rechne(nutzung, Umlageschluessel.direkt, nutzungVon: DateTime.utc(2026, 7))
+              .positionen
+              .single
+              .meinAnteil;
+      expect(anteil(Wohnform.miete), 10000);
+      expect(anteil(Wohnform.eigentumswohnung), 10000);
+      expect(anteil(Wohnform.eigenheim), closeTo(10000 * 184 / 365, 0.005));
+      expect(_woUmzug, contains('beim eigenen Haus wird dann alles aufgeteilt.'));
+    });
+
+    test('was die Hilfe zu Fristen und Rechnungen sagt, tut die App auch', () {
+      DateTime tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
+      final wohnungen = hilfethemen[7].text;
+      final zugang = zugangsfrist(tag(2026, 12, 31));
+      expect(zugang, (tag: tag(2027, 12, 31), werktag: null));
+      expect(zugangsfrist(tag(2027, 2, 28)).tag, tag(2028, 2, 29));
+      expect(wohnungen, contains('Zwölf Monate nach dem Ende des Zeitraums liegt der letzte Tag '
+          'für den Zugang'));
+      final einwendung = einwendungsfrist(tag(2027, 6, 15));
+      expect(einwendung, (tag: tag(2028, 6, 15), werktag: null));
+      expect(wohnungen, contains('Zwölf Monate nach dem Zugang liegt der letzte Tag für '
+          'Einwendungen'));
+      final klage = klagefristen(tag(2027, 5, 20));
+      expect(klage, (klage: tag(2027, 6, 21), begruendung: tag(2027, 7, 20)));
+
+      final strom = jahresrechnungslage(
+        medium: 'Strom',
+        istVorrat: false,
+        abrechnungsbeginn: tag(2026, 1, 1),
+        abgeschlossenAm: null,
+        stichtag: tag(2027, 1, 15),
+      )!;
+      expect(strom.letzterTag, tag(2026, 12, 31));
+      expect(strom.erwartetBis, tag(2027, 2, 11));
+      expect(_termineNebenkosten, contains('mit dem Tag $tageBisRechnungStromGas Tage nach dem'));
+      expect(_termineNebenkosten, contains('sind es $tageBisRechnungUebrige Tage'));
     });
 
     test('Termine, Zuschüsse und Jahreswechsel: die Sätze zu Erklärung und Bescheid', () {
       Hilfethema thema(String titel) => hilfethemen.singleWhere((t) => t.titel == titel);
       final termine = thema('Termine und Benachrichtigungen').text;
       expect(termine, contains(' $_fristenDerErklaerung\n\nEigene Termine können sich'));
-      expect(termine.split('\n\n'), hasLength(6));
+      expect(termine.split('\n\n'), hasLength(7));
       expect(termine, isNot(contains('blättert')));
       expect(
         thema('Vermögen, Wohnen, Steuer und Vorsorge').text,
@@ -1659,13 +2060,13 @@ void main() {
       await _oeffneHilfe(tester);
       await _tippe(tester, find.text('Steuererklärung'));
       expect(tester.takeException(), isNull);
-      expect(find.text(hilfethemen[9].text), findsOneWidget);
+      expect(find.text(hilfethemen[10].text), findsOneWidget);
       await _tippe(tester, find.widgetWithText(TextButton, Modul.steuer.titel));
       expect(_modul(tester), Modul.steuer);
       await beendeApp(tester);
     });
 
-    for (final (index, ziel) in [(10, Modul.steuer), (11, Modul.zuschuesse)]) {
+    for (final (index, ziel) in [(11, Modul.steuer), (12, Modul.zuschuesse)]) {
       testWidgets('„${hilfethemen[index].titel}“ passt in 1100 × 700 und führt ins Modul '
           '${ziel.titel}', (tester) async {
         await starteApp(tester);
@@ -1683,7 +2084,7 @@ void main() {
 
     test('mit Anfangsstand kommen zu Auswerten und Jahreswechsel je ein Absatz', () {
       final auswerten = hilfethemen[4];
-      final jahreswechsel = hilfethemen[8];
+      final jahreswechsel = hilfethemen[9];
       expect(jahreswechsel.titel, 'Jahreswechsel und Archiv');
       expect(hilfeKontenImPlan, _kontenImPlan);
       expect(hilfeKontenImAbschluss, _kontenImAbschluss);
@@ -1725,9 +2126,9 @@ void main() {
       expect(find.text('${hilfethemen[4].text}\n\n$_kontenImPlan'), findsOneWidget);
       expect(find.textContaining('„Summe übernehmen …“ öffnet den Dialog'), findsOneWidget);
 
-      await _tippe(tester, find.text(hilfethemen[8].titel));
+      await _tippe(tester, find.text(hilfethemen[9].titel));
       expect(tester.takeException(), isNull);
-      expect(find.text('${hilfethemen[8].text}\n\n$_kontenImAbschluss'), findsOneWidget);
+      expect(find.text('${hilfethemen[9].text}\n\n$_kontenImAbschluss'), findsOneWidget);
       expect(find.textContaining('„Summe der geführten Konten“'), findsOneWidget);
 
       // Mit einem Konto bleibt das Thema zum Buchen ohne den Absatz zu Überträgen.
@@ -1744,8 +2145,8 @@ void main() {
       expect(find.textContaining('Summe übernehmen'), findsNothing);
       expect(find.textContaining('Kontostand (Prognose)'), findsNothing);
 
-      await _tippe(tester, find.text(hilfethemen[8].titel));
-      expect(find.text(hilfethemen[8].text), findsOneWidget);
+      await _tippe(tester, find.text(hilfethemen[9].titel));
+      expect(find.text(hilfethemen[9].text), findsOneWidget);
       expect(find.textContaining('Summe der geführten Konten'), findsNothing);
       expect(find.textContaining('Anfangssaldo anpassen'), findsNothing);
       await beendeApp(tester);

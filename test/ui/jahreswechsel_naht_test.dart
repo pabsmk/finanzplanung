@@ -26,6 +26,7 @@ import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/erste_wohnung.dart';
 import 'bescheid_daten.dart';
 import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
@@ -193,7 +194,11 @@ Future<void> _frueherHaken(AppDatenbank db) =>
 /// § 35a EStG: 320,40 € haushaltsnah und 180,00 € für Handwerker.
 Future<void> _nebenkosten35a(AppDatenbank db, DateTime zugang) async {
   await db.into(db.nebenkosteneckdaten).insertOnConflictUpdate(
-        NebenkosteneckdatenCompanion(id: const Value(1), erhaltenAm: Value(zugang)),
+        NebenkosteneckdatenCompanion(
+          id: const Value(1),
+          erhaltenAm: Value(zugang),
+          objektId: Value(await ersteWohnung(db)),
+        ),
       );
   for (final (art, betrag) in [('Haushaltsnah', 320.4), ('Handwerker', 180.0)]) {
     await db.into(db.nebenkostenpositionen).insert(
@@ -203,6 +208,7 @@ Future<void> _nebenkosten35a(AppDatenbank db, DateTime zugang) async {
             kostenHaus: Value(betrag),
             art35a: Value(art),
             anteil35a: const Value(1),
+            eckdatenId: const Value(1),
           ),
         );
   }

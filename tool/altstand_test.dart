@@ -3,7 +3,7 @@
 // unter test/fixtures/schema (siehe README, „Umstellung der Datenbank“).
 // Aufruf aus dem Projektordner:
 //
-//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v22.sqlite"
+//   $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v23.sqlite"
 //   flutter test tool\altstand_test.dart
 import 'dart:io';
 
@@ -29,23 +29,109 @@ import 'package:finanzplanung/domain/konten/konten.dart'
 import 'package:finanzplanung/domain/termine/termine.dart' show Terminart;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../test/data/erste_wohnung.dart';
 import '../test/ui/mappe_daten.dart';
 
 /// Die Spalten, die mit diesem Stand an vorhandene Tabellen kamen – als feste
 /// Liste, damit eine vergessene auffällt.
 const _neueSpalten = <String, List<String>>{
-  'steuerangaben': ['vorlaeufig'],
-  'steuerbelege': [
-    'herkunft',
-    'nebenkosten_nr',
-    'zeitraum_von',
-    'zeitraum_bis',
-    'steuerjahr',
-    'buchung_id',
-    'zahlung_id',
+  'nebenkosteneckdaten': [
+    'objekt_id',
+    'art',
+    'berichtigt_id',
+    'abrechnung_vom',
+    'zahlungsziel',
+    'beglichen_am',
+    'beschluss_am',
+    'faellig_laut_beschluss',
+    'vorauszahlung_summe',
+    'vorauszahlung_angerechnet',
+    'vorauszahlung_ruecklage',
+    'ergebnis_laut_abrechnung',
+    'quote',
+    'mit_quote',
+    'mea_eigen',
+    'mea_gesamt',
+    'nutzung_von',
+    'nutzung_bis',
+    'zeitanteil_art',
+    'paragraf35a_getragen_haushaltsnah',
+    'paragraf35a_getragen_handwerker',
+    'einwendung_am',
+    'einwendung_notiz',
+    'erledigt_am',
+    'erledigt_notiz',
+    'einsicht_verlangt_am',
+    'einsicht_genommen_am',
+    'verbrauchsanteil_heizung',
+    'verbrauchsanteil_warmwasser',
+    'verbrauch_geschaetzt',
+    'kuerzung_nicht_nach_verbrauch',
+    'kuerzung_nicht_fernablesbar',
+    'kuerzung_ohne_information',
+    'co2_menge_kg',
+    'co2_kosten',
+    'co2_anteil_genannt',
+    'co2_stufe_genannt',
+    'co2_grundlagen_genannt',
   ],
-  'nebenkosteneckdaten': ['abrechnung_nr', 'paragraf35a_festgehalten_am'],
-  'personen': ['elterneigenschaft'],
+  'nebenkostenpositionen': [
+    'eckdaten_id',
+    'katalog',
+    'eigener_wert',
+    'gesamtwert',
+    'mass_einheit',
+    'anteil_laut_abrechnung',
+    'teil',
+    'zeitanteil',
+    'heizkosten',
+  ],
+  'zaehler': [
+    'objekt_id',
+    'abgeschlossen_am',
+    'ableseintervall_tage',
+    'mit_quote',
+    'verbrauchsprofil',
+    'anteil_gleichmaessig',
+    'vertrag_id',
+    'ausgabe_id',
+    'vertragsart',
+    'co2_weitere_geraete',
+    'co2_gewerblich',
+    'einnahme_id',
+    'richtung',
+    'anzahl_zaehlwerke',
+    'zaehlwerk_name',
+    'zaehlwerk2_name',
+    'zaehlwerk3_name',
+    'stand_bei_beginn2',
+    'stand_bei_beginn3',
+    'hauptzaehler_id',
+    'unterzaehler_art',
+    'eichjahr',
+    'eichung_bis',
+  ],
+  'zaehlerstaende': ['ablesart', 'stand2', 'neuer_stand2', 'stand3', 'neuer_stand3'],
+  'preisstaende': ['abschlaege_jahr', 'mitgeteilt_am'],
+  'preisbestandteile': ['zaehlwerk', 'ohne_abzugszaehler'],
+  'lieferungen': ['rechnung_am', 'co2_menge_kg', 'co2_kosten'],
+  'zaehlerabrechnungen': [
+    'quote',
+    'rechnung_am',
+    'erhalten_am',
+    'zahlungsziel',
+    'guthaben_verwendung',
+    'co2_menge_kg',
+    'co2_kosten',
+    'anfangsstand2',
+    'endstand2',
+    'anfangsstand3',
+    'endstand3',
+  ],
+  'abrechnungen': ['herkunft', 'herkunft_kennung', 'herkunft_betrag', 'herkunft_faellig_am'],
+  'rentenangaben': ['gesetzliche_einnahme_id', 'betriebs_einnahme_id', 'private_einnahme_id'],
+  'ausgaben': ['objekt_id'],
+  'vertraege': ['objekt_id'],
 };
 
 void main() {
@@ -67,13 +153,7 @@ void main() {
     ];
     expect(leer, isEmpty, reason: 'Jede Tabelle braucht Zeilen – in _ergaenze nachtragen');
     // Auch jede neue Spalte braucht einen Wert, ebenso jede der neuen Tabellen.
-    final neueTabellen = <TableInfo>[
-      db.steuererklaerungen,
-      db.steuerhaushalte,
-      db.steuerpersonen,
-      db.steuervorauszahlungen,
-      db.bewilligungen,
-    ];
+    final neueTabellen = <TableInfo>[db.objekte];
     final spalten = [
       for (final MapEntry(key: tabelle, value: namen) in _neueSpalten.entries)
         for (final spalte in namen) (tabelle, spalte),
@@ -101,6 +181,7 @@ void main() {
 /// steht. Kommt eine Tabelle dazu, gehört hier eine Zeile für sie her.
 Future<void> _ergaenze(AppDatenbank db) async {
   DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+  final wohnung = await ersteWohnung(db);
 
   // Strom: Preise in Cent, dazu ein Bonus.
   final strom = await (db.select(db.zaehler)..where((z) => z.name.equals('Strom Haushalt')))
@@ -144,6 +225,7 @@ Future<void> _ergaenze(AppDatenbank db) async {
         abrechnungseinheit: const Value('kWh'),
         abrechnungsbeginn: Value(tag(2026, 1, 1)),
         standBeiBeginn: const Value(2210),
+        objektId: Value(wohnung),
       ));
   await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
         zaehlerId: gas,
@@ -183,6 +265,7 @@ Future<void> _ergaenze(AppDatenbank db) async {
         einheit: const Value('m³'),
         abrechnungsbeginn: Value(tag(2026, 1, 1)),
         standBeiBeginn: const Value(310.2),
+        objektId: Value(wohnung),
       ));
   await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
         zaehlerId: warm,
@@ -206,6 +289,7 @@ Future<void> _ergaenze(AppDatenbank db) async {
         abrechnungsbeginn: Value(tag(2026, 1, 1)),
         standBeiBeginn: const Value(2400),
         meldebestand: const Value(800),
+        objektId: Value(wohnung),
       ));
   await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
         zaehlerId: oel,
@@ -700,6 +784,7 @@ Future<void> _ergaenze(AppDatenbank db) async {
       Einstellung.benachrichtigungJeGruppe, 'kuendigungen=30;ablesungen=aus;eigene=0');
 
   await _ergaenzeSteuererklaerungen(db);
+  await _ergaenzeWohnungen(db);
 }
 
 /// Steuererklärungen, Angaben je Steuerjahr und Person, Vorauszahlungen und
@@ -924,5 +1009,358 @@ Future<void> _ergaenzeSteuererklaerungen(AppDatenbank db) async {
   await db.into(db.bewilligungen).insert(BewilligungenCompanion.insert(
         art: 'kinderzuschlag',
         beantragtAm: Value(tag(2026, 11, 20)),
+      ));
+}
+
+/// Drei Wohnungen, vier Abrechnungen mit einer Berichtigung und jede neue
+/// Angabe an Zählern, Posten, Renten, Verträgen und Ausgaben. Alles davon ist
+/// 2025 vorbei, bezahlt oder ohne Abrechnungsjahr: Steuer, Fälligkeiten und
+/// das jüngste Ergebnis der Nebenkosten bleiben die der Finanzmappe.
+Future<void> _ergaenzeWohnungen(AppDatenbank db) async {
+  DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+
+  final miete = await (db.select(db.ausgaben)..where((a) => a.bezeichnung.equals('Warmmiete')))
+      .getSingle();
+  final stromvertrag =
+      await (db.select(db.vertraege)..where((v) => v.name.equals('Strom'))).getSingle();
+  final zinsen = await (db.select(db.einnahmen)
+        ..where((e) => e.bezeichnung.equals('Zinsen & Dividenden')))
+      .getSingle();
+  final altersrente = await (db.select(db.einnahmen)
+        ..where((e) => e.bezeichnung.equals('Altersrente Petra (netto vor Steuer)')))
+      .getSingle();
+
+  final wohnung = await ersteWohnung(db);
+  await (db.update(db.objekte)..where((o) => o.id.equals(wohnung))).write(ObjekteCompanion(
+    eingezogenAm: Value(tag(2020, 3, 1)),
+    zahlungAusgabeId: Value(miete.id),
+  ));
+  final ferienhaus = await db.into(db.objekte).insert(ObjekteCompanion.insert(
+        name: 'Ferienhaus',
+        wohnform: const Value('Eigentumswohnung'),
+        wohnflaeche: const Value(54),
+        quote: const Value(0.5),
+        meaEigen: const Value(84),
+        meaGesamt: const Value(1000),
+        selbstBewohnt: const Value(false),
+        position: const Value(2),
+        zahlungVertragId: Value(stromvertrag.id),
+      ));
+  await db.into(db.objekte).insert(ObjekteCompanion.insert(
+        name: 'Frühere Wohnung',
+        nebenkostenPauschale: const Value(true),
+        beendetAm: Value(tag(2020, 2, 29)),
+        position: const Value(3),
+      ));
+
+  await _ergaenzeAbrechnungen(db, wohnung: wohnung, ferienhaus: ferienhaus);
+
+  // Strom im Ferienhaus: drei Zählwerke, am Vertrag, mit dem Anteil am
+  // Eigentum.
+  final strom = await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: 'Strom – Ferienhaus',
+        medium: 'Strom',
+        zaehlernummer: const Value('S9-4410276'),
+        einheit: const Value('kWh'),
+        standBeiBeginn: const Value(3210),
+        objektId: Value(ferienhaus),
+        ableseintervallTage: const Value(0),
+        mitQuote: const Value(true),
+        vertragId: Value(stromvertrag.id),
+        vertragsart: const Value('sondervertrag'),
+        anzahlZaehlwerke: const Value(3),
+        zaehlwerkName: const Value('Tag'),
+        zaehlwerk2Name: const Value('Nacht'),
+        zaehlwerk3Name: const Value('Wochenende'),
+        standBeiBeginn2: const Value(1640),
+        standBeiBeginn3: const Value(240),
+      ));
+  await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+        zaehlerId: strom,
+        datum: tag(2025, 8, 31),
+        stand: 4100,
+        ablesart: const Value('versorger'),
+        stand2: const Value(2050),
+        stand3: const Value(310),
+      ));
+  await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+        zaehlerId: strom,
+        datum: tag(2025, 11, 30),
+        stand: 4390.5,
+        notiz: const Value('Zählerwechsel'),
+        neuerStand: const Value(2),
+        ablesart: const Value('selbst'),
+        stand2: const Value(2168.2),
+        neuerStand2: const Value(1.5),
+        stand3: const Value(341.7),
+        neuerStand3: const Value(0.5),
+      ));
+  final strompreis = await db.into(db.preisstaende).insert(PreisstaendeCompanion.insert(
+        zaehlerId: strom,
+        gueltigAb: tag(2025, 1, 1),
+        anbieter: const Value('Stadtwerke Musterstadt'),
+        tarif: const Value('Strom Zeitfenster'),
+        abschlagMonat: const Value(52),
+        abschlaegeJahr: const Value(11),
+        mitgeteiltAm: Value(tag(2024, 11, 18)),
+      ));
+  const stromteile = [
+    ('Arbeitspreis Tag', 'einheit', 0.3312, 1, null),
+    ('Arbeitspreis Nacht', 'einheit', 0.2689, 2, null),
+    ('Arbeitspreis Wochenende', 'einheit', 0.2541, 3, null),
+    ('Umlage', 'einheit', 0.0157, null, true),
+    ('Grundpreis', 'jahr', 132.0, null, null),
+  ];
+  for (final (position, (bezeichnung, art, betrag, zaehlwerk, ohneAbzug))
+      in stromteile.indexed) {
+    await db.into(db.preisbestandteile).insert(PreisbestandteileCompanion.insert(
+          preisstandId: strompreis,
+          position: position,
+          bezeichnung: bezeichnung,
+          art: art,
+          betrag: betrag,
+          zaehlwerk: Value(zaehlwerk),
+          ohneAbzugszaehler: Value(ohneAbzug),
+        ));
+  }
+  // 572 € Abschläge gegen 531,60 € Kosten sind 40,40 € Guthaben, davon gehört
+  // dem Haushalt die Hälfte.
+  await db.into(db.zaehlerabrechnungen).insert(ZaehlerabrechnungenCompanion.insert(
+        zaehlerId: strom,
+        von: tag(2024, 9, 1),
+        bis: tag(2025, 8, 31),
+        anfangsstand: 3210,
+        endstand: 4100,
+        kosten: const Value(531.6),
+        abschlaege: const Value(572),
+        quote: const Value(0.5),
+        rechnungAm: Value(tag(2025, 9, 22)),
+        erhaltenAm: Value(tag(2025, 9, 25)),
+        zahlungsziel: Value(tag(2025, 10, 15)),
+        guthabenVerwendung: const Value('ausgezahlt'),
+        co2MengeKg: const Value(498.2),
+        co2Kosten: const Value(22.4),
+        anfangsstand2: const Value(1640),
+        endstand2: const Value(2050),
+        anfangsstand3: const Value(240),
+        endstand3: const Value(310),
+      ));
+  await db.into(db.abrechnungen).insert(AbrechnungenCompanion.insert(
+        name: 'Jahresabrechnung Strom – Ferienhaus',
+        faelligAm: Value(tag(2025, 10, 15)),
+        betrag: 20.2,
+        quelle: const Value('Rechnung vom 22.09.2025'),
+        bezahltAm: Value(tag(2025, 10, 14)),
+        istBetrag: const Value(20.2),
+        herkunft: const Value('zaehler'),
+        herkunftKennung: Value('$strom/2025-08-31'),
+        herkunftBetrag: const Value(20.2),
+        herkunftFaelligAm: Value(tag(2025, 10, 15)),
+      ));
+
+  // Ein abgeschlossener Gaszähler, eine Einspeisung und ein Gartenzähler hinter
+  // dem Kaltwasser.
+  await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: 'Gas – Ferienhaus',
+        medium: 'Gas',
+        einheit: const Value('m³'),
+        objektId: Value(ferienhaus),
+        abgeschlossenAm: Value(tag(2025, 12, 31)),
+        ableseintervallTage: const Value(60),
+        verbrauchsprofil: const Value('heizung'),
+        anteilGleichmaessig: const Value(0.18),
+        ausgabeId: Value(miete.id),
+        eichungBis: Value(tag(2029, 12, 31)),
+      ));
+  await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: 'Solar – Ferienhaus',
+        medium: 'Strom',
+        einheit: const Value('kWh'),
+        objektId: Value(ferienhaus),
+        ableseintervallTage: const Value(0),
+        richtung: const Value('einspeisung'),
+        einnahmeId: Value(zinsen.id),
+      ));
+  final kaltwasser = await (db.select(db.zaehler)..where((z) => z.name.equals('Kaltwasser')))
+      .getSingle();
+  await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: 'Garten',
+        medium: 'Wasser',
+        einheit: const Value('m³'),
+        objektId: Value(wohnung),
+        ableseintervallTage: const Value(0),
+        hauptzaehlerId: Value(kaltwasser.id),
+        unterzaehlerArt: const Value('abzug'),
+        eichjahr: const Value(2021),
+      ));
+
+  // Neue Angaben an Zeilen, die es schon gibt.
+  final gas = await (db.update(db.zaehler)..where((z) => z.name.equals('Gas Einliegerwohnung')))
+      .write(const ZaehlerCompanion(co2WeitereGeraete: Value(true), co2Gewerblich: Value(false)));
+  expect(gas, 1, reason: 'Gas Einliegerwohnung');
+  final lieferung = await db.update(db.lieferungen).write(LieferungenCompanion(
+        rechnungAm: Value(tag(2026, 10, 14)),
+        co2MengeKg: const Value(5320),
+        co2Kosten: const Value(319.2),
+      ));
+  expect(lieferung, 1, reason: 'Lieferung');
+  final rente = await (db.update(db.rentenangaben)..where((r) => r.person.equals('Person 2')))
+      .write(RentenangabenCompanion(
+    gesetzlicheEinnahmeId: Value(altersrente.id),
+    betriebsEinnahmeId: Value(altersrente.id),
+    privateEinnahmeId: Value(altersrente.id),
+  ));
+  expect(rente, 1, reason: 'Rente von Person 2');
+  await (db.update(db.vertraege)..where((v) => v.id.equals(stromvertrag.id)))
+      .write(VertraegeCompanion(objektId: Value(wohnung)));
+  await (db.update(db.ausgaben)..where((a) => a.id.equals(miete.id)))
+      .write(AusgabenCompanion(objektId: Value(wohnung)));
+
+  await db.setzeEinstellung(Einstellung.nebenkostenHoechsteNr, '5');
+  await db.setzeEinstellung(Einstellung.zaehlerObjekt, '$wohnung');
+  await db.setzeEinstellung(Einstellung.heizungMonatsanteile, '175;150;130;80;40;35;30;80;120;160');
+  await db.setzeEinstellung(Einstellung.vorschlaegeAusgeblendet, 'nebenkosten/3');
+}
+
+/// Zur vorhandenen Abrechnung drei für 2024: eine Hausgeldabrechnung, ihre
+/// Berichtigung und eine der gemieteten Wohnung bei Aus- und Einzug. Die
+/// vorhandene bleibt, wie eine Umstellung sie zurücklässt.
+Future<void> _ergaenzeAbrechnungen(
+  AppDatenbank db, {
+  required int wohnung,
+  required int ferienhaus,
+}) async {
+  DateTime tag(int jahr, int monat, int t) => DateTime.utc(jahr, monat, t);
+  final von = Value(tag(2024, 1, 1));
+  final bis = Value(tag(2024, 12, 31));
+
+  // 900 € Vorschüsse, davon 180 € für die Rücklage, gegen 672 € Verwaltung
+  // sind 48 € Überdeckung. Das Dach zahlt die Rücklage.
+  await db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+        id: const Value(3),
+        wohnform: const Value('Eigentumswohnung'),
+        von: von,
+        bis: bis,
+        erhaltenAm: Value(tag(2025, 4, 30)),
+        wohnflaeche: const Value(54),
+        wohnflaecheHaus: const Value(648),
+        einheiten: const Value(12),
+        abrechnungNr: const Value(3),
+        objektId: Value(ferienhaus),
+        art: const Value('hausgeld'),
+        abrechnungVom: Value(tag(2025, 4, 15)),
+        zahlungsziel: Value(tag(2025, 6, 2)),
+        beglichenAm: Value(tag(2025, 6, 2)),
+        beschlussAm: Value(tag(2025, 5, 15)),
+        faelligLautBeschluss: Value(tag(2025, 6, 2)),
+        vorauszahlungSumme: const Value(900),
+        vorauszahlungAngerechnet: const Value(880),
+        vorauszahlungRuecklage: const Value(180),
+        ergebnisLautAbrechnung: const Value(48),
+        quote: const Value(0.5),
+        mitQuote: const Value(true),
+        meaEigen: const Value(84),
+        meaGesamt: const Value(1000),
+        paragraf35aGetragenHaushaltsnah: const Value(84),
+        paragraf35aGetragenHandwerker: const Value(60.5),
+      ));
+  await db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+        id: const Value(4),
+        wohnform: const Value('Eigentumswohnung'),
+        von: von,
+        bis: bis,
+        wohnflaeche: const Value(54),
+        wohnflaecheHaus: const Value(648),
+        einheiten: const Value(12),
+        abrechnungNr: const Value(4),
+        objektId: Value(ferienhaus),
+        art: const Value('hausgeld'),
+        berichtigtId: const Value(3),
+        abrechnungVom: Value(tag(2025, 9, 1)),
+        beglichenAm: Value(tag(2025, 11, 20)),
+        beschlussAm: Value(tag(2025, 10, 20)),
+        ergebnisLautAbrechnung: const Value(36.5),
+        quote: const Value(0.5),
+        meaEigen: const Value(84),
+        meaGesamt: const Value(1000),
+      ));
+  // Zehn von zwölf Monaten: 1.300 € Vorauszahlung gegen 1.180 € Heizung und
+  // 83,33 € für den Stellplatz sind 36,67 € Guthaben.
+  await db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+        id: const Value(5),
+        von: von,
+        bis: bis,
+        erhaltenAm: Value(tag(2025, 10, 15)),
+        wohnflaeche: const Value(85),
+        wohnflaecheHaus: const Value(640),
+        personen: const Value(3),
+        personenHaus: const Value(19),
+        einheiten: const Value(8),
+        vorauszahlungMonat: const Value(130),
+        abrechnungNr: const Value(5),
+        objektId: Value(wohnung),
+        art: const Value('beides'),
+        abrechnungVom: Value(tag(2025, 10, 9)),
+        ergebnisLautAbrechnung: const Value(36.67),
+        nutzungVon: Value(tag(2024, 2, 1)),
+        nutzungBis: Value(tag(2024, 11, 30)),
+        zeitanteilArt: const Value('monate'),
+        einwendungAm: Value(tag(2025, 10, 20)),
+        einwendungNotiz: const Value('Stellplatz doppelt berechnet'),
+        erledigtAm: Value(tag(2025, 11, 3)),
+        erledigtNotiz: const Value('Berichtigung nicht nötig'),
+        einsichtVerlangtAm: Value(tag(2025, 10, 21)),
+        einsichtGenommenAm: Value(tag(2025, 10, 28)),
+        verbrauchsanteilHeizung: const Value(70),
+        verbrauchsanteilWarmwasser: const Value(60),
+        verbrauchGeschaetzt: const Value(false),
+        kuerzungNichtNachVerbrauch: const Value(false),
+        kuerzungNichtFernablesbar: const Value(true),
+        kuerzungOhneInformation: const Value(true),
+        co2MengeKg: const Value(9450),
+        co2Kosten: const Value(425.25),
+        co2AnteilGenannt: const Value(true),
+        co2StufeGenannt: const Value(false),
+        co2GrundlagenGenannt: const Value(true),
+      ));
+
+  await db.into(db.nebenkostenpositionen).insert(NebenkostenpositionenCompanion.insert(
+        kostenart: 'Verwaltung',
+        schluessel: 'Miteigentumsanteile',
+        kostenHaus: const Value(8000),
+        eckdatenId: const Value(3),
+        katalog: const Value('verwaltung'),
+        anteilLautAbrechnung: const Value(672),
+      ));
+  await db.into(db.nebenkostenpositionen).insert(NebenkostenpositionenCompanion.insert(
+        kostenart: 'Erneuerung Dach',
+        schluessel: 'Miteigentumsanteile',
+        kostenHaus: const Value(12500),
+        eckdatenId: const Value(3),
+        katalog: const Value('instandhaltung'),
+        teil: const Value('aus_ruecklage'),
+      ));
+  await db.into(db.nebenkostenpositionen).insert(NebenkostenpositionenCompanion.insert(
+        kostenart: 'Heizung laut Ablesedienst',
+        betrkv: const Value('§ 2 Nr. 4'),
+        schluessel: 'Direkt / Verbrauch',
+        kostenHaus: const Value(1180),
+        eckdatenId: const Value(5),
+        katalog: const Value('nr4'),
+        zeitanteil: const Value('voll'),
+        heizkosten: const Value(true),
+      ));
+  await db.into(db.nebenkostenpositionen).insert(NebenkostenpositionenCompanion.insert(
+        kostenart: 'Reinigung der Stellplätze',
+        betrkv: const Value('§ 2 Nr. 9'),
+        schluessel: 'Eigener Schlüssel',
+        kostenHaus: const Value(2400),
+        eckdatenId: const Value(5),
+        katalog: const Value('nr9'),
+        eigenerWert: const Value(1),
+        gesamtwert: const Value(24),
+        massEinheit: const Value('Stellplätze'),
+        anteilLautAbrechnung: const Value(83.33),
+        zeitanteil: const Value('anteilig'),
       ));
 }

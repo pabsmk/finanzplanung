@@ -18,6 +18,7 @@ import 'package:finanzplanung/domain/jahresabschluss/abschlusswerte.dart';
 import 'package:finanzplanung/domain/jahresabschluss/archivquelle.dart';
 import 'package:finanzplanung/domain/jahresabschluss/jahresabschluss.dart';
 import 'package:finanzplanung/domain/konten/konten.dart';
+import 'package:finanzplanung/domain/nebenkosten/nebenkosten.dart' show Abrechnungsart;
 import 'package:finanzplanung/domain/steuer/steuerbelege.dart' show Belegperson;
 import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
 import 'package:finanzplanung/ui/haushaltsbuch/haushaltsbuch_anbieter.dart';
@@ -137,17 +138,23 @@ void main() {
       );
 
   Future<void> nebenkosten({required DateTime von, required DateTime bis}) async {
-    final repo = NebenkostenRepository(db);
-    await repo.speichereEckdaten(NebenkosteneckdatenCompanion(
-      von: Value(von),
-      bis: Value(bis),
-      vorauszahlungMonat: const Value(50),
-    ));
-    await repo.speicherePosition(NebenkostenpositionenCompanion.insert(
+    final nk = NebenkostenRepository(db);
+    final id = await nk.legeAbrechnungAn(
+      wohnungId: (await db.select(db.objekte).getSingle()).id,
+      art: Abrechnungsart.beides,
+      zeitraum: (von: von, bis: bis),
+      kostenarten: Kostenartenwahl.keine,
+      am: DateTime.utc(2027, 2, 14),
+    );
+    await nk.speichereEckdaten(
+      id,
+      const NebenkosteneckdatenCompanion(vorauszahlungMonat: Value(50)),
+    );
+    await nk.speicherePosition(NebenkostenpositionenCompanion.insert(
       kostenart: 'Grundsteuer',
       schluessel: 'Direkt / Verbrauch',
       kostenHaus: const Value(480),
-    ));
+    ), eckdatenId: id);
   }
 
   group('Steuer', () {
@@ -621,7 +628,7 @@ void main() {
 
       final nk = (await vorlage()).nebenkosten;
       expect(nk.stand, Ergebnisstand.endgueltig);
-      expect(nk.betrag, container!.read(nebenkostenProvider).value!.ergebnis.ergebnis);
+      expect(nk.betrag, container!.read(laufendeNebenkostenProvider).value!.betrag);
       expect(nk.betrag, isNotNull);
       expect(nk.hilfe, 'Abrechnung 01.01.2026–31.12.2026 aus „Nebenkosten“');
     });
@@ -804,6 +811,60 @@ void main() {
       expect(z.kontostandIst, const Value<double?>(null));
       expect(z.kontostandQuelle, const Value<String?>(null));
       expect((z.quelle.value, z.istMaske.value), ('ist', 4095));
+    });
+  });
+
+  group('Ergebnis der Nebenkosten, das nur noch zu übernehmen ist', () {
+    Future<void> archiviert({bool? vorlaeufig}) =>
+        db.into(db.jahre).insert(JahreCompanion.insert(
+              jahr: const Value(2026),
+              einnahmen: 60000,
+              ausgaben: 45000,
+              gesamtvermoegen: 30000,
+              schulden: 0,
+              nebenkostenVorlaeufig: Value(vorlaeufig),
+            ));
+
+    Future<AsyncValue<Set<int>>> jahreJetzt() =>
+        sobald(nebenkostenZuUebernehmenProvider, (w) => !w.isLoading);
+
+    test('dieselbe Regel wie die Vorbelegung des Abschlusses, Schritt für Schritt', () async {
+      await archiviert(vorlaeufig: true);
+      anbieter(DateTime.utc(2027, 4, 20));
+      expect((await jahreJetzt()).requireValue, isEmpty);
+
+      await nebenkosten(von: DateTime.utc(2026), bis: DateTime.utc(2026, 12, 31));
+      expect(await sobald(nebenkostenZuUebernehmenProvider, (w) => w.value?.isNotEmpty ?? false),
+          const TypeMatcher<AsyncData<Set<int>>>());
+      expect(container!.read(nebenkostenZuUebernehmenProvider).requireValue, {2026});
+      expect((await vorlage()).nebenkosten.stand, Ergebnisstand.endgueltig);
+
+      // Ohne Kosten gibt es kein Ergebnis mehr, und der Abschluss schlüge es nicht vor.
+      await db.update(db.nebenkostenpositionen).write(
+            const NebenkostenpositionenCompanion(kostenHaus: Value(0)),
+          );
+      await sobald(nebenkostenZuUebernehmenProvider, (w) => w.value?.isEmpty ?? false);
+      expect((await vorlage()).nebenkosten.stand, Ergebnisstand.vorlaeufig);
+    });
+
+    test('ein Jahr, das nicht vorläufig ist, zählt nicht', () async {
+      await archiviert(vorlaeufig: false);
+      await nebenkosten(von: DateTime.utc(2026), bis: DateTime.utc(2026, 12, 31));
+      anbieter(DateTime.utc(2027, 4, 20));
+      expect((await jahreJetzt()).requireValue, isEmpty);
+    });
+
+    test('nicht lesbare Abrechnungen sind nur mit einem vorläufigen Jahr ein Fehler', () async {
+      await archiviert(vorlaeufig: true);
+      final kaputt = nebenkostenuebersichtProvider
+          .overrideWithValue(AsyncError(StateError('kaputt'), StackTrace.empty));
+      anbieter(DateTime.utc(2027, 4, 20), dazu: [kaputt]);
+      expect((await jahreJetzt()).hasError, isTrue);
+
+      await db.update(db.jahre).write(const JahreCompanion(nebenkostenVorlaeufig: Value(false)));
+      container!.dispose();
+      anbieter(DateTime.utc(2027, 4, 20), dazu: [kaputt]);
+      expect((await jahreJetzt()).requireValue, isEmpty);
     });
   });
 

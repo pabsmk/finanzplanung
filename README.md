@@ -69,7 +69,7 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Sicherung als Warnung –, bei Schäden an der Datenbank ein Hinweis mit Weg zu
   den Sicherungen, mit überfälligen einmaligen Posten deren Zahl, je
   Steuererklärung ab 2026 mit bestehender oder möglicher Abgabepflicht eine
-  abgelaufene Frist)
+  abgelaufene Frist, mit Zählern die Zahl fehlender Jahresabrechnungen)
 - **Termine & Fristen** – Kündigungsfristen, Vertragsenden („Vertrag endet“),
   Sonderkündigungen („Sonderkündigung prüfen“), fällige Beiträge
   vierteljährlicher bis jährlicher Verträge („Beitrag fällig“, aus der letzten
@@ -77,11 +77,13 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Einnahmen und Ausgaben mit Beginn („Einnahme fällig“, „Ausgabe fällig“, am
   Folgetag der nächste Zahltag), endende Einnahmen und Ausgaben („Einnahme
   endet“, „Ausgabe endet“), Zählerablesungen, letzte Kreditraten, Sparziele,
-  einmalige Posten des Jahresplans („Abrechnung: …“), Einwendungsfrist, Ende der
-  Zinsbindung, Abgabefristen offener Steuererklärungen, Steuerbescheid und
-  Steuernachzahlung, offene Vorauszahlungen ans Finanzamt („Steuervorauszahlung
-  …“), das Ende bewilligter Leistungen („Weiterantrag …“, bei der
-  Grundsicherung im Alter oder bei Erwerbsminderung das Klären mit dem
+  einmalige Posten des Jahresplans („Abrechnung: …“), Zugang und
+  Einwendungsfrist der Nebenkostenabrechnung, Beschluss zur Jahresabrechnung
+  beim Hausgeld, Ende des Abrechnungsjahres und erwartete Jahresrechnung der
+  Zähler, Ende der Zinsbindung, Abgabefristen offener Steuererklärungen,
+  Steuerbescheid und Steuernachzahlung, offene Vorauszahlungen ans Finanzamt
+  („Steuervorauszahlung …“), das Ende bewilligter Leistungen („Weiterantrag …“,
+  bei der Grundsicherung im Alter oder bei Erwerbsminderung das Klären mit dem
   Sozialamt) und eigene Termine in einer Liste nach Datum mit Dringlichkeit;
   „Beitrag fällig“ gilt nach dem Zahltag so viele Tage als „Dringend“, wie
   „Toleranz Zahlungen“ in den Einstellungen erlaubt (Vorgabe 7), erst danach
@@ -92,38 +94,40 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   am Monatsende der Monatsletzte), auf Wunsch mit Enddatum „Bis“ und
   mehrzeiliger Notiz; Ändern und Löschen gelten für die ganze Reihe; die Liste
   zeigt je Reihe das nächste Vorkommen und die verstrichenen, solange sie nicht
-  abgehakt und höchstens 30 Tage alt sind.
-  **Abhaken**: Kündigungsfristen, Sonderkündigungen (Vertrag und Zähler), Ende
-  der Preisgarantie, Einwendungsfrist, Ende der Zinsbindung, Forward-Darlehen,
-  Steuererklärung, Prüfung des Steuerbescheids, Steuernachzahlung,
-  Steuervorauszahlung, das Ende einer bewilligten Leistung und eigene Termine
-  lassen sich mit Datum und Notiz als erledigt abhaken; sie verschwinden dann
-  aus Liste, Dashboard und Erinnerungen. Der Haken an der Steuererklärung ist
-  dieselbe Angabe wie „Abgegeben am“ im Modul Steuer. Der Haken an einer
-  Vorauszahlung ist dieselbe Angabe wie „bezahlt am“ an der Rate, ohne Notiz.
-  Eine Rate mit zugeordneter Ausgabe ersetzt höchstens einen Termin „Ausgabe
-  fällig“ – den nächstgelegenen Zahltag, höchstens 45 Tage und höchstens die
-  halbe Zeit zwischen zwei Zahltagen entfernt, und nur, solange die Rate selbst
-  in der Liste steht oder bezahlt ist. Raten, die erst nach dem Steuerjahr
-  fällig sind, ersetzen keinen. Der Termin zu einer bewilligten Leistung
-  wandert von der Erinnerung über das Ende der Bewilligung zum spätesten Tag,
-  wo es einen gibt; ein Haken gilt für alle Stufen. „Einnahme endet“ entfällt,
-  wenn die verknüpfte Einnahme am selben Tag endet. Fristen entstehen für jede
-  offene Erklärung ab dem Steuerjahr 2026, dazu „Steuerbescheid … prüfen“ bis
-  zum geschätzten Ende der Einspruchsfrist und „Steuernachzahlung …“, wenn kein
-  einmaliger Posten mit passendem Betrag und Tag dazu eingetragen ist. Den
-  Termin „Abrechnung: …“ eines einmaligen Postens hakt man ab wie den Posten in
-  der Liste des Jahresplans – mit „Bezahlt am“ und, wenn es anders kam, dem
-  tatsächlichen Betrag; ein Posten, der schon vor dem Update fällig war, steht
-  nicht mehr als Termin da. Der Filter „Erledigt“ zeigt den Verlauf, auch für
-  gelöschte Verträge, Zähler, Termine und Bewilligungen und mit den abgehakten
-  einmaligen Posten und bezahlten Vorauszahlungen; dort lässt sich ein Haken
-  ändern oder zurücknehmen. Bei Verträgen mit Verlängerung ist der Haken an der
+  abgehakt und höchstens 30 Tage alt sind. **Abhaken**: Kündigungsfristen,
+  Sonderkündigungen (Vertrag und Zähler), Ende der Preisgarantie,
+  Einwendungsfrist, Zugang der Nebenkostenabrechnung, Beschluss zur
+  Jahresabrechnung, Ende der Zinsbindung, Forward-Darlehen, Steuererklärung,
+  Prüfung des Steuerbescheids, Steuernachzahlung, Steuervorauszahlung, das Ende
+  einer bewilligten Leistung und eigene Termine lassen sich mit Datum und Notiz
+  als erledigt abhaken; sie verschwinden dann aus Liste, Dashboard und
+  Erinnerungen. Der Haken an der Steuererklärung ist dieselbe Angabe wie
+  „Abgegeben am“ im Modul Steuer. Der Haken an einer Vorauszahlung ist dieselbe
+  Angabe wie „bezahlt am“ an der Rate, ohne Notiz. Eine Rate mit zugeordneter
+  Ausgabe ersetzt höchstens einen Termin „Ausgabe fällig“ – den nächstgelegenen
+  Zahltag, höchstens 45 Tage und höchstens die halbe Zeit zwischen zwei
+  Zahltagen entfernt, und nur, solange die Rate selbst in der Liste steht oder
+  bezahlt ist. Raten, die erst nach dem Steuerjahr fällig sind, ersetzen
+  keinen. Der Termin zu einer bewilligten Leistung wandert von der Erinnerung
+  über das Ende der Bewilligung zum spätesten Tag, wo es einen gibt; ein Haken
+  gilt für alle Stufen. „Einnahme endet“ entfällt, wenn die verknüpfte Einnahme
+  am selben Tag endet. Fristen entstehen für jede offene Erklärung ab dem
+  Steuerjahr 2026, dazu „Steuerbescheid … prüfen“ bis zum geschätzten Ende der
+  Einspruchsfrist und „Steuernachzahlung …“, wenn kein einmaliger Posten mit
+  passendem Betrag und Tag dazu eingetragen ist. Den Termin „Abrechnung: …“
+  eines einmaligen Postens hakt man ab wie den Posten in der Liste des
+  Jahresplans – mit „Bezahlt am“ und, wenn es anders kam, dem tatsächlichen
+  Betrag; ein Posten, der schon vor dem Update fällig war, steht nicht mehr als
+  Termin da. Der Filter „Erledigt“ zeigt den Verlauf, auch für gelöschte
+  Verträge, Zähler, Termine und Bewilligungen und mit den abgehakten einmaligen
+  Posten und bezahlten Vorauszahlungen; dort lässt sich ein Haken ändern oder
+  zurücknehmen. Bei Verträgen mit Verlängerung ist der Haken an der
   Kündigungsfrist dasselbe wie „Frist geprüft – läuft weiter“, ohne
   Verlängerung steht danach am Vertrag „Frist geprüft“; beide Stellen nehmen
   ihn gemeinsam zurück. „Gekündigt – Enddatum eintragen …“ öffnet „Vertrag
   bearbeiten“, um „Endet am“ einzutragen. Ohne Haken rechnet die Liste weiter
-  nach den Regeln der Mappe (30 Tage Rückschau, Grenzen 30 und 90 Tage).
+  nach den Regeln der Mappe (30 Tage Rückschau, Grenzen 30 und 90 Tage); nur
+  der Termin, bis zu dem eine Abrechnung zugehen muss, bleibt länger stehen.
   **Benachrichtigungen**: Windows erinnert an jeden nicht abgehakten Termin der
   Liste und bei wiederkehrenden Terminen an jedes Vorkommen in der Vorschau, am
   Tag selbst und – wählbar – 1 bis 60 Tage vorher, zur gewählten vollen Stunde
@@ -301,20 +305,23 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   oder Kredit, Kategorien, die es nicht mehr gibt, doppelte Namen, Zeilen ohne
   Haupteintrag, Buchungen mit einem unbekannten Typ, eine Kategorie
   „Umbuchung“ in einer Liste, Stichwörter, deren Vertrag oder Kredit es nicht
-  mehr gibt, ein Konto an mehreren Vermögenspositionen – und bietet, wo es
-  geht, eine Abhilfe an (zuordnen, löschen, wieder anlegen, ersetzen, Handwahl
-  verwerfen, Zuordnung verwerfen, Verknüpfung entfernen); früher
-  mit „Betrag ändern ab …“ geteilte Einträge zeigt es unter „Geteilte
-  Einträge“ und führt sie auf Wunsch zu einem Eintrag mit Betragsverlauf
-  zusammen; Buchungen vom Typ „Einnahme“ unter einer Kategorie, die nur in der
-  Liste der Ausgaben steht, führt es auf Wunsch mit „Als Erstattung führen“
-  als Erstattung; „Umbuchung“ ist als Name einer Kategorie reserviert; meldet
-  SQLite einen Schaden an der Datei, rät der Dialog, eine ältere Kopie
-  zurückzuholen. Lassen sich die Daten gerade nicht lesen, sagt er das, ohne
-  einen Schaden zu behaupten
+  mehr gibt, ein Konto an mehreren Vermögenspositionen, Zähler, Abrechnungen
+  und Kostenarten ohne Zugehörigkeit, mehrere hauptsächlich bewohnte Wohnungen,
+  ungültige Berichtigungen, Abrechnungen mit gemeinsamen Steuerbelegen, der
+  Stand des alten Zählers nach einem Tausch – und bietet, wo es geht, eine
+  Abhilfe an (zuordnen, löschen, wieder anlegen, ersetzen, Handwahl verwerfen,
+  Zuordnung verwerfen, Verknüpfung entfernen, festlegen, trennen, Stand
+  berichtigen); früher mit „Betrag ändern ab …“ geteilte Einträge zeigt es
+  unter „Geteilte Einträge“ und führt sie auf Wunsch zu einem Eintrag mit
+  Betragsverlauf zusammen; Buchungen vom Typ „Einnahme“ unter einer Kategorie,
+  die nur in der Liste der Ausgaben steht, führt es auf Wunsch mit „Als
+  Erstattung führen“ als Erstattung; „Umbuchung“ ist als Name einer Kategorie
+  reserviert; meldet SQLite einen Schaden an der Datei, rät der Dialog, eine
+  ältere Kopie zurückzuholen. Lassen sich die Daten gerade nicht lesen, sagt er
+  das, ohne einen Schaden zu behaupten
 - **Hilfe** (auch über F1) – Version und Updates: nach Updates suchen, „Was ist
   neu“, das Update laden und einrichten, die Suche beim Start ein- und
-  ausschalten; eine Kurzanleitung in 14 Themen mit Sprung in das jeweilige
+  ausschalten; eine Kurzanleitung in 15 Themen mit Sprung in das jeweilige
   Modul; „Über die App“ mit Lizenz, Quelltext und „Fehler melden“; der
   Speicherort der Daten mit „Ordner öffnen“, „Speicherort ändern“ und
   „Sicherungen“. Gibt es eine neue Version, trägt der Eintrag in der
@@ -341,31 +348,44 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   der Position, zeigt die Tabelle „Kontostand neuer“, und „Stand übernehmen“ im
   Dialog trägt ihn ein – von selbst schreibt die App ihn nie. Sparziele mit
   nötiger Rate, Fortschritt und Sparplan-Check
-- **Zähler & Nebenkosten** – Zähler für Strom, Wasser, Gas, Fern- und Nahwärme
-  mit Ablesungen, hochgerechnetem Jahresverbrauch, Kosten und erwartetem
-  Ergebnis der Jahresabrechnung; Verbrauch je Monat. Preisverlauf je Zähler:
-  Preisstände mit „Gültig ab“ für Anbieter, Tarif, Abschlag und beliebige
-  Preisbestandteile (je Einheit, pro Monat oder pro Jahr – Arbeitspreis in Cent
-  oder Euro, Gas mit Umrechnung von m³ in kWh); bei einem Preiswechsel zwischen
-  zwei Ablesungen wird nach Tagen aufgeteilt. Boni und Gutschriften,
-  Zählerwechsel, festgehaltene Jahresabrechnungen mit Vergleich zur Rechnung der
-  App, Termine zu Preiswechsel, Sonderkündigung und Preisgarantie. Eine
-  auffällige Ablesung – Stand unter dem vorigen oder über dem nächsten,
-  Verbrauch mindestens das Fünffache des bisherigen Schnitts je Tag (kürzere
-  Abstände zählen wie sieben Tage) oder Datum nach dem Stichtag – fragt vor dem
-  Speichern nach („Trotzdem speichern“). Heizöl, Flüssiggas, Pellets, Holz und
-  Kohle als Vorrat mit Lieferungen, Bestand, Durchschnittspreis, Reichweite und
-  Meldebestand. Nebenkostenabrechnung
-  prüfen: Kostenarten nach BetrKV mit Umlageschlüssel, eigener Anteil,
-  Vergleich zum Vorjahr und Prüfhinweis, Abrechnungs- und Einwendungsfrist,
-  Ergebnis gegen die Vorauszahlungen, empfohlene Vorauszahlung und
-  § 35a-Anteile, die sich für ein Steuerjahr als Belege festhalten lassen –
-  fehlt das Datum des Zugangs, wählt man ohne Vorgabe ein Jahr des Zeitraums
-  oder, sobald es begonnen hat, das Jahr danach. Hat die Abrechnung
-  § 35a-Anteile oder sind schon welche festgehalten und ändert sich ein
-  eingetragener Zeitraum oder Zugang, fragt die App, ob es eine neue
-  Abrechnung ist, setzt dann die Kosten auf 0 € und nimmt den eigenen Anteil
-  als Vorjahr – außer die neuen Kosten stehen schon da
+- **Zähler & Nebenkosten** – beliebig viele Wohnungen und Häuser, gemietet, als
+  eigenes Haus oder als Eigentumswohnung, auf Wunsch mit dem eigenen Anteil; ab
+  der zweiten steht oben eine Auswahl. Beendete bleiben mit allen Einträgen
+  erhalten; löschen lässt sich nur eine leere. Geänderte Angaben gelten für
+  neue Abrechnungen, auf Wunsch auch für die jüngste. Zähler für Strom, Wasser,
+  Gas, Fern- und Nahwärme mit Ablesungen, hochgerechnetem Jahresverbrauch,
+  Kosten und erwartetem Ergebnis der Jahresabrechnung; Verbrauch je Monat.
+  Preisverlauf je Zähler: Preisstände mit „Gültig ab“ für Anbieter, Tarif,
+  Abschlag und beliebige Preisbestandteile (je Einheit, pro Monat oder pro Jahr
+  – Arbeitspreis in Cent oder Euro, Gas mit Umrechnung von m³ in kWh); bei
+  einem Preiswechsel zwischen zwei Ablesungen wird nach Tagen aufgeteilt. Boni
+  und Gutschriften, Zählerwechsel, festgehaltene Jahresabrechnungen mit
+  Vergleich zur Rechnung der App, Termine zu Preiswechsel, Sonderkündigung und
+  Preisgarantie. Eine auffällige Ablesung – Stand unter dem vorigen oder über
+  dem nächsten, Verbrauch mindestens das Fünffache des bisherigen Schnitts je
+  Tag (kürzere Abstände zählen wie sieben Tage) oder Datum nach dem Stichtag –
+  fragt vor dem Speichern nach („Trotzdem speichern“). Je Zähler lassen sich
+  Wohnung, eigenes Ableseintervall oder keine Erinnerung, Zahl der Abschläge im
+  Jahr (auch „Ohne Abschlag“) und die Art der Ablesung angeben, bei geteiltem
+  Eigentum auf Wunsch der eigene Anteil. Der „Anhalt für den Abschlag“ kommt
+  aus dem letzten Jahresverbrauch. Die Jahresrechnung gilt bei Strom und Gas 42
+  Tage nach dem Ende als erwartet, bei den übrigen nach 90 Tagen, einer
+  Erinnerung der App; nach dem Ende des Abrechnungsjahres steht „Rechnung
+  erwartet“, später „Abrechnung fehlt“ da. Ein abgeschlossener Zähler oder
+  Vorrat zählt nicht mehr mit und bleibt lesbar. Heizöl, Flüssiggas, Pellets,
+  Holz und Kohle als Vorrat mit Lieferungen, Bestand, Durchschnittspreis,
+  Reichweite und Meldebestand. Nebenkosten: eine Abrechnung je Zeitraum und Art
+  – Betriebskosten, Heizkosten, beides zusammen, Hausgeld oder eine Übersicht
+  der eigenen Hauskosten –, Kostenarten nach BetrKV mit Umlageschlüssel, auch
+  nach Miteigentumsanteilen oder eigenem Schlüssel, Ein- und Auszug nach Tagen
+  oder Monaten, Vergleich zum Vorjahr, das Ergebnis laut Abrechnung neben dem
+  nachgerechneten, rechnerische Vorauszahlung, berichtigte Abrechnungen, der
+  Stand der eigenen Prüfung sowie Fristen für Zugang und Einwendungen
+  (gemietet) oder Klage und Begründung (Hausgeld), alle rechnerisch ermittelt
+  und ohne Gewähr. § 35a-Anteile lassen sich je Abrechnung für ein Steuerjahr
+  als Belege festhalten – fehlt das Datum des Zugangs oder des Beschlusses,
+  wählt man ohne Vorgabe ein Jahr des Zeitraums oder, sobald es begonnen hat,
+  das Jahr danach
 - **Baufinanzierung** – ein Annuitätendarlehen mit Zinsbindung und
   Sondertilgung: Restschuld heute und am Ende der Zinsbindung, Hinweis zur
   Anschlussfinanzierung, Anschlussrate je Zinssatz (Mehrbelastung, Rate bei
@@ -387,29 +407,29 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   Archivkopie der Datenbank ab und stellt das Planjahr mit neuem Anfangssaldo
   eins weiter – gelöscht wird dabei nichts. Im Dialog stehen die Wahl der
   Quelle (Plan, Ist oder Ist + Plan; eine Monatsleiste zeigt, welche Monate
-  Buchungen haben), Kontostand laut Auszug, Steuer und Nebenkosten (vorläufig,
-  laut Bescheid bzw. Abrechnung oder keine) und der Anfangssaldo des neuen
-  Jahres; Vermögen, Schulden, liquide Mittel und Sparziele kommen aus dem
-  Stand zum 31.12., fehlt er, von heute (die Schulden dann zum 31.12.
-  gerechnet). Danach schlägt die App die einmaligen Posten des alten Jahres
-  mit demselben Tag ein Jahr später und, wenn festgehalten, mit dem
-  tatsächlichen Betrag zum Übernehmen vor. Das Jahresblatt eines
-  archivierten Jahres zeigt Plan, Ist, Kontostand und die Werte zum
-  Jahresende; dort trägt man das Ergebnis der Nebenkostenabrechnung und die
-  Steuerbescheide ein, wenn sie nicht schon im Modul Steuer stehen, bearbeitet
-  das Jahr (auch Löschen), rechnet es aus dem Ist neu oder nimmt den letzten
-  Abschluss zurück, solange das Planjahr auf dem Jahr danach steht und der
-  Abschluss mit 1.4.0 oder neuer gemacht wurde (die Archivkopie und die Haken
-  der Checkliste bleiben). Das Steuerergebnis des Archivjahres kommt aus den
-  Bescheiden, sobald für jede erwartete Erklärung ein Bescheid eingetragen oder
-  „keine Erklärung“ festgelegt ist; steht dort schon ein anderes endgültiges
-  Ergebnis, das nicht aus den Bescheiden stammt, fragt die App vorher, ob sie es
-  ersetzen soll. Zählt zum 31.12. ein Konto mit seinem
-  Anfangsstand, gilt der Kontostand für alle Konten (Abschnitt „Kontostand
-  31.12.\<Jahr> – alle Konten“): „Laut Auszug“ ist mit der Summe der Konten
-  laut Bank zum 31.12. vorbelegt, wenn sie ganz laut Bank feststeht – sonst
-  bietet nach dem 31.12. ein Band sie zum Übernehmen an –, ein Band warnt,
-  wenn der Anfangssaldo nicht zur Summe der Konten am 01.01. passt
+  Buchungen haben), Kontostand laut Auszug, Steuer (vorläufig, laut Bescheid
+  oder keine), Nebenkosten (Summe der Abrechnungen, die im Jahr enden;
+  vorläufig, laut Abrechnung oder keine) und der Anfangssaldo des neuen Jahres;
+  Vermögen, Schulden, liquide Mittel und Sparziele kommen aus dem Stand zum
+  31.12., fehlt er, von heute (die Schulden dann zum 31.12. gerechnet). Danach
+  schlägt die App die einmaligen Posten des alten Jahres mit demselben Tag ein
+  Jahr später und, wenn festgehalten, mit dem tatsächlichen Betrag zum
+  Übernehmen vor. Das Jahresblatt eines archivierten Jahres zeigt Plan, Ist,
+  Kontostand und die Werte zum Jahresende; dort trägt man das Ergebnis der
+  Nebenkostenabrechnung und die Steuerbescheide ein, wenn sie nicht schon im
+  Modul Steuer stehen, bearbeitet das Jahr (auch Löschen), rechnet es aus dem
+  Ist neu oder nimmt den letzten Abschluss zurück, solange das Planjahr auf dem
+  Jahr danach steht und der Abschluss mit 1.4.0 oder neuer gemacht wurde (die
+  Archivkopie und die Haken der Checkliste bleiben). Das Steuerergebnis des
+  Archivjahres kommt aus den Bescheiden, sobald für jede erwartete Erklärung
+  ein Bescheid eingetragen oder „keine Erklärung“ festgelegt ist; steht dort
+  schon ein anderes endgültiges Ergebnis, das nicht aus den Bescheiden stammt,
+  fragt die App vorher, ob sie es ersetzen soll. Zählt zum 31.12. ein Konto mit
+  seinem Anfangsstand, gilt der Kontostand für alle Konten (Abschnitt
+  „Kontostand 31.12.\<Jahr> – alle Konten“): „Laut Auszug“ ist mit der Summe
+  der Konten laut Bank zum 31.12. vorbelegt, wenn sie ganz laut Bank feststeht
+  – sonst bietet nach dem 31.12. ein Band sie zum Übernehmen an –, ein Band
+  warnt, wenn der Anfangssaldo nicht zur Summe der Konten am 01.01. passt
   („Anfangssaldo anpassen …“), das Jahresblatt nennt dann „Summe der geführten
   Konten“, und „Aus dem Ist neu berechnen“ trägt einen fehlenden Kontostand aus
   den Konten nach, wenn ihre Summe zum 31.12. ganz laut Bank feststeht. Nach
@@ -448,31 +468,31 @@ Vorsorge –, nicht nach Ausbaustufe. Damit ist die Spezifikation umgesetzt:
   nächsten Werktag: für 2026 ist es der 02.08.2027 statt des 31.07.2027. Fehlt
   die Lohnsteuerbescheinigung noch, lässt sich der Lohn aus dem Vorjahr
   vorläufig übernehmen. Belegsammlung mit Steuerkategorie, Person, Erstattung
-  und Nachweis, Summen je Bereich, Filter und Suche; die § 35a-Anteile der
-  Nebenkostenabrechnung erscheinen von selbst als Belege und lassen sich für
-  ein Steuerjahr festhalten. Aus einer Ausgabe oder einer Vertragszahlung wird
-  mit „Als Steuerbeleg …“ ein Beleg, höchstens einer je Zahlung; die Belege
-  eines Steuerjahres lassen sich als CSV speichern oder kopieren. Lohnangaben
-  gelten je Steuerjahr und Person, Renten je Person, Kapitalerträge je
-  Steuerjahr und auf Wunsch je Person; Art der Erklärung, Kinderzahl, Status
-  und Kirchensteuer gelten für alle Jahre, für die sie nicht festgehalten sind
-  – mit Abgabe, Bescheid oder „keine Erklärung“ oder von Hand. Ob eine Person
-  Kinder hat oder hatte, gilt dagegen für alle Jahre und zählt nur für den
-  Pflegebeitrag auf die gesetzliche Rente. Dazu kommen die Einnahmen der
-  Kategorie „Kapitalerträge“ mit dem Teil, der im Steuerjahr anfällt:
-  monatliche und solche ohne Beginn je Monat, in dem sie laufen, seltenere mit
-  ihren ganzen Zahlungen – bei einem Betragsverlauf und bei früher geteilten
-  Einträgen im Rhythmus ab dem ersten Beginn. Die Mappe rechnet jede Zeile mal
-  zwölf (Steuer!E49). **Rentenanpassungen** (Karte unter „Renten & Kapital“)
-  halten die neuen Monatsrenten einer Person ab einem Monat fest; die Renten
-  selbst bleiben der Stand ab Rentenbeginn. Die Schätzung rechnet jeden
-  Rentenmonat mit dem Betrag, der in ihm gilt (z. B. 6 × 1.240,00 € + 6 ×
-  1.286,38 €), auch bei Kranken- und Pflegeversicherung der Rentner. Der
-  geschätzte Rentenfreibetrag bleibt auf dem Stand des Jahres nach
+  und Nachweis, Summen je Bereich, Filter und Suche; die § 35a-Beträge der
+  Abrechnungen aller selbst bewohnten Wohnungen erscheinen von selbst als
+  Belege und lassen sich je Abrechnung für ein Steuerjahr festhalten. Aus einer
+  Ausgabe oder einer Vertragszahlung wird mit „Als Steuerbeleg …“ ein Beleg,
+  höchstens einer je Zahlung; die Belege eines Steuerjahres lassen sich als CSV
+  speichern oder kopieren. Lohnangaben gelten je Steuerjahr und Person, Renten
+  je Person, Kapitalerträge je Steuerjahr und auf Wunsch je Person; Art der
+  Erklärung, Kinderzahl, Status und Kirchensteuer gelten für alle Jahre, für
+  die sie nicht festgehalten sind – mit Abgabe, Bescheid oder „keine Erklärung“
+  oder von Hand. Ob eine Person Kinder hat oder hatte, gilt dagegen für alle
+  Jahre und zählt nur für den Pflegebeitrag auf die gesetzliche Rente. Dazu
+  kommen die Einnahmen der Kategorie „Kapitalerträge“ mit dem Teil, der im
+  Steuerjahr anfällt: monatliche und solche ohne Beginn je Monat, in dem sie
+  laufen, seltenere mit ihren ganzen Zahlungen – bei einem Betragsverlauf und
+  bei früher geteilten Einträgen im Rhythmus ab dem ersten Beginn. Die Mappe
+  rechnet jede Zeile mal zwölf (Steuer!E49). **Rentenanpassungen** (Karte unter
+  „Renten & Kapital“) halten die neuen Monatsrenten einer Person ab einem Monat
+  fest; die Renten selbst bleiben der Stand ab Rentenbeginn. Die Schätzung
+  rechnet jeden Rentenmonat mit dem Betrag, der in ihm gilt (z. B. 6 × 1.240,00
+  € + 6 × 1.286,38 €), auch bei Kranken- und Pflegeversicherung der Rentner.
+  Der geschätzte Rentenfreibetrag bleibt auf dem Stand des Jahres nach
   Rentenbeginn; spätere Anpassungen ändern ihn nicht und sind voll
-  steuerpflichtig. Das Steuerjahr folgt dem Planjahr, bis ein anderes
-  gewählt wird; nach dem Jahresabschluss bleibt es beim abgeschlossenen Jahr,
-  bis man im Modul weiterblättert
+  steuerpflichtig. Das Steuerjahr folgt dem Planjahr, bis ein anderes gewählt
+  wird; nach dem Jahresabschluss bleibt es beim abgeschlossenen Jahr, bis man
+  im Modul weiterblättert
 - **Rente** – Rentenplanung je Person zum Stichtag wie im Blatt „Rente“ der
   Mappe: Regelaltersgrenze und Beginn der Regelaltersrente aus dem
   Geburtsdatum, abweichender Rentenbeginn, Jahre und Monate bis dahin,
@@ -899,28 +919,162 @@ ganz zu lesen, ebenso der Fehlertext unter „Erstattung“ im Beleg. Die Datenb
 bleibt bei Stand 22 (neu ist nur die Einstellung `wohngeld_geprueft_ab`); wie
 es zurück zu 1.9.0 geht, steht unter „Umstellung der Datenbank“.
 
+**Neu in 1.10.0.** Das ändert sich am meisten: „Zähler & Nebenkosten“ führt
+mehrere Wohnungen und Häuser, und jede Abrechnung der Nebenkosten bleibt als
+eigene stehen. Neben dem nachgerechneten Ergebnis steht der Betrag laut
+Abrechnung; ist er eingetragen, zählt er. Neue Termine erscheinen von selbst,
+zum Zugang der Nebenkostenabrechnung und zur Jahresrechnung der Zähler, und
+Windows erinnert auch an sie. An Zählern ohne festgehaltene Jahresabrechnung
+steht nach einer Weile „Abrechnung fehlt“. Die Datenbank wird umgestellt;
+zurück zu 1.9.x geht es nur mit der Kopie von vorher.
+
+Eine Wohnung ist gemietet, ein eigenes Haus oder eine Eigentumswohnung, auf
+Wunsch mit dem eigenen Anteil. Mit einer Wohnung bleibt fast alles, wie es war;
+eine Auswahl erscheint erst ab der zweiten. Zu den Nebenkosten kommen getrennte
+Heizkostenabrechnungen, Hausgeld mit Beschluss, Rücklage und Klagefrist, die
+Pauschale, berichtigte Abrechnungen, Ein- und Auszug im Zeitraum, die Schlüssel
+„Miteigentumsanteile“ und „Eigener Schlüssel“ und ein Stand der eigenen Prüfung
+mit Einwendung und Belegeinsicht. Für § 35a trägst du ein, was du selbst
+getragen hast, und hältst es je Abrechnung fest. Zähler lassen sich
+abschließen, mit eigenem Ableseintervall führen und mit elf oder null
+Abschlägen im Jahr; Ablesungen nennen auf Wunsch, wer abgelesen hat. „Jahr
+abrechnen …“ führt durch alle Zähler, denen die Jahresabrechnung fehlt. Wird
+ein Zähler am letzten Tag des Abrechnungsjahres getauscht, beginnt das neue
+Jahr jetzt mit dem Stand des neuen. Berichtigst du das Ende einer
+festgehaltenen Jahresabrechnung, zieht die mit ihr entstandene Ablesung mit;
+danach und nach dem Löschen einer von mehreren bestimmt die späteste
+Abrechnung, wann das Abrechnungsjahr beginnt. Fristen sind rechnerisch
+ermittelt, ohne Gewähr.
+
+**Einige Zahlen und Tage ändern sich, ohne dass du etwas eingibst:** Endet ein
+Zeitraum am 28.02. vor einem Schaltjahr, ist der letzte Tag für den Zugang der
+29.02.: beim Ende 28.02.2027 der 29.02.2028 statt des 28.02.2028. Haben zwei
+Posten denselben Namen und dasselbe Intervall, das nicht monatlich ist, und
+bekommt einer einen neuen Betrag, stimmen die Zahltage jetzt auch dann, wenn am
+selben Tag auch beim anderen ein neuer Betrag beginnt, wenn der andere an
+diesem Tag beginnt oder am Tag davor endet: Ein halbjährlicher Posten mit
+Zahltagen am 01.02. und 01.08. bleibt dabei, statt auf den 01.07. und 01.01. zu
+springen; ein doppelt genannter Zahltag entfällt dadurch. Solche Einnahmen und
+Ausgaben ohne Beginn haben gar keinen Termin „fällig“ mehr, statt ab dem Tag
+der Betragsänderung einen zu bekommen. Gehört eine von solchen Einnahmen, auch
+monatlichen, zu einer bewilligten Leistung, steht an deren Ende nur noch
+„Weiterantrag“ und nicht mehr zusätzlich „Einnahme endet“. Von den Zahltagen
+hängen die Termine „fällig“, die Zuordnung zu Vorauszahlungen und bei solchen
+Kapitalerträgen der Betrag im Steuerjahr ab. „Ø pro Tag“ zeigt kleine Werte,
+etwa 0,034 m³ statt 0, und „–“ statt „∞“. In „Ablesungen“ und „Verbrauch je
+Monat“ steht der Verbrauch bis zur ersten Ablesung mit seinen Kosten auch,
+nachdem das Jahr abgerechnet ist; bisher fehlte er dort nach der ersten
+Jahresabrechnung. Fehlt für ein Jahr der Satz nach § 35a, steht in „Zähler &
+Nebenkosten“ ein Hinweis statt eines Betrags mit 20 %.
+
+**Neue Termine und Hinweise erscheinen ohne neue Eingabe:**
+„Nebenkostenabrechnung 2026 muss zugehen bis“ auch für bis zu zwei Zeiträume,
+die du noch nicht angelegt hast. Der Termin bleibt länger als 30 Tage
+überfällig stehen, ohne eingetragene Abrechnung bis zu zwölf Monate. Dazu
+kommen „Abrechnungsjahr endet“ und danach „Jahresrechnung erwartet“, für Strom
+bei einem Jahresende am 31.12.2026 am 11.02.2027. Sie zählen in der
+Terminliste, auf der Startseite und in den Erinnerungen mit. Fällt die
+Einwendungsfrist auf ein Wochenende oder einen Feiertag, steht der nächste
+Werktag dabei, und „Überfällig“ heißt es erst danach. Die Startseite nennt
+Zähler, deren Jahresabrechnung fehlt, und sagt bei genau 0 € „ausgeglichen“
+statt „Guthaben“, ebenso die Liste der Zählerabrechnungen. Am Zähler stehen
+„Rechnung erwartet“ und „Abrechnung fehlt“, auch wenn du für ihn noch nie eine
+Jahresabrechnung festgehalten hast; hältst du keine fest, kannst du beim Zähler
+den Abrechnungsbeginn auf das laufende Jahr stellen. Bei Stromzählern mit
+Preisstand steht bis Ende 2027 ein Hinweis zum Jahreswechsel, solange kein
+Preisstand für 2027 eingetragen ist. Ist ein Zeitraum länger als zwölf Monate,
+steht ein Hinweis dabei, ebenso bei einem Zugang nach dem letzten Tag, wenn
+mehr verlangt wird als vereinbart. „Daten prüfen“ kann einen Zählertausch
+melden, nach dem noch der alte Stand gilt, und öffnet sich dafür nach dem
+Update von selbst; geändert wird der Stand erst mit deinem Klick: Beginnt das
+Jahr mit 1.600 statt 5 kWh, zeigt der Zähler bis dahin einen Verbrauch von
+−1.195 statt 400 kWh.
+
+**Einiges heißt anders, die Zahlen bleiben:** „laut Vermieter“ heißt „Ohne
+Herausrechnen“, „laut App“ „nachgerechnet“, „Empfohlene Vorauszahlung“
+„Rechnerische Vorauszahlung“, „Einwendungen möglich bis“ „Einwendungen beim
+Vermieter bis“, „Steuerermäßigung daraus (ca.)“ „Rechnerische Ermäßigung, ohne
+Höchstbetrag“, für 2027 bei Handwerkerleistungen mit „vorläufig“, und
+„Prüftipps“ mit neuem Inhalt „Gut zu wissen“; nicht mitgezählte Positionen
+heißen „herausgerechnet“ und sind gelb statt rot. Ob der Zugang innerhalb der
+gerechneten Frist lag, steht mit neuen Worten da, bei einem Guthaben nur noch
+das Datum. „Wohnsituation“ heißt „Nutzung“ mit „Gemietet“ und „Eigenes Haus“;
+„Zuschüsse“ und Versicherungscheck behalten ihre Wörter. „In Ordnung“ heißt
+„Kein Hinweis“, „Einheiten“ „Wohneinheiten“, „Direkt / Verbrauch“ „Verbrauch
+oder fester Betrag“, „Kostenposition“ „Kostenart“, „Kosten gesamt (mein
+Anteil)“ „Kosten (dein Anteil)“, „§ 35a festgehalten“ „Festgehalten“ und beim
+Preisstand „Abschlag pro Monat“ „Abschlag“, mit „Zahlungen im Jahr“ daneben.
+Beträge stehen mit Worten da, etwa „Nachzahlung 242,25 €“ statt „-242,25 €“,
+und ein Betrag, der sich nicht rechnen lässt, heißt „nicht lesbar“. Ohne
+eingetragene Kosten steht „–“ statt 0,00 €, beim „Ergebnis“ mit „noch kein
+Ergebnis“ statt der Vorauszahlung als Guthaben. Unter „Rechnerische
+Vorauszahlung“ steht nicht mehr der Unterschied zur bisherigen, sondern „pro
+Monat, auf 5 € aufgerundet“. Beim eigenen Haus ohne Vorauszahlung heißt das
+„Ergebnis“ „Kosten 3.000,00 €“ statt „Nachzahlung“, auch auf der Startseite;
+dort steht die Zeile dann ohne Warnfarbe unter „… weitere in Ordnung“ statt
+unter „Lage“. Die Zeile im Jahresabschluss bleibt. Ohne eingetragene
+Vorauszahlung steht unter „Vorauszahlungen“ bei jeder Nutzung (bei der
+Eigentumswohnung unter „Vorschüsse“) „–“ mit „keine eingetragen“ statt 0,00 €.
+Ist eine monatliche eingetragen und fehlt der Zeitraum, steht dort „–“ über
+„0 Monate × 160,00 €“ statt 0,00 €; auch „Rechnerische Vorauszahlung“ zeigt dann
+„–“ statt 0,00 €. Sind die Nebenkosten eines abgeschlossenen Jahres noch
+vorläufig und liegt das Ergebnis der Abrechnung schon vor, steht auf der
+Startseite „Ergebnis übernehmen“ statt „Abrechnung fehlt“ und in der Kurzinfo
+der Mehrjahresübersicht „Nebenkosten: Ergebnis noch nicht übernommen“. Eine
+Ablesung ohne Notiz zeigt „–“. Unter einer Jahresabrechnung beginnt die Rechnung
+der App mit „Nachgerechnet“ statt „Laut App“ und nennt mit „Danach“, was dabei
+herauskommt.
+
+**Im Bereich „Nebenkosten“** heißt der Knopf oben „Neue Abrechnung“, ebenso
+Strg+N; „Neue Kostenart“ steht an der Tabelle. Dazu kommen eine Zeile zur
+Wohnung, die Karten „Prüfung“ und „§ 35a“, diese mit dem Steuerjahr, die Zeilen
+„Muss zugehen bis“ und „Davon mitgezählt“ und, sobald eingetragen, „Laut
+Abrechnung“; ohne Abrechnung gibt es keine Kennzahlen. Der Dialog der Eckdaten
+ist in Abschnitte gegliedert, und ohne Zeitraum sagt ein Band über der
+Abrechnung „Zeitraum und Vorauszahlung fehlen noch.“ oder „Zeitraum fehlt
+noch.“ Neue Kostenarten mit § 35a beginnen mit 0 % statt 100 % Arbeitskosten;
+vorhandene bleiben. Nach einem geänderten Zugang fragt die App nicht mehr, ob
+es eine neue Abrechnung ist, nur noch nach geänderten Tagen des Zeitraums; ein
+eingetragener Zeitraum lässt sich ändern, aber nicht mehr leeren. Ein Klick auf
+einen Termin öffnet den Zähler oder die Abrechnung, und der Haken an der
+Einwendungsfrist schließt die Prüfung ab. „Nebenkosten: Ergebnis laut
+Abrechnung eintragen …“ im Jahresblatt schlägt die Summe der Abrechnungen mit
+einem Knopf vor, das Feld bleibt vorbelegt wie bisher. Im Dialog der Ablesung
+steht neu, dass ein hier eingetragener Stand die Meldung an den Versorger nicht
+ersetzt. Scheitert das Speichern in einem Dialog der Zähler, bleibt er mit den
+Eingaben offen und nennt den Grund. „Daten prüfen“ hat eine neue Einleitung,
+„Sicherung wiederherstellen“ sagt bei älteren Sicherungen, was danach fehlt,
+die Liste der Sicherungen nennt „Stand 22“, und der Bericht nach dem Update
+nennt „Abrechnungen der Nebenkosten“ statt „Eckdaten der Nebenkosten“. Die
+Beschreibung des Moduls ist neu, und die Kurzanleitung hat ein Thema mehr.
+Unverändert sind das Ergebnis der Nebenkosten, § 35a-Beträge, Hochrechnungen,
+Checkliste, Jahresplan, archivierte Jahre und Zuschüsse, die Steuer bis auf die
+genannten Kapitalerträge. Die Datenbank hat Stand 23 (eine neue Tabelle und
+neue Spalten an zwölf vorhandenen; ein Teil der Spalten ist noch ungenutzt);
+wie es zurück zu 1.9.x geht, steht unter „Umstellung der Datenbank“.
+
 Tastatur: F1 öffnet die Hilfe, Strg+N legt im sichtbaren Modul einen neuen
 Eintrag an (in der Detailansicht eines Vertrags oder Kredits erfasst es eine
 Zahlung), Strg+F setzt die Schreibmarke ins Suchfeld (in Steuer und
 Einstellungen über den Bereich „Belege“ bzw. „Steuerparameter“). In Dialogen
 speichert die Eingabetaste aus einem Textfeld heraus – außer beim Abschließen
-eines Jahres, beim Übernehmen einmaliger Posten, beim Speicherort und beim
-Einlesen eines Kontoauszugs; in der Notiz eines Vertrags oder eigenen Termins
-beginnt sie eine neue Zeile, nicht aber in der Notiz beim Abhaken –, Esc
-bricht ab; Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz
-schreiben („5.12.26“). Ohne Jahr liegt ein Datum, wo
-etwas geschehen ist (Buchungen, Zahlungen, Belege, Ablesungen, Lieferungen,
-Gutschriften, der Eingang einer Nebenkostenabrechnung, Stände im Vermögen),
-höchstens 31 Tage
-nach heute, sonst im Vorjahr – „31.12.“ meint im Januar den Dezember davor; wo
-etwas ansteht (Termine, das Zieldatum eines Sparziels), liegt es höchstens 31
-Tage vor heute, sonst im Folgejahr – „15.1.“ meint im Dezember den Januar
-danach. Die übrigen Felder nehmen das laufende Jahr. Nach dem Verlassen des
-Felds steht das Datum ausgeschrieben da. Bei Miete, Heizkosten, Zinsen,
-Tilgung, Grundsteuer und sonstigen Einkünften in „Zuschüsse“, beim
-Wunscheinkommen der Rente, bei der geplanten Rate eines Sparziels und bei der
-Nebenkosten-Vorauszahlung schaltet ein Knopf im Feld zwischen „pro Monat“ und
-„pro Jahr“ um; unter dem Feld steht dann der Betrag, der gespeichert wird.
+eines Jahres, beim Beenden einer Wohnung, beim Übernehmen einmaliger Posten,
+beim Speicherort und beim Einlesen eines Kontoauszugs; in der Notiz eines
+Vertrags, eines eigenen Termins oder zur Prüfung einer Abrechnung beginnt sie
+eine neue Zeile, nicht aber in der Notiz beim Abhaken –, Esc bricht ab;
+Rückfragen bestätigt sie nicht. Ein Datum lässt sich kurz schreiben
+(„5.12.26“). Ohne Jahr liegt ein Datum, wo etwas geschehen ist (Buchungen,
+Zahlungen, Belege, Ablesungen, Lieferungen, Gutschriften, der Eingang einer
+Nebenkostenabrechnung, Stände im Vermögen), höchstens 31 Tage nach heute, sonst
+im Vorjahr – „31.12.“ meint im Januar den Dezember davor; wo etwas ansteht
+(Termine, das Zieldatum eines Sparziels), liegt es höchstens 31 Tage vor heute,
+sonst im Folgejahr – „15.1.“ meint im Dezember den Januar danach. Die übrigen
+Felder nehmen das laufende Jahr. Nach dem Verlassen des Felds steht das Datum
+ausgeschrieben da. Bei Miete, Heizkosten, Zinsen, Tilgung, Grundsteuer und
+sonstigen Einkünften in „Zuschüsse“, beim Wunscheinkommen der Rente, bei der
+geplanten Rate eines Sparziels und bei der Nebenkosten-Vorauszahlung schaltet
+ein Knopf im Feld zwischen „pro Monat“ und „pro Jahr“ um; unter dem Feld steht
+dann der Betrag, der gespeichert wird.
 
 Aufbau des Codes:
 
@@ -932,19 +1086,19 @@ Aufbau des Codes:
   Aufteilung nach Personen, Ist-Summen, erstes Jahr mit Daten, Jahresplan mit
   Abweichung der Einnahmen und Ausgaben, Terminliste, Dashboard-Kennzahlen,
   Budgetvergleich mit Budgetverlauf und Jahresansicht, Vermögen und Sparziele,
-  Zähler, Nebenkostenabrechnung, Baufinanzierung, Jahresabschluss,
-  Mehrjahresübersicht, Ausgaben je Kategorie und Jahr, Steuerschätzung mit
-  Belegauswertung, Steuererklärungen mit Abgabepflicht und Fristen,
-  Vorauszahlungen ans Finanzamt mit Anrechnung und Deckung von Zahltagen,
-  Rentenplanung, Wohngeld mit den Regeln je Planjahr und Zuschussprüfung,
-  bewilligte Leistungen mit Fristen und Folgebescheiden, Szenarien,
-  Versicherungscheck, Kontoimport (CSV lesen, Stichwörter, Dubletten),
-  Tabellenausgabe (CSV schreiben, Zwischenablage), Erinnerungen an Termine
-  (auch je Gruppe), wiederkehrende eigene Termine, Zahltage von Beiträgen und
-  Posten, erledigte Termine in der Terminliste, Betragsänderung ab einem Monat,
-  Betrags- und Beitragsverlauf, Laufzeit eines Vertrags bis zu seinem Ende,
-  Zusammenführen geteilter Einträge, Abgleich der Einnahmen und der festen
-  Ausgaben mit dem Haushaltsbuch, Rentenverlauf mit Anpassungen,
+  Zähler, Nebenkostenabrechnung, Wohnungen, Hausgeld und Fristen der
+  Abrechnung, Baufinanzierung, Jahresabschluss, Mehrjahresübersicht, Ausgaben
+  je Kategorie und Jahr, Steuerschätzung mit Belegauswertung, Steuererklärungen
+  mit Abgabepflicht und Fristen, Vorauszahlungen ans Finanzamt mit Anrechnung
+  und Deckung von Zahltagen, Rentenplanung, Wohngeld mit den Regeln je Planjahr
+  und Zuschussprüfung, bewilligte Leistungen mit Fristen und Folgebescheiden,
+  Szenarien, Versicherungscheck, Kontoimport (CSV lesen, Stichwörter,
+  Dubletten), Tabellenausgabe (CSV schreiben, Zwischenablage), Erinnerungen an
+  Termine (auch je Gruppe), wiederkehrende eigene Termine, Zahltage von
+  Beiträgen und Posten, erledigte Termine in der Terminliste, Betragsänderung
+  ab einem Monat, Betrags- und Beitragsverlauf, Laufzeit eines Vertrags bis zu
+  seinem Ende, Zusammenführen geteilter Einträge, Abgleich der Einnahmen und
+  der festen Ausgaben mit dem Haushaltsbuch, Rentenverlauf mit Anpassungen,
   Versionsnummern und Veröffentlichungen für die Suche nach Updates, Hinweis
   zum Alter der Sicherung im zweiten Ordner, Prüfung der Daten auf Einträge
   ohne Ziel, Konten (Konto aus der Umstellung, Hauptkonto, Kontostände und
@@ -1134,10 +1288,13 @@ Wahl, ob jede Person eine eigene Erklärung abgibt, ist danach zu prüfen. Ein
 Haken am Termin „Steuererklärung“ gilt weiter als abgegeben. Auch
 Vorauszahlungen, bewilligte Leistungen, Verknüpfungen von Belegen mit Zahlungen
 und Buchungen und die Angabe, ob jemand Kinder hat oder hatte, fehlen danach.
-Ist ein zweiter Ordner gewählt, bleiben Anzahl und
-Ordner danach, wie sie waren. Über „Aus Datei wiederherstellen …“ lässt sich
-auch eine Datei von anderswo zurückholen, und ein Start, bei dem sich die
-Datenbank nicht öffnen lässt, bietet das ebenfalls an.
+Eine Sicherung aus einer Version vor 1.10.0 bringt eine Wohnung und höchstens
+eine Abrechnung der Nebenkosten mit; weitere Wohnungen und Abrechnungen,
+Beträge laut Abrechnung, der Stand der Prüfung und abgeschlossene Zähler fehlen
+danach. Ist ein zweiter Ordner gewählt, bleiben Anzahl und Ordner danach, wie
+sie waren. Über „Aus Datei wiederherstellen …“ lässt sich auch eine Datei von
+anderswo zurückholen, und ein Start, bei dem sich die Datenbank nicht öffnen
+lässt, bietet das ebenfalls an.
 
 **Nur ein Fenster.** Läuft die App schon, holt ein zweiter Start ihr Fenster
 nach vorn und endet – zwei Fenster arbeiteten sonst auf derselben Datenbank.
@@ -1256,6 +1413,26 @@ nicht mehr gibt, gilt er als nicht verknüpft; „Daten prüfen“ meldet das ni
 Neu ist nur die Einstellung `wohngeld_geprueft_ab`: das Planjahr, ab dem
 Mietenstufe und Freibetrag des Wohngelds bestätigt sind; leer heißt noch nie.
 
+Das Update auf 1.10.0 stellt auf Stand 23 um. Neu ist die Tabelle `objekte` mit
+den Wohnungen und Häusern; `nebenkosteneckdaten` führt ab jetzt eine Zeile je
+Abrechnung. Die Umstellung legt eine erste Wohnung an – sie heißt „Haus“, wenn
+in den Nebenkosten „Eigenheim“ stand, sonst „Wohnung“, mit Nutzung, Fläche und
+Personen aus der vorhandenen Abrechnung – und ordnet ihr alle Zähler, Vorräte
+und die Abrechnung zu, die Kostenarten der Abrechnung. Gefüllt werden dafür
+genau drei neue Spalten: `zaehler.objekt_id`, `nebenkosteneckdaten.objekt_id`
+und `nebenkostenpositionen.eckdaten_id`. Alle anderen neuen Spalten sind danach
+leer, und kein vorhandener Wert ändert sich. Wer noch keine Abrechnung hat,
+bekommt nur die Wohnung. Ein Teil der Spalten ist noch ungenutzt; 1.10.0 zeigt
+sie nicht und rechnet nicht damit. Neu sind auch die Einstellungen
+`nebenkosten_hoechste_nr` (die höchste vergebene Nummer einer Abrechnung) und
+`zaehler_objekt` (die zuletzt gewählte Wohnung); `heizung_monatsanteile` und
+`vorschlaege_ausgeblendet` legt das Update ebenfalls an, 1.10.0 benutzt sie
+noch nicht. „Daten prüfen“ meldet neu Zähler und Abrechnungen ohne Wohnung,
+Kostenarten ohne Abrechnung, mehrere hauptsächlich bewohnte Wohnungen,
+ungültige Berichtigungen, Abrechnungen mit gemeinsamen Steuerbelegen und den
+Stand des alten Zählers nach einem Tausch; nur das Letzte kann nach dieser
+Umstellung vorkommen. Es öffnet sich dafür von selbst.
+
 **Zurück zu einer älteren Version.** Hat ein Update die Datenbank nicht
 umgestellt – so von 1.7.0 auf 1.7.1, beide mit Stand 20 –, öffnet die ältere
 Version die Datei, wie sie ist; an ihr ist nichts zu tun, und eine Kopie vor
@@ -1311,6 +1488,14 @@ eingegeben wurde, fehlt danach, auch Abgaben, Bescheide und festgehaltene
 Angaben. Eine Sicherung aus 1.9.0 oder 1.9.1 lässt sich in 1.8.x ebenso wenig
 wiederherstellen.
 
+Von 1.10.0 zurück zu 1.9.0 oder 1.9.1 geht es nur über die Kopie: 1.10.0 stellt
+die Datei auf Stand 23 um, und die ältere Version öffnet sie danach nicht mehr.
+Die passende Kopie heißt `finanzplanung-vor-update-schema22-<Datum>.sqlite`;
+was seit dem Update eingegeben wurde, fehlt danach, auch weitere Wohnungen und
+Abrechnungen. Eine Sicherung aus 1.10.0 lässt sich in 1.9.x ebenso wenig
+wiederherstellen. Umgekehrt geht es: Eine Sicherung aus 1.9.x stellt 1.10.0
+beim Zurückholen um wie beim Update.
+
 Unter `test/fixtures/schema` liegt zu jedem Stand des Schemas seit Version
 1.0.0 eine Datenbank mit Beispieldaten (`finanzplanung-v<Stand>.sqlite`) – die
 der Finanzmappe, ab Stand 15 ergänzt um Zeilen für jede weitere Tabelle.
@@ -1324,6 +1509,11 @@ sind. Neue Tabellen bekommen dafür in `tool/altstand_test.dart` Beispielzeilen:
 $env:ALTSTAND_ZIEL = "test\fixtures\schema\finanzplanung-v23.sqlite"; flutter test tool\altstand_test.dart
 ```
 
+`test/ui/vergleichswerte_test.dart` rechnet Kopien von Altständen durch und
+vergleicht mit den Werten in `test/fixtures/vergleichswerte.json`. Die Datei
+stammt aus der Version vor Stand 23 und wird nicht neu geschrieben; eine
+gewollte Abweichung steht einzeln im Test.
+
 **Regeln für einen neuen Stand.** Schritte in `onUpgrade`
 (`lib/data/db/datenbank.dart`) legen Tabellen und Spalten nur über
 `tabelleAnlegen` und `spalteAnlegen` an. Neue Werte fester Auswahllisten und
@@ -1331,15 +1521,21 @@ Intervalle stehen nur in der Vorgabe (die App trägt sie beim Öffnen nach), ein
 neue Vorgabe-Kategorie kommt als Schritt über `listenwertAnhaengen`.
 `parameterwerte` wachsen beim Öffnen nur über die Lieferungen, jede genau
 einmal. Neue Spalten an vorhandenen Tabellen haben keine Vorgabe;
-`stufenfest_test.dart` verlangt, dass sie in alten Zeilen leer stehen. Neue
-Tabellen dürfen Vorgaben haben – sie haben keine alten Zeilen. Ein Schritt darf
-Zeilen nur in eine Tabelle einfügen, die er selbst anlegt – so die Schritte 12,
-13, 15 und 20 (das Konto aus der Umstellung); bricht der Zug ab, gibt es weder
-Tabelle noch Zeile, und der nächste Start legt beides an. Zu jedem Stand gehört
-ein Altstand für `test/data/umstellung_test.dart`.
-Die Auswahlliste `buchungstypen` führt nur die Typen der Mappe (Einnahme,
-Ausgabe); Erstattung und Umbuchung stehen als Konstanten in
-`lib/data/buchungen_repository.dart` und nicht in `festeListen`.
+`stufenfest_test.dart` verlangt, dass sie in alten Zeilen leer stehen. Davon
+gibt es genau drei Ausnahmen, alle aus Schritt 23: `zaehler.objekt_id`,
+`nebenkosteneckdaten.objekt_id` und `nebenkostenpositionen.eckdaten_id` füllt
+die Umstellung, weil jeder Zähler zu einer Wohnung und jede Kostenart zu einer
+Abrechnung gehört. Eine Vorgabe haben auch sie nicht: Sie würde einen
+vergessenen Verweis verdecken. Eine neue Spalte an `zaehler` gehört außerdem in
+die Liste, mit der der Schritt auf Stand 15 die Tabelle neu baut; ein Test
+vergleicht sie. Neue Tabellen dürfen Vorgaben haben – sie haben keine alten
+Zeilen. Ein Schritt darf Zeilen nur in eine Tabelle einfügen, die er selbst
+anlegt – so die Schritte 12, 13, 15, 20 (das Konto aus der Umstellung) und 23
+(die erste Wohnung); bricht der Zug ab, gibt es weder Tabelle noch Zeile, und
+der nächste Start legt beides an. Zu jedem Stand gehört ein Altstand für
+`test/data/umstellung_test.dart`. Die Auswahlliste `buchungstypen` führt nur
+die Typen der Mappe (Einnahme, Ausgabe); Erstattung und Umbuchung stehen als
+Konstanten in `lib/data/buchungen_repository.dart` und nicht in `festeListen`.
 
 ## Lizenz
 

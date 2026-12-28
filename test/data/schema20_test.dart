@@ -190,17 +190,19 @@ void main() {
     expect(_stand(datei), AppDatenbank.schema);
   });
 
-  group('die neuen Spalten stehen hinten, nullable, ohne Vorgabe, ohne Fremdschlüssel', () {
+  group('die neuen Spalten stehen beieinander, nullable, ohne Vorgabe, ohne Fremdschlüssel', () {
     Future<void> pruefe(AppDatenbank db) async {
       for (final MapEntry(key: tabelle, value: neu) in _neueSpalten.entries) {
         final spalten = await _roh(db, 'PRAGMA table_info("$tabelle")');
-        final hinten = spalten.skip(spalten.length - neu.length).toList();
+        // Dahinter dürfen Spalten späterer Stände kommen.
+        final ab = spalten.indexWhere((s) => s['name'] == neu.first.$1);
+        final eigene = spalten.sublist(ab, ab + neu.length);
         expect(
-          [for (final s in hinten) (s['name'], s['type'])],
+          [for (final s in eigene) (s['name'], s['type'])],
           neu,
           reason: tabelle,
         );
-        for (final s in hinten) {
+        for (final s in eigene) {
           expect((s['notnull'], s['dflt_value'], s['pk']), (0, null, 0),
               reason: '$tabelle.${s['name']}');
         }

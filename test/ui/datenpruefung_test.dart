@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show BooleanExpressionOperators, OrderingTerm, Value;
+import 'package:drift/native.dart';
 import 'package:finanzplanung/app/anbieter.dart';
 import 'package:finanzplanung/app/datenbankstart.dart';
 import 'package:finanzplanung/app/datendateien.dart';
@@ -15,7 +16,9 @@ import 'package:finanzplanung/data/datenpruefung_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/db/umstellungsbericht.dart';
 import 'package:finanzplanung/data/kredite_repository.dart';
+import 'package:finanzplanung/data/nebenkosten_repository.dart' show AbrechnungFehlt;
 import 'package:finanzplanung/data/vertraege_repository.dart';
+import 'package:finanzplanung/data/wohnungen_repository.dart' show WohnungFehlt;
 import 'package:finanzplanung/domain/aktualisierung/aktualisierung.dart';
 import 'package:finanzplanung/domain/datenpruefung/datenpruefung.dart';
 import 'package:finanzplanung/domain/konten/konten.dart'
@@ -30,6 +33,8 @@ import 'package:finanzplanung/ui/shell/umstellung_dialog.dart';
 import 'package:finanzplanung/ui/widgets/detailzeile.dart';
 import 'package:finanzplanung/ui/widgets/hinweisband.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart'
+    show nebenkostenuebersichtProvider;
 import 'package:finanzplanung/ui/zahlungen/zahlungen_anbieter.dart' show festgehaltenProvider;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,16 +42,17 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/erste_wohnung.dart';
 import '../domain/aktualisierung_test.dart' show githubAntwort;
 import 'mappe_daten.dart';
 import 'test_app.dart';
 
-const _einleitung = 'Die App sucht nach Einträgen, die ins Leere zeigen: Zahlungen ohne Vertrag '
-    'oder Kredit, Einträge mit einer Kategorie, die es nicht mehr gibt, und Zeilen ohne ihren '
-    'Haupteintrag.';
+const _einleitung = 'Die App sucht nach Einträgen, die ins Leere zeigen oder nicht '
+    'zusammenpassen: Zahlungen ohne Vertrag oder Kredit, Einträge mit einer Kategorie, die es '
+    'nicht mehr gibt, Zähler und Abrechnungen ohne Wohnung und Zeilen ohne ihren Haupteintrag.';
 
 const _einleitungNachUpdate = 'Nach dem Update hat die App deine Daten geprüft und dabei etwas '
-    'gefunden, das ins Leere zeigt.';
+    'gefunden, das ins Leere zeigt oder nicht zusammenpasst.';
 
 DateTime _tag(int monat, int tag) => DateTime.utc(2026, monat, tag);
 
@@ -248,6 +254,51 @@ class _WartendesMerken extends DatenpruefungRepository {
   }
 }
 
+/// Wohnung und Abrechnung sind verschwunden, seit sie zur Wahl standen.
+class _ZielVerschwunden extends DatenpruefungRepository {
+  _ZielVerschwunden(super.db);
+
+  @override
+  Future<int> wohnungZuordnen(String tabelle, Iterable<int> ids, {required int wohnung}) async =>
+      throw const WohnungFehlt();
+
+  @override
+  Future<int> positionenZuordnen(Iterable<int> ids, {required int abrechnung}) async =>
+      throw const AbrechnungFehlt();
+}
+
+/// Zwischen Karte und Knopfdruck hat jemand alles selbst behoben.
+class _SchonBehoben extends DatenpruefungRepository {
+  _SchonBehoben(super.db);
+
+  @override
+  Future<bool> ersteWohnungAnlegen() async => false;
+
+  @override
+  Future<int> hauptsaechlicheWohnungFestlegen(int id) async => 0;
+
+  @override
+  Future<int> wohnungZuordnen(String tabelle, Iterable<int> ids, {required int wohnung}) async => 0;
+
+  @override
+  Future<int> positionenZuordnen(Iterable<int> ids, {required int abrechnung}) async => 0;
+
+  @override
+  Future<int> positionenLoeschen(Iterable<int> ids) async => 0;
+
+  @override
+  Future<int> steuernummernTrennen(Iterable<int> ids) async => 0;
+
+  @override
+  Future<int> berichtigungLoesen(int id) async => 0;
+
+  @override
+  Future<int> geltendeBerichtigungFestlegen(Iterable<int> ids, {required int gilt}) async => 0;
+
+  @override
+  Future<int> urspruenglicheFestlegen(Iterable<int> ids, {required int urspruenglich}) async => 0;
+}
+
 /// Das Verwerfen einer Handwahl bleibt stehen, bis der Test es weiterlaufen
 /// lässt – und scheitert dann auf Wunsch.
 class _WartendeAbhilfe extends DatenpruefungRepository {
@@ -305,6 +356,74 @@ Befund _doppelt(String name, {int anzahl = 2, bool kredit = false}) => Befund(
       ],
       abhilfen: const {},
     );
+
+/// Eine Abrechnung über das ganze [jahr]; ab Werk mit eigener Nummer.
+Future<void> _abrechnung(
+  AppDatenbank db,
+  int id, {
+  int jahr = 2025,
+  int? wohnung = 1,
+  int? nummer,
+  int? berichtigt,
+  double? ergebnis,
+  DateTime? zugang,
+  bool festgehalten = false,
+  String art = 'betriebskosten',
+}) =>
+    db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+          id: Value(id),
+          von: Value(DateTime.utc(jahr)),
+          bis: Value(DateTime.utc(jahr, 12, 31)),
+          art: Value(art),
+          objektId: Value(wohnung),
+          abrechnungNr: Value(nummer ?? id),
+          berichtigtId: Value(berichtigt),
+          ergebnisLautAbrechnung: Value(ergebnis),
+          erhaltenAm: Value(zugang),
+          paragraf35aFestgehaltenAm: Value(festgehalten ? _tag(11, 20) : null),
+        ));
+
+Future<int> _wohnung(
+  AppDatenbank db,
+  String name, {
+  bool haupt = false,
+  bool? selbstBewohnt,
+  bool beendet = false,
+}) =>
+    db.into(db.objekte).insert(ObjekteCompanion.insert(
+          name: name,
+          hauptwohnung: Value(haupt),
+          selbstBewohnt: Value(selbstBewohnt),
+          beendetAm: Value(beendet ? _tag(1, 31) : null),
+          position: const Value(2),
+        ));
+
+/// Ein Zähler, dessen Jahr ab 01.01.2027 nach einem Tausch am Vortag noch mit
+/// dem Stand des alten beginnt.
+Future<int> _getauscht(AppDatenbank db, String name, {int? wohnung = 1}) async {
+  final id = await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+        name: name,
+        medium: 'Strom',
+        einheit: const Value('kWh'),
+        objektId: Value(wohnung),
+        abrechnungsbeginn: Value(DateTime.utc(2027)),
+        standBeiBeginn: const Value(1600),
+      ));
+  await db.into(db.zaehlerstaende).insert(ZaehlerstaendeCompanion.insert(
+        zaehlerId: id,
+        datum: _tag(12, 31),
+        stand: 1600,
+        neuerStand: const Value(5),
+      ));
+  return id;
+}
+
+Future<void> _kostenart(AppDatenbank db, String name, int? abrechnung) =>
+    db.into(db.nebenkostenpositionen).insert(NebenkostenpositionenCompanion.insert(
+          kostenart: name,
+          schluessel: 'Wohnfläche',
+          eckdatenId: Value(abrechnung),
+        ));
 
 /// Die Warmmiete, zweimal mit „Betrag ändern ab …“ geteilt: drei Ausgaben
 /// mit den ids 1 bis 3.
@@ -1190,7 +1309,11 @@ void main() {
   testWidgets('mit einem Preisstand ohne Zähler gehen auch seine Preise', (tester) async {
     final db = await starteApp(tester, vorbereiten: (db) async {
       final gas =
-          await db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: 'Gas', medium: 'Gas'));
+          await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+                name: 'Gas',
+                medium: 'Gas',
+                objektId: Value(await ersteWohnung(db)),
+              ));
       final stand = await db.into(db.preisstaende).insert(
             PreisstaendeCompanion.insert(zaehlerId: gas, gueltigAb: _tag(1, 1)),
           );
@@ -1233,7 +1356,11 @@ void main() {
   testWidgets('Zeilen ohne Zähler lassen sich nach Rückfrage löschen', (tester) async {
     final db = await starteApp(tester, vorbereiten: (db) async {
       final strom =
-          await db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: 'Strom', medium: 'Strom'));
+          await db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+                name: 'Strom',
+                medium: 'Strom',
+                objektId: Value(await ersteWohnung(db)),
+              ));
       for (final (monat, stand) in [(1, 100.0), (2, 130.0)]) {
         await db.into(db.zaehlerstaende).insert(
               ZaehlerstaendeCompanion.insert(zaehlerId: strom, datum: _tag(monat, 1), stand: stand),
@@ -1357,7 +1484,8 @@ void main() {
       // an der etwas nicht stimmt.
       await db.customStatement('PRAGMA ignore_check_constraints = ON');
       await db.customStatement(
-        "INSERT INTO zaehler (name, medium, ist_vorrat) VALUES ('Strom', 'Strom', 7)",
+        'INSERT INTO zaehler (name, medium, ist_vorrat, objekt_id) '
+        "VALUES ('Strom', 'Strom', 7, ${await ersteWohnung(db)})",
       );
       await db.customStatement('PRAGMA ignore_check_constraints = OFF');
     });
@@ -1837,6 +1965,829 @@ void main() {
       await beendeApp(tester);
     });
   });
+
+  group('Wohnungen, Abrechnungen und Zähler', () {
+    /// Der Hauptknopf [text] des Unterdialogs lässt sich drücken.
+    bool frei(WidgetTester tester, String text) =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, text)).onPressed != null;
+
+    /// Das positive Band im Dialog trägt [text].
+    void meldet(WidgetTester tester, String text) {
+      final band = tester.widget<Hinweisband>(
+        find.ancestor(of: find.text(text), matching: find.byType(Hinweisband)),
+      );
+      expect(band.typ, StatusTyp.positiv);
+    }
+
+    testWidgets('nach einem Update mit Zählertausch genügt ein Klick', (tester) async {
+      final db = await starteApp(
+        tester,
+        datenpruefung: true,
+        vorbereiten: (db) => _getauscht(db, 'Strom'),
+      );
+
+      expect(find.byType(DatenpruefungDialog), findsOneWidget);
+      expect(find.text(_einleitungNachUpdate), findsOneWidget);
+      expect(find.text('1 Auffälligkeit gefunden'), findsOneWidget);
+      expect(find.text('Strom: alter Stand nach dem Zählertausch'), findsOneWidget);
+      await _tippe(tester, _knopf('Stand bei Beginn 5 statt 1.600 kWh'));
+
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      meldet(tester, 'Stand bei „Strom“ geändert: 5 kWh.');
+      final zaehler = await tester.runAsync(() => db.select(db.zaehler).getSingle());
+      expect(zaehler!.standBeiBeginn, 5);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ist der Stand inzwischen richtig, sagt es der Dialog', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) => _getauscht(db, 'Strom'));
+      await _oeffne(tester);
+      await tester.runAsync(
+        () => db.update(db.zaehler).write(const ZaehlerCompanion(standBeiBeginn: Value(5))),
+      );
+      await _tippe(tester, _knopf('Stand bei Beginn 5 statt 1.600 kWh'));
+      meldet(tester, 'Nichts geändert – der Stand passt inzwischen.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ohne Wohnung erst anlegen, dann zuordnen', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.delete(db.objekte).go();
+        for (final name in ['Strom', 'Gas']) {
+          await db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: name, medium: name));
+        }
+      });
+      await _oeffne(tester);
+
+      expect(find.text('Keine Wohnung vorhanden'), findsOneWidget);
+      expect(find.text('2 Zähler ohne Wohnung'), findsOneWidget);
+      // Zur Wahl steht noch keine.
+      expect(_kartenknoepfe(tester), ['Wohnung anlegen']);
+      await _tippe(tester, _knopf('Wohnung anlegen'));
+      meldet(tester, 'Wohnung angelegt.');
+
+      await _tippe(tester, _knopf('Zuordnen …'));
+      expect(find.text('Wohnung zuordnen'), findsOneWidget);
+      expect(
+        find.text('Alle hier genannten Einträge gehören danach zu der gewählten Wohnung.'),
+        findsOneWidget,
+      );
+      expect(_auswahl(tester), ['Wohnung']);
+      expect(_zusaetze(tester), ['']);
+      expect(frei(tester, 'Zuordnen'), isTrue);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+      meldet(tester, '2 Zähler „Wohnung“ zugeordnet.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      final wohnung = await tester.runAsync(() => ersteWohnung(db));
+      final zaehler = await tester.runAsync(() => db.select(db.zaehler).get());
+      expect({for (final z in zaehler!) z.objektId}, {wohnung});
+      await beendeApp(tester);
+    });
+
+    testWidgets('von mehreren hauptsächlich bewohnten ist die geltende vorgewählt',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await db.update(db.objekte).write(ObjekteCompanion(beendetAm: Value(_tag(1, 31))));
+        await _wohnung(db, 'Wohnung Lindenstraße', haupt: true, selbstBewohnt: false);
+        await _wohnung(db, 'Ferienhaus', haupt: true);
+        await _wohnung(db, 'Haus');
+      });
+      await _oeffne(tester);
+      expect(find.text('3 Wohnungen gelten als hauptsächlich bewohnt'), findsOneWidget);
+
+      await _tippe(tester, _knopf('Festlegen …'));
+      expect(find.text('Hauptsächlich bewohnte Wohnung'), findsOneWidget);
+      expect(
+        find.text('Bei den übrigen fällt die Angabe weg. Sonst ändert sich an ihnen nichts.'),
+        findsOneWidget,
+      );
+      expect(_auswahl(tester), ['Wohnung', 'Wohnung Lindenstraße', 'Ferienhaus']);
+      expect(_zusaetze(tester), ['beendet', 'nicht selbst bewohnt', '']);
+      expect(_gewaehlt(tester), 3);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Festlegen'));
+      meldet(tester, '„Ferienhaus“ gilt jetzt als hauptsächlich bewohnt.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      final wohnungen = await tester.runAsync(() => db.select(db.objekte).get());
+      expect([for (final w in wohnungen!) if (w.hauptwohnung) w.name], ['Ferienhaus']);
+      await beendeApp(tester);
+    });
+
+    testWidgets('gilt keine der genannten, ist auch keine vorgewählt', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await db.update(db.objekte).write(ObjekteCompanion(beendetAm: Value(_tag(1, 31))));
+        await _wohnung(db, 'Ferienhaus', haupt: true, selbstBewohnt: false);
+      });
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Festlegen …'));
+      expect(_gewaehlt(tester), isNull);
+      expect(frei(tester, 'Festlegen'), isFalse);
+      // Mit der Tastatur wählen und wieder heraus: Escape schließt nur die Auswahl.
+      await _tippe(tester, find.text('Ferienhaus').last);
+      expect(frei(tester, 'Festlegen'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Hauptsächlich bewohnte Wohnung'), findsNothing);
+      expect(find.text('2 Wohnungen gelten als hauptsächlich bewohnt'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      await beendeApp(tester);
+    });
+
+    testWidgets('Kostenarten bekommen eine Abrechnung oder gehen nach Rückfrage', (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _abrechnung(db, 2, jahr: 2024);
+        await _abrechnung(db, 3);
+        await _abrechnung(db, 4, jahr: 2024, art: 'heizkosten');
+        await db.into(db.nebenkosteneckdaten).insert(NebenkosteneckdatenCompanion.insert(
+              id: const Value(5),
+              abrechnungNr: const Value(5),
+              objektId: const Value(1),
+            ));
+        await _kostenart(db, 'Grundsteuer', 9);
+        for (final name in ['Hausreinigung', 'Hauswart']) {
+          await _kostenart(db, name, 7);
+        }
+      });
+      await _oeffne(tester);
+      expect(find.text('2 Kostenarten ohne Abrechnung'), findsOneWidget);
+      expect(_kartenknoepfe(tester), ['Zuordnen …', 'Löschen', 'Zuordnen …', 'Löschen']);
+
+      await _tippe(tester, _knopf('Zuordnen …').last);
+      expect(find.text('Abrechnung zuordnen'), findsOneWidget);
+      expect(
+        find.text('Die Kostenarten zählen danach im Ergebnis dieser Abrechnung mit.'),
+        findsOneWidget,
+      );
+      // Das jüngste Ende zuerst, ohne Zeitraum zuletzt.
+      expect(_auswahl(tester), [
+        'Betriebskosten 2025',
+        'Betriebskosten 2024',
+        'Heizkosten 2024',
+        'Betriebs- und Heizkosten ohne Zeitraum',
+      ]);
+      expect(_gewaehlt(tester), isNull);
+      expect(frei(tester, 'Zuordnen'), isFalse);
+      await _tippe(tester, find.text('Heizkosten 2024'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+      meldet(tester, '1 Kostenart „Heizkosten 2024“ zugeordnet.');
+
+      await _tippe(tester, _knopf('Löschen'));
+      expect(find.text('Kostenarten löschen?'), findsOneWidget);
+      expect(
+        find.text('2 Kostenarten ohne Abrechnung werden gelöscht. '
+            'Das lässt sich nicht rückgängig machen.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, _knopf('Abbrechen'));
+      expect(find.text('2 Kostenarten ohne Abrechnung'), findsOneWidget);
+      await _tippe(tester, _knopf('Löschen'));
+      await _tippe(tester, _knopf('Löschen').last);
+      meldet(tester, '2 Kostenarten gelöscht.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      final uebrig = await tester.runAsync(() => db.select(db.nebenkostenpositionen).get());
+      expect(uebrig!.map((p) => (p.kostenart, p.eckdatenId)), [('Grundsteuer', 4)]);
+      await beendeApp(tester);
+    });
+
+    testWidgets('eine einzelne Kostenart; ohne Abrechnung lässt sie sich nur löschen',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) => _kostenart(db, 'Grundsteuer', 9));
+      await _oeffne(tester);
+      expect(_kartenknoepfe(tester), ['Löschen']);
+      await _tippe(tester, _knopf('Löschen'));
+      expect(find.text('Kostenart löschen?'), findsOneWidget);
+      expect(
+        find.text('1 Kostenart ohne Abrechnung wird gelöscht. '
+            'Das lässt sich nicht rückgängig machen.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, _knopf('Löschen').last);
+      meldet(tester, '1 Kostenart gelöscht.');
+      await beendeApp(tester);
+    });
+
+    testWidgets('Steuerbelege trennen, ohne Rückfrage', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _abrechnung(db, 1);
+        await _abrechnung(db, 2, jahr: 2026, nummer: 1);
+      });
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Trennen'));
+      meldet(tester, 'Steuerbelege getrennt.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('scheitert das Schreiben, steht im Band nur die erste Zeile des Fehlers',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        await _abrechnung(db, 1);
+        await _abrechnung(db, 2, jahr: 2026, nummer: 1);
+      });
+      final tabelle = db.nebenkosteneckdaten.actualTableName;
+      Future<List<String>> zeilen() async => (await tester.runAsync(() async => [
+            for (final z in await db.customSelect('SELECT * FROM $tabelle ORDER BY id').get())
+              '${z.data}',
+          ]))!;
+      final vorher = await zeilen();
+      await tester.runAsync(() => db.customStatement(
+          'CREATE TRIGGER stoerung BEFORE UPDATE ON $tabelle '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END"));
+
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Trennen'));
+      expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+      final band = find.descendant(
+        of: find.byType(DatenpruefungDialog),
+        matching: find.textContaining('gestört'),
+      );
+      expect(band, findsOneWidget);
+      final text = tester.widget<Text>(band).data!;
+      expect(text, isNot(contains('\n')));
+      expect(text, startsWith('SqliteException('));
+      for (final verraeterisch in ['Causing statement', 'parameters', tabelle]) {
+        expect(find.textContaining(verraeterisch), findsNothing, reason: verraeterisch);
+      }
+      expect(await zeilen(), vorher);
+
+      await tester.runAsync(() => db.customStatement('DROP TRIGGER stoerung'));
+      await _tippe(tester, _knopf('Trennen'));
+      expect(find.text('Das hat nicht geklappt'), findsNothing);
+      meldet(tester, 'Steuerbelege getrennt.');
+      expect(await zeilen(), isNot(vorher));
+      await beendeApp(tester);
+    });
+
+    testWidgets('sind die Steuerbelege nicht eindeutig, steht nur der Rat da', (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _abrechnung(db, 1, festgehalten: true);
+        await _abrechnung(db, 2, jahr: 2026, nummer: 1, festgehalten: true);
+        await db.into(db.steuerbelege).insert(SteuerbelegeCompanion.insert(
+              datum: _tag(11, 20),
+              beschreibung: 'Hausreinigung',
+              steuerkategorie: 'Haushaltsnah',
+              betrag: 40,
+              herkunft: const Value('nebenkosten'),
+              nebenkostenNr: const Value(1),
+            ));
+      });
+      await _oeffne(tester);
+      expect(find.text('2 Abrechnungen teilen sich ihre Steuerbelege'), findsOneWidget);
+      expect(find.textContaining('Löse das Festhalten an diesen Abrechnungen'), findsOneWidget);
+      expect(_kartenknoepfe(tester), isEmpty);
+      await beendeApp(tester);
+    });
+
+    testWidgets('zwei gleiche Berichtigungen sind in der Auswahl zu unterscheiden',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _abrechnung(db, 1, ergebnis: -300);
+        await _abrechnung(db, 2, berichtigt: 1, ergebnis: -90, zugang: DateTime.utc(2027, 2, 3));
+        await _abrechnung(db, 3, berichtigt: 1);
+        await _abrechnung(db, 4, berichtigt: 1);
+      });
+      await _oeffne(tester);
+      expect(find.text('3 Abrechnungen berichtigen dieselbe'), findsOneWidget);
+
+      await _tippe(tester, _knopf('Festlegen …'));
+      expect(find.text('Welche Abrechnung gilt?'), findsOneWidget);
+      expect(
+        find.text('Nur die gewählte zählt danach. Die übrigen bleiben als ersetzte Abrechnungen '
+            'stehen.'),
+        findsOneWidget,
+      );
+      expect(_auswahl(tester).toSet(), {'Betriebskosten 2025'});
+      expect(_zusaetze(tester), [
+        'Zugang 03.02.2027 · laut Abrechnung Nachzahlung 90,00\u00a0€',
+        'ohne Zugang und Betrag',
+        'ohne Zugang und Betrag · als\u00a02.\u00a0angelegt',
+      ]);
+      expect(frei(tester, 'Festlegen'), isFalse);
+      await _tippe(tester, find.text(_zusaetze(tester).last));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Festlegen'));
+      meldet(tester, 'Festgelegt: „Betriebskosten 2025“.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('im Kreis wird die ursprüngliche festgelegt, sonst der Verweis entfernt',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        await _abrechnung(db, 1, berichtigt: 2);
+        await _abrechnung(db, 2, berichtigt: 1, art: 'heizkosten');
+        await _abrechnung(db, 3, jahr: 2026, berichtigt: 77);
+      });
+      await _oeffne(tester);
+      // Erst der Verweis ins Leere, dann der Kreis.
+      expect(_kartenknoepfe(tester), ['Verweis entfernen', 'Festlegen …']);
+      await _tippe(tester, _knopf('Verweis entfernen'));
+      meldet(tester, 'Verweis entfernt.');
+
+      await _tippe(tester, _knopf('Festlegen …'));
+      expect(find.text('Welche ist die ursprüngliche?'), findsOneWidget);
+      expect(
+        find.text('Die gewählte gilt danach nicht mehr als Berichtigung.'),
+        findsOneWidget,
+      );
+      expect(_auswahl(tester), ['Betriebskosten 2025', 'Heizkosten 2025']);
+      expect(_gewaehlt(tester), isNull);
+      await _tippe(tester, find.text('Heizkosten 2025'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Festlegen'));
+      meldet(tester, 'Festgelegt: „Heizkosten 2025“.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ab zwei Wohnungen steht die Wohnung in Karte, Auswahl und Meldung',
+        (tester) async {
+      await starteApp(tester, vorbereiten: (db) async {
+        final haus = await _wohnung(db, 'Ferienhaus');
+        await _getauscht(db, 'Strom', wohnung: haus);
+        await _abrechnung(db, 1);
+        await _abrechnung(db, 2, wohnung: haus, berichtigt: 3);
+        await _abrechnung(db, 3, wohnung: haus, berichtigt: 2, art: 'heizkosten');
+        await _abrechnung(db, 4, jahr: 2024, wohnung: null);
+      });
+      await _oeffne(tester);
+
+      expect(find.text('Strom · Ferienhaus: alter Stand nach dem Zählertausch'), findsOneWidget);
+      expect(
+        find.textContaining('„Betriebskosten 2025 · Ferienhaus“ und „Heizkosten 2025 · '
+            'Ferienhaus“: Jede nennt'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('„Betriebskosten 2024“ gehört zu keiner Wohnung'), findsOneWidget);
+
+      await _tippe(tester, _knopf('Stand bei Beginn 5 statt 1.600 kWh'));
+      meldet(tester, 'Stand bei „Strom · Ferienhaus“ geändert: 5 kWh.');
+      await _tippe(tester, _knopf('Festlegen …'));
+      expect(_auswahl(tester), [
+        'Betriebskosten 2025 · Ferienhaus',
+        'Heizkosten 2025 · Ferienhaus',
+      ]);
+      await _tippe(tester, find.text('Betriebskosten 2025 · Ferienhaus'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Festlegen'));
+      meldet(tester, 'Festgelegt: „Betriebskosten 2025 · Ferienhaus“.');
+
+      // Bei mehreren Wohnungen ist keine vorgewählt.
+      await _tippe(tester, _knopf('Zuordnen …'));
+      expect(_auswahl(tester), ['Wohnung', 'Ferienhaus']);
+      expect(_gewaehlt(tester), isNull);
+      expect(frei(tester, 'Zuordnen'), isFalse);
+      await _tippe(tester, find.text('Ferienhaus'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+      meldet(tester, '1 Abrechnung „Ferienhaus“ zugeordnet.');
+      expect(find.text('Alles in Ordnung'), findsOneWidget);
+      await beendeApp(tester);
+    });
+
+    testWidgets('ist das Ziel verschwunden, sagt es das rote Band', (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _abrechnung(db, 2, wohnung: null);
+          await _kostenart(db, 'Grundsteuer', 9);
+        },
+        ueberschreiben: [
+          datenpruefungRepositoryProvider
+              .overrideWith((ref) => _ZielVerschwunden(ref.watch(datenbankProvider))),
+        ],
+      );
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Zuordnen …').first);
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+      expect(find.text('Das hat nicht geklappt'), findsOneWidget);
+      expect(
+        find.text('Diese Wohnung gibt es nicht mehr. Es wurde nichts zugeordnet.'),
+        findsOneWidget,
+      );
+      await _tippe(tester, _knopf('Zuordnen …').last);
+      await _tippe(tester, find.text('Betriebskosten 2025'));
+      await _tippe(tester, find.widgetWithText(FilledButton, 'Zuordnen'));
+      expect(
+        find.text('Diese Abrechnung gibt es nicht mehr. Es wurde nichts zugeordnet.'),
+        findsOneWidget,
+      );
+      await beendeApp(tester);
+    });
+
+    testWidgets('ist inzwischen alles behoben, meldet der Dialog, dass nichts zu tun war',
+        (tester) async {
+      Future<void> geht(Future<void> Function(AppDatenbank db) vorbereiten,
+          List<(String knopf, String? wahl, String? unten, String meldung)> schritte) async {
+        await starteApp(tester, vorbereiten: vorbereiten, ueberschreiben: [
+          datenpruefungRepositoryProvider
+              .overrideWith((ref) => _SchonBehoben(ref.watch(datenbankProvider))),
+        ]);
+        await _oeffne(tester);
+        for (final (knopf, wahl, unten, meldung) in schritte) {
+          await _tippe(tester, _knopf(knopf).first);
+          if (wahl != null) await _tippe(tester, find.byType(RadioListTile<int>).first);
+          if (unten != null) {
+            await _tippe(
+              tester,
+              wahl == null ? _knopf(unten).last : find.widgetWithText(FilledButton, unten),
+            );
+          }
+          meldet(tester, meldung);
+        }
+        await beendeApp(tester);
+      }
+
+      await geht((db) => db.delete(db.objekte).go(), [
+        ('Wohnung anlegen', null, null, 'Nichts angelegt – es gibt schon eine Wohnung.'),
+      ]);
+      await geht((db) async => _wohnung(db, 'Ferienhaus', haupt: true), [
+        (
+          'Festlegen …',
+          'Wohnung',
+          'Festlegen',
+          'Nichts festgelegt – es gilt nur noch eine Wohnung als hauptsächlich bewohnt.',
+        ),
+      ]);
+      await geht((db) => _abrechnung(db, 1, wohnung: null), [
+        (
+          'Zuordnen …',
+          'Wohnung',
+          'Zuordnen',
+          'Nichts zugeordnet – die Einträge haben wieder eine Wohnung.',
+        ),
+      ]);
+      await geht((db) async {
+        await _abrechnung(db, 1);
+        await _kostenart(db, 'Grundsteuer', 9);
+      }, [
+        (
+          'Zuordnen …',
+          'Betriebskosten 2025',
+          'Zuordnen',
+          'Nichts zugeordnet – die Kostenarten haben wieder eine Abrechnung.',
+        ),
+        (
+          'Löschen',
+          null,
+          'Löschen',
+          'Nichts gelöscht – die Kostenarten haben wieder eine Abrechnung.',
+        ),
+      ]);
+      await geht((db) async {
+        await _abrechnung(db, 1);
+        await _abrechnung(db, 2, nummer: 1, berichtigt: 77, jahr: 2026);
+        await _abrechnung(db, 3, berichtigt: 1);
+        await _abrechnung(db, 4, berichtigt: 1);
+      }, [
+        (
+          'Trennen',
+          null,
+          null,
+          'Nichts getrennt – die Angaben haben sich inzwischen geändert.',
+        ),
+        (
+          'Verweis entfernen',
+          null,
+          null,
+          'Nichts entfernt – den Verweis gibt es nicht mehr.',
+        ),
+        (
+          'Festlegen …',
+          'Betriebskosten 2025',
+          'Festlegen',
+          'Nichts festgelegt – die Angaben haben sich inzwischen geändert.',
+        ),
+      ]);
+      // Im Kreis steht dieselbe Meldung an der Wahl der ursprünglichen.
+      await geht((db) async {
+        await _abrechnung(db, 1, berichtigt: 2);
+        await _abrechnung(db, 2, berichtigt: 1);
+      }, [
+        (
+          'Festlegen …',
+          'Betriebskosten 2025',
+          'Festlegen',
+          'Nichts festgelegt – die Angaben haben sich inzwischen geändert.',
+        ),
+      ]);
+    });
+
+    testWidgets('lässt sich der Bestand nicht lesen, bleibt, was keine Wahl braucht',
+        (tester) async {
+      await starteApp(
+        tester,
+        vorbereiten: (db) async {
+          await _abrechnung(db, 1, wohnung: null, berichtigt: 1);
+          await _kostenart(db, 'Grundsteuer', 9);
+        },
+        ueberschreiben: [
+          datenpruefungRepositoryProvider
+              .overrideWith((ref) => _ScheiterndesLaden(ref.watch(datenbankProvider))),
+        ],
+      );
+      await _oeffne(tester);
+      expect(_kartenknoepfe(tester), ['Löschen', 'Verweis entfernen']);
+      await beendeApp(tester);
+    });
+
+    testWidgets('alle Karten mit langen Namen passen ins kleinste Fenster', (tester) async {
+      const lang = 'Ferienwohnung Müritz mit Bootssteg und Gartenhaus';
+      await starteApp(tester, vorbereiten: (db) async {
+        final haus = await _wohnung(db, lang, haupt: true);
+        await _getauscht(db, 'Strom Einliegerwohnung mit Wärmepumpe', wohnung: haus);
+        await db.into(db.zaehler).insert(ZaehlerCompanion.insert(name: lang, medium: 'Gas'));
+        await _abrechnung(db, 1, wohnung: haus, art: 'beides');
+        for (final id in [2, 3]) {
+          await _abrechnung(db, id, wohnung: haus, art: 'beides', nummer: 1, berichtigt: 1);
+        }
+        await _kostenart(db, 'Betriebskosten für den gemeinschaftlichen Bootssteg', 9);
+      });
+      tester.view.physicalSize = const Size(1100, 700);
+      await tester.pumpAndSettle();
+      await _oeffne(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('6 Auffälligkeiten gefunden'), findsOneWidget);
+      expect(
+        _kartenknoepfe(tester),
+        [
+          'Festlegen …',
+          'Zuordnen …',
+          'Zuordnen …',
+          'Löschen',
+          'Trennen',
+          'Festlegen …',
+          'Stand bei Beginn 5 statt 1.600 kWh',
+        ],
+      );
+      final schliessen = find.widgetWithText(FilledButton, 'Schließen');
+      expect(schliessen.hitTestable(), findsOneWidget);
+      await _tippe(tester, _knopf('Festlegen …').last);
+      expect(tester.takeException(), isNull);
+      expect(find.widgetWithText(FilledButton, 'Festlegen').hitTestable(), findsOneWidget);
+      await _tippe(tester, _knopf('Abbrechen'));
+      // Die letzte Karte ist zu erreichen, „Schließen“ bleibt stehen.
+      final stand = _knopf('Stand bei Beginn 5 statt 1.600 kWh');
+      await tester.ensureVisible(stand);
+      await tester.pumpAndSettle();
+      expect(stand.hitTestable(), findsOneWidget);
+      await _tippe(tester, schliessen);
+      expect(find.byType(DatenpruefungDialog), findsNothing);
+      await beendeApp(tester);
+    });
+
+    group('Texte', () {
+      Befund befund(
+        Befundart art,
+        List<String> namen, {
+        String bezug = '',
+        Set<Abhilfe> abhilfen = const {},
+        String? urspruengliche,
+      }) =>
+          Befund(
+            art: art,
+            bezug: bezug,
+            urspruengliche: urspruengliche,
+            zeilen: [
+              for (final (i, name) in namen.indexed)
+                Befundzeile(tabelle: '', kennung: '${i + 1}', bezeichnung: name),
+            ],
+            abhilfen: abhilfen,
+          );
+      void heisst(Befund b, String titel, String erklaerung) =>
+          expect(befundText(b), (titel: titel, erklaerung: erklaerung));
+
+      test('zu den Wohnungen', () {
+        heisst(
+          befund(Befundart.wohnungUngueltig, const []),
+          'Keine Wohnung vorhanden',
+          'Zähler und Abrechnungen gehören zu einer Wohnung oder einem Haus. Die App legt eine '
+              'an; Name und Angaben änderst du danach unter „Zähler & Nebenkosten“.',
+        );
+        heisst(
+          befund(Befundart.wohnungUngueltig, ['Wohnung', 'Ferienhaus']),
+          '2 Wohnungen gelten als hauptsächlich bewohnt',
+          '„Wohnung“ und „Ferienhaus“. Das kann nur eine sein; ohne deine Wahl ist offen, welche '
+              'gemeint ist.',
+        );
+        Befund fehlt(String tabelle, List<String> namen) =>
+            befund(Befundart.wohnungFehlt, namen, bezug: tabelle);
+        heisst(
+          fehlt(Prueftabelle.zaehler, ['Strom']),
+          '1 Zähler ohne Wohnung',
+          '„Strom“ gehört zu keiner Wohnung und fehlt, sobald du eine Wohnung auswählst.',
+        );
+        heisst(
+          fehlt(Prueftabelle.zaehler, ['Strom', 'Gas', 'Wasser']),
+          '3 Zähler ohne Wohnung',
+          '„Strom“, „Gas“ und „Wasser“ gehören zu keiner Wohnung und fehlen, sobald du eine '
+              'Wohnung auswählst.',
+        );
+        heisst(
+          fehlt(Prueftabelle.nebenkosteneckdaten, ['Betriebskosten 2025']),
+          '1 Abrechnung ohne Wohnung',
+          '„Betriebskosten 2025“ gehört zu keiner Wohnung und fehlt, sobald du eine Wohnung '
+              'auswählst.',
+        );
+        heisst(
+          fehlt(Prueftabelle.nebenkosteneckdaten, ['Betriebskosten 2025', 'Heizkosten 2025']),
+          '2 Abrechnungen ohne Wohnung',
+          '„Betriebskosten 2025“ und „Heizkosten 2025“ gehören zu keiner Wohnung und fehlen, '
+              'sobald du eine Wohnung auswählst.',
+        );
+      });
+
+      test('zu den Kostenarten; ab vier Namen steht nur noch die Zahl', () {
+        heisst(
+          befund(Befundart.positionOhneAbrechnung, ['Grundsteuer']),
+          '1 Kostenart ohne Abrechnung',
+          '„Grundsteuer“ zählt in keinem Ergebnis, weil die Abrechnung dazu fehlt.',
+        );
+        heisst(
+          befund(Befundart.positionOhneAbrechnung,
+              ['Grundsteuer', 'Hausreinigung', 'Hauswart', 'Aufzug']),
+          '4 Kostenarten ohne Abrechnung',
+          '„Grundsteuer“, „Hausreinigung“, „Hauswart“ und 1 weitere zählen in keinem Ergebnis, '
+              'weil die Abrechnung dazu fehlt.',
+        );
+      });
+
+      test('zu geteilten Steuerbelegen', () {
+        Befund geteilt(List<String> namen, {bool trennbar = true}) => befund(
+              Befundart.steuernummerDoppelt,
+              namen,
+              bezug: '1',
+              abhilfen: {if (trennbar) Abhilfe.trennen},
+            );
+        heisst(
+          geteilt(['Betriebskosten 2025', 'Betriebskosten 2026']),
+          '2 Abrechnungen teilen sich ihre Steuerbelege',
+          '„Betriebskosten 2025“ und „Betriebskosten 2026“ sind für die §\u00a035a-Belege nicht zu '
+              'unterscheiden. Beträge können fehlen oder doppelt zählen. Nach dem Trennen hat '
+              'jede ihre eigenen; die Belege selbst bleiben, wie sie sind.',
+        );
+        heisst(
+          geteilt(['Betriebskosten 2025', 'Betriebskosten 2026'], trennbar: false),
+          '2 Abrechnungen teilen sich ihre Steuerbelege',
+          '„Betriebskosten 2025“ und „Betriebskosten 2026“ sind für die §\u00a035a-Belege nicht zu '
+              'unterscheiden, und die App kann die Belege nicht sicher zuordnen. Beträge können '
+              'fehlen oder doppelt zählen. Löse das Festhalten an diesen Abrechnungen, prüf hier '
+              'noch einmal und halte sie danach neu fest.',
+        );
+        String anfang(List<String> namen) =>
+            befundText(geteilt(namen)).erklaerung.split(' für die').first;
+        const name = 'Betriebskosten 2025';
+        expect(anfang(List.filled(2, name)), 'Zweimal „$name“ ist');
+        expect(anfang(List.filled(3, name)), 'Dreimal „$name“ ist');
+        expect(anfang(List.filled(4, name)), 'Viermal „$name“ ist');
+        expect(anfang(List.filled(5, name)), '5-mal „$name“ ist');
+        expect(anfang(['Heizkosten 2025', name, name]),
+            '„Heizkosten 2025“ und zweimal „$name“ sind');
+      });
+
+      test('zu den Berichtigungen', () {
+        Befund berichtigt(String lage, List<String> namen, {String? urspruengliche}) => befund(
+              Befundart.berichtigungUngueltig,
+              namen,
+              bezug: lage,
+              urspruengliche: urspruengliche,
+            );
+        heisst(
+          berichtigt(Berichtigungslage.mehrfach, ['Betriebskosten 2025', 'Betriebskosten 2025'],
+              urspruengliche: 'Betriebskosten 2025'),
+          '2 Abrechnungen berichtigen dieselbe',
+          'Zu „Betriebskosten 2025“ gibt es mehrere Berichtigungen, und jede davon zählt. Leg '
+              'fest, welche gilt.',
+        );
+        heisst(
+          berichtigt(Berichtigungslage.ohneZiel, ['Betriebskosten 2025']),
+          'Berichtigte Abrechnung fehlt',
+          '„Betriebskosten 2025“ berichtigt eine Abrechnung, die es nicht mehr gibt. Sie zählt '
+              'weiter; nur der Verweis geht ins Leere.',
+        );
+        heisst(
+          berichtigt(Berichtigungslage.ring, ['Betriebskosten 2025', 'Heizkosten 2025']),
+          '2 Abrechnungen berichtigen sich gegenseitig',
+          '„Betriebskosten 2025“ und „Heizkosten 2025“: Jede nennt die andere als ursprüngliche; '
+              'welche zählt, ist deshalb nicht sicher. Leg fest, welche die ursprüngliche ist.',
+        );
+        heisst(
+          berichtigt(Berichtigungslage.ring, ['Betriebskosten 2025', 'Betriebskosten 2025']),
+          '2 Abrechnungen berichtigen sich gegenseitig',
+          'Zweimal „Betriebskosten 2025“: Jede nennt die andere als ursprüngliche; welche zählt, '
+              'ist deshalb nicht sicher. Leg fest, welche die ursprüngliche ist.',
+        );
+        heisst(
+          berichtigt(Berichtigungslage.ring,
+              ['Betriebskosten 2025', 'Heizkosten 2025', 'Betriebskosten 2026']),
+          '3 Abrechnungen berichtigen sich im Kreis',
+          '„Betriebskosten 2025“, „Heizkosten 2025“ und „Betriebskosten 2026“: Jede nennt eine '
+              'andere als ursprüngliche; welche zählt, ist deshalb nicht sicher. Leg fest, welche '
+              'die ursprüngliche ist.',
+        );
+        heisst(
+          berichtigt(Berichtigungslage.ring, ['Betriebskosten 2025']),
+          'Eine Abrechnung berichtigt sich selbst',
+          '„Betriebskosten 2025“: Der Verweis auf sich selbst hat keine Bedeutung.',
+        );
+      });
+
+      test('zum Stand nach einem Zählertausch', () {
+        Befund tausch(int? abrechnung) => Befund(
+              art: Befundart.standNachTausch,
+              bezug: 'Strom',
+              zeilen: const [],
+              abhilfen: const {Abhilfe.standBerichtigen},
+              tausch: (
+                befund: (
+                  zaehlerId: 1,
+                  abrechnungId: abrechnung,
+                  tauschtag: _tag(12, 31),
+                  bisher: 1600,
+                  richtig: 5,
+                ),
+                beginn: DateTime.utc(2027),
+                einheit: 'kWh',
+              ),
+            );
+        heisst(
+          tausch(null),
+          'Strom: alter Stand nach dem Zählertausch',
+          'Am 31.12.2026 wurde der Zähler getauscht. Das Abrechnungsjahr ab 01.01.2027 beginnt '
+              'aber mit dem Stand des alten Zählers; Verbrauch und Kosten stimmen deshalb nicht.',
+        );
+        heisst(
+          tausch(4),
+          'Strom: alter Anfangsstand nach dem Zählertausch',
+          'Am 31.12.2026 wurde der Zähler getauscht. Die Abrechnung ab 01.01.2027 beginnt aber '
+              'mit dem Stand des alten Zählers; Verbrauch und nachgerechneter Betrag stimmen '
+              'deshalb nicht. Eingetragene Beträge bleiben.',
+        );
+      });
+    });
+
+    testWidgets('der Knopf zur Folgeabrechnung nennt ihr Feld; ohne Einheit nur die Zahl',
+        (tester) async {
+      final db = await starteApp(tester, vorbereiten: (db) async {
+        final id = await _getauscht(db, 'Strom');
+        await db.update(db.zaehler).write(const ZaehlerCompanion(
+              standBeiBeginn: Value(5),
+              einheit: Value(''),
+            ));
+        await db.into(db.zaehlerabrechnungen).insert(ZaehlerabrechnungenCompanion.insert(
+              zaehlerId: id,
+              von: DateTime.utc(2027),
+              bis: DateTime.utc(2027, 12, 31),
+              anfangsstand: 1600,
+              endstand: 2000,
+            ));
+      });
+      await _oeffne(tester);
+      await _tippe(tester, _knopf('Stand zu Beginn 5 statt 1.600'));
+      meldet(tester, 'Stand bei „Strom“ geändert: 5.');
+      final a = await tester.runAsync(() => db.select(db.zaehlerabrechnungen).getSingle());
+      expect(a!.anfangsstand, 5);
+      await beendeApp(tester);
+    });
+  });
+
+  // Die Karte sagt „zählt in keinem Ergebnis“ und bietet das Löschen an.
+  for (final (lage, abrechnungen) in [
+    ('ohne jede Abrechnung', <int>[]),
+    ('mit der ersten', [1]),
+    ('nur mit einer späteren', [2]),
+  ]) {
+    test('gemeldet wird genau die Kostenart, die nirgends mitzählt: $lage', () async {
+      final db = AppDatenbank(NativeDatabase.memory(), uhr: () => DateTime(2026, 12, 3, 8));
+      addTearDown(db.close);
+      for (final id in abrechnungen) {
+        await _abrechnung(db, id);
+      }
+      await _kostenart(db, 'Müll', null);
+      await _kostenart(db, 'Grundsteuer', 1);
+      await _kostenart(db, 'Hauswart', 9);
+
+      final container = ProviderContainer(overrides: [
+        datenbankProvider.overrideWithValue(db),
+        stichtagProvider.overrideWithValue(_tag(12, 3)),
+      ]);
+      addTearDown(container.dispose);
+      container.listen(nebenkostenuebersichtProvider, (_, _) {});
+      while (container.read(nebenkostenuebersichtProvider).isLoading) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final gerechnet = {
+        for (final a in container.read(nebenkostenuebersichtProvider).requireValue.lesbare)
+          for (final p in a.positionen) p.kostenart,
+      };
+      final gemeldet = {
+        for (final b in await DatenpruefungRepository(db).pruefe())
+          if (b.art == Befundart.positionOhneAbrechnung)
+            for (final z in b.zeilen) z.bezeichnung,
+      };
+      expect(gerechnet, {'Müll', 'Grundsteuer'});
+      expect(gemeldet, {'Hauswart'});
+    });
+  }
 
   group('befundText', () {
     Befund zahlungen(Befundart art, String bezug, List<(DateTime, double)> zeilen) => Befund(
@@ -4316,4 +5267,10 @@ int? _gewaehlt(WidgetTester tester) =>
 List<String?> _kontenZurWahl(WidgetTester tester) => [
       for (final i in tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>)).items!)
         (i.child as Text).data,
+    ];
+
+/// Die zweiten Zeilen im Unterdialog mit einer Auswahl; leer, wo keine steht.
+List<String> _zusaetze(WidgetTester tester) => [
+      for (final r in tester.widgetList<RadioListTile<int>>(find.byType(RadioListTile<int>)))
+        (r.subtitle as Text?)?.data ?? '',
     ];

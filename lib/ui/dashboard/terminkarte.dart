@@ -14,6 +14,7 @@ import '../termine/titelhinweis.dart';
 import '../widgets/fokuszeile.dart';
 import '../widgets/status_chip.dart';
 import '../widgets/zweizeilig.dart';
+import '../zaehler/zaehler_anbieter.dart' show zaehlerwohnungenProvider;
 
 /// Figma: „Karte · Nächste Termine“ aus Zeilen des Bausteins
 /// „Dashboard/Terminzeile“ – was überfällig ist oder in den nächsten 30 Tagen
@@ -30,6 +31,7 @@ class Terminkarte extends ConsumerWidget {
     required this.onAusgabenOeffnen,
     required this.onSteuerOeffnen,
     this.onBewilligungenOeffnen,
+    this.onNebenkostenOeffnen,
   });
 
   /// Öffnet das Modul, in dem die Quelle eines Termins gepflegt wird, und
@@ -46,10 +48,15 @@ class Terminkarte extends ConsumerWidget {
   /// [onModulOeffnen] das Modul am Anfang.
   final VoidCallback? onBewilligungenOeffnen;
 
+  /// Öffnet „Zähler & Nebenkosten“ an der Abrechnung oder am Zähler; ohne öffnet
+  /// [onModulOeffnen] das Modul am Anfang.
+  final ValueChanged<Nebenkostenziel>? onNebenkostenOeffnen;
+
   /// Springt wie ein Klick in der Terminliste: Ein eigener Termin öffnet
   /// seinen Dialog, eine Ausgabe den Reiter „Ausgaben“, ein Termin der Steuer
   /// ihr Modul mit seinem Steuerjahr, ein Weiterantrag die Karte der bewilligten
-  /// Leistungen, alles andere das Modul seiner Quelle.
+  /// Leistungen, ein Termin der Zähler und Nebenkosten seinen Zähler oder seine
+  /// Abrechnung, alles andere das Modul seiner Quelle.
   void _oeffnen(BuildContext context, WidgetRef ref, Termin termin) {
     final id = termin.eintrag.eigenerTerminId;
     if (id != null) {
@@ -76,6 +83,15 @@ class Terminkarte extends ConsumerWidget {
       zurKarte();
       return;
     }
+    final zuNebenkosten = onNebenkostenOeffnen;
+    if (zuNebenkosten != null) {
+      final wohnungen = ref.read(zaehlerwohnungenProvider);
+      final ziel = nebenkostenzielVon(termin.eintrag, wohnungen: wohnungen);
+      if (ziel != null) {
+        zuNebenkosten(ziel);
+        return;
+      }
+    }
     final modul = modulFuer(termin.eintrag.quelle);
     if (modul != null) onModulOeffnen(modul);
   }
@@ -86,6 +102,7 @@ class Terminkarte extends ConsumerWidget {
     final vorschau = ref.watch(terminVorschauProvider);
     // Gelesen wird die Zeile erst beim Klick; so ist sie dann schon geladen.
     ref.watch(eigeneTermineProvider);
+    ref.watch(zaehlerwohnungenProvider);
     final text = Theme.of(context).textTheme;
     void alle() => onModulOeffnen(Modul.termine);
 

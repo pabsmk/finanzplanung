@@ -1,14 +1,14 @@
 import 'package:drift/drift.dart';
 
 import '../core/excel/datum.dart';
-import '../domain/nebenkosten/nebenkosten.dart' show Paragraf35aBetrag;
 import '../domain/steuer/abgabe.dart';
 import '../domain/steuer/erklaerung.dart';
 import '../domain/steuer/jahresangaben.dart';
 import '../domain/steuer/steuerbelege.dart' show Belegperson;
 import '../domain/steuer/steuerposten.dart';
 import 'db/datenbank.dart';
-import 'nebenkosten_repository.dart' show halteParagraf35aFuerAbgabeIn;
+import 'nebenkosten_repository.dart'
+    show Paragraf35aAbrechnung, halteParagraf35aFuerAbgabeIn;
 import 'steuer_repository.dart'
     show
         Angabenloesung,
@@ -109,8 +109,9 @@ class Jahresrahmen {
   /// mit dem ersten Stand festgehalten.
   final Jahresangaben ohneZeile;
 
-  /// Die Beträge nach § 35a der laufenden Nebenkostenabrechnung.
-  final List<Paragraf35aBetrag> paragraf35a;
+  /// Je Nebenkostenabrechnung ihre offenen Beträge nach § 35a, auch die anderer Jahre:
+  /// Welche zu [jahr] gehören, prüft das Festhalten selbst.
+  final List<Paragraf35aAbrechnung> paragraf35a;
 
   /// Der Stichtag – der Tag, an dem etwas festgehalten wird.
   final DateTime am;
@@ -799,7 +800,7 @@ class SteuererklaerungenRepository {
   Future<void> _halteParagraf35aFest(Jahresrahmen rahmen) => halteParagraf35aFuerAbgabeIn(
         _db,
         steuerjahr: rahmen.jahr,
-        betraege: rahmen.paragraf35a,
+        abrechnungen: rahmen.paragraf35a,
         am: nurDatum(rahmen.am),
       );
 

@@ -82,6 +82,13 @@ const _monatsnamen = [
 /// Ausgeschriebener Monat eines Datums, z. B. `Dezember 2026`.
 String monatLang(DateTime d) => '${_monatsnamen[d.month - 1]} ${d.year}';
 
+const _wochentage = [
+  'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag',
+];
+
+/// Tag mit ausgeschriebenem Wochentag, z. B. `Dienstag, 02.01.2029`.
+String tagLang(DateTime d) => '${_wochentage[d.weekday - 1]}, ${datumText(d)}';
+
 /// Betrag ohne Währung für Eingabefelder, z. B. `1.234,50`.
 String zahlText(double wert) => _zahl.format(wert);
 

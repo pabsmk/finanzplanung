@@ -16,6 +16,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../data/erste_wohnung.dart';
+import '../data/rueckweg_stand.dart' show pruefeGefuellt, spaltenSeitStand22;
+
 /// Ein Dienst, bei dem das Anlegen der Sicherung scheitert, solange [gestoert].
 class _SichertNicht extends Sicherungsdienst {
   _SichertNicht({required super.uhr});
@@ -26,6 +29,18 @@ class _SichertNicht extends Sicherungsdienst {
   Future<Sicherung?> sichere(AppDatenbank db) => gestoert
       ? Future.error(const Sicherungsfehler('Die Sicherung ließ sich nicht anlegen. (voll)'))
       : super.sichere(db);
+}
+
+/// Ein Dienst, bei dem das Umstellen einer Sicherung scheitert, sobald es die
+/// Zähler der ersten Wohnung zuordnet.
+class _ScheitertBeimZuordnen extends Sicherungsdienst {
+  _ScheitertBeimZuordnen({required super.uhr});
+
+  @override
+  AppDatenbank oeffne(File datei) => AppDatenbank(NativeDatabase(datei, setup: (roh) {
+        roh.execute('CREATE TRIGGER stoerung BEFORE UPDATE ON zaehler '
+            "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+      }));
 }
 
 /// Ein Dienst, dessen Prüfung findet, was der Test vorgibt, und mitschreibt,
@@ -217,8 +232,11 @@ void main() {
 
   /// Wartet, bis [erfuellt] zutrifft.
   Future<void> bis(bool Function() erfuellt) async {
-    for (var versuch = 0; !erfuellt(); versuch++) {
-      if (versuch == 500) fail('Darauf hat der Test vergeblich gewartet.');
+    final uhr = Stopwatch()..start();
+    while (!erfuellt()) {
+      if (uhr.elapsed >= const Duration(seconds: 20)) {
+        fail('Darauf hat der Test vergeblich gewartet.');
+      }
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
   }
@@ -1283,6 +1301,63 @@ void main() {
             ],
         };
 
+    // Die Tabellen, die mit Stand 23 dazukamen oder neue Spalten bekamen.
+    const wohnungstabellen = [
+      'objekte',
+      'nebenkosteneckdaten',
+      'nebenkostenpositionen',
+      'zaehler',
+      'zaehlerstaende',
+      'preisstaende',
+      'preisbestandteile',
+      'lieferungen',
+      'zaehlerabrechnungen',
+      'abrechnungen',
+      'rentenangaben',
+      'ausgaben',
+      'vertraege',
+    ];
+
+    /// Alle Zeilen dieser Tabellen, so wie sie in der Datei stehen.
+    Future<Map<String, List<Map<String, Object?>>>> wohnungszeilen(AppDatenbank db) async => {
+          for (final tabelle in wohnungstabellen)
+            tabelle: [
+              for (final z
+                  in await db.customSelect('SELECT * FROM $tabelle ORDER BY rowid').get())
+                z.data,
+            ],
+        };
+
+    /// Prüft, dass in [db] nach dem Umstellen genau eine Wohnung steht, dass
+    /// Zähler, Abrechnung und Kostenarten zugeordnet sind und jede andere
+    /// Spalte aus Stand 23 leer ist.
+    Future<void> pruefeEineWohnung(AppDatenbank db) async {
+      final wohnung = await db.select(db.objekte).getSingle();
+      expect(
+        (wohnung.name, wohnung.wohnform, wohnung.wohnflaeche, wohnung.personen),
+        ('Wohnung', 'Miete', 85.0, 3),
+      );
+      expect((wohnung.hauptwohnung, wohnung.position), (true, 1));
+      final zeilen = await wohnungszeilen(db);
+      expect([for (final z in zeilen['nebenkosteneckdaten']!) z['id']], [1]);
+      final zugeordnet = {
+        'zaehler': wohnung.id,
+        'nebenkosteneckdaten': wohnung.id,
+        'nebenkostenpositionen': 1,
+      };
+      for (final MapEntry(key: tabelle, value: spalten) in (await spaltenSeitStand22()).entries) {
+        if (tabelle == 'objekte') continue;
+        for (final spalte in spalten) {
+          final werte = {for (final z in zeilen[tabelle]!) z[spalte]};
+          if (spalte == zugeordneteSpalten[tabelle]) {
+            expect(werte, {zugeordnet[tabelle]}, reason: '$tabelle.$spalte');
+          } else {
+            expect(werte.nonNulls, isEmpty, reason: '$tabelle.$spalte');
+          }
+        }
+      }
+    }
+
     test('die App arbeitet danach mit dem Stand der Sicherung weiter', () async {
       final c = container();
       final alt = c.read(datenbankProvider);
@@ -1379,12 +1454,22 @@ void main() {
       expect(c.read(datenbankstartProvider).requireValue.bericht, isNull);
     });
 
-    test('eine Sicherung im Stand 22 mit gefüllten Zeilen in allen fünf Tabellen der '
-        'Steuererklärungen und Bewilligungen kommt vollständig zurück', () async {
-      File('test/fixtures/schema/finanzplanung-v22.sqlite').copySync(hauptdatei());
+    test('eine Sicherung im heutigen Stand mit gefüllten Zeilen in allen fünf Tabellen der '
+        'Steuererklärungen und Bewilligungen und mit Wohnungen und Abrechnungen kommt '
+        'vollständig zurück', () async {
+      File('test/fixtures/schema/finanzplanung-v23.sqlite').copySync(hauptdatei());
       final c = container();
       await starte(c);
       final alt = c.read(datenbankProvider);
+      // Die Vorlage hat in jeder Spalte, die mit Stand 23 dazukam, einen Wert.
+      final neueSpalten = await spaltenSeitStand22();
+      expect(neueSpalten.keys, unorderedEquals(wohnungstabellen));
+      // Auch die fünf älteren Spalten, die in der Vorlage ganz leer sind.
+      await alt.customStatement("UPDATE rentenangaben SET rentenbeginn = '2041-07-01', "
+          "rentenfreibetrag = 1234.5 WHERE person = 'Person 1'");
+      await alt.customStatement(
+          "UPDATE ausgaben SET ende = '2029-12-31', notiz = 'bis zum Umzug' WHERE id = 1");
+      await alt.customStatement("UPDATE vertraege SET vertragsnummer = 'V-4711' WHERE id = 1");
       final vorher = await steuerzeilen(alt);
       for (final tabelle in steuertabellen) {
         final zeilen = vorher[tabelle]!;
@@ -1395,30 +1480,78 @@ void main() {
               reason: '$tabelle.$spalte');
         }
       }
+      final wohnungen = await wohnungszeilen(alt);
+      pruefeGefuellt(wohnungen, neueSpalten);
+      pruefeGefuellt(wohnungen, {
+        for (final MapEntry(key: tabelle, value: zeilen) in wohnungen.entries)
+          tabelle: [...zeilen.first.keys],
+      });
+      expect([for (final z in wohnungen['objekte']!) z['id']], [1, 2, 3]);
+      expect(
+        [
+          for (final z in wohnungen['nebenkosteneckdaten']!)
+            (z['id'], z['objekt_id'], z['berichtigt_id']),
+        ],
+        [(1, 1, null), (3, 2, null), (4, 2, 3), (5, 1, null)],
+      );
+      expect(
+        {
+          for (final MapEntry(key: tabelle, value: spalte) in zugeordneteSpalten.entries)
+            tabelle: {for (final z in wohnungen[tabelle]!) z[spalte]},
+        },
+        {
+          'zaehler': {1, 2},
+          'nebenkosteneckdaten': {1, 2},
+          'nebenkostenpositionen': {1, 3, 5},
+        },
+      );
+      const einstellungen = {
+        Einstellung.nebenkostenHoechsteNr: '5',
+        Einstellung.zaehlerObjekt: '1',
+        Einstellung.heizungMonatsanteile: '175;150;130;80;40;35;30;80;120;160',
+        Einstellung.vorschlaegeAusgeblendet: 'nebenkosten/3',
+      };
       final gesichert = (await lauf(c).jetzt())!;
       expect((gesichert.stand, gesichert.eignung), (AppDatenbank.schema, Eignung.passend));
       // Danach leert und ändert sich alles – zurück kommt der Stand der
       // Sicherung.
-      for (final tabelle in steuertabellen) {
-        await alt.customStatement('DELETE FROM $tabelle');
-      }
-      for (final MapEntry(key: tabelle, value: spalten) in steuerspalten.entries) {
+      await alt.transaction(() async {
+        for (final tabelle in steuertabellen) {
+          await alt.customStatement('DELETE FROM $tabelle');
+        }
+        for (final MapEntry(key: tabelle, value: spalten) in steuerspalten.entries) {
+          await alt.customStatement(
+              'UPDATE $tabelle SET ${[for (final s in spalten) '$s = NULL'].join(', ')}');
+        }
+        await alt.customStatement('DELETE FROM objekte');
         await alt.customStatement(
-            'UPDATE $tabelle SET ${[for (final s in spalten) '$s = NULL'].join(', ')}');
-      }
+            'UPDATE rentenangaben SET rentenbeginn = NULL, rentenfreibetrag = NULL');
+        await alt.customStatement("UPDATE ausgaben SET ende = NULL, notiz = ''");
+        await alt.customStatement("UPDATE vertraege SET vertragsnummer = ''");
+        for (final MapEntry(key: tabelle, value: spalten) in neueSpalten.entries) {
+          await alt.customStatement(
+              'UPDATE $tabelle SET ${[for (final s in spalten) '$s = NULL'].join(', ')}');
+        }
+        for (final e in einstellungen.keys) {
+          await alt.setzeEinstellung(e, '');
+        }
+      });
+      expect(await wohnungszeilen(alt), isNot(wohnungen));
 
       await lauf(c).stelleWiederHer(gesichert);
 
       final db = c.read(datenbankProvider);
       expect(identical(db, alt), isFalse);
       expect(await steuerzeilen(db), vorher);
+      expect(await wohnungszeilen(db), wohnungen);
+      expect({for (final e in einstellungen.keys) e: await db.einstellung(e)}, einstellungen);
       expect(await db.einstellung(Einstellung.haushaltsform), 'unverheiratet');
       expect(c.read(datenbankstartProvider).requireValue.bericht, isNull);
     });
 
     test('nach einer Sicherung im Stand 21 sind Erklärungen und Angaben je Steuerjahr weg, der '
-        'Haken an der Steuererklärung ist da', () async {
-      File('test/fixtures/schema/finanzplanung-v22.sqlite').copySync(hauptdatei());
+        'Haken an der Steuererklärung und eine Wohnung sind da', () async {
+      File('test/fixtures/schema/finanzplanung-v23.sqlite').copySync(hauptdatei());
       final gesichertAlt = File('test/fixtures/schema/finanzplanung-v21.sqlite')
           .copySync(pfad(standard, 'finanzplanung-vor-update-schema21-2026-11-30.sqlite'));
       final c = container();
@@ -1445,6 +1578,7 @@ void main() {
         }
       }
       expect(await db.einstellung(Einstellung.haushaltsform), '');
+      await pruefeEineWohnung(db);
       expect(
         [
           for (final h in await db.select(db.erledigteTermine).get())
@@ -1454,6 +1588,97 @@ void main() {
       );
       final bericht = c.read(datenbankstartProvider).requireValue.bericht!;
       expect((bericht.von, bericht.nach), (21, AppDatenbank.schema));
+    });
+
+    test('nach einer Sicherung im Stand 22 gibt es genau eine Wohnung, zu der alle Zähler und '
+        'die Abrechnung gehören', () async {
+      File('test/fixtures/schema/finanzplanung-v23.sqlite').copySync(hauptdatei());
+      final gesichertAlt = File('test/fixtures/schema/finanzplanung-v22.sqlite')
+          .copySync(pfad(standard, 'finanzplanung-vor-update-schema22-2026-11-30.sqlite'));
+      final c = container();
+      await starte(c);
+      final alt = c.read(datenbankProvider);
+      await alt.into(alt.objekte).insert(ObjekteCompanion.insert(name: 'Ferienhaus'));
+      final gesichert = c.read(sicherungsdienstProvider).beschreibe(gesichertAlt.path)!;
+      expect((gesichert.stand, gesichert.eignung), (22, Eignung.aelter));
+
+      await lauf(c).stelleWiederHer(gesichert);
+
+      expect(AppDatenbank.standImKopf(hauptdatei()), 23);
+      final db = c.read(datenbankProvider);
+      await pruefeEineWohnung(db);
+      final zeilen = await wohnungszeilen(db);
+      expect(zeilen['nebenkostenpositionen'], hasLength(16));
+      final bericht = c.read(datenbankstartProvider).requireValue.bericht!;
+      expect((bericht.von, bericht.nach), (22, 23));
+      expect(bericht.pruefung!.inOrdnung, isTrue);
+      // „Daten prüfen“ kam in diesem Stand noch nicht dran.
+      final geprueft = await db.einstellung(Einstellung.datenGeprueftStand);
+      expect(int.parse(geprueft), lessThan(23));
+      // Die Sicherung selbst bleibt im alten Stand.
+      expect(AppDatenbank.standImKopf(gesichertAlt.path), 22);
+    });
+
+    test('eine Sicherung aus der nächsten Version lehnt die App ab; erkannt wird sie allein am '
+        'Stand im Kopf der Datei', () async {
+      final c = container();
+      await starte(c);
+      final db = c.read(datenbankProvider);
+      final sicherung = File('test/fixtures/schema/finanzplanung-v23.sqlite')
+          .copySync(pfad(standard, 'finanzplanung-sicherung-2026-11-30-120000.sqlite'));
+      final dienst = c.read(sicherungsdienstProvider);
+      expect(dienst.beschreibe(sicherung.path)!.eignung, Eignung.passend);
+      // Vier Bytes ab Stelle 60 halten den Stand; sonst bleibt die Datei gleich.
+      final griff = sicherung.openSync(mode: FileMode.append);
+      griff
+        ..setPositionSync(60)
+        ..writeFromSync([0, 0, 0, AppDatenbank.schema + 1])
+        ..closeSync();
+      final zuNeu = dienst.beschreibe(sicherung.path)!;
+      expect((zuNeu.stand, zuNeu.eignung), (AppDatenbank.schema + 1, Eignung.zuNeu));
+      final bytes = File(hauptdatei()).readAsBytesSync();
+      final vorher = inhalt(standard);
+
+      await expectLater(
+        lauf(c).stelleWiederHer(zuNeu),
+        scheitertMit(
+          'Diese Sicherung stammt aus einer neueren Version der App und lässt sich mit dieser '
+          'Version nicht wiederherstellen.',
+        ),
+      );
+
+      expect(File(hauptdatei()).readAsBytesSync(), bytes);
+      expect(inhalt(standard), vorher);
+      expect(identical(c.read(datenbankProvider), db), isTrue);
+    });
+
+    test('scheitert das Umstellen einer Sicherung im Stand 22, bleibt die Datenbank Byte für '
+        'Byte, wie sie ist', () async {
+      File('test/fixtures/schema/finanzplanung-v23.sqlite').copySync(hauptdatei());
+      final gesichertAlt = File('test/fixtures/schema/finanzplanung-v22.sqlite')
+          .copySync(pfad(standard, 'finanzplanung-vor-update-schema22-2026-11-30.sqlite'));
+      final c = container(dienst: _ScheitertBeimZuordnen(uhr: () => jetzt));
+      await starte(c);
+      final db = c.read(datenbankProvider);
+      final gesichert = c.read(sicherungsdienstProvider).beschreibe(gesichertAlt.path)!;
+      final bytes = File(hauptdatei()).readAsBytesSync();
+      final sicherungsbytes = gesichertAlt.readAsBytesSync();
+      final vorher = inhalt(standard);
+
+      await expectLater(
+        lauf(c).stelleWiederHer(gesichert),
+        scheitertMit(allOf(
+          startsWith('Die Sicherung ließ sich nicht auf den Stand dieser Version bringen.'),
+          contains('gestört'),
+        )),
+      );
+
+      expect(File(hauptdatei()).readAsBytesSync(), bytes);
+      expect(gesichertAlt.readAsBytesSync(), sicherungsbytes);
+      expect(inhalt(standard), vorher);
+      expect(identical(c.read(datenbankProvider), db), isTrue);
+      expect(await db.select(db.objekte).get(), hasLength(3));
+      expect(stand(c).laeuft, isFalse);
     });
 
     test('ist ein zweiter Ordner gewählt, bleiben er und die Zahl die von heute', () async {
@@ -1523,7 +1748,7 @@ void main() {
     // das eine Konto; alles, was erst mit den Konten kam, steht leer.
     for (final stand in [14, 19]) {
       test('eine Sicherung mit Stand $stand steht danach bei genau einem Konto, ohne Konto an '
-          'den Zeilen', () async {
+          'den Zeilen, und bei einer Wohnung', () async {
         final alt = File('test/fixtures/schema/finanzplanung-v$stand.sqlite').copySync(
             pfad(standard, 'finanzplanung-vor-update-schema$stand-2026-11-30.sqlite'));
         datenbankDa();
@@ -1578,6 +1803,7 @@ void main() {
               await db.customSelect('SELECT COUNT(*) AS n FROM $tabelle').getSingle();
           expect(zeilen.read<int>('n'), 0, reason: tabelle);
         }
+        await pruefeEineWohnung(db);
       });
     }
 

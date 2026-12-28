@@ -22,6 +22,11 @@ const ersterStandMitErledigtenTerminen = 21;
 /// Wiederherstellen nichts davon.
 const ersterStandMitSteuererklaerungen = 22;
 
+/// Ab diesem Stand kennt die Datenbank mehrere Wohnungen und Abrechnungen.
+/// Ältere Sicherungen haben nach dem Wiederherstellen eine Wohnung und
+/// höchstens eine Abrechnung.
+const ersterStandMitWohnungen = 23;
+
 /// Ob sich eine Sicherung mit dieser Version der App zurückholen lässt.
 enum Eignung {
   /// Sie hat den Stand dieser Version.

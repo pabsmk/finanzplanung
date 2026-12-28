@@ -36,6 +36,7 @@ _Abschnitt _abschnitt(
     (
       ausgabe: ausgabe,
       glied: (
+        posten: ausgabe,
         bezeichnung: 'Vorauszahlung Finanzamt',
         intervall: '$jeJahr-mal im Jahr',
         zahlungenProJahr: jeJahr,
@@ -208,16 +209,15 @@ void main() {
       final ketten = _ketten([...ausgabe(1), ...ausgabe(2)]);
       expect([for (final k in ketten) k.ausgaben], [
         {1},
-        {1},
-        {2},
         {2},
       ]);
-      // 26 Tage nach dem 15.05. und 21 Tage vor dem 01.07.
+      // 26 Tage nach dem 15.05.; der 01.07. ist kein Zahltag, der nächste ist
+      // erst der 15.08.
       final juni = _tag(2027, 6, 10);
-      expect(gedeckteZahltage([_rate(juni)], ketten), {(kette: 1, tag: _tag(2027, 7, 1))});
+      expect(gedeckteZahltage([_rate(juni)], ketten), {(kette: 0, tag: _tag(2027, 5, 15))});
       expect(
         gedeckteZahltage([_rate(juni, ausgabe: 2)], ketten),
-        {(kette: 3, tag: _tag(2027, 7, 1))},
+        {(kette: 1, tag: _tag(2027, 5, 15))},
       );
     });
 

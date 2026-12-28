@@ -5,6 +5,8 @@ import 'package:drift/native.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
+
 void main() {
   // Die Tests öffnen bewusst mehrere Datenbanken nebeneinander.
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -141,7 +143,8 @@ void main() {
       // an der etwas nicht stimmt.
       await db.customStatement('PRAGMA ignore_check_constraints = ON');
       await db.customStatement(
-        "INSERT INTO zaehler (name, medium, ist_vorrat) VALUES ('Strom', 'Strom', 7)",
+        'INSERT INTO zaehler (name, medium, ist_vorrat, objekt_id) '
+        "VALUES ('Strom', 'Strom', 7, ${await ersteWohnung(db)})",
       );
       await db.customStatement('PRAGMA ignore_check_constraints = OFF');
       expect(await db.dateifehler(), [contains('CHECK constraint failed')]);

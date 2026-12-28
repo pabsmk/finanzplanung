@@ -1,10 +1,13 @@
-import '../../core/excel/datum.dart' show nurDatum;
+import '../../core/excel/datum.dart' show nurDatum, plusTage;
+import '../../core/format.dart' show datumText;
 import '../budget/budget.dart' show kategorieKreditraten;
 import '../konten/konten.dart' show gegenkontoKeines, istSparkonto;
 import '../kontoimport/kontoimport.dart' show Importziel;
+import '../nebenkosten/nebenkostensummen.dart' show berichtigteKette, zaehlendeAbrechnungen;
 import '../posten/zusammenfuehren.dart';
 import '../vermoegen/kontoverknuepfung.dart' show waehlbareKonten;
 import '../versicherungen/versicherungscheck.dart' show kategorieVersicherungen;
+import '../zaehler/tausch.dart';
 import '../zuschuesse/zuschuesse.dart' show kategorieKindergeld, kategorienNettoeinkommen;
 
 /// Kategorien der Einnahmen, an deren Namen die Rechenlogik hängt: Szenarien
@@ -58,6 +61,9 @@ abstract final class Prueftabelle {
   static const importlaeufe = 'importlaeufe';
   static const importverlauf = 'importverlauf';
   static const vermoegenspositionen = 'vermoegenspositionen';
+  static const objekte = 'objekte';
+  static const nebenkosteneckdaten = 'nebenkosteneckdaten';
+  static const nebenkostenpositionen = 'nebenkostenpositionen';
 
   /// Kein Tabellenname: die Spalte `vorher_kategorie` der Tabelle buchungen
   /// als eigener Kategorienträger.
@@ -120,6 +126,26 @@ enum Befundart {
   /// Hinweis (wie [einnahmeUnterAusgaben]).
   bewegungAnEigenesKonto,
 
+  /// Es gibt keine Wohnung, oder mehrere gelten als hauptsächlich bewohnt.
+  wohnungUngueltig,
+
+  /// Zähler oder Abrechnungen, die zu keiner vorhandenen Wohnung gehören.
+  wohnungFehlt,
+
+  /// Kostenarten, deren Abrechnung es nicht gibt.
+  positionOhneAbrechnung,
+
+  /// Mehrere Abrechnungen haben dieselbe Nummer für ihre Steuerbelege.
+  steuernummerDoppelt,
+
+  /// Ein Verweis auf die berichtigte Abrechnung passt nicht, siehe
+  /// [Berichtigungslage].
+  berichtigungUngueltig,
+
+  /// Nach einem Zählertausch beginnt das Abrechnungsjahr oder eine Abrechnung
+  /// noch mit dem Stand des alten Zählers.
+  standNachTausch,
+
   /// Zeilen, deren Haupteintrag fehlt: Zähler, Preisstand, Einnahme, Ausgabe oder Vertrag.
   unterzeileOhneHaupteintrag,
 
@@ -146,15 +172,17 @@ enum Befundart {
 /// Was sich gegen einen Befund tun lässt.
 enum Abhilfe {
   /// Zahlungen einem vorhandenen Vertrag oder Kredit geben, eine Kategorie
-  /// durch eine vorhandene ersetzen oder Bewegungen und Kontoverweise einem
-  /// vorhandenen Konto geben.
+  /// durch eine vorhandene ersetzen, Bewegungen und Kontoverweise einem
+  /// vorhandenen Konto geben, Zähler und Abrechnungen einer Wohnung oder
+  /// Kostenarten einer Abrechnung.
   zuordnen,
 
   /// Die betroffenen Zeilen löschen; bei einer Handwahl nur die Wahl, bei
   /// einem Stichwort nur der gemerkte Vertrag oder Kredit; bei einem
   /// Kontoverweis nur der Verweis, bei einem halben Anfangsstand nur
   /// Anfangsstand und Anfangsdatum, bei einem Konto an mehreren
-  /// Vermögenspositionen nur die Verknüpfung aller außer der ersten Position.
+  /// Vermögenspositionen nur die Verknüpfung aller außer der ersten Position;
+  /// bei einer Berichtigung nur der Verweis auf die berichtigte Abrechnung.
   loeschen,
 
   /// Die fehlende Kategorie wieder in ihre Liste aufnehmen.
@@ -167,8 +195,16 @@ enum Abhilfe {
   alsErstattung,
 
   /// Das Konto aus der Umstellung oder das Hauptkonto festlegen; gibt es gar
-  /// kein Konto, das Konto aus der Umstellung anlegen.
+  /// kein Konto, das Konto aus der Umstellung anlegen. Ebenso die hauptsächlich
+  /// bewohnte Wohnung, ohne jede Wohnung die erste anlegen; bei Berichtigungen
+  /// die geltende oder die ursprüngliche Abrechnung.
   festlegen,
+
+  /// Den Stand des neuen Zählers eintragen.
+  standBerichtigen,
+
+  /// Jeder Abrechnung ihre eigenen Steuerbelege geben.
+  trennen,
 }
 
 /// Eine Zeile der Datenbank, die zu einem Befund gehört.
@@ -191,16 +227,19 @@ class Befundzeile {
   /// Wie die Zeile für den Nutzer heißt: Bezeichnung, Name, Beschreibung,
   /// Stichwort oder Verwendungszweck; bei Zahlungen die Zahlungsart, bei
   /// Zeilen ohne Haupteintrag die Tabelle, in der dieser fehlt, bei einer
-  /// beschädigten Datei die Meldung von SQLite.
+  /// beschädigten Datei die Meldung von SQLite. Bei Abrechnungen der Name aus
+  /// [abrechnungsnamen], bei Zählern der aus [zaehlername].
   final String bezeichnung;
 
   /// Bei Zahlungen und Importzeilen mit Handwahl: Tag und Betrag; bei
   /// geteilten Einträgen Beginn und Betrag des Eintrags; bei Zeilen aus
   /// konten `geschlossen_am` (bestandskontoUngueltig, hauptkontoUngueltig)
-  /// bzw. `anfangsstand_am` (anfangsstandHalb).
+  /// bzw. `anfangsstand_am` (anfangsstandHalb); bei standNachTausch der Tag,
+  /// ab dem der Stand gilt.
   final DateTime? datum;
 
-  /// Bei anfangsstandHalb der Anfangsstand.
+  /// Bei anfangsstandHalb der Anfangsstand, bei positionOhneAbrechnung die
+  /// Kosten, bei standNachTausch der falsche Stand.
   final double? betrag;
 }
 
@@ -216,6 +255,8 @@ class Befund {
     this.staende,
     this.buchungstyp,
     this.kontoId,
+    this.tausch,
+    this.urspruengliche,
   });
 
   final Befundart art;
@@ -226,7 +267,11 @@ class Befund {
   /// kontoverweisUnbekannt die Kennung des fehlenden Kontos als Text, bei
   /// kontozeileOhneKonto die Tabelle, bei anfangsstandHalb,
   /// kontoAnMehrerenPositionen und bewegungAnEigenesKonto der Name des
-  /// Kontos; leer bei bestandskontoUngueltig und hauptkontoUngueltig.
+  /// Kontos; leer bei bestandskontoUngueltig, hauptkontoUngueltig und
+  /// wohnungUngueltig. Bei wohnungFehlt die Tabelle, bei
+  /// positionOhneAbrechnung die Kennung der fehlenden Abrechnung, bei
+  /// steuernummerDoppelt die gemeinsame Nummer, bei berichtigungUngueltig die
+  /// [Berichtigungslage], bei standNachTausch der Name des Zählers.
   final String bezug;
 
   /// Bei Kategorien: ob die Liste der Einnahmen (`true`) oder die der
@@ -254,6 +299,29 @@ class Befund {
   /// Nur bei [Befundart.kontoAnMehrerenPositionen]: die id des Kontos, mit
   /// dem die Positionen der [zeilen] verknüpft sind.
   final int? kontoId;
+
+  /// Nur bei [Befundart.standNachTausch].
+  final Tauschstand? tausch;
+
+  /// Nur bei [Berichtigungslage.mehrfach]: der Name der Abrechnung, die
+  /// mehrere Berichtigungen hat.
+  final String? urspruengliche;
+}
+
+/// Nur bei [Befundart.standNachTausch]: was falsch steht, ab wann es gilt und
+/// die Einheit des Zählers.
+typedef Tauschstand = ({Tauschbefund befund, DateTime beginn, String einheit});
+
+/// Die Lagen von [Befundart.berichtigungUngueltig], in [Befund.bezug].
+abstract final class Berichtigungslage {
+  /// Zu einer Abrechnung zählen am Ende mehrere Berichtigungen.
+  static const mehrfach = 'mehrfach';
+
+  /// Die berichtigte Abrechnung gibt es nicht.
+  static const ohneZiel = 'ohneZiel';
+
+  /// Abrechnungen berichtigen sich im Kreis, oder eine sich selbst.
+  static const ring = 'ring';
 }
 
 /// Eine erfasste Zahlung. [kredit] sagt, wohin die Zahlungsart zeigt: auf
@@ -353,6 +421,70 @@ typedef Pruefkontoverweis = ({
 /// Tag und Betrag mit dem Vorzeichen für den Kontostand.
 typedef Pruefbewegung = ({DateTime datum, double wirkung});
 
+/// Eine Wohnung oder ein Haus, wie die Prüfung sie ansieht.
+typedef Pruefwohnung = ({
+  int id,
+  String name,
+  bool hauptsaechlich,
+  bool selbstBewohnt,
+  bool beendet,
+});
+
+/// Ein Zähler oder Vorrat. [verbindungen]: wie viele der Spalten zu Vertrag,
+/// Ausgabe und Einnahme gefüllt sind.
+typedef Pruefzaehler = ({
+  int id,
+  String name,
+  String einheit,
+  bool vorrat,
+  int? wohnung,
+  DateTime? beginn,
+  double? standBeiBeginn,
+  int verbindungen,
+});
+
+/// Eine Abrechnung der Nebenkosten. [titel]: Art und Jahr ohne Zusatz, z. B.
+/// „Betriebskosten 2025“. [zusatz]: Zugang oder Beschluss und Betrag laut
+/// Abrechnung, damit gleich benannte unterscheidbar sind. [nummer]: die Nummer
+/// ihrer Steuerbelege. [berichtigt]: die Abrechnung, die sie berichtigt.
+typedef Pruefabrechnung = ({
+  int id,
+  int? wohnung,
+  String titel,
+  String zusatz,
+  DateTime? von,
+  DateTime? bis,
+  DateTime? erhaltenAm,
+  double? ergebnisLautAbrechnung,
+  int nummer,
+  int? berichtigt,
+  bool festgehalten,
+});
+
+/// Eine Kostenart mit ihrem Verweis auf die Abrechnung.
+typedef Pruefposition = ({int id, int? abrechnung, String kostenart, double kosten});
+
+/// Eine Ablesung mit Zählertausch.
+typedef Pruefzaehlertausch = ({
+  int zaehlerId,
+  DateTime datum,
+  double stand,
+  double? neuerStand,
+});
+
+/// Eine festgehaltene Zählerabrechnung.
+typedef Pruefzaehlerabrechnung = ({
+  int id,
+  int zaehlerId,
+  DateTime von,
+  DateTime bis,
+  double anfangsstand,
+  double endstand,
+});
+
+/// Ein festgehaltener Beleg nach § 35a mit der Nummer seiner Abrechnung.
+typedef Pruefsteuerbeleg = ({int id, int nummer, DateTime? von, DateTime? bis});
+
 /// Alles, was [pruefeDaten] ansieht – aus der Datenbank gelesen, aber ohne sie
 /// zu kennen.
 class Datenbestand {
@@ -374,6 +506,13 @@ class Datenbestand {
     this.ohneKontoId = const [],
     this.stichwortziele = const {},
     this.zielkontenAusgaben = const {},
+    this.wohnungen = const [],
+    this.zaehler = const [],
+    this.abrechnungen = const [],
+    this.positionen = const [],
+    this.zaehlertausche = const [],
+    this.zaehlerabrechnungen = const [],
+    this.steuerbelege = const [],
   });
 
   /// Die Namen aller Verträge bzw. Kredite; ein mehrfach vergebener Name
@@ -421,6 +560,24 @@ class Datenbestand {
   /// so, wie es in der Spalte `zielkonto_id` steht. Ausgaben ohne Zielkonto
   /// fehlen.
   final Map<int, int> zielkontenAusgaben;
+
+  /// Alle Wohnungen und Häuser nach (position, id). Keine zu haben, ist ein
+  /// Befund.
+  final List<Pruefwohnung> wohnungen;
+
+  /// Alle Zähler und Vorräte, auch abgeschlossene.
+  final List<Pruefzaehler> zaehler;
+
+  /// Alle Abrechnungen der Nebenkosten und ihre Kostenarten.
+  final List<Pruefabrechnung> abrechnungen;
+  final List<Pruefposition> positionen;
+
+  /// Die Ablesungen mit einem Stand des neuen Zählers.
+  final List<Pruefzaehlertausch> zaehlertausche;
+  final List<Pruefzaehlerabrechnung> zaehlerabrechnungen;
+
+  /// Die Steuerbelege, die aus Abrechnungen festgehalten sind.
+  final List<Pruefsteuerbeleg> steuerbelege;
 }
 
 /// Der Befund für eine Datei, an der SQLite die [meldungen] bemängelt.
@@ -454,6 +611,12 @@ List<Befund> pruefeDaten(Datenbestand b) => [
       ..._kontozeilenOhneKonto(b),
       ..._halbeAnfangsstaende(b),
       ..._bewegungenAnEigeneKonten(b),
+      ..._wohnungUngueltig(b),
+      ..._wohnungFehlt(b),
+      ..._positionenOhneAbrechnung(b),
+      ..._steuernummerDoppelt(b),
+      ..._berichtigungen(b),
+      ..._staendeNachTausch(b),
       ..._unterzeilen(b),
       ..._doppelteNamen(b.vertraege, kredit: false),
       ..._doppelteNamen(b.kredite, kredit: true),
@@ -876,6 +1039,390 @@ List<Pruefkonto> zuordenbareKonten(Befund befund, Datenbestand bestand) {
     case _:
       return const [];
   }
+}
+
+/// Der Zusatz mit dem Namen der Wohnung, z. B. „ · Ferienhaus“. Leer, solange
+/// es höchstens eine gibt oder die gemeinte fehlt.
+String _wohnungszusatz(int? wohnung, List<Pruefwohnung> wohnungen) {
+  if (wohnungen.length < 2) return '';
+  final name = wohnungen.where((w) => w.id == wohnung).firstOrNull?.name;
+  return name == null ? '' : ' · $name';
+}
+
+/// „Strom“, ab zwei Wohnungen „Strom · Ferienhaus“.
+String zaehlername(Pruefzaehler zaehler, List<Pruefwohnung> wohnungen) =>
+    '${zaehler.name}${_wohnungszusatz(zaehler.wohnung, wohnungen)}';
+
+/// Die Namen aller Abrechnungen nach ihrer id, ab zwei Wohnungen mit der
+/// Wohnung. Heißen mehrere gleich, steht der Zeitraum dabei, soweit er sie
+/// unterscheidet: „Betriebskosten 2025 (01.01.2025 – 31.12.2025)“. Mit gleichem
+/// Zeitraum bleiben die Namen gleich; dann hilft nur [abrechnungsauswahl].
+Map<int, String> abrechnungsnamen(Datenbestand b) {
+  String wohnung(Pruefabrechnung a) => _wohnungszusatz(a.wohnung, b.wohnungen);
+  String kurz(Pruefabrechnung a) => '${a.titel}${wohnung(a)}';
+  String zeitraum(Pruefabrechnung a) => switch ((a.von, a.bis)) {
+        (null, null) => '',
+        (final von?, null) => ' (ab ${datumText(von)})',
+        (null, final bis?) => ' (bis ${datumText(bis)})',
+        (final von?, final bis?) => ' (${datumText(von)} – ${datumText(bis)})',
+      };
+  final zeitraeume = <String, Set<String>>{};
+  for (final a in b.abrechnungen) {
+    zeitraeume.putIfAbsent(kurz(a), () => {}).add(zeitraum(a));
+  }
+  return {
+    for (final a in b.abrechnungen)
+      a.id: zeitraeume[kurz(a)]!.length > 1 ? '${a.titel}${zeitraum(a)}${wohnung(a)}' : kurz(a),
+  };
+}
+
+/// Die Abrechnungen [zurWahl] aus dem [b]estand, in ihrer Reihenfolge und jede
+/// anders zu lesen: Sind Name und Zusatz gleich, steht dahinter, als wievielte
+/// sie angelegt ist. Eine Nummer der Datenbank sieht der Nutzer nie.
+List<({int id, String name, String zusatz})> abrechnungsauswahl(
+  Datenbestand b,
+  List<Pruefabrechnung> zurWahl,
+) {
+  final namen = abrechnungsnamen(b);
+  String zusatz(Pruefabrechnung a) {
+    final frueher = zurWahl
+        .where((x) => x.id < a.id && namen[x.id] == namen[a.id] && x.zusatz == a.zusatz)
+        .length;
+    // Geschützte Leerzeichen halten die Worte beim Umbruch zusammen.
+    return frueher == 0
+        ? a.zusatz
+        : '${a.zusatz} · als\u00a0${frueher + 1}.\u00a0angelegt';
+  }
+
+  return [for (final a in zurWahl) (id: a.id, name: namen[a.id]!, zusatz: zusatz(a))];
+}
+
+/// Nach [Befund.bezug], dann nach der kleinsten Kennung als Zahl.
+List<Befund> _nachBezug(List<Befund> befunde) {
+  int kleinste(Befund b) =>
+      b.zeilen.map((z) => int.parse(z.kennung)).reduce((x, y) => x < y ? x : y);
+  return befunde
+    ..sort((x, y) {
+      final nachBezug = x.bezug.compareTo(y.bezug);
+      if (nachBezug != 0) return nachBezug;
+      final nachKennung = kleinste(x).compareTo(kleinste(y));
+      if (nachKennung != 0) return nachKennung;
+      // Ein Zähler und eine Zählerabrechnung können dieselbe Kennung haben.
+      return x.zeilen.first.tabelle.compareTo(y.zeilen.first.tabelle);
+    });
+}
+
+/// Es gibt keine Wohnung (Befund ohne Zeilen), oder mehrere tragen das Merkmal
+/// „hauptsächlich bewohnt“. Keine hauptsächlich bewohnte zu haben, ist erlaubt.
+List<Befund> _wohnungUngueltig(Datenbestand b) {
+  final hauptsaechlich = [
+    for (final w in b.wohnungen)
+      if (w.hauptsaechlich) w,
+  ];
+  if (b.wohnungen.isNotEmpty && hauptsaechlich.length < 2) return const [];
+  return [
+    Befund(
+      art: Befundart.wohnungUngueltig,
+      bezug: '',
+      zeilen: [
+        for (final w in hauptsaechlich)
+          Befundzeile(tabelle: Prueftabelle.objekte, kennung: '${w.id}', bezeichnung: w.name),
+      ],
+      abhilfen: const {Abhilfe.festlegen},
+    ),
+  ];
+}
+
+/// Zähler und Abrechnungen ohne Wohnung – je Tabelle ein Befund. An Verträgen
+/// und Ausgaben ist eine leere Wohnung erlaubt; dort prüft niemand.
+List<Befund> _wohnungFehlt(Datenbestand b) {
+  final vorhanden = {for (final w in b.wohnungen) w.id};
+  final abrechnungen = [
+    for (final a in b.abrechnungen)
+      if (!vorhanden.contains(a.wohnung)) a,
+  ]..sort((x, y) => x.id.compareTo(y.id));
+  final namen = abrechnungsnamen(b);
+  final zaehler = [
+    for (final z in b.zaehler)
+      if (!vorhanden.contains(z.wohnung)) z,
+  ]..sort((x, y) => x.id.compareTo(y.id));
+  Befund befund(String tabelle, List<Befundzeile> zeilen) => Befund(
+        art: Befundart.wohnungFehlt,
+        bezug: tabelle,
+        zeilen: zeilen,
+        abhilfen: const {Abhilfe.zuordnen},
+      );
+  return _nachBezug([
+    if (abrechnungen.isNotEmpty)
+      befund(Prueftabelle.nebenkosteneckdaten, [
+        for (final a in abrechnungen)
+          Befundzeile(
+            tabelle: Prueftabelle.nebenkosteneckdaten,
+            kennung: '${a.id}',
+            bezeichnung: namen[a.id]!,
+          ),
+      ]),
+    if (zaehler.isNotEmpty)
+      befund(Prueftabelle.zaehler, [
+        for (final z in zaehler)
+          Befundzeile(
+            tabelle: Prueftabelle.zaehler,
+            kennung: '${z.id}',
+            bezeichnung: zaehlername(z, b.wohnungen),
+          ),
+      ]),
+  ]);
+}
+
+/// Die Abrechnung, die es auch ohne eigene Zeile gibt: Kostenarten ohne Verweis
+/// gehören zu ihr, und die App rechnet sie, sobald es welche gibt. Was dort
+/// mitzählt, darf hier nicht als überzählig zum Löschen stehen.
+const ersteAbrechnung = 1;
+
+/// Kostenarten, deren Abrechnung es nicht gibt – je fehlender Abrechnung ein
+/// Befund.
+List<Befund> _positionenOhneAbrechnung(Datenbestand b) {
+  final vorhanden = {ersteAbrechnung, for (final a in b.abrechnungen) a.id};
+  final jeKennung = <int, List<Pruefposition>>{};
+  for (final p in b.positionen) {
+    final kennung = p.abrechnung ?? ersteAbrechnung;
+    if (!vorhanden.contains(kennung)) (jeKennung[kennung] ??= []).add(p);
+  }
+  return _nachBezug([
+    for (final MapEntry(key: kennung, value: positionen) in jeKennung.entries)
+      Befund(
+        art: Befundart.positionOhneAbrechnung,
+        bezug: '$kennung',
+        zeilen: [
+          for (final p in positionen..sort((x, y) => x.id.compareTo(y.id)))
+            Befundzeile(
+              tabelle: Prueftabelle.nebenkostenpositionen,
+              kennung: '${p.id}',
+              bezeichnung: p.kostenart,
+              betrag: p.kosten,
+            ),
+        ],
+        abhilfen: const {Abhilfe.zuordnen, Abhilfe.loeschen},
+      ),
+  ]);
+}
+
+/// Der Befund mit den [abrechnungen] nach ihrer id.
+Befund _abrechnungsbefund(
+  Datenbestand b,
+  Befundart art, {
+  required String bezug,
+  required Iterable<int> abrechnungen,
+  required Set<Abhilfe> abhilfen,
+  String? urspruengliche,
+}) {
+  final gemeint = abrechnungen.toSet();
+  final zeilen = [
+    for (final a in b.abrechnungen)
+      if (gemeint.contains(a.id)) a,
+  ]..sort((x, y) => x.id.compareTo(y.id));
+  final namen = abrechnungsnamen(b);
+  return Befund(
+    art: art,
+    bezug: bezug,
+    urspruengliche: urspruengliche,
+    zeilen: [
+      for (final a in zeilen)
+        Befundzeile(
+          tabelle: Prueftabelle.nebenkosteneckdaten,
+          kennung: '${a.id}',
+          bezeichnung: namen[a.id]!,
+        ),
+    ],
+    abhilfen: abhilfen,
+  );
+}
+
+/// Zu jedem Beleg die festgehaltene Abrechnung mit demselben Zeitraum; `null`,
+/// wenn das nicht für jeden Beleg genau eine ist.
+Map<int, int>? belegeNachZeitraum(
+  Iterable<Pruefabrechnung> festgehaltene,
+  Iterable<Pruefsteuerbeleg> belege,
+) {
+  final zuordnung = <int, int>{};
+  for (final beleg in belege) {
+    if (beleg.von == null || beleg.bis == null) return null;
+    final passend = [
+      for (final a in festgehaltene)
+        if (a.von == beleg.von && a.bis == beleg.bis) a.id,
+    ];
+    if (passend.length != 1) return null;
+    zuordnung[beleg.id] = passend.single;
+  }
+  return zuordnung;
+}
+
+/// Abrechnungen mit derselben Nummer für ihre Steuerbelege. Trennen lassen sie
+/// sich, wenn feststeht, welche Belege zu welcher gehören: höchstens eine hat
+/// welche festgehalten, oder der Zeitraum ordnet jeden Beleg eindeutig zu.
+List<Befund> _steuernummerDoppelt(Datenbestand b) {
+  final jeNummer = <int, List<Pruefabrechnung>>{};
+  for (final a in b.abrechnungen) {
+    (jeNummer[a.nummer] ??= []).add(a);
+  }
+  bool trennbar(int nummer, List<Pruefabrechnung> abrechnungen) {
+    final festgehaltene = [
+      for (final a in abrechnungen)
+        if (a.festgehalten) a,
+    ];
+    return festgehaltene.length < 2 ||
+        belegeNachZeitraum(festgehaltene, b.steuerbelege.where((s) => s.nummer == nummer)) != null;
+  }
+
+  return _nachBezug([
+    for (final MapEntry(key: nummer, value: abrechnungen) in jeNummer.entries)
+      if (abrechnungen.length > 1)
+        _abrechnungsbefund(
+          b,
+          Befundart.steuernummerDoppelt,
+          bezug: '$nummer',
+          abrechnungen: abrechnungen.map((a) => a.id),
+          abhilfen: {if (trennbar(nummer, abrechnungen)) Abhilfe.trennen},
+        ),
+  ]);
+}
+
+/// Nummer und Verweis jeder Abrechnung.
+Iterable<({int id, int? berichtigtId})> _verweise(Datenbestand b) => [
+      for (final a in b.abrechnungen) (id: a.id, berichtigtId: a.berichtigt),
+    ];
+
+/// Die Abrechnungen, die sich im Kreis berichtigen – je Ring ihre Nummern
+/// aufsteigend. Nennt eine sich selbst, ist sie allein ein Ring.
+List<List<int>> berichtigungsringe(Iterable<({int id, int? berichtigtId})> alle) {
+  final verweise = {for (final a in alle) a.id: a.berichtigtId};
+  final ringe = <List<int>>[];
+  final gesehen = <int>{};
+  for (final start in verweise.keys) {
+    final weg = <int>[];
+    int? nummer = start;
+    while (nummer != null && verweise.containsKey(nummer) && gesehen.add(nummer)) {
+      weg.add(nummer);
+      nummer = verweise[nummer];
+    }
+    final anfang = nummer == null ? -1 : weg.indexOf(nummer);
+    if (anfang >= 0) ringe.add(weg.sublist(anfang)..sort());
+  }
+  return ringe;
+}
+
+/// Die ursprünglichen Abrechnungen, zu denen am Ende mehr als eine zählt, mit
+/// den zählenden aufsteigend. Gehört die ursprüngliche zu einem Ring, fehlt sie:
+/// Welche die ursprüngliche ist, steht dann noch gar nicht fest.
+Map<int, List<int>> mehrfachBerichtigte(Iterable<({int id, int? berichtigtId})> alle) {
+  final imRing = {for (final ring in berichtigungsringe(alle)) ...ring};
+  final jeUrspruengliche = <int, List<int>>{};
+  for (final id in zaehlendeAbrechnungen(alle)) {
+    final urspruengliche = berichtigteKette(id, alle).lastOrNull ?? id;
+    if (!imRing.contains(urspruengliche)) (jeUrspruengliche[urspruengliche] ??= []).add(id);
+  }
+  return {
+    for (final MapEntry(key: urspruengliche, value: zaehlende) in jeUrspruengliche.entries)
+      if (zaehlende.length > 1) urspruengliche: zaehlende..sort(),
+  };
+}
+
+/// Die Verweise, mit denen nur noch [gilt] zählt: je Abrechnung die, die sie
+/// danach nennt. Enthält nur, was sich ändert. [gilt] ist eine der zählenden aus
+/// [mehrfachBerichtigte].
+///
+/// Von der ursprünglichen aus steht jeder Zweig am Stück, der mit [gilt] an
+/// jeder Verzweigung zuletzt. So endet die ganze Kette mit ihr, auch wenn eine
+/// der übrigen schon selbst berichtigt ist.
+Map<int, int> neueBerichtigungskette(
+  Iterable<({int id, int? berichtigtId})> alle, {
+  required int gilt,
+}) {
+  final kinder = <int, List<int>>{};
+  for (final a in alle) {
+    final ziel = berichtigteKette(a.id, alle).firstOrNull;
+    if (ziel != null) (kinder[ziel] ??= []).add(a.id);
+  }
+  final zurGeltenden = {gilt, ...berichtigteKette(gilt, alle)};
+  final kette = <int>[];
+  void durchlaufe(int id) {
+    kette.add(id);
+    final zweige = [...?kinder[id]]..sort();
+    zweige.where((z) => !zurGeltenden.contains(z)).forEach(durchlaufe);
+    zweige.where(zurGeltenden.contains).forEach(durchlaufe);
+  }
+
+  durchlaufe(berichtigteKette(gilt, alle).lastOrNull ?? gilt);
+  final bisher = {for (final a in alle) a.id: a.berichtigtId};
+  return {
+    for (var i = 1; i < kette.length; i++)
+      if (bisher[kette[i]] != kette[i - 1]) kette[i]: kette[i - 1],
+  };
+}
+
+/// Verweise auf eine berichtigte Abrechnung, mit denen offen ist, welche zählt,
+/// oder die ins Leere gehen.
+List<Befund> _berichtigungen(Datenbestand b) {
+  final alle = _verweise(b);
+  final vorhanden = {for (final a in b.abrechnungen) a.id};
+  final namen = abrechnungsnamen(b);
+  Befund befund(String lage, Iterable<int> ids, Abhilfe abhilfe, {String? urspruengliche}) =>
+      _abrechnungsbefund(
+        b,
+        Befundart.berichtigungUngueltig,
+        bezug: lage,
+        abrechnungen: ids,
+        abhilfen: {abhilfe},
+        urspruengliche: urspruengliche,
+      );
+  return _nachBezug([
+    for (final MapEntry(key: id, value: zaehlende) in mehrfachBerichtigte(alle).entries)
+      befund(Berichtigungslage.mehrfach, zaehlende, Abhilfe.festlegen, urspruengliche: namen[id]),
+    for (final a in b.abrechnungen)
+      if (a.berichtigt != null && !vorhanden.contains(a.berichtigt))
+        befund(Berichtigungslage.ohneZiel, [a.id], Abhilfe.loeschen),
+    for (final ring in berichtigungsringe(alle))
+      befund(
+        Berichtigungslage.ring,
+        ring,
+        ring.length == 1 ? Abhilfe.loeschen : Abhilfe.festlegen,
+      ),
+  ]);
+}
+
+/// Stände, die nach einem Zählertausch noch vom alten Zähler stammen; Regel und
+/// Abhilfe stehen bei den Zählern ([pruefeTausch]).
+List<Befund> _staendeNachTausch(Datenbestand b) {
+  final zaehler = {for (final z in b.zaehler) z.id: z};
+  final befunde = pruefeTausch(
+    zaehler: [
+      for (final z in b.zaehler)
+        (id: z.id, istVorrat: z.vorrat, beginn: z.beginn, standBeiBeginn: z.standBeiBeginn),
+    ],
+    staende: b.zaehlertausche,
+    abrechnungen: b.zaehlerabrechnungen,
+  );
+  return _nachBezug([
+    for (final t in befunde)
+      if ((zaehler[t.zaehlerId]!, plusTage(t.tauschtag, 1)) case (final z, final beginn))
+        Befund(
+          art: Befundart.standNachTausch,
+          bezug: zaehlername(z, b.wohnungen),
+          tausch: (befund: t, beginn: beginn, einheit: z.einheit),
+          zeilen: [
+            Befundzeile(
+              tabelle: t.abrechnungId == null
+                  ? Prueftabelle.zaehler
+                  : Prueftabelle.zaehlerabrechnungen,
+              kennung: '${t.abrechnungId ?? z.id}',
+              bezeichnung: zaehlername(z, b.wohnungen),
+              datum: beginn,
+              betrag: t.bisher,
+            ),
+          ],
+          abhilfen: const {Abhilfe.standBerichtigen},
+        ),
+  ]);
 }
 
 /// Einnahmen vor Ausgaben, Verträge vor Krediten – wie die App sie aufführt.

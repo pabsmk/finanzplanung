@@ -24,6 +24,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'abrechnungen_daten.dart';
 import 'steuerumgebung.dart';
 
 typedef Oeffner = Future<void> Function(
@@ -1393,6 +1394,71 @@ void main() {
       await t.beende();
     });
 
+    testWidgets('hält die Beträge aller Abrechnungen des Jahres fest, beim zweiten Mal nichts',
+        (tester) async {
+      final t = Testansicht(tester);
+      await t.starte(stichtag: tag(2028, 3, 1), daten: (u) async {
+        await allein(u);
+        await u.lohn(2027, p1);
+        await ladeVierAbrechnungen(u.db);
+      });
+      await t.oeffne(zeigeAbgabe, jahr: 2027);
+      expect(
+        teil('§ 35a-Beträge aus 2 Abrechnungen (244,04 €) bleiben als Belege für 2027 stehen.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('§ 35a'), findsNothing, reason: 'am Zeilenende trennbar');
+      await t.knopf('Abgabe eintragen');
+      Future<List<(String?, double, int?)>> belege() async => [
+            for (final b in await t.lies(() => t.db.select(t.db.steuerbelege).get()))
+              (b.herkunft, b.betrag, b.steuerjahr),
+          ];
+      final erste = await belege();
+      expect([for (final (_, betrag, _) in erste) betrag], unorderedEquals([180.0, 64.04]));
+      expect([for (final (_, _, jahr) in erste) jahr], everyElement(2027));
+      final eckdaten = await t.lies(() => t.db.select(t.db.nebenkosteneckdaten).get());
+      expect(
+        {for (final e in eckdaten) if (e.paragraf35aFestgehaltenAm != null) e.id},
+        {3, 4},
+      );
+
+      await t.oeffne(abgabeZuruecknehmen, jahr: 2027);
+      expect(satz('Festgehaltene § 35a-Beträge aus 2 Abrechnungen bleiben.'), findsOneWidget);
+      await t.textknopf('Abbrechen');
+      await t.oeffne(zeigeAbgabe, jahr: 2027);
+      expect(teil('§ 35a-Beträge aus'), findsNothing);
+      await t.knopf('Speichern');
+      expect(await belege(), erste);
+      await t.beende();
+    });
+
+    testWidgets('je Abrechnung ohne Tag steht ein Satz da, ab vier einer für alle',
+        (tester) async {
+      for (final anzahl in [2, 4]) {
+        final t = Testansicht(tester);
+        await t.starte(fenster: const Size(1100, 700), daten: (u) async {
+          await allein(u);
+          for (var i = 0; i < anzahl; i++) {
+            await u.abrechnung(haushaltsnah: 100, jahr: 2025 - i);
+          }
+        });
+        await t.oeffne(zeigeAbgabe);
+        expect(
+          teil('Zu „Betriebs- und Heizkosten 2025“ fehlt „Abrechnung erhalten am“.'),
+          anzahl == 2 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          satz('Zu 4 Abrechnungen fehlt „Abrechnung erhalten am“ oder „Beschluss am“. Ihre § '
+              '35a-Beträge (400,00 €) zählen in keinem Steuerjahr. Gehören sie zu 2026, halte '
+              'sie vorher in „Zähler & Nebenkosten“ fest.'),
+          anzahl == 4 ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('§\u00A035a'), anzahl == 4 ? findsOneWidget : findsNWidgets(2));
+        expect(find.textContaining('§ 35a'), findsNothing, reason: 'am Zeilenende trennbar');
+        await t.beende();
+      }
+    });
+
     testWidgets('hält § 35a-Beträge des Jahres mit fest und sagt es', (tester) async {
       final t = Testansicht(tester);
       await t.starte(daten: (u) async {
@@ -1405,6 +1471,7 @@ void main() {
             'bleiben dann als Belege für 2026 stehen.'),
         findsOneWidget,
       );
+      expect(find.textContaining('§ 35a'), findsNothing, reason: 'am Zeilenende trennbar');
       await t.knopf('Abgabe eintragen');
       final belege = await t.lies(() => t.db.select(t.db.steuerbelege).get());
       expect(belege.single.steuerjahr, 2026);

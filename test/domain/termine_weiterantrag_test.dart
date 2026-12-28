@@ -197,6 +197,30 @@ void main() {
       expect(await beide(stichtag), [(wohngeld, juni)]);
     });
 
+    test('auch neben einer gleichnamigen, deren Betrag sich am selben Tag ändert', () async {
+      final erster = await lauf.einnahme('Wohngeld', ende: tag(2026, 12, 31));
+      final zweiter = await lauf.einnahme('Wohngeld', beginn: tag(2027, 1, 1), ende: juni);
+      final andere = await lauf.einnahme('Wohngeld', beginn: tag(2026, 5, 1));
+      for (final id in [zweiter, andere]) {
+        await u.db.into(u.db.einnahmenstaende).insert(EinnahmenstaendeCompanion.insert(
+              einnahmeId: id,
+              gueltigAb: tag(2027, 4, 1),
+              betrag: 200,
+            ));
+      }
+      final id = await lauf.bescheid(tag(2027, 1, 1), juni, einnahmeId: erster);
+      await lauf.oeffne(stichtag);
+      expect(await beide(stichtag), [(wohngeld, juni)]);
+
+      // Ein Verweis auf die andere trifft dieses Ende nicht.
+      await aendere(
+        id,
+        BewilligungenCompanion(einnahmeId: Value(andere)),
+        (b) => b.einnahmeId == andere,
+      );
+      expect(await beide(stichtag), [(endeWohngeld, juni), (wohngeld, juni)]);
+    });
+
     test('fehlt es, steht bis zum Ende immer der Termin der Bewilligung da', () async {
       await lauf.oeffne(tag(2027, 1, 1), vorschau: 3);
       final e = await lauf.einnahme('Wohngeld', ende: juni);

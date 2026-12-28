@@ -9,9 +9,11 @@ import 'package:finanzplanung/domain/steuer/erklaerung.dart';
 import 'package:finanzplanung/ui/dashboard/dashboard_anbieter.dart';
 import 'package:finanzplanung/ui/jahresabschluss/jahresabschluss_anbieter.dart';
 import 'package:finanzplanung/ui/steuer/erklaerungen_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'abrechnungen_daten.dart';
 import 'steuerumgebung.dart';
 
 SteuererklaerungenCompanion _abgegeben({double? ergebnis, bool vorlaeufig = false}) =>
@@ -380,18 +382,105 @@ void main() {
     expect(daten.bescheide, {2026: (da: 1, von: 2)});
   });
 
+  group('Nebenkosten eines Archivjahrs, die nur noch zu übernehmen sind', () {
+    final fruehjahr = tag(2027, 4, 20);
+
+    Future<void> vorlaeufig(int jahr, {bool nebenkosten = true}) async {
+      await u.archivjahr(jahr);
+      await (u.db.update(u.db.jahre)..where((j) => j.jahr.equals(jahr)))
+          .write(JahreCompanion(nebenkostenVorlaeufig: Value(nebenkosten)));
+    }
+
+    test('nur vorläufige Jahre, deren Ergebnis feststeht', () async {
+      for (final jahr in [2024, 2025]) {
+        await vorlaeufig(jahr);
+      }
+      await vorlaeufig(2026, nebenkosten: false);
+      await trageAbrechnungEin(u.db, 1, wohnung: 1, jahr: 2025, laut: -50);
+      await trageAbrechnungEin(u.db, 2, wohnung: 1, jahr: 2026, laut: -70);
+      final daten = await dashboard(stichtag: fruehjahr);
+      expect(daten.nebenkostenergebnisse, {2025});
+    });
+
+    test('bis die Kostenarten da sind, gibt es keinen halben Wert', () async {
+      await vorlaeufig(2026);
+      await trageAbrechnungEin(u.db, 1, wohnung: 1, jahr: 2026, handwerker: 200);
+      final frei = Completer<void>();
+      final repo = NebenkostenRepository(u.db);
+      u.starte(stichtag: fruehjahr, dazu: [
+        abrechnungspositionenProvider
+            .overrideWith((ref) => zurueckgehalten(repo.beobachtePositionen(), frei.future)),
+      ]);
+      final gesehen = <AsyncValue<DashboardDaten>>[];
+      final abo = u.container
+          .listen(dashboardProvider, (_, neu) => gesehen.add(neu), fireImmediately: true);
+      final jahre = <AsyncValue<Set<int>>>[];
+      final jahresabo = u.container
+          .listen(nebenkostenZuUebernehmenProvider, (_, neu) => jahre.add(neu));
+      await u.sobald(archivjahreProvider, (w) => w.hasValue);
+      expect(u.container.read(nebenkostenZuUebernehmenProvider).isLoading, isTrue);
+      expect(gesehen.where((w) => w.hasValue), isEmpty);
+
+      frei.complete();
+      await u.wert(dashboardProvider);
+      expect(
+        {for (final w in gesehen) if (w.hasValue) w.requireValue.nebenkostenergebnisse.toString()},
+        {'{2026}'},
+      );
+      expect({for (final w in jahre) if (w.hasValue) w.requireValue.toString()}, {'{2026}'});
+      abo.close();
+      jahresabo.close();
+    });
+
+    test('lädt oder scheitert nur diese Auskunft, wartet die Startseite bzw. steht ohne sie da',
+        () async {
+      await vorlaeufig(2026);
+      await trageAbrechnungEin(u.db, 1, wohnung: 1, jahr: 2026, laut: -650.63);
+      u.starte(stichtag: fruehjahr, dazu: [
+        nebenkostenZuUebernehmenProvider
+            .overrideWithValue(AsyncError(StateError('kaputt'), StackTrace.empty)),
+      ]);
+      final daten = await u.wert(dashboardProvider);
+      expect(daten.vorlaeufig, [(jahr: 2026, steuer: false, nebenkosten: true)]);
+      expect(daten.nebenkosten!.betrag, -650.63);
+      expect(daten.nebenkostenergebnisse, isEmpty);
+
+      final frei = Completer<void>();
+      final quelle = FutureProvider<void>((ref) => frei.future);
+      u.starte(stichtag: fruehjahr, dazu: [
+        nebenkostenZuUebernehmenProvider.overrideWith(
+          (ref) => ref.watch(quelle).whenData((_) => {2026}),
+        ),
+      ]);
+      final gesehen = <Set<int>>[];
+      final abo = u.container.listen(dashboardProvider, (_, neu) {
+        if (neu.hasValue) gesehen.add(neu.requireValue.nebenkostenergebnisse);
+      });
+      await u.wert(offeneErklaerungenProvider);
+      await u.wert(mehrjahresuebersichtProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(gesehen, isEmpty);
+      frei.complete();
+      await u.wert(dashboardProvider);
+      expect(gesehen.first, {2026});
+      abo.close();
+    });
+  });
+
   test('ohne Kosten sagt die Nebenkostenabrechnung noch nichts', () async {
     expect((await dashboard()).nebenkosten, isNull);
     final repo = NebenkostenRepository(u.db);
+    final id = await u.abrechnung();
     await repo.speicherePosition(
       NebenkostenpositionenCompanion.insert(kostenart: 'Heizung', schluessel: 'Einheiten'),
+      eckdatenId: id,
     );
     expect((await dashboard()).nebenkosten, isNull);
     await repo.speicherePosition(NebenkostenpositionenCompanion.insert(
       kostenart: 'Müll',
       schluessel: 'Einheiten',
       kostenHaus: const Value(100),
-    ));
+    ), eckdatenId: id);
     expect((await dashboard()).nebenkosten, isNotNull);
   });
 }

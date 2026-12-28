@@ -86,8 +86,9 @@ final postenuebersichtProvider =
 typedef Postenglied = ({Posten posten, Zahlungsposten glied});
 
 /// Je Posten je Abschnitt seines Betragsverlaufs ein Glied, in der
-/// Reihenfolge der Posten: Die Abschnitte eines Postens bilden so eine Kette,
-/// ebenso früher geteilte Einträge. Posten ohne Nummer bleiben außen vor.
+/// Reihenfolge der Posten: Die Abschnitte eines Postens bilden so eine Kette –
+/// über seine Nummer auch neben einem gleichnamigen –, ebenso früher geteilte
+/// Einträge. Posten ohne Nummer bleiben außen vor.
 List<Postenglied> postenglieder(List<PostenMitStand> posten) => [
       for (final p in posten)
         if (p.posten.id != null)
@@ -95,6 +96,7 @@ List<Postenglied> postenglieder(List<PostenMitStand> posten) => [
             (
               posten: p.posten,
               glied: (
+                posten: p.posten.id,
                 bezeichnung: p.posten.bezeichnung,
                 intervall: p.posten.intervall,
                 zahlungenProJahr: p.verlauf.zahlungenProJahr,

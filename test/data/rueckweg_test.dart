@@ -19,25 +19,6 @@ typedef _Zeile = Map<String, Object?>;
 
 DateTime _tag(int jahr, int monat, int tag) => DateTime.utc(jahr, monat, tag);
 
-/// Jede Zeile jeder Tabelle, mit ihrem Platz in der Tabelle.
-Future<Map<String, List<_Zeile>>> _inhalt(File datei) => rohzugriff(datei, (db) async {
-      final tabellen = await db.runSelect(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
-        'ORDER BY name',
-        const [],
-      );
-      return {
-        for (final t in tabellen)
-          t['name']! as String: [
-            for (final z in await db.runSelect(
-              'SELECT rowid AS platz, * FROM "${t['name']}" ORDER BY rowid',
-              const [],
-            ))
-              Map.of(z),
-          ],
-      };
-    });
-
 void main() {
   // Mehrere Tests öffnen dieselbe Datei nacheinander mit einer neuen Datenbank.
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -53,7 +34,9 @@ void main() {
 
   test('eine Datei, die die Einstellung nie hatte: geöffnet ohne Umstellung und ohne Kopie, neu '
       'ist nur die leere Einstellung', () async {
-    final vorher = await _inhalt(datei);
+    // Die Vorlage kennt die Einstellung schon; hier soll sie noch fehlen.
+    expect(await rohzugriff(datei, loescheWohngeldpruefung), 1);
+    final vorher = await dateiinhalt(datei);
     bool istSie(_Zeile z) => z['schluessel'] == 'wohngeld_geprueft_ab';
     expect(vorher['einstellungen']!.where(istSie), isEmpty);
     for (final t in ['steuervorauszahlungen', 'bewilligungen', 'steuerbelege', 'personen']) {
@@ -64,7 +47,7 @@ void main() {
       expect(await db.einstellung(Einstellung.wohngeldGeprueftAb), '');
     });
 
-    final nachher = await _inhalt(datei);
+    final nachher = await dateiinhalt(datei);
     expect([for (final z in nachher['einstellungen']!.where(istSie)) z['wert']], ['']);
     nachher['einstellungen']!.removeWhere(istSie);
     expect(nachher.keys, vorher.keys);
@@ -77,7 +60,7 @@ void main() {
     test('was die Vorversion nicht kennt, steht danach unverändert da, und das erneute Öffnen '
         'schreibt nichts', () async {
       final n = await trageEin(datei);
-      final vorher = await _inhalt(datei);
+      final vorher = await dateiinhalt(datei);
       await vorversion(datei, n);
       final bytes = datei.readAsBytesSync();
 
@@ -91,7 +74,7 @@ void main() {
       });
       expect(datei.readAsBytesSync(), bytes);
 
-      final nachher = await _inhalt(datei);
+      final nachher = await dateiinhalt(datei);
       for (final t in [
         'steuervorauszahlungen',
         'bewilligungen',
@@ -102,6 +85,34 @@ void main() {
       ]) {
         expect(vorher[t], isNotEmpty, reason: t);
         expect(nachher[t], vorher[t], reason: t);
+      }
+      // Wohnungen, Abrechnungen, Zähler, Posten und Renten rührt die Vorversion
+      // hier nicht an: Jede Angabe steht noch da, auch jede neue.
+      final neue = await spaltenSeitStand22();
+      pruefeGefuellt(vorher, neue);
+      expect(
+        [for (final t in ['objekte', 'nebenkosteneckdaten']) vorher[t]!.length],
+        [3, 4],
+      );
+      const auchGeaendert = {'ausgaben', 'vertraege'};
+      expect(neue.keys, containsAll(auchGeaendert));
+      for (final t in neue.keys.toSet().difference(auchGeaendert)) {
+        expect(nachher[t], vorher[t], reason: t);
+      }
+      for (final t in auchGeaendert) {
+        final wohnungen = {
+          for (final z in vorher[t]!)
+            if (z['objekt_id'] != null) z['id']: z['objekt_id'],
+        };
+        expect(wohnungen, {1: 1}, reason: t);
+        expect(
+          {
+            for (final z in nachher[t]!)
+              if (z['objekt_id'] != null) z['id']: z['objekt_id'],
+          },
+          wohnungen,
+          reason: t,
+        );
       }
       // An den Belegen und Haken nur, was die Vorversion selbst bearbeitet hat.
       expect(nachher['steuerbelege'], [

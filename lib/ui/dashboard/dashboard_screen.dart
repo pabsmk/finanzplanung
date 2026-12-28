@@ -9,6 +9,8 @@ import '../../domain/dashboard/dashboard.dart';
 import '../../domain/dashboard/hinweisordnung.dart';
 import '../../domain/jahresabschluss/jahresblatt.dart';
 import '../../domain/jahresplan/jahresplan.dart';
+import '../../domain/nebenkosten/nebenkostensummen.dart' show Nebenkostensumme;
+import '../../domain/nebenkosten/summentexte.dart';
 import '../../domain/sicherung/sicherungshinweis.dart';
 import '../../domain/vermoegen/jahresendstand.dart';
 import '../../domain/szenarien/szenarien.dart' show saldoKnapp;
@@ -23,6 +25,7 @@ import '../kredite/kredite_anbieter.dart';
 import '../shell/modul.dart';
 import '../shell/modulkuerzel.dart';
 import '../termine/termine_anbieter.dart';
+import '../termine/terminziel.dart' show Nebenkostenziel;
 import '../termine/titelhinweis.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../widgets/anteilskarte.dart';
@@ -73,6 +76,8 @@ class _Hinweis {
     this.sicherungen = false,
     this.ausgaben = false,
     this.steuerjahr,
+    this.nebenkostenziel,
+    this.umbrechen = false,
   });
 
   final String text;
@@ -97,6 +102,31 @@ class _Hinweis {
 
   /// Führt ins Modul „Steuer“ und stellt dort dieses Steuerjahr ein.
   final int? steuerjahr;
+
+  /// Führt in „Zähler & Nebenkosten“ an diese Stelle.
+  final Nebenkostenziel? nebenkostenziel;
+
+  /// Der Text bricht neben einem langen Chip um, statt mit „…“ zu enden.
+  final bool umbrechen;
+}
+
+/// Der eine Zähler [stelle], ohne ihn der Bereich „Zähler“ mit allen Wohnungen.
+Nebenkostenziel _zuZaehler(Zaehlerstelle? stelle) => (
+      nebenkosten: false,
+      objektId: stelle?.wohnungId,
+      abrechnungId: null,
+      zaehlerId: stelle?.zaehlerId,
+    );
+
+/// Die eine Abrechnung hinter der Summe, sonst die Liste mit allen Wohnungen.
+Nebenkostenziel _zuAbrechnung(Nebenkostensumme s) {
+  final einzige = s.gesamt == 1 ? s.abrechnungen.firstOrNull : null;
+  return (
+    nebenkosten: true,
+    objektId: einzige?.wohnungId,
+    abrechnungId: einzige?.id,
+    zaehlerId: null,
+  );
 }
 
 String _anzahl(int n, String einzahl, String mehrzahl) => n == 1 ? '1 $einzahl' : '$n $mehrzahl';
@@ -146,6 +176,7 @@ class DashboardScreen extends ConsumerWidget {
     required this.onAusgabenOeffnen,
     required this.onSteuerOeffnen,
     this.onBewilligungenOeffnen,
+    this.onNebenkostenOeffnen,
   });
 
   /// Wechselt in das Modul, auf das ein Hinweis verweist.
@@ -163,6 +194,10 @@ class DashboardScreen extends ConsumerWidget {
   /// Öffnet „Zuschüsse“ an der Karte „Bewilligte Leistungen“; ohne öffnet
   /// [onModulOeffnen] das Modul am Anfang.
   final VoidCallback? onBewilligungenOeffnen;
+
+  /// Öffnet „Zähler & Nebenkosten“ an einer Abrechnung, einem Zähler oder im
+  /// passenden Bereich; ohne öffnet [onModulOeffnen] das Modul am Anfang.
+  final ValueChanged<Nebenkostenziel>? onNebenkostenOeffnen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -188,6 +223,7 @@ class DashboardScreen extends ConsumerWidget {
       onAusgabenOeffnen: onAusgabenOeffnen,
       onSteuerOeffnen: onSteuerOeffnen,
       onBewilligungenOeffnen: onBewilligungenOeffnen,
+      onNebenkostenOeffnen: onNebenkostenOeffnen,
     );
 
     final kopf = Modulkuerzel(
@@ -261,6 +297,7 @@ class DashboardScreen extends ConsumerWidget {
         (h) => (gruppe: h.gruppe, stufe: _stufe(h.typ), oben: h.oben),
       ),
       onTap: (h) {
+        final zuNebenkosten = onNebenkostenOeffnen;
         if (h.sicherungen) {
           zeigeSicherungenDialog(context);
         } else if (h.kontoimport) {
@@ -269,6 +306,8 @@ class DashboardScreen extends ConsumerWidget {
           onAusgabenOeffnen();
         } else if (h.steuerjahr case final jahr?) {
           onSteuerOeffnen(jahr);
+        } else if (h.nebenkostenziel case final ziel? when zuNebenkosten != null) {
+          zuNebenkosten(ziel);
         } else {
           onModulOeffnen(h.modul);
         }
@@ -483,6 +522,15 @@ class DashboardScreen extends ConsumerWidget {
           modul: Modul.jahresplan,
           gruppe: Hinweisgruppe.zuErledigen,
         ),
+      if (daten.zaehlerOhneAbrechnung case final fehlend when fehlend.isNotEmpty)
+        _Hinweis(
+          text: 'Zähler: Jahresabrechnung fehlt',
+          typ: StatusTyp.warnung,
+          status: '${fehlend.length} Zähler',
+          modul: Modul.zaehler,
+          gruppe: Hinweisgruppe.zuErledigen,
+          nebenkostenziel: _zuZaehler(fehlend.length == 1 ? fehlend.single : null),
+        ),
       for (final f in daten.abgelaufeneFristen)
         _Hinweis(
           text: 'Steuererklärung ${f.steuerjahr}${f.name == null ? '' : ' von ${f.name}'}: '
@@ -541,18 +589,19 @@ class DashboardScreen extends ConsumerWidget {
           status: zaehler == 0 ? 'keine' : '$zaehler Zähler',
           modul: Modul.zaehler,
           gruppe: Hinweisgruppe.lage,
+          nebenkostenziel: _zuZaehler(daten.einzigerNachzahler),
         ),
       if (nebenkosten != null)
-        _Hinweis(
-          text: 'Nebenkosten'
-              '${nebenkosten.eckdaten.bis == null ? '' : ' ${nebenkosten.eckdaten.bis!.year}'}: '
-              'Ergebnis der Abrechnung',
-          typ: nebenkosten.ergebnis < 0 ? StatusTyp.warnung : StatusTyp.positiv,
-          status: '${nebenkosten.ergebnis < 0 ? 'Nachzahlung' : 'Guthaben'} '
-              '${euro(nebenkosten.ergebnis.abs())}',
-          modul: Modul.zaehler,
-          gruppe: Hinweisgruppe.lage,
-        ),
+        if (summenstatus(nebenkosten) case final status?)
+          _Hinweis(
+            text: summentitel(nebenkosten),
+            typ: summeWarnt(nebenkosten) ? StatusTyp.warnung : StatusTyp.positiv,
+            status: status,
+            modul: Modul.zaehler,
+            gruppe: Hinweisgruppe.lage,
+            nebenkostenziel: _zuAbrechnung(nebenkosten),
+            umbrechen: true,
+          ),
       if (bau != null)
         _Hinweis(
           text: 'Baufinanzierung: Ende der Zinsbindung',
@@ -665,8 +714,13 @@ class DashboardScreen extends ConsumerWidget {
           modul: Modul.jahresabschluss,
           gruppe: Hinweisgruppe.zuErledigen,
         ),
-      // Steuer oder Nebenkosten eines abgeschlossenen Jahres warten auf Bescheid bzw. Abrechnung.
-      for (final v in vorlaeufigHinweise(daten.vorlaeufig, bescheide: daten.bescheide))
+      // Steuer oder Nebenkosten eines abgeschlossenen Jahres warten auf den Bescheid, die
+      // Abrechnung oder darauf, dass ihr Ergebnis ins Jahresblatt kommt.
+      for (final v in vorlaeufigHinweise(
+        daten.vorlaeufig,
+        bescheide: daten.bescheide,
+        nebenkostenergebnisse: daten.nebenkostenergebnisse,
+      ))
         _Hinweis(
           text: v.text,
           typ: StatusTyp.warnung,
@@ -950,10 +1004,18 @@ class _Hinweiszeile extends StatelessWidget {
         builder: (context, grenzen) => Row(
           children: [
             Expanded(
-              child: _Hinweistext(
-                hinweis.text,
-                stil: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
-              ),
+              child: hinweis.umbrechen
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: Mass.abstand8),
+                      child: Text(
+                        hinweis.text,
+                        style: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+                      ),
+                    )
+                  : _Hinweistext(
+                      hinweis.text,
+                      stil: text.bodyMedium?.copyWith(color: AppFarben.textPrimaer),
+                    ),
             ),
             const SizedBox(width: Mass.abstand12),
             // Ein sehr langer Name im Chip lässt dem Text daneben ein Viertel der Zeile.

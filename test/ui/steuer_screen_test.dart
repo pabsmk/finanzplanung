@@ -930,12 +930,11 @@ void main() {
     });
     await _oeffne(tester, 'Renten & Kapital');
 
-    // Die erste zählt 2/12 × 320 € und am 01.03.2026 400 € (453,33 €), die
-    // zweite 2/12 × 120 € – zusammen 473,33 €. Mit einer durchgehenden Kette
-    // wären es 386,67 € + 20,00 €.
+    // Die erste zählt 2/12 × 320 € + 10/12 × 400 € (386,67 €), als stünde sie
+    // allein da, die zweite 2/12 × 120 € (20,00 €) – zusammen 406,67 €.
     expect(
       _steuerzeilen(tester, 'Kapitalerträge – Anlage KAP')['Kapitalerträge im Jahr'],
-      ('', '', euro(473.33), 'aus den Einnahmen „Kapitalerträge“ – nur der Teil, der 2026 anfällt'),
+      ('', '', euro(406.67), 'aus den Einnahmen „Kapitalerträge“ – nur der Teil, der 2026 anfällt'),
     );
     await beendeApp(tester);
   });

@@ -98,6 +98,8 @@ class Steuerbeleg {
     this.herkunft,
     this.buchungId,
     this.zahlungId,
+    this.anzeigezusatz = '',
+    this.abrechnungId,
   });
 
   final DateTime datum;
@@ -132,6 +134,34 @@ class Steuerbeleg {
   /// die Nummer allein nicht.
   final int? buchungId;
   final int? zahlungId;
+
+  /// Was die kleine Zeile der Belegliste über die Nebenkostenabrechnung ergänzt,
+  /// etwa die Wohnung. Steht weder in der Datenbank noch in einer Ausgabe.
+  final String anzeigezusatz;
+
+  /// Nummer der Eckdaten, aus denen ein automatischer Beleg stammt, für den
+  /// Sprung dorthin.
+  final int? abrechnungId;
+
+  /// Derselbe Beleg mit [zusatz] für die Belegliste.
+  Steuerbeleg mitAnzeigezusatz(String zusatz) => Steuerbeleg(
+        datum: datum,
+        beschreibung: beschreibung,
+        kategorie: kategorie,
+        person: person,
+        betrag: betrag,
+        erstattung: erstattung,
+        belegVorhanden: belegVorhanden,
+        notiz: notiz,
+        id: id,
+        automatisch: automatisch,
+        gewaehltesSteuerjahr: gewaehltesSteuerjahr,
+        herkunft: herkunft,
+        buchungId: buchungId,
+        zahlungId: zahlungId,
+        anzeigezusatz: zusatz,
+        abrechnungId: abrechnungId,
+      );
 
   /// Betrag abzüglich Erstattung, nie negativ (Spalte „Absetzbar“).
   double get absetzbar => math.max(0, betrag - erstattung);

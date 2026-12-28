@@ -6,6 +6,8 @@ import 'package:finanzplanung/data/vertraege_repository.dart';
 import 'package:finanzplanung/data/zahlungsziel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'erste_wohnung.dart';
+
 void main() {
   late AppDatenbank db;
   late VertraegeRepository repo;
@@ -197,6 +199,81 @@ void main() {
         'Abschlag Strom': ('Energie', 'Zahlungen', zahlungsartVertrag, 'Strom'),
       });
       expect(await aenderungen(), [(1, 100.0, false), (1, 105.0, true)]);
+    });
+  });
+
+  group('Löschen und Verweise von Zählern und Wohnungen', () {
+    late VertragZeile strom;
+
+    // Eine Eingabe gibt es für diese Spalten nicht; sie sind direkt gefüllt.
+    setUp(() async {
+      await repo.speichern(vertrag('Strom'));
+      await repo.speichern(vertrag('Gas'));
+      final vertraege = {for (final v in await repo.beobachteVertraege().first) v.name: v};
+      strom = vertraege['Strom']!;
+      expect((strom.id, vertraege['Gas']!.id), (1, 2));
+
+      final wohnung = await ersteWohnung(db);
+      Future<void> zaehler(String name, {int? vertrag, int? ausgabe, int? einnahme}) =>
+          db.into(db.zaehler).insert(ZaehlerCompanion.insert(
+                name: name,
+                medium: 'Strom',
+                objektId: Value(wohnung),
+                vertragId: Value(vertrag),
+                ausgabeId: Value(ausgabe),
+                einnahmeId: Value(einnahme),
+              ));
+      await zaehler('Haushalt', vertrag: 1);
+      await zaehler('Therme', vertrag: 2);
+      // Dieselbe Nummer, aber eine Ausgabe und eine Einnahme.
+      await zaehler('Garage', ausgabe: 1);
+      await zaehler('Solar', einnahme: 1);
+      await db.update(db.objekte).write(const ObjekteCompanion(zahlungVertragId: Value(1)));
+      await db.into(db.objekte).insert(
+          ObjekteCompanion.insert(name: 'Ferienhaus', zahlungVertragId: const Value(2)));
+      await db.into(db.objekte).insert(ObjekteCompanion.insert(
+          name: 'Wohnung Lindenstraße', zahlungAusgabeId: const Value(1)));
+    });
+
+    Future<List<ZaehlerZeile>> zaehlerzeilen() => (db.select(db.zaehler)
+          ..orderBy([(z) => OrderingTerm(expression: z.id)]))
+        .get();
+    Future<List<ObjektZeile>> wohnungen() => (db.select(db.objekte)
+          ..orderBy([(o) => OrderingTerm(expression: o.id)]))
+        .get();
+
+    test('beide verlieren nur den Verweis auf diesen Vertrag', () async {
+      final zaehlerVorher = await zaehlerzeilen();
+      final wohnungenVorher = await wohnungen();
+
+      await repo.loeschen(strom);
+
+      expect((await repo.beobachteVertraege().first).map((v) => v.name), ['Gas']);
+      expect([for (final z in await zaehlerzeilen()) z.vertragId], [null, 2, null, null]);
+      expect(await zaehlerzeilen(), [
+        zaehlerVorher.first.copyWith(vertragId: const Value(null)),
+        ...zaehlerVorher.skip(1),
+      ]);
+      expect([for (final o in await wohnungen()) o.zahlungVertragId], [null, 2, null]);
+      expect(await wohnungen(), [
+        wohnungenVorher.first.copyWith(zahlungVertragId: const Value(null)),
+        ...wohnungenVorher.skip(1),
+      ]);
+    });
+
+    test('scheitert das Löschen, bleiben die Verweise', () async {
+      final zaehlerVorher = await zaehlerzeilen();
+      final wohnungenVorher = await wohnungen();
+      await db.customStatement('CREATE TRIGGER stoerung BEFORE DELETE ON vertraege '
+          "BEGIN SELECT RAISE(ABORT, 'gestört'); END");
+
+      await expectLater(
+        repo.loeschen(strom),
+        throwsA(predicate((e) => '$e'.contains('gestört'))),
+      );
+
+      expect(await zaehlerzeilen(), zaehlerVorher);
+      expect(await wohnungen(), wohnungenVorher);
     });
   });
 

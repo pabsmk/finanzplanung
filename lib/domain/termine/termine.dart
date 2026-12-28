@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import '../../core/excel/datum.dart';
 import '../../core/format.dart';
+import '../nebenkosten/nebenkostenfristen.dart' show Nebenkostenterminart, Prueftermin;
 import '../steuer/erklaerung.dart' show erklaerungAusKennung;
 
 /// Termine, die höchstens so viele Tage zurückliegen, bleiben in der Liste.
@@ -74,9 +75,13 @@ enum Terminart {
   bescheidPruefen(Terminquelle.steuer, abhakbar: true),
   steuernachzahlung(Terminquelle.steuer, abhakbar: true),
   steuervorauszahlung(Terminquelle.steuer, abhakbar: true),
-  weiterantrag(Terminquelle.zuschuesse, abhakbar: true);
+  weiterantrag(Terminquelle.zuschuesse, abhakbar: true),
+  abrechnungszugang(Terminquelle.nebenkosten, abhakbar: true, ohneRueckschau: true),
+  beschlussPruefen(Terminquelle.nebenkosten, abhakbar: true),
+  abrechnungsjahrEndet(Terminquelle.zaehler),
+  jahresrechnungErwartet(Terminquelle.zaehler);
 
-  const Terminart(this.quelle, {this.abhakbar = false});
+  const Terminart(this.quelle, {this.abhakbar = false, this.ohneRueckschau = false});
 
   final Terminquelle quelle;
 
@@ -86,6 +91,10 @@ enum Terminart {
   /// Beim Termin eines einmaligen Postens und einer Vorauszahlung steht der
   /// Haken an der Zeile selbst, nicht unter den erledigten Terminen.
   final bool abhakbar;
+
+  /// Ob ein Termin dieser Art auch länger als [rueckschauTage] nach seinem Tag
+  /// in der Liste bleibt und sich noch abhaken lässt.
+  final bool ohneRueckschau;
 }
 
 /// Woran ein abgehakter Termin wiedererkannt wird: Art, Nummer der Quelle
@@ -93,7 +102,8 @@ enum Terminart {
 /// oder `/2` dahinter) und Anlass als `JJJJ-MM-TT`; Fehlendes steht als ''.
 /// Eine Vorauszahlung trägt die Nummer der Rate und keinen Anlass, ein
 /// Weiterantrag die Nummer der Bewilligung und als Anlass das Ende ihres
-/// Zeitraums – nie den Tag, an dem der Termin gerade steht.
+/// Zeitraums – nie den Tag, an dem der Termin gerade steht. „Muss zugehen bis“
+/// trägt Wohnung und Art, weil es die Abrechnung meist noch gar nicht gibt.
 /// Records vergleichen nach Wert und taugen deshalb als Element einer Menge.
 typedef Terminschluessel = ({Terminart art, String kennung, String anlass});
 
@@ -117,6 +127,20 @@ DateTime? anlassTag(String anlass) {
   // DateTime rechnet einen 30. Februar still in den März um.
   return anlassText(tag) == anlass ? tag : null;
 }
+
+/// Die Terminart zu einer Art aus dem Rechenkern der Nebenkosten.
+Terminart terminartVon(Nebenkostenterminart art) => switch (art) {
+      Nebenkostenterminart.abrechnungszugang => Terminart.abrechnungszugang,
+      Nebenkostenterminart.einwendungsfrist => Terminart.einwendungsfrist,
+      Nebenkostenterminart.beschlussPruefen => Terminart.beschlussPruefen,
+    };
+
+/// Der Schlüssel, unter dem der Haken eines Prüftermins steht.
+Terminschluessel terminschluessel(Prueftermin termin) => (
+      art: terminartVon(termin.art),
+      kennung: termin.kennung,
+      anlass: anlassText(termin.anlass),
+    );
 
 /// Der Schlüssel zu einer gespeicherten Zeile; `null`, wenn [art] keine
 /// bekannte Art ist – etwa aus einer Sicherung einer neueren Version.
@@ -150,10 +174,12 @@ String zumTermin(Terminschluessel s) {
     Terminart.sonderkuendigungVertrag => 'Erhöhung ab $text',
     Terminart.forwardDarlehen => 'Zinsbindung bis $text',
     Terminart.weiterantrag => 'bewilligt bis $text',
+    Terminart.beschlussPruefen => 'Beschluss vom $text',
     Terminart.eigener ||
     Terminart.sonderkuendigungZaehler ||
     Terminart.preisgarantie ||
     Terminart.einwendungsfrist ||
+    Terminart.abrechnungszugang ||
     Terminart.endeZinsbindung => text,
     _ => '–',
   };
@@ -173,6 +199,10 @@ class Termineintrag {
     this.toleranzTage = 0,
     this.steuerjahr,
     this.hinweis,
+    this.zusatz,
+    this.nachDemHaken,
+    this.abrechnungId,
+    this.wohnungId,
   });
 
   // Die Nummern der Quellen sind freiwillig, damit Aufrufe ohne sie weiter
@@ -352,15 +382,118 @@ class Termineintrag {
           kennung: zaehlerId == null ? null : '$zaehlerId',
         );
 
-  /// Ende der Frist für Einwendungen gegen die Nebenkostenabrechnung. Es gibt
-  /// nur eine Abrechnung zur Zeit; der Anlass unterscheidet die Jahre.
-  const Termineintrag.einwendungsfrist(DateTime? einwendungenBis)
-      : this(
+  /// Letzter Tag des Abrechnungsjahres eines Zählers: An ihm gehört der Zähler
+  /// abgelesen.
+  const Termineintrag.abrechnungsjahrEndet({
+    required String zaehler,
+    required DateTime ende,
+    required int zaehlerId,
+    String? zusatz,
+    String? hinweis,
+  }) : this(
+          quelle: Terminquelle.zaehler,
+          datum: ende,
+          bezeichnung: 'Abrechnungsjahr endet: $zaehler',
+          art: Terminart.abrechnungsjahrEndet,
+          kennung: '$zaehlerId',
+          anlasstag: ende,
+          zusatz: zusatz,
+          hinweis: hinweis,
+        );
+
+  /// Bis wann die Rechnung zu einem vergangenen Abrechnungsjahr kommt, solange
+  /// sie nicht festgehalten ist. Anlass ist das [ende] dieses Jahres.
+  const Termineintrag.jahresrechnungErwartet({
+    required String zaehler,
+    required DateTime erwartetBis,
+    required DateTime ende,
+    required int zaehlerId,
+    String? zusatz,
+    String? hinweis,
+  }) : this(
+          quelle: Terminquelle.zaehler,
+          datum: erwartetBis,
+          bezeichnung: 'Jahresrechnung erwartet: $zaehler',
+          art: Terminart.jahresrechnungErwartet,
+          kennung: '$zaehlerId',
+          anlasstag: ende,
+          zusatz: zusatz,
+          hinweis: hinweis,
+        );
+
+  /// Ende der Frist für Einwendungen gegen eine Nebenkostenabrechnung. Die erste
+  /// Abrechnung trägt keine Kennung: So sind vorhandene Haken gespeichert.
+  const Termineintrag.einwendungsfrist(
+    DateTime? einwendungenBis, {
+    String bezeichnung = 'Einwendungsfrist Nebenkostenabrechnung',
+    int abrechnungId = 1,
+    int? wohnungId,
+    String? zusatz,
+    String? hinweis,
+    int toleranzTage = 0,
+  }) : this(
           quelle: Terminquelle.nebenkosten,
           datum: einwendungenBis,
-          bezeichnung: 'Einwendungsfrist Nebenkostenabrechnung',
+          bezeichnung: bezeichnung,
           art: Terminart.einwendungsfrist,
+          kennung: abrechnungId == 1 ? null : '$abrechnungId',
           anlasstag: einwendungenBis,
+          toleranzTage: toleranzTage,
+          abrechnungId: abrechnungId,
+          wohnungId: wohnungId,
+          zusatz: zusatz,
+          hinweis: hinweis,
+        );
+
+  /// Bis wann eine Nebenkostenabrechnung zugehen muss. Der Termin bleibt
+  /// überfällig stehen, bis sie eingetragen oder er abgehakt ist. Ohne
+  /// [abrechnungId] ist der Zeitraum nur erwartet.
+  const Termineintrag.abrechnungszugang({
+    required String bezeichnung,
+    required DateTime frist,
+    required String kennung,
+    int? wohnungId,
+    int? abrechnungId,
+    String? zusatz,
+    String? hinweis,
+    String? nachDemHaken,
+    int toleranzTage = 0,
+  }) : this(
+          quelle: Terminquelle.nebenkosten,
+          datum: frist,
+          bezeichnung: bezeichnung,
+          art: Terminart.abrechnungszugang,
+          kennung: kennung,
+          anlasstag: frist,
+          toleranzTage: toleranzTage,
+          abrechnungId: abrechnungId,
+          wohnungId: wohnungId,
+          zusatz: zusatz,
+          hinweis: hinweis,
+          nachDemHaken: nachDemHaken,
+        );
+
+  /// Klagetag zu einer beschlossenen Hausgeldabrechnung. Anlass ist der
+  /// Beschluss, nicht der verschobene Tag der Klage.
+  const Termineintrag.beschlussPruefen({
+    required String bezeichnung,
+    required DateTime klageBis,
+    required DateTime beschlussAm,
+    required int abrechnungId,
+    int? wohnungId,
+    String? zusatz,
+    String? hinweis,
+  }) : this(
+          quelle: Terminquelle.nebenkosten,
+          datum: klageBis,
+          bezeichnung: bezeichnung,
+          art: Terminart.beschlussPruefen,
+          kennung: '$abrechnungId',
+          anlasstag: beschlussAm,
+          abrechnungId: abrechnungId,
+          wohnungId: wohnungId,
+          zusatz: zusatz,
+          hinweis: hinweis,
         );
 
   /// Ende der Zinsbindung, solange die Baufinanzierung berücksichtigt wird.
@@ -594,8 +727,21 @@ class Termineintrag {
   /// bei allen anderen Terminen.
   final int? steuerjahr;
 
-  /// Zusatz zum Termin im Dialog „Termin erledigt“; `null`: keiner.
+  /// Erklärung zum Termin: im Dialog „Termin erledigt“, bei Zählern und
+  /// Nebenkosten auch beim Zeigen auf die Zeile; `null`: keine.
   final String? hinweis;
+
+  /// Kleine Zeile unter der Bezeichnung in der Terminliste; `null`: keine.
+  final String? zusatz;
+
+  /// Letzter Absatz im Dialog „Termin erledigt“: was nach dem Haken gilt.
+  final String? nachDemHaken;
+
+  /// Nummer der Nebenkostenabrechnung, zu der der Termin führt.
+  final int? abrechnungId;
+
+  /// Nummer der Wohnung zu dieser Abrechnung oder zum erwarteten Zeitraum.
+  final int? wohnungId;
 
   String get bereich => _bereich ?? quelle.bereich;
 
@@ -657,6 +803,11 @@ class Termin {
       dringlichkeitFuer(tage, toleranzTage: eintrag.toleranzTage);
 }
 
+/// Ob [t] länger zurückliegt, als die Vorschau zeigt. Was ohne Rückschau in der
+/// Liste bleibt, vergeht nicht.
+bool istVergangen(Termin t) =>
+    t.tage < -rueckschauTage && !(t.eintrag.art?.ohneRueckschau ?? false);
+
 /// Alle Termine der Vorschau, nach Datum sortiert.
 class Terminliste {
   const Terminliste(this.termine);
@@ -702,7 +853,7 @@ DateTime? sonderkuendigungstag({required DateTime gueltigAb, required DateTime s
 
 /// Sammelt die Termine aller Quellen wie das Blatt „Termine & Fristen“:
 /// Einträge ohne Datum und außerhalb der Vorschau entfallen, der Rest ist
-/// nach Datum sortiert.
+/// nach Datum sortiert. Für [Terminart.ohneRueckschau] gilt nur die obere Grenze.
 Terminliste berechneTermine({
   required DateTime stichtag,
   required int horizontMonate,
@@ -711,10 +862,11 @@ Terminliste berechneTermine({
   final termine = <(int, Termin)>[];
   for (final (i, eintrag) in eintraege.indexed) {
     final datum = eintrag.datum;
-    if (datum == null ||
-        !inVorschau(datum, stichtag: stichtag, horizontMonate: horizontMonate)) {
-      continue;
-    }
+    if (datum == null) continue;
+    final sichtbar = eintrag.art?.ohneRueckschau ?? false
+        ? !datum.isAfter(edate(stichtag, horizontMonate))
+        : inVorschau(datum, stichtag: stichtag, horizontMonate: horizontMonate);
+    if (!sichtbar) continue;
     termine.add((i, Termin(eintrag: eintrag, datum: datum, tage: tageZwischen(stichtag, datum))));
   }
   // Wie SORTBY in Excel: bei gleichem Datum bleibt die Reihenfolge der Quellen.

@@ -7,6 +7,7 @@ import 'package:finanzplanung/core/format.dart';
 import 'package:finanzplanung/data/buchungen_repository.dart';
 import 'package:finanzplanung/data/db/datenbank.dart';
 import 'package:finanzplanung/data/erledigte_termine_repository.dart';
+import 'package:finanzplanung/data/nebenkosten_repository.dart';
 import 'package:finanzplanung/domain/dashboard/terminauswahl.dart';
 import 'package:finanzplanung/domain/jahresabschluss/jahresabschluss.dart';
 import 'package:finanzplanung/domain/sicherung/sicherungshinweis.dart';
@@ -29,6 +30,10 @@ import 'package:finanzplanung/ui/termine/terminstatus.dart';
 import 'package:finanzplanung/ui/vermoegen/vermoegen_anbieter.dart';
 import 'package:finanzplanung/ui/widgets/kennzahlen.dart';
 import 'package:finanzplanung/ui/widgets/status_chip.dart';
+import 'package:finanzplanung/ui/widgets/suche_und_filter.dart';
+import 'package:finanzplanung/ui/zaehler/abrechnungsliste.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_anbieter.dart';
+import 'package:finanzplanung/ui/zaehler/nebenkosten_bereich.dart';
 import 'package:finanzplanung/ui/zuschuesse/bewilligungen_anbieter.dart';
 import 'package:finanzplanung/ui/zuschuesse/zuschuesse_screen.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -37,6 +42,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fixtures/finanzmappe.dart';
+import 'abrechnungen_daten.dart';
 import 'dashboard_hilfen.dart';
 import 'mappe_daten.dart';
 import 'stand_daten.dart';
@@ -114,6 +120,52 @@ bool _fokusIn(WidgetTester tester, String text) {
   return drin;
 }
 
+/// Eine Kostenübersicht für [jahr] mit nur der Grundsteuer.
+Future<void> _trageKostenuebersichtEin(
+  AppDatenbank db,
+  int id, {
+  required int jahr,
+  required double grundsteuer,
+}) async {
+  final wohnung = (await db.select(db.objekte).get()).first.id;
+  await trageAbrechnungEin(db, id, wohnung: wohnung, jahr: jahr, art: 'hauskosten');
+  await (db.update(db.nebenkosteneckdaten)..where((e) => e.id.equals(id)))
+      .write(const NebenkosteneckdatenCompanion(wohnform: Value('Eigenheim')));
+  await NebenkostenRepository(db).speicherePosition(
+    NebenkostenpositionenCompanion.insert(
+      kostenart: 'Grundsteuer',
+      schluessel: 'Direkt / Verbrauch',
+      kostenHaus: Value(grundsteuer),
+    ),
+    eckdatenId: id,
+  );
+}
+
+/// Ein Haushalt im eigenen Haus: 3.000 € Grundsteuer 2025, nichts vorausgezahlt.
+Future<void> _ladeEigenesHaus(AppDatenbank db) async {
+  // Ohne Einnahmen zeigt die Startseite noch keine Hinweise.
+  await db.into(db.einnahmen).insert(EinnahmenCompanion.insert(
+        bezeichnung: 'Gehalt',
+        betrag: 3000,
+        kategorie: 'Gehalt',
+        intervall: 'monatlich',
+      ));
+  await db.update(db.objekte).write(const ObjekteCompanion(wohnform: Value('Eigenheim')));
+  await _trageKostenuebersichtEin(db, 1, jahr: 2025, grundsteuer: 3000);
+}
+
+/// Text und Farbe des Chips in der Zeile „Nebenkosten“ der Karte „Hinweise“.
+(String, StatusTyp) _nebenkostenchip(WidgetTester tester) {
+  final chip = tester.widget<StatusChip>(find.descendant(
+    of: find.ancestor(
+      of: find.textContaining('Nebenkosten 2025: Ergebnis'),
+      matching: find.byType(InkWell),
+    ),
+    matching: find.byType(StatusChip),
+  ));
+  return (chip.text, chip.typ);
+}
+
 /// [d] mit einer anderen Steuerzeile und anderen abgelaufenen Fristen.
 DashboardDaten _mitSteuer(
   DashboardDaten d,
@@ -133,6 +185,7 @@ DashboardDaten _mitSteuer(
       vermoegen: d.vermoegen,
       sparzieleRateZuNiedrig: d.sparzieleRateZuNiedrig,
       zaehlerNachzahlung: d.zaehlerNachzahlung,
+      zaehlerOhneAbrechnung: d.zaehlerOhneAbrechnung,
       nebenkosten: d.nebenkosten,
       baufinanzierung: d.baufinanzierung,
       steuer: steuer,
@@ -607,6 +660,7 @@ void main() {
       vermoegen: d.vermoegen,
       sparzieleRateZuNiedrig: d.sparzieleRateZuNiedrig,
       zaehlerNachzahlung: d.zaehlerNachzahlung,
+      zaehlerOhneAbrechnung: d.zaehlerOhneAbrechnung,
       nebenkosten: d.nebenkosten,
       baufinanzierung: d.baufinanzierung,
       steuer: d.steuer,
@@ -687,6 +741,52 @@ void main() {
     expect(hinweisChips(tester), hasLength(tabelle.length));
     // Der Stand zum Jahresende steht vor dem Roten.
     expect(hinweisChips(tester).first, 'prüfen');
+    await beendeApp(tester);
+  });
+
+  testWidgets('eigenes Haus ohne Vorauszahlung: Kosten ohne Warnfarbe', (tester) async {
+    final db = await starteApp(tester, vorbereiten: _ladeEigenesHaus);
+    // Wie ein Guthaben gehört die Zeile zu denen, die in Ordnung sind.
+    expect(find.text('Nebenkosten 2025: Ergebnis der Abrechnung'), findsNothing);
+    await klappeHinweiseAuf(tester);
+    expect(_nebenkostenchip(tester), ('Kosten ${euro(3000)}', StatusTyp.positiv));
+
+    // Mit einer Vorauszahlung gibt es wieder etwas nachzuzahlen.
+    await tester.runAsync(() => db
+        .update(db.nebenkosteneckdaten)
+        .write(const NebenkosteneckdatenCompanion(vorauszahlungSumme: Value(100))));
+    await tester.pumpAndSettle();
+    expect(_nebenkostenchip(tester), ('Nachzahlung ${euro(2900)}', StatusTyp.warnung));
+    expect(_gruppe(tester, 'Nebenkosten 2025: Ergebnis der Abrechnung'), 'Lage');
+    await beendeApp(tester);
+  });
+
+  testWidgets('eigenes Haus: Startseite und Modul nennen das Ergebnis gleich', (tester) async {
+    await starteApp(tester, vorbereiten: (db) async {
+      await _ladeEigenesHaus(db);
+      // Erst ab zwei Abrechnungen gibt es die Liste.
+      await _trageKostenuebersichtEin(db, 2, jahr: 2024, grundsteuer: 2800);
+    });
+    await klappeHinweiseAuf(tester);
+    final (wort, _) = _nebenkostenchip(tester);
+    expect(wort, 'Kosten ${euro(3000)}');
+
+    await _tippe(tester, find.text('Zähler & Nebenkosten'));
+    await _tippe(tester, find.widgetWithText(AuswahlChip, 'Nebenkosten'));
+    final wahl = (tester.element(find.byType(NebenkostenBereich)) as WidgetRef)
+        .read(nebenkostenwahlProvider.notifier)
+      ..waehle(1);
+    await tester.pumpAndSettle();
+    expect(_kennzahlen(tester)[2], ('Ergebnis', wort, 'nachgerechnet'));
+
+    wahl.zeigeListe();
+    await tester.pumpAndSettle();
+    expect(_kennzahlen(tester).first, ('Ergebnis 2025', wort, 'aus 1 Abrechnung'));
+    // Im Gruppenkopf und in der Zeile.
+    expect(
+      find.descendant(of: find.byType(Abrechnungsuebersicht), matching: find.text(wort)),
+      findsNWidgets(2),
+    );
     await beendeApp(tester);
   });
 
@@ -880,31 +980,26 @@ void main() {
             terminkartenchip(t).tooltip,
           ),
       ]);
-      // Mit den Beispieldaten: die überfällige Nebenkostenabrechnung, vier
-      // Termine am 31.12. und der Beitrag der Kfz-Versicherung.
+      // Mit den Beispieldaten: die überfällige Nebenkostenabrechnung und fünf der
+      // sechs Termine am 31.12.
       expect(_terminzeilen(tester), [
         ('Abrechnung: Nebenkostenabrechnung', 'Überfällig', StatusTyp.kritisch, 'vor 19 Tagen'),
         ('Kündigungsfrist: Internet & Festnetz', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
         ('Kündigungsfrist: Streaming-Abo', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
+        ('Abrechnungsjahr endet: Kaltwasser', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
+        ('Abrechnungsjahr endet: Gas Heizung', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
         (
           'Freistellungsauftrag & Sparer-Pauschbetrag prüfen',
           'in 28 Tagen',
           StatusTyp.warnung,
           'Dringend',
         ),
-        ('Zählerstände zum Jahresende ablesen', 'in 28 Tagen', StatusTyp.warnung, 'Dringend'),
-        (
-          'Beitrag fällig: Kfz-Versicherung (${euro(540)})',
-          'in 30 Tagen',
-          StatusTyp.warnung,
-          'Dringend',
-        ),
       ]);
-      expect(weitereText(auswahl), '+ 25 weitere Termine');
+      expect(weitereText(auswahl), '+ 28 weitere Termine, davon 2 dringend');
       expect(
         find.descendant(
           of: dashboardKarte('Nächste Termine'),
-          matching: find.text('+ 25 weitere Termine'),
+          matching: find.text('+ 28 weitere Termine, davon 2 dringend'),
         ),
         findsOneWidget,
       );
@@ -927,7 +1022,7 @@ void main() {
       expect(find.text('Neuer Termin'), findsOneWidget);
 
       await _tippe(tester, find.text('Dashboard'));
-      await _tippe(tester, find.text('+ 25 weitere Termine'));
+      await _tippe(tester, find.text('+ 28 weitere Termine, davon 2 dringend'));
       expect(find.text('Neuer Termin'), findsOneWidget);
       await beendeApp(tester);
     });

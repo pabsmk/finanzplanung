@@ -1,4 +1,6 @@
 import '../../core/excel/datum.dart';
+import '../nebenkosten/nebenkostensummen.dart' show Nebenkostenstand;
+import 'abschlusswerte.dart' show Ergebnisstand, nebenkostenVorbelegung;
 import 'archivquelle.dart';
 import 'jahresabschluss.dart' show istMonateVollstaendig;
 
@@ -30,6 +32,15 @@ Ergebnisstatus ergebnisstatus({required double? ergebnis, required bool vorlaeuf
 /// Ein Jahr der Mehrjahresübersicht mit seinen vorläufigen Ergebnissen.
 typedef VorlaeufigesJahr = ({int jahr, bool steuer, bool nebenkosten});
 
+/// Die unter den [jahre]n, für die aus [alle]n Abrechnungen, auch den nicht
+/// lesbaren, schon ein Ergebnis feststeht: genau die, für die der Abschluss des
+/// Jahres es als endgültig vorschlüge. Ist so ein Jahr noch vorläufig, fehlt
+/// keine Abrechnung mehr, nur das Übernehmen im Jahresblatt.
+Set<int> jahreMitNebenkostenergebnis(Iterable<int> jahre, Iterable<Nebenkostenstand> alle) => {
+      for (final jahr in jahre)
+        if (nebenkostenVorbelegung(jahr: jahr, alle: alle).stand == Ergebnisstand.endgueltig) jahr,
+    };
+
 /// Eine Zeile zu vorläufigen Ergebnissen: links der [text], rechts der [status].
 class Vorlaeufighinweis {
   const Vorlaeufighinweis({required this.text, required this.status, this.steuerjahr});
@@ -45,10 +56,13 @@ class Vorlaeufighinweis {
 /// Die Zeilen zu vorläufigen Ergebnissen: zuerst die Steuer, dann die
 /// Nebenkosten – getrennt, weil man sie an verschiedenen Stellen einträgt.
 /// [bescheide] nennt je Steuerjahr, wie viele Bescheide da und erwartet sind;
-/// das zählt nur, wenn ein einziges Steuerjahr vorläufig ist.
+/// das zählt nur, wenn ein einziges Steuerjahr vorläufig ist. Ebenso zählt
+/// [nebenkostenergebnisse], die Jahre, deren Ergebnis nur noch zu übernehmen ist
+/// ([jahreMitNebenkostenergebnis]), nur bei einem einzigen vorläufigen Jahr.
 List<Vorlaeufighinweis> vorlaeufigHinweise(
   List<VorlaeufigesJahr> jahre, {
   Map<int, ({int da, int von})> bescheide = const {},
+  Set<int> nebenkostenergebnisse = const {},
 }) {
   Vorlaeufighinweis zeile(String was, List<int> jahre, String fehlt, {int? steuerjahr}) =>
       jahre.length == 1
@@ -82,7 +96,14 @@ List<Vorlaeufighinweis> vorlaeufigHinweise(
         },
         steuerjahr: steuer.first,
       ),
-    if (nebenkosten.isNotEmpty) zeile('Nebenkosten', nebenkosten, 'Abrechnung fehlt'),
+    if (nebenkosten.isNotEmpty)
+      zeile(
+        'Nebenkosten',
+        nebenkosten,
+        nebenkostenergebnisse.contains(nebenkosten.first)
+            ? 'Ergebnis übernehmen'
+            : 'Abrechnung fehlt',
+      ),
   ];
 }
 

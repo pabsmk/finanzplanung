@@ -8,13 +8,18 @@ import '../../data/posten_repository.dart';
 import '../../data/termine_repository.dart';
 import '../../domain/jahresplan/einmalige_posten.dart' show Postenzustand;
 import '../../domain/kredite/kreditrechner.dart';
+import '../../domain/nebenkosten/nebenkostenfristen.dart' show nebenkostentermine;
+import '../../domain/nebenkosten/nebenkostentexte.dart' as nebenkostentexte;
+import '../../domain/nebenkosten/wohnung.dart' show Wohnung;
 import '../../domain/posten/monatswert.dart' show postenketten;
 import '../../domain/steuer/abgabe.dart' show abgabezusatz;
 import '../../domain/steuer/vorauszahlungen.dart' show Vorauszahlungslage, gedeckteZahltage;
+import '../../domain/termine/abrechnungstermine.dart';
 import '../../domain/termine/termine.dart';
 import '../../domain/termine/wiederholung.dart';
 import '../../domain/termine/zahltermine.dart';
 import '../../domain/verlauf/verlauf.dart';
+import '../../domain/zaehler/jahresrechnung.dart';
 import '../../domain/zaehler/preise.dart';
 import '../baufinanzierung/baufinanzierung_anbieter.dart';
 import '../jahresplan/jahresplan_anbieter.dart';
@@ -25,6 +30,7 @@ import '../steuer/vorauszahlungen_anbieter.dart';
 import '../vermoegen/vermoegen_anbieter.dart';
 import '../vertraege/vertraege_anbieter.dart';
 import '../zaehler/nebenkosten_anbieter.dart';
+import '../zaehler/wohnungen_anbieter.dart';
 import '../zaehler/zaehler_anbieter.dart';
 import '../zuschuesse/bewilligungen_anbieter.dart';
 
@@ -54,15 +60,55 @@ final erledigteTermineProvider = StreamProvider<List<ErledigterTerminZeile>>(
   (ref) => ref.watch(erledigteTermineRepositoryProvider).beobachte(),
 );
 
+/// Das Ende des laufenden Abrechnungsjahres oder, sobald es vorbei ist, die
+/// Rechnung dazu; `null`, wo beides nicht erwartet wird. [wohnung] ist der Name
+/// der Wohnung und steht nur da, wenn es mehrere gibt.
+Termineintrag? _jahresrechnung(ZaehlerMitStand z, {required String? wohnung}) {
+  final lage = z.jahresrechnung;
+  if (lage == null) return null;
+  if (lage.stufe == Jahresrechnungsstufe.laeuft) {
+    return Termineintrag.abrechnungsjahrEndet(
+      zaehler: z.zeile.name,
+      ende: lage.letzterTag,
+      zaehlerId: z.zeile.id,
+      zusatz: nebenkostentexte.terminzusatz(
+        wohnung: wohnung,
+        texte: const ['Zählerstand an diesem Tag ablesen'],
+      ),
+      hinweis: 'Lies den Zählerstand an diesem Tag ab. Danach kannst du die '
+          'Jahresabrechnung festhalten.',
+    );
+  }
+  return Termineintrag.jahresrechnungErwartet(
+    zaehler: z.zeile.name,
+    erwartetBis: lage.erwartetBis,
+    ende: lage.letzterTag,
+    zaehlerId: z.zeile.id,
+    zusatz: nebenkostentexte.terminzusatz(
+      wohnung: wohnung,
+      texte: lage.gesetzlich
+          ? const ['erledigt sich, wenn du die Jahresabrechnung festhältst']
+          : const ['Erinnerung der App', 'erledigt sich mit der Jahresabrechnung'],
+    ),
+    hinweis: lage.gesetzlich
+        ? 'Bis zu diesem Tag soll dir der Versorger die Rechnung zur Verfügung stellen. '
+            'Rechnerisch ermittelt, ohne Gewähr.'
+        : 'Das ist eine Erinnerung der App, keine gesetzliche Frist. Sie kommt 90 Tage '
+            'nach dem Ende des Abrechnungsjahres.',
+  );
+}
+
 /// Alle Termine im Fenster der Liste, ohne Rücksicht auf Haken; bei Reihen
 /// jedes Vorkommen. Darin stehen offene Kündigungsfristen, Vertragsenden und
 /// Sonderkündigungen nach einer Erhöhung durch den Anbieter, fällige Beiträge,
-/// Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten, letzte
-/// Kreditraten, Sparziele, einmalige Posten, die Einwendungsfrist, fällige und
-/// endende Einnahmen und Ausgaben, Zinsbindung, die offenen Steuererklärungen
-/// aller Jahre, Steuerbescheide, offene Vorauszahlungen ans Finanzamt, das Ende
-/// bewilligter Leistungen und eigene Termine. Jeder Eintrag trägt Art, Nummer
-/// der Quelle und Anlass, damit ein Haken ihn wiederfindet.
+/// Zählerablesungen samt Preiswechseln, Preisgarantien und Vorräten, das Ende
+/// der Abrechnungsjahre und erwartete Jahresrechnungen, letzte Kreditraten,
+/// Sparziele, einmalige Posten, zu jeder Abrechnung der Nebenkosten ihr Zugang
+/// und ihre Prüfung, fällige und endende Einnahmen und Ausgaben, Zinsbindung,
+/// die offenen Steuererklärungen aller Jahre, Steuerbescheide, offene
+/// Vorauszahlungen ans Finanzamt, das Ende bewilligter Leistungen und eigene
+/// Termine. Jeder Eintrag trägt Art, Nummer der Quelle und Anlass, damit ein
+/// Haken ihn wiederfindet.
 ///
 /// Trotzdem rechnet diese Liste nach jedem Haken neu, gleich an welchem Termin:
 /// Welche Bewilligung ein Folgebescheid meint, hängt an den abgehakten
@@ -82,7 +128,7 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final eigene = ref.watch(eigeneTermineProvider);
   final sparziele = ref.watch(sparzieluebersichtProvider);
   final zaehler = ref.watch(zaehleruebersichtProvider);
-  final nebenkosten = ref.watch(nebenkostenProvider);
+  final nebenkosten = ref.watch(nebenkostenuebersichtProvider);
   final baufinanzierung = ref.watch(baufinanzierungProvider);
   final einnahmen = ref.watch(postenuebersichtProvider(Postenart.einnahme));
   final ausgaben = ref.watch(postenuebersichtProvider(Postenart.ausgabe));
@@ -107,7 +153,12 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
-  for (final quelle in <AsyncValue<Object?>>[raten, weiterantraege, verdeckteEnden]) {
+  // Lassen sich die Wohnungen nicht lesen, fehlen hier nur die erwarteten
+  // Abrechnungen und die Namen.
+  final wohnungen = ref.watch(wohnungenProvider);
+  for (final quelle in <AsyncValue<Object?>>[
+    raten, weiterantraege, verdeckteEnden, wohnungen,
+  ]) {
     if (!quelle.hasError && !quelle.hasValue) return const AsyncLoading();
   }
   if (vorschau == null) return const AsyncLoading();
@@ -116,6 +167,7 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
   final stichtag = ref.watch(stichtagProvider);
   final einnahmeglieder = postenglieder(einnahmen.requireValue);
   final ausgabeglieder = postenglieder(ausgaben.requireValue);
+  final alleWohnungen = wohnungen.hasError ? const <Wohnung>[] : wohnungen.requireValue;
   final ratenlagen = raten.hasError ? const <Vorauszahlungslage>[] : raten.requireValue;
 
   return AsyncData(berechneTermine(
@@ -163,7 +215,8 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
             datum: t.datum,
             toleranzTage: v.lauf.toleranzTage,
           ),
-      for (final z in zaehler.requireValue) ...[
+      // Nach dem letzten Tag gibt es an einem Zähler nichts mehr zu tun.
+      for (final z in zaehler.requireValue) if (!z.istAbgeschlossen) ...[
         if (z.zeile.istVorrat)
           Termineintrag.bestandsablesung(
             vorrat: z.zeile.name,
@@ -206,6 +259,7 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
                   datum: lage.nachbestellenAm,
                   zaehlerId: z.zeile.id,
                 ),
+        ?_jahresrechnung(z, wohnung: alleWohnungen.length > 1 ? z.wohnung?.name : null),
       ],
       for (final k in kredite.requireValue)
         Termineintrag.letzteRate(
@@ -231,7 +285,11 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
             faelligAm: a.faelligAm,
             abrechnungId: a.id,
           ),
-      Termineintrag.einwendungsfrist(nebenkosten.requireValue.ergebnis.einwendungenBis),
+      ...eintraegeAusNebenkosten(nebenkostentermine(
+        alle: nebenkosten.requireValue.staende,
+        wohnungen: wohnungsangabenAus(alleWohnungen),
+        stichtag: stichtag,
+      )),
       // Erst die fälligen, dann die endenden Posten, jeweils Einnahmen vor
       // Ausgaben: Am selben Tag bleibt diese Reihenfolge stehen.
       ..._faellig(einnahmeglieder, ausgabe: false, stichtag: stichtag),
@@ -325,15 +383,23 @@ final rohtermineProvider = Provider<AsyncValue<Terminliste>>((ref) {
 
 /// Welche Termine fehlen, weil sich ihre Quelle nicht lesen lässt.
 ///
-/// Abgabefristen nennt dies nicht: Sind die Vorauszahlungen nicht lesbar, lässt
-/// sich kein Steuerjahr rechnen, und in [rohtermineProvider] fehlen auch dessen
-/// Fristen. Hat nur eine Rate einen beschädigten Betrag, trifft das allein die
-/// Jahre, in deren Schätzung sie eingeht; dann ist diese Menge leer. Welche
-/// Jahre sich nicht rechnen lassen, steht in [offeneErklaerungenProvider].
+/// Abgabefristen nennt dies nicht: Sind die Vorauszahlungen, die Wohnungen oder
+/// eine Abrechnung der Nebenkosten nicht lesbar, lässt sich kein Steuerjahr rechnen,
+/// und in [rohtermineProvider] fehlen auch dessen Fristen. Hat nur eine Rate einen
+/// beschädigten Betrag, trifft das allein die Jahre, in deren Schätzung sie
+/// eingeht; dann ist diese Menge leer. Welche Jahre sich nicht rechnen lassen,
+/// steht in [offeneErklaerungenProvider].
 final fehlendeTerminartenProvider = Provider<Set<Terminart>>((ref) => {
       if (ref.watch(vorauszahlungslagenProvider.select((q) => q.hasError)))
         Terminart.steuervorauszahlung,
       if (ref.watch(weiterantraegeProvider.select((q) => q.hasError))) Terminart.weiterantrag,
+      if (ref.watch(wohnungenProvider.select((q) => q.hasError))) Terminart.abrechnungszugang,
+      if (ref.watch(nichtLesbareAbrechnungenProvider
+          .select((q) => q.value?.isNotEmpty ?? false))) ...const {
+        Terminart.einwendungsfrist,
+        Terminart.abrechnungszugang,
+        Terminart.beschlussPruefen,
+      },
     });
 
 /// So weit vor der frühesten und nach der spätesten Rate werden Zahltage

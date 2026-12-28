@@ -179,13 +179,15 @@ final checklistenpruefungProvider = Provider<Checklistenpruefung?>((ref) {
     planjahr: planjahr,
     stichtag: stichtag,
     zaehler: [
+      // An einem abgeschlossenen Zähler gibt es nichts mehr abzulesen.
       for (final z in zaehler.requireValue)
-        (
-          id: z.id,
-          name: z.name,
-          istVorrat: z.istVorrat,
-          abrechnungsbeginn: z.abrechnungsbeginn,
-        ),
+        if (z.abgeschlossenAm == null)
+          (
+            id: z.id,
+            name: z.name,
+            istVorrat: z.istVorrat,
+            abrechnungsbeginn: z.abrechnungsbeginn,
+          ),
     ],
     ablesungen: [
       for (final a in ablesungen.requireValue) (zaehlerId: a.zaehlerId, datum: a.datum),

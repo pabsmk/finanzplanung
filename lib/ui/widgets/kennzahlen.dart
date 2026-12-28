@@ -11,6 +11,7 @@ class KpiKarte extends StatelessWidget {
     required this.zusatz,
     this.zusatzFarbe = AppFarben.textTertiaer,
     this.umbrechen = false,
+    this.zusatzEinzeilig = false,
   });
 
   final String bezeichnung;
@@ -23,6 +24,10 @@ class KpiKarte extends StatelessWidget {
   /// Bezeichnung und Zusatz brechen um, statt gekürzt zu werden; die Karte wird
   /// dann höher. Ein zu breiter Wert wird kleiner, seine Zeile bleibt gleich hoch.
   final bool umbrechen;
+
+  /// Der Zusatz endet auch mit [umbrechen] nach einer Zeile mit „…“ – für einen
+  /// Namen; den ganzen nennt der Aufrufer in einem Tooltip.
+  final bool zusatzEinzeilig;
 
   static double _zeilenhoehe(BuildContext context, TextStyle? stil) =>
       MediaQuery.textScalerOf(context).scale(stil?.fontSize ?? 0) * (stil?.height ?? 1);
@@ -66,8 +71,8 @@ class KpiKarte extends StatelessWidget {
             const SizedBox(height: Mass.abstand4),
             Text(
               zusatz,
-              maxLines: zeilen,
-              overflow: ueberlauf,
+              maxLines: zusatzEinzeilig ? 1 : zeilen,
+              overflow: zusatzEinzeilig ? TextOverflow.ellipsis : ueberlauf,
               style: text.bodySmall?.copyWith(color: zusatzFarbe),
             ),
           ],

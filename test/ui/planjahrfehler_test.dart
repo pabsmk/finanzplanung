@@ -114,6 +114,25 @@ void main() {
     }
   });
 
+  testWidgets('im Bereich „Nebenkosten“ legt auch Strg+N keine Abrechnung an', (tester) async {
+    final db = await _starte(tester, '2026');
+    await _modul(tester, 'Zähler & Nebenkosten');
+    await _tippe(tester, find.widgetWithText(AuswahlChip, 'Nebenkosten'));
+    await _strgN(tester);
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() => db.setzeEinstellung(Einstellung.planjahr, '20x6'));
+    await tester.pumpAndSettle();
+    expect(find.text(_satz20x6), findsOneWidget);
+    expect(_knopf<FilledButton>(tester, 'Neue Abrechnung'), isNull);
+    await _strgN(tester);
+    expect(find.byType(Dialog), findsNothing);
+    expect(tester.takeException(), isNull);
+    await beendeApp(tester);
+  });
+
   testWidgets('Zuschüsse: Satz und Kopf mit dem Weg in die Einstellungen', (tester) async {
     for (final (planjahr, satz) in [('20x6', _satz20x6), ('', _satzLeer)]) {
       await _starte(tester, planjahr);

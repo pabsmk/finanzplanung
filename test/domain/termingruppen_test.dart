@@ -73,6 +73,10 @@ void main() {
       Terminart.steuernachzahlung: Termingruppe.steuer,
       Terminart.steuervorauszahlung: Termingruppe.steuer,
       Terminart.weiterantrag: Termingruppe.einnahmenAusgaben,
+      Terminart.abrechnungszugang: Termingruppe.steuer,
+      Terminart.beschlussPruefen: Termingruppe.steuer,
+      Terminart.abrechnungsjahrEndet: Termingruppe.ablesungen,
+      Terminart.jahresrechnungErwartet: Termingruppe.ablesungen,
     };
 
     test('jede Terminart gehört zu genau der erwarteten Gruppe', () {
@@ -91,9 +95,9 @@ void main() {
         Termingruppe.kuendigungen: 3,
         Termingruppe.vertraege: 2,
         Termingruppe.preise: 2,
-        Termingruppe.ablesungen: 4,
+        Termingruppe.ablesungen: 6,
         Termingruppe.kredite: 3,
-        Termingruppe.steuer: 5,
+        Termingruppe.steuer: 7,
         Termingruppe.einnahmenAusgaben: 7,
         Termingruppe.eigene: 1,
       });

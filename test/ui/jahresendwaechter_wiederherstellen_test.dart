@@ -57,9 +57,11 @@ void main() {
   /// Lässt Dateien, Hintergrund und Bildaufbau abwechselnd laufen, bis
   /// [erfuellt] zutrifft.
   Future<void> bis(WidgetTester tester, Future<bool> Function() erfuellt) async {
-    for (var versuch = 0;; versuch++) {
-      if ((await tester.runAsync(erfuellt))!) return;
-      if (versuch == 500) fail('Darauf hat der Test vergeblich gewartet.');
+    final uhr = Stopwatch()..start();
+    while (!(await tester.runAsync(erfuellt))!) {
+      if (uhr.elapsed >= const Duration(seconds: 20)) {
+        fail('Darauf hat der Test vergeblich gewartet.');
+      }
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump(const Duration(milliseconds: 10));
     }

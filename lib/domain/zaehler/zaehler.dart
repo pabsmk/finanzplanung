@@ -155,7 +155,17 @@ enum Zaehlerstatus {
 
   /// Vorrat: Es ist genug da.
   vorratReicht,
+
+  /// Die Kosten sind hochgerechnet, aber es wird ausdrücklich kein Abschlag
+  /// gezahlt: Weder Nachzahlung noch Guthaben lassen sich erwarten.
+  ohneAbschlag,
 }
+
+/// Ob ein Zähler mit dem letzten Tag [abgeschlossenAm] am [tag] noch läuft;
+/// am letzten Tag selbst läuft er noch. Für Anzeige und Auswahl zählt dagegen
+/// nur, ob ein letzter Tag eingetragen ist.
+bool laeuftAm(DateTime? abgeschlossenAm, DateTime tag) =>
+    abgeschlossenAm == null || !tag.isAfter(abgeschlossenAm);
 
 /// Die berechneten Spalten eines Zählers.
 class ZaehlerStand {
@@ -172,6 +182,7 @@ class ZaehlerStand {
     this.abrechnungsende,
     this.gutschriften = 0,
     this.vorrat,
+    this.ohneAbschlag = false,
   });
 
   final DateTime? letzteAblesung;
@@ -189,10 +200,11 @@ class ZaehlerStand {
   /// Preisen, dazu die festen Kosten, abzüglich der Gutschriften.
   final double? prognoseJahreskosten;
 
-  /// Die zwölf Abschläge des Abrechnungsjahres.
+  /// Die Abschläge des Abrechnungsjahres, zusammen in Euro.
   final double abschlaegeJahr;
 
   /// Letzte Ablesung plus Ableseintervall; so steht sie bei den Terminen.
+  /// `null` ohne Ablesung oder wenn nicht erinnert wird.
   final DateTime? naechsteAblesung;
   final Zaehlerstatus status;
 
@@ -205,9 +217,14 @@ class ZaehlerStand {
   /// Nur bei einem Vorrat mit Ablesung.
   final Vorratslage? vorrat;
 
+  /// Im ganzen Abrechnungsjahr gelten nur Preisstände ausdrücklich ohne
+  /// Abschlag. Beim Vorrat immer `false`: Er kennt keine Abschläge.
+  final bool ohneAbschlag;
+
   /// Abschläge minus hochgerechnete Kosten: positiv ist ein Guthaben. Ein
-  /// Vorrat hat keine Abschläge und damit kein Ergebnis.
-  double? get prognoseErgebnis => prognoseJahreskosten == null || vorrat != null
+  /// Vorrat hat keine Abschläge und damit kein Ergebnis, ebenso ein Zähler
+  /// ausdrücklich ohne Abschlag.
+  double? get prognoseErgebnis => prognoseJahreskosten == null || vorrat != null || ohneAbschlag
       ? null
       : abschlaegeJahr - prognoseJahreskosten!;
 }
@@ -215,14 +232,15 @@ class ZaehlerStand {
 /// Berechnet einen Zähler aus Preisverlauf, Abrechnungsbeginn und seinen
 /// Ablesungen. Mit [vorrat] gilt er als Vorrat; [ablesungen] und
 /// [standBeiBeginn] sind dann die Stände des gedachten Zählers
-/// ([Vorratsrechnung.alsZaehler]).
+/// ([Vorratsrechnung.alsZaehler]). Ohne [ableseintervallTage] wird nie an eine
+/// Ablesung erinnert.
 ZaehlerStand berechneZaehler({
   required Preisverlauf preise,
   required DateTime? abrechnungsbeginn,
   required double? standBeiBeginn,
   required Iterable<Ablesung> ablesungen,
   required DateTime stichtag,
-  required int ableseintervallTage,
+  required int? ableseintervallTage,
   Iterable<Gutschrift> gutschriften = const [],
   Vorratsangaben? vorrat,
 }) {
@@ -230,8 +248,12 @@ ZaehlerStand berechneZaehler({
   final letzte = sortiert.lastOrNull;
   final ende = abrechnungsbeginn == null ? null : edate(abrechnungsbeginn, 12);
   final abschlaege = abrechnungsbeginn == null
-      ? (preise.am(stichtag)?.abschlagMonat ?? 0) * 12
+      ? preise.am(stichtag)?.abschlaegeFuer(12) ?? 0.0
       : preise.abschlaege(abrechnungsbeginn, ende!);
+  final ohneAbschlag = vorrat == null &&
+      (abrechnungsbeginn == null
+          ? preise.am(stichtag)?.ohneAbschlag ?? false
+          : preise.ohneAbschlag(abrechnungsbeginn, ende!));
   final boni = abrechnungsbeginn == null
       ? 0.0
       : gutschriftenImZeitraum(gutschriften, abrechnungsbeginn, ende!);
@@ -286,7 +308,9 @@ ZaehlerStand berechneZaehler({
     );
   }
 
-  final faellig = letzte != null && tageZwischen(letzte.datum, stichtag) > ableseintervallTage;
+  final faellig = letzte != null &&
+      ableseintervallTage != null &&
+      tageZwischen(letzte.datum, stichtag) > ableseintervallTage;
   final Zaehlerstatus status;
   if (letzte == null) {
     status = Zaehlerstatus.keineAblesung;
@@ -302,6 +326,8 @@ ZaehlerStand berechneZaehler({
     status = Zaehlerstatus.ablesungFaellig;
   } else if (jahreskosten == null) {
     status = Zaehlerstatus.ohnePrognose;
+  } else if (ohneAbschlag) {
+    status = Zaehlerstatus.ohneAbschlag;
   } else {
     status = abschlaege - jahreskosten < 0 ? Zaehlerstatus.nachzahlung : Zaehlerstatus.guthaben;
   }
@@ -314,11 +340,14 @@ ZaehlerStand berechneZaehler({
     prognoseJahresverbrauch: jahresverbrauch,
     prognoseJahreskosten: jahreskosten,
     abschlaegeJahr: abschlaege,
-    naechsteAblesung: letzte == null ? null : plusTage(letzte.datum, ableseintervallTage),
+    naechsteAblesung: letzte == null || ableseintervallTage == null
+        ? null
+        : plusTage(letzte.datum, ableseintervallTage),
     status: status,
     abrechnungsende: ende,
     gutschriften: boni,
     vorrat: lage,
+    ohneAbschlag: ohneAbschlag,
   );
 }
 

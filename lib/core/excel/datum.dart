@@ -30,6 +30,10 @@ DateTime eomonth(DateTime start, [int monate = 0]) {
   return DateTime.utc(ziel.year, ziel.month, tageImMonat(ziel.year, ziel.month));
 }
 
+/// Zwölf Monate weiter; ein Monatsletzter bleibt Monatsletzter.
+DateTime zwoelfMonateWeiter(DateTime tag) =>
+    tag.day == tageImMonat(tag.year, tag.month) ? eomonth(tag, 12) : edate(tag, 12);
+
 /// Erster Tag des Monats (Excel: `DATE(YEAR(d); MONTH(d); 1)`).
 DateTime monatsanfang(DateTime d) => DateTime.utc(d.year, d.month, 1);
 

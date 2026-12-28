@@ -453,6 +453,15 @@ void main() {
       expect(_befund(p, 'zaehler'), (erkannt: false, text: 'Abrechnung fehlt: Gas, Strom'));
     });
 
+    test('ab dem Tag nach dem Ende ist sie offen, auch wenn die Rechnung noch Zeit hat', () {
+      // Das Abrechnungsjahr endet am 04.01.2027.
+      final p = _pruefe(
+        zaehler: [_zaehler(1, 'Strom', beginn: DateTime.utc(2026, 1, 5))],
+        stichtag: DateTime.utc(2027, 1, 5),
+      );
+      expect(_befund(p, 'zaehler'), (erkannt: false, text: 'Abrechnung fehlt: Strom'));
+    });
+
     test('mehr als drei fehlende: die Zahl', () {
       final p = _pruefe(zaehler: [for (var i = 1; i <= 4; i++) _zaehler(i, 'Z$i')]);
       expect(_befund(p, 'zaehler')!.text, 'Abrechnung fehlt bei 4 von 4 Zählern');

@@ -3,9 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/anbieter.dart';
 import '../../data/db/datenbank.dart';
 import '../../data/zaehler_repository.dart';
+import '../../domain/nebenkosten/quote.dart' show geltendeQuote;
+import '../../domain/nebenkosten/wohnung.dart';
 import '../../domain/zaehler/ablesepruefung.dart';
+import '../../domain/zaehler/jahresrechnung.dart';
 import '../../domain/zaehler/preise.dart';
 import '../../domain/zaehler/zaehler.dart';
+import 'wohnungen_anbieter.dart';
 
 final zaehlerRepositoryProvider =
     Provider<ZaehlerRepository>((ref) => ZaehlerRepository(ref.watch(datenbankProvider)));
@@ -44,10 +48,13 @@ typedef AblesungMitVerbrauch = ({ZaehlerstandZeile zeile, Verbrauchsablesung ver
 /// Ein gespeicherter Preisstand mit seinen Bestandteilen.
 typedef PreisstandMitZeile = ({PreisstandZeile zeile, Preisstand stand});
 
-/// Eine festgehaltene Abrechnung neben der Rechnung der App.
+/// Eine festgehaltene Abrechnung neben der Rechnung der App. Ihre Beträge sind
+/// die vollen; `quote` ist der Anteil des Haushalts beim Festhalten, `null`
+/// heißt „zählt voll“. Ein später geänderter Anteil der Wohnung ändert ihn nicht.
 typedef AbrechnungMitVergleich = ({
   ZaehlerabrechnungZeile zeile,
   Abrechnungsvergleich vergleich,
+  double? quote,
 });
 
 /// Ein Zähler oder Vorrat mit Prognose, Ablesungen, Preisverlauf und allem,
@@ -67,9 +74,17 @@ class ZaehlerMitStand {
     required this.abrechnungszeilen,
     required this.rechenpreise,
     required this.durchlaufend,
+    required this.wohnung,
+    required this.stichtag,
   });
 
   final ZaehlerZeile zeile;
+
+  /// Die Wohnung des Zählers; `null`: keine oder nicht lesbar.
+  final Wohnung? wohnung;
+  final DateTime stichtag;
+
+  /// Die Prognose mit den vollen Beträgen, auch wenn nur ein Anteil zählt.
   final ZaehlerStand stand;
 
   /// Älteste zuerst.
@@ -103,6 +118,7 @@ class ZaehlerMitStand {
           kosten: a.kosten,
           abschlaege: a.abschlaege,
         ),
+        quote: geltendeQuote(a.quote),
       ),
   ];
 
@@ -120,6 +136,27 @@ class ZaehlerMitStand {
   /// durchlaufende Zählung um.
   final double Function(DateTime tag, double stand) durchlaufend;
 
+  /// Ob ein letzter Tag eingetragen ist. Danach richten sich Anzeige, Auswahl
+  /// und Termine; nach Zeiträumen fragt [laeuftAm].
+  bool get istAbgeschlossen => zeile.abgeschlossenAm != null;
+
+  /// Der Anteil des Haushalts an Kosten und Abschlägen des laufenden Jahres;
+  /// `null`: Der Zähler zählt voll.
+  double? get quote => zeile.mitQuote == true ? wohnung?.wirksameQuote : null;
+
+  /// Was von [voll] auf den Haushalt entfällt; ohne [quote] genau [voll].
+  double haushalt(double voll) => switch (quote) { null => voll, final q => voll * q };
+
+  /// Wann das Abrechnungsjahr endet und ob seine Jahresrechnung fehlt; `null`
+  /// bei Vorrat, abgeschlossenem Zähler oder fehlendem Beginn.
+  Jahresrechnungslage? get jahresrechnung => jahresrechnungslage(
+        medium: zeile.medium,
+        istVorrat: zeile.istVorrat,
+        abrechnungsbeginn: zeile.abrechnungsbeginn,
+        abgeschlossenAm: zeile.abgeschlossenAm,
+        stichtag: stichtag,
+      );
+
   /// Einheit, in der abgerechnet wird.
   String get abrechnungseinheit =>
       zeile.abrechnungseinheit.isEmpty ? zeile.einheit : zeile.abrechnungseinheit;
@@ -128,7 +165,9 @@ class ZaehlerMitStand {
   bool get rechnetUm => abrechnungseinheit != zeile.einheit;
 
   /// Rechnet einen Abrechnungszeitraum nach; die Stände sind die des Zählers,
-  /// wie sie auf der Abrechnung stehen.
+  /// wie sie auf der Abrechnung stehen. [mitAblesungen] ersetzt die
+  /// gespeicherten Ablesungen des Zählers, etwa durch die, die nach dem
+  /// Speichern dastehen; ein Vorrat rechnet immer mit seinen Beständen.
   Abrechnungsvergleich rechneNach({
     required DateTime von,
     required DateTime bis,
@@ -136,20 +175,23 @@ class ZaehlerMitStand {
     required double endstand,
     double? kosten,
     double? abschlaege,
-  }) =>
-      berechneAbrechnung(
-        von: von,
-        bis: bis,
-        anfangsstand: durchlaufend(von, anfangsstand),
-        endstand: durchlaufend(bis, endstand),
-        ablesungen: [
-          for (final a in ablesungen) (datum: a.verbrauch.datum, stand: a.verbrauch.stand),
-        ],
-        preise: rechenpreise,
-        gutschriften: [for (final g in gutschriften) (datum: g.datum, betrag: g.betrag)],
-        kosten: kosten,
-        abschlaege: abschlaege,
-      );
+    Iterable<Rohablesung>? mitAblesungen,
+  }) {
+    final reihe = mitAblesungen == null || zeile.istVorrat ? null : Standreihe(mitAblesungen);
+    final umgerechnet = reihe?.durchlaufend ?? durchlaufend;
+    return berechneAbrechnung(
+      von: von,
+      bis: bis,
+      anfangsstand: umgerechnet(von, anfangsstand),
+      endstand: umgerechnet(bis, endstand),
+      ablesungen: reihe?.ablesungen ??
+          [for (final a in ablesungen) (datum: a.verbrauch.datum, stand: a.verbrauch.stand)],
+      preise: rechenpreise,
+      gutschriften: [for (final g in gutschriften) (datum: g.datum, betrag: g.betrag)],
+      kosten: kosten,
+      abschlaege: abschlaege,
+    );
+  }
 
   /// Die übrigen Ablesungen zum Vergleich – ohne die mit [ablesungId], die
   /// gerade bearbeitet wird.
@@ -168,9 +210,39 @@ class ZaehlerMitStand {
       );
 }
 
+/// Zu jedem Zähler seine Wohnung, für Sprünge dorthin; leer, solange die Zähler
+/// laden oder sich nicht lesen lassen.
+final zaehlerwohnungenProvider = Provider<Map<int, int?>>((ref) => {
+      for (final z in ref.watch(zaehleruebersichtProvider).value ?? const <ZaehlerMitStand>[])
+        z.zeile.id: z.wohnung?.id,
+    });
+
+/// Die Zähler, denen auch nach dem erwarteten Tag die Jahresabrechnung fehlt.
+List<ZaehlerMitStand> ohneJahresabrechnung(Iterable<ZaehlerMitStand> zaehler) => [
+      for (final z in zaehler)
+        if (z.jahresrechnung?.stufe == Jahresrechnungsstufe.fehlt) z,
+    ];
+
+/// Die Abschläge im Jahr, mit denen gerechnet wird. Was keine Zahl von 0 bis 12
+/// ist, gilt als nicht angegeben: Eine beschädigte Zeile soll nicht die
+/// Prognose des Zählers verfälschen.
+int? _abschlaegeJahr(int? gespeichert) =>
+    gespeichert != null && gespeichert >= 0 && gespeichert <= 12 ? gespeichert : null;
+
+/// Nach so vielen Tagen erinnert die App an die nächste Ablesung. Am Zähler
+/// heißt 0 „nie erinnern“ (hier `null`); leer oder unbrauchbar gilt die
+/// [einstellung].
+int? _ableseintervall(int? amZaehler, int einstellung) => switch (amZaehler) {
+      0 => null,
+      final tage? when tage >= 1 && tage <= 366 => tage,
+      _ => einstellung,
+    };
+
 Preisstand _preisstand(PreisstandZeile p, List<PreisbestandteilZeile> teile) => Preisstand(
       gueltigAb: p.gueltigAb,
       abschlagMonat: p.abschlagMonat,
+      abschlaegeJahr: _abschlaegeJahr(p.abschlaegeJahr),
+      mitgeteiltAm: p.mitgeteiltAm,
       faktor: p.faktor,
       anbieter: p.anbieter,
       tarif: p.tarif,
@@ -178,11 +250,36 @@ Preisstand _preisstand(PreisstandZeile p, List<PreisbestandteilZeile> teile) => 
       notiz: p.notiz,
       bestandteile: [
         for (final t in teile)
-          Preisbestandteil(bezeichnung: t.bezeichnung, art: Preisart.aus(t.art), betrag: t.betrag),
+          Preisbestandteil(
+            bezeichnung: t.bezeichnung,
+            art: Preisart.aus(t.art),
+            betrag: t.betrag,
+            zaehlwerk: t.zaehlwerk,
+            ohneAbzugszaehler: t.ohneAbzugszaehler,
+          ),
       ],
     );
 
-/// Alle Zähler und Vorräte mit Stand zum Stichtag.
+/// Der Anfang der festgehaltenen Abrechnung, in deren Zeitraum der [tag] fällt;
+/// am ersten Tag selbst gibt es noch keinen Verbrauch. Überschneiden sich
+/// mehrere, gilt die mit dem frühesten Anfang, bei gleichem die zuletzt
+/// festgehaltene – unabhängig davon, wie [abrechnungen] geordnet sind.
+Ablesung? _abrechnungsanfang(Iterable<ZaehlerabrechnungZeile> abrechnungen, DateTime tag) {
+  ZaehlerabrechnungZeile? erste;
+  for (final a in abrechnungen) {
+    if (!a.von.isBefore(tag) || a.bis.isBefore(tag)) continue;
+    if (erste == null ||
+        a.von.isBefore(erste.von) ||
+        (a.von == erste.von && a.id > erste.id)) {
+      erste = a;
+    }
+  }
+  return erste == null ? null : (datum: erste.von, stand: erste.anfangsstand);
+}
+
+/// Alle Zähler und Vorräte mit Stand zum Stichtag, auch abgeschlossene und die
+/// jeder Wohnung: Welche zu sehen sind, entscheidet die Verwendung. Lassen sich
+/// die Wohnungen nicht lesen, bleiben die Zähler und zählen voll.
 final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((ref) {
   final zaehler = ref.watch(_zaehlerzeilenProvider);
   final staende = ref.watch(_standzeilenProvider);
@@ -192,6 +289,7 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
   final lieferungen = ref.watch(_lieferungszeilenProvider);
   final abrechnungen = ref.watch(_abrechnungszeilenProvider);
   final einstellungen = ref.watch(einstellungenProvider);
+  final wohnungen = ref.watch(wohnungenProvider);
   final planjahr = ref.watch(planjahrProvider);
   final stichtag = ref.watch(stichtagProvider);
 
@@ -202,6 +300,7 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
     if (quelle.hasError) return AsyncError(quelle.error!, quelle.stackTrace!);
     if (!quelle.hasValue) return const AsyncLoading();
   }
+  if (!wohnungen.hasError && !wohnungen.hasValue) return const AsyncLoading();
   if (planjahr == null) {
     final wert = einstellungen.requireValue[Einstellung.planjahr.schluessel];
     return AsyncError(PlanjahrUnlesbar(wert), StackTrace.current);
@@ -210,6 +309,11 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
   const e = Einstellung.ableseintervallTage;
   final intervall =
       int.tryParse(einstellungen.requireValue[e.schluessel] ?? '') ?? int.parse(e.vorgabe!);
+
+  final wohnungMit = {
+    if (!wohnungen.hasError)
+      for (final w in wohnungen.requireValue) w.id: w,
+  };
 
   // Die Bestandteile kommen nach Preisstand und Position geordnet.
   final teileJeStand = <int, List<PreisbestandteilZeile>>{};
@@ -232,6 +336,8 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
         final boni = [for (final g in eigeneGutschriften) (datum: g.datum, betrag: g.betrag)];
         final eigeneLieferungen =
             lieferungen.requireValue.where((l) => l.zaehlerId == z.id).toList();
+        final eigeneAbrechnungen =
+            abrechnungen.requireValue.where((a) => a.zaehlerId == z.id).toList();
 
         // Zähler und Vorrat rechnen gleich – mit durchlaufenden Ständen:
         // beim Zähler über einen Wechsel hinweg, beim Vorrat als gedachter
@@ -282,15 +388,28 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
 
         // Der Stand bei Beginn zählt wie eine Ablesung, solange es bis dahin
         // keine gibt – sonst fehlte der Verbrauch bis zur ersten Ablesung.
-        final Ablesung? beginnstand = beginn != null &&
-                anfang != null &&
-                reihe.isNotEmpty &&
-                reihe.first.datum.isAfter(beginn)
-            ? (datum: beginn, stand: durchlaufend(beginn, anfang))
-            : null;
-        final versatz = beginnstand == null ? 0 : 1;
+        // Ist das Jahr dieser Ablesung schon abgerechnet, liegt der Beginn
+        // hinter ihr; dann zählt der Anfang der Abrechnung. Das gilt nur für
+        // den Verbrauch je Ablesung und je Monat, nicht für die Prognose. Ein
+        // Vorrat behält allein seinen Beginn.
+        final Ablesung? anfangsstand;
+        if (reihe.isEmpty) {
+          anfangsstand = null;
+        } else if (beginn != null && anfang != null && reihe.first.datum.isAfter(beginn)) {
+          anfangsstand = (datum: beginn, stand: anfang);
+        } else {
+          anfangsstand =
+              z.istVorrat ? null : _abrechnungsanfang(eigeneAbrechnungen, reihe.first.datum);
+        }
+        final Ablesung? ersterStand = anfangsstand == null
+            ? null
+            : (
+                datum: anfangsstand.datum,
+                stand: durchlaufend(anfangsstand.datum, anfangsstand.stand),
+              );
+        final versatz = ersterStand == null ? 0 : 1;
         final verbrauch = berechneAblesungen(
-          [?beginnstand, ...reihe],
+          [?ersterStand, ...reihe],
           preise: rechenpreise,
         );
         return ZaehlerMitStand(
@@ -301,7 +420,7 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
             standBeiBeginn: beginn == null || anfang == null ? null : durchlaufend(beginn, anfang),
             ablesungen: reihe,
             stichtag: stichtag,
-            ableseintervallTage: intervall,
+            ableseintervallTage: _ableseintervall(z.ableseintervallTage, intervall),
             gutschriften: boni,
             vorrat: vorrat,
           ),
@@ -314,8 +433,7 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
           preise: preise,
           gutschriften: eigeneGutschriften,
           lieferungen: eigeneLieferungen,
-          abrechnungszeilen:
-              abrechnungen.requireValue.where((a) => a.zaehlerId == z.id).toList(),
+          abrechnungszeilen: eigeneAbrechnungen,
           preistermine: z.istVorrat
               ? const []
               : berechnePreistermine(
@@ -328,6 +446,8 @@ final zaehleruebersichtProvider = Provider<AsyncValue<List<ZaehlerMitStand>>>((r
               : null,
           rechenpreise: rechenpreise,
           durchlaufend: durchlaufend,
+          wohnung: wohnungMit[z.objektId],
+          stichtag: stichtag,
         );
       }(),
   ]);

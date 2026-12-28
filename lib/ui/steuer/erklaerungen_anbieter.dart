@@ -302,16 +302,32 @@ Pflichtergebnis _pflicht(
       grundfreibetragBeschlossen: uebersicht.grundfreibetragBeschlossen,
     );
 
+/// Ob [gelesen] nur an einer Nebenkostenabrechnung scheitert, neben der sich
+/// andere lesen lassen.
+bool _nurAbrechnungUnlesbar(Ref ref, AsyncValue<void> gelesen) {
+  final erste = ref.watch(nebenkostenuebersichtProvider).value?.nichtLesbare.firstOrNull;
+  return erste != null &&
+      gelesen.hasError &&
+      !gelesen.isLoading &&
+      identical(gelesen.error, erste.fehler);
+}
+
 /// Auf welche Erklärungen ein Jahr wartet, ohne auf ihren Stand zu sehen.
 ///
 /// Lässt sich das Jahr nicht rechnen, ist das kein Fehler, aber unsicher: Eine
 /// einzige Erklärung zählt immer, bei zweien steht nicht fest, welche. Ein
-/// Fehler ist es, wenn sich etwas nicht lesen lässt.
+/// Fehler ist es, wenn sich etwas nicht lesen lässt – außer einer
+/// Nebenkostenabrechnung neben lesbaren: Ohne sie rechnet das Jahr nicht, der
+/// Jahresabschluss geht aber weiter.
 final steuererwartungProvider = Provider.family<AsyncValue<Steuererwartung>, int>((ref, jahr) {
   final gelesen = ref.watch(steuerquellenProvider(jahr));
   final angaben = ref.watch(jahresangabenProvider(jahr));
   final zeilen = ref.watch(steuererklaerungenProvider);
-  final offen = nochNichtFrisch<Steuererwartung>([angaben, zeilen, gelesen]);
+  final offen = nochNichtFrisch<Steuererwartung>([
+    angaben,
+    zeilen,
+    if (!_nurAbrechnungUnlesbar(ref, gelesen)) gelesen,
+  ]);
   if (offen != null) return offen;
   final form = angaben.requireValue.angaben.form;
   final uebersicht = ref.watch(steueruebersichtFuerProvider(jahr));
@@ -349,14 +365,17 @@ final steuererwartungProvider = Provider.family<AsyncValue<Steuererwartung>, int
 final jahresrahmenProvider = Provider.family<AsyncValue<Jahresrahmen>, int>((ref, jahr) {
   final erwartung = ref.watch(steuererwartungProvider(jahr));
   final ohneZeile = ref.watch(jahresangabenOhneZeileProvider(jahr));
-  final paragraf35a = ref.watch(paragraf35aStandProvider);
+  final paragraf35a = ref.watch(paragraf35aStaendeProvider);
   final offen = nochNichtFrisch<Jahresrahmen>([erwartung, ohneZeile, paragraf35a]);
   if (offen != null) return offen;
   return AsyncData(Jahresrahmen(
     jahr: jahr,
     erwartung: erwartung.requireValue,
     ohneZeile: ohneZeile.requireValue,
-    paragraf35a: paragraf35a.requireValue.betraege,
+    paragraf35a: [
+      for (final stand in paragraf35a.requireValue)
+        (abrechnungId: stand.abrechnungId, betraege: stand.betraege),
+    ],
     am: ref.watch(stichtagProvider),
   ));
 });

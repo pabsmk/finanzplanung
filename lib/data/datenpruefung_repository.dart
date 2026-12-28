@@ -1,7 +1,12 @@
 import 'package:drift/drift.dart';
 
+import '../core/format.dart' show datumText;
 import '../domain/datenpruefung/datenpruefung.dart';
 import '../domain/konten/konten.dart';
+import '../domain/nebenkosten/nebenkosten.dart' show Eckdaten;
+import '../domain/nebenkosten/nebenkostenbegriffe.dart';
+import '../domain/nebenkosten/nebenkostensummen.dart' show zaehlendeAbrechnungen;
+import '../domain/nebenkosten/nebenkostentexte.dart' show abrechnungstitel, ergebnistext;
 import '../domain/posten/zusammenfuehren.dart';
 import '../domain/verlauf/verlauf.dart';
 import 'belegverweise.dart';
@@ -9,7 +14,9 @@ import 'buchungen_repository.dart';
 import 'db/datenbank.dart';
 import 'konten_repository.dart' show KontoZeileKern, bestandskontoIdLesen;
 import 'kredite_repository.dart';
+import 'nebenkosten_repository.dart';
 import 'vertraege_repository.dart';
+import 'wohnungen_repository.dart' show WohnungFehlt;
 import 'zahlungen_repository.dart' show kontobewegungAusZahlung;
 import 'zahlungsziel.dart';
 
@@ -56,6 +63,25 @@ class DatenNichtLesbar implements Exception {
   @override
   String toString() => meldung;
 }
+
+/// Ein Datum, wie die Datenbank es speichert, als derselbe Tag, den ihre
+/// Spalten liefern. Was sich nicht lesen lässt, gilt der Prüfung als leer.
+DateTime? _tag(Object? wert) {
+  if (wert is! String) return null;
+  final teile = [for (final t in wert.split('-')) int.tryParse(t)];
+  if (teile case [final jahr?, final monat?, final tag?]
+      when jahr > 0 && jahr < 10000 && monat >= 1 && monat <= 12 && tag >= 1 && tag <= 31) {
+    return DateTime.utc(jahr, monat, tag);
+  }
+  return null;
+}
+
+/// Eine Zahl; Text und Unendliches gelten der Prüfung als leer.
+double? _zahl(Object? wert) => wert is num && wert.isFinite ? wert.toDouble() : null;
+
+int? _nummer(Object? wert) => wert is int ? wert : null;
+
+String _text(Object? wert) => wert is String ? wert : '';
 
 /// Eine Tabelle, deren Zeilen mit [spalte] auf ein Konto zeigen.
 typedef _Kontospalte = ({
@@ -455,7 +481,153 @@ class DatenpruefungRepository {
         for (final z in zahlungen)
           if (z.kontoId == null) (datum: z.datum, wirkung: kontobewegungAusZahlung(z).betrag),
       ],
+      wohnungen: await _wohnungen(),
+      zaehler: [
+        for (final z in await _roh('SELECT id, name, einheit, ist_vorrat, objekt_id, '
+            'abrechnungsbeginn, stand_bei_beginn, vertrag_id, ausgabe_id, einnahme_id '
+            'FROM zaehler ORDER BY id'))
+          (
+            id: z['id'] as int,
+            name: _text(z['name']),
+            einheit: _text(z['einheit']),
+            vorrat: z['ist_vorrat'] == 1,
+            wohnung: _nummer(z['objekt_id']),
+            beginn: _tag(z['abrechnungsbeginn']),
+            standBeiBeginn: _zahl(z['stand_bei_beginn']),
+            verbindungen: [z['vertrag_id'], z['ausgabe_id'], z['einnahme_id']].nonNulls.length,
+          ),
+      ],
+      abrechnungen: await _abrechnungen(),
+      positionen: [
+        for (final p in await _roh('SELECT id, eckdaten_id, kostenart, kosten_haus '
+            'FROM nebenkostenpositionen ORDER BY id'))
+          (
+            id: p['id'] as int,
+            abrechnung: _nummer(p['eckdaten_id']),
+            kostenart: _text(p['kostenart']),
+            kosten: _zahl(p['kosten_haus']) ?? 0,
+          ),
+      ],
+      zaehlertausche: [
+        for (final s in await _roh('SELECT zaehler_id, datum, stand, neuer_stand '
+            'FROM zaehlerstaende WHERE neuer_stand IS NOT NULL ORDER BY id'))
+          if ((_nummer(s['zaehler_id']), _tag(s['datum']), _zahl(s['stand']))
+              case (final zaehler?, final datum?, final stand?))
+            (
+              zaehlerId: zaehler,
+              datum: datum,
+              stand: stand,
+              neuerStand: _zahl(s['neuer_stand']),
+            ),
+      ],
+      zaehlerabrechnungen: [
+        for (final a in await _roh('SELECT id, zaehler_id, von, bis, anfangsstand, endstand '
+            'FROM zaehlerabrechnungen ORDER BY id'))
+          if ((
+            _nummer(a['zaehler_id']),
+            _tag(a['von']),
+            _tag(a['bis']),
+            _zahl(a['anfangsstand']),
+            _zahl(a['endstand']),
+          )
+              case (
+                final zaehler?,
+                final von?,
+                final bis?,
+                final anfangsstand?,
+                final endstand?,
+              ))
+            (
+              id: a['id'] as int,
+              zaehlerId: zaehler,
+              von: von,
+              bis: bis,
+              anfangsstand: anfangsstand,
+              endstand: endstand,
+            ),
+      ],
+      steuerbelege: [
+        for (final s in await _roh('SELECT id, nebenkosten_nr, zeitraum_von, zeitraum_bis '
+            "FROM steuerbelege WHERE herkunft = '$belegherkunftNebenkosten' ORDER BY id"))
+          if (_nummer(s['nebenkosten_nr']) case final nummer?)
+            (
+              id: s['id'] as int,
+              nummer: nummer,
+              von: _tag(s['zeitraum_von']),
+              bis: _tag(s['zeitraum_bis']),
+            ),
+      ],
     );
+  }
+
+  /// Die Zeilen einer Abfrage, ohne sie in die Klassen der Tabellen zu lesen:
+  /// Ein unlesbarer Wert hielte sonst die ganze Prüfung auf.
+  Future<List<Map<String, Object?>>> _roh(String sql) async =>
+      [for (final zeile in await _db.customSelect(sql).get()) zeile.data];
+
+  Future<List<Pruefwohnung>> _wohnungen() async => [
+        for (final w in await _roh('SELECT id, name, hauptwohnung, selbst_bewohnt, beendet_am '
+            'FROM objekte ORDER BY position, id'))
+          (
+            id: w['id'] as int,
+            name: _text(w['name']),
+            hauptsaechlich: w['hauptwohnung'] == 1,
+            // Leer heißt „ja“.
+            selbstBewohnt: w['selbst_bewohnt'] != 0,
+            beendet: _tag(w['beendet_am']) != null,
+          ),
+      ];
+
+  Future<List<Pruefabrechnung>> _abrechnungen() async {
+    final zeilen = await _roh('SELECT id, objekt_id, wohnform, art, von, bis, erhalten_am, '
+        'beschluss_am, ergebnis_laut_abrechnung, abrechnung_nr, berichtigt_id, '
+        'paragraf35a_festgehalten_am FROM nebenkosteneckdaten ORDER BY id');
+    Pruefabrechnung abrechnung(Map<String, Object?> z) {
+      final wohnform = Wohnform.von(_text(z['wohnform']));
+      final art = Abrechnungsart.wirksam(_text(z['art']), wohnform);
+      final bis = _tag(z['bis']);
+      final erhaltenAm = _tag(z['erhalten_am']);
+      final ergebnis = _zahl(z['ergebnis_laut_abrechnung']);
+      return (
+        id: z['id'] as int,
+        wohnung: _nummer(z['objekt_id']),
+        titel: abrechnungstitel(Eckdaten(wohnform: wohnform, art: art.wert, bis: bis)),
+        zusatz: _abrechnungszusatz(
+          art,
+          tag: art == Abrechnungsart.hausgeld ? _tag(z['beschluss_am']) : erhaltenAm,
+          ergebnis: ergebnis,
+        ),
+        von: _tag(z['von']),
+        bis: bis,
+        erhaltenAm: erhaltenAm,
+        ergebnisLautAbrechnung: ergebnis,
+        nummer: _nummer(z['abrechnung_nr']) ?? _ersteSteuernummer,
+        berichtigt: _nummer(z['berichtigt_id']),
+        festgehalten: z['paragraf35a_festgehalten_am'] != null,
+      );
+    }
+
+    return zeilen.map(abrechnung).toList();
+  }
+
+  /// Leer steht an der ersten Abrechnung für diese Nummer.
+  static const _ersteSteuernummer = 1;
+
+  /// „Zugang 03.02.2027 · laut Abrechnung Nachzahlung 90,00 €“; beim Hausgeld
+  /// steht der Beschluss an der Stelle des Zugangs.
+  static String _abrechnungszusatz(
+    Abrechnungsart art, {
+    required DateTime? tag,
+    required double? ergebnis,
+  }) {
+    final wort = art == Abrechnungsart.hausgeld ? 'Beschluss' : 'Zugang';
+    return switch ((tag, ergebnis)) {
+      (null, null) => 'ohne $wort und Betrag',
+      (final tag?, null) => '$wort ${datumText(tag)} · ohne Betrag laut Abrechnung',
+      (null, final betrag?) => 'ohne $wort · laut Abrechnung ${ergebnistext(betrag, art)}',
+      (final tag?, final betrag?) =>
+        '$wort ${datumText(tag)} · laut Abrechnung ${ergebnistext(betrag, art)}',
+    };
   }
 
   static Pruefkontoverweis _kontoverweis(
@@ -971,4 +1143,201 @@ class DatenpruefungRepository {
       return (_db.delete(u.tabelle)..where((_) => verwaist)).go();
     });
   }
+
+  // ---- Wohnungen ----
+
+  /// wohnungUngueltig ohne Wohnung: legt die erste an. `true`, wenn danach
+  /// genau eine mehr da ist.
+  Future<bool> ersteWohnungAnlegen() => _db.transaction(() async {
+        final vorher = (await _wohnungen()).length;
+        await _db.ersteWohnungAnlegen();
+        final neu = (await _wohnungen()).length == vorher + 1;
+        // Rohes SQL meldet drift die geänderte Tabelle nicht von selbst.
+        if (neu) _db.markTablesUpdated({_db.objekte});
+        return neu;
+      });
+
+  /// wohnungUngueltig: Nur [id] trägt danach das Merkmal „hauptsächlich
+  /// bewohnt“. Liefert 1, oder 0, wenn es [id] nicht mehr gibt oder inzwischen
+  /// höchstens eine das Merkmal trägt.
+  Future<int> hauptsaechlicheWohnungFestlegen(int id) => _db.transaction(() async {
+        final wohnungen = await _wohnungen();
+        if (!wohnungen.any((w) => w.id == id) ||
+            wohnungen.where((w) => w.hauptsaechlich).length < 2) {
+          return 0;
+        }
+        final o = _db.objekte;
+        await (_db.update(o)
+              ..where((o) => o.hauptwohnung.equals(true) & o.id.equals(id).not()))
+            .write(const ObjekteCompanion(hauptwohnung: Value(false)));
+        return (_db.update(o)..where((o) => o.id.equals(id)))
+            .write(const ObjekteCompanion(hauptwohnung: Value(true)));
+      });
+
+  /// wohnungFehlt: gibt den Zeilen [ids] aus [tabelle] die Wohnung [wohnung],
+  /// soweit sie noch keine haben. Wirft [WohnungFehlt], wenn es sie nicht gibt,
+  /// und [ArgumentError] bei einer anderen Tabelle.
+  Future<int> wohnungZuordnen(String tabelle, Iterable<int> ids, {required int wohnung}) =>
+      _db.transaction(() async {
+        final o = _db.objekte;
+        Expression<bool> ohneWohnung(GeneratedColumn<int> verweis) =>
+            verweis.isNull() | verweis.isNotInQuery(_db.selectOnly(o)..addColumns([o.id]));
+        final Future<int> Function() schreiben;
+        switch (tabelle) {
+          case Prueftabelle.zaehler:
+            schreiben = () => (_db.update(_db.zaehler)
+                  ..where((z) => z.id.isIn(ids) & ohneWohnung(z.objektId)))
+                .write(ZaehlerCompanion(objektId: Value(wohnung)));
+          case Prueftabelle.nebenkosteneckdaten:
+            schreiben = () => (_db.update(_db.nebenkosteneckdaten)
+                  ..where((a) => a.id.isIn(ids) & ohneWohnung(a.objektId)))
+                .write(NebenkosteneckdatenCompanion(objektId: Value(wohnung)));
+          default:
+            throw ArgumentError.value(tabelle, 'tabelle', 'gehört zu keiner Wohnung');
+        }
+        if (!(await _wohnungen()).any((w) => w.id == wohnung)) throw const WohnungFehlt();
+        return schreiben();
+      });
+
+  // ---- Abrechnungen ----
+
+  /// positionOhneAbrechnung: gibt den Kostenarten [ids], deren Abrechnung es
+  /// nicht gibt, die Abrechnung [abrechnung]; die Beträge bleiben. Wirft
+  /// [AbrechnungFehlt], wenn es sie nicht gibt.
+  Future<int> positionenZuordnen(Iterable<int> ids, {required int abrechnung}) =>
+      _db.transaction(() async {
+        final e = _db.nebenkosteneckdaten;
+        final ziel = await (_db.selectOnly(e)
+              ..addColumns([e.id])
+              ..where(e.id.equals(abrechnung)))
+            .get();
+        if (ziel.isEmpty) throw const AbrechnungFehlt();
+        return (_db.update(_db.nebenkostenpositionen)
+              ..where((p) => p.id.isIn(ids) & _ohneAbrechnung(p)))
+            .write(NebenkostenpositionenCompanion(eckdatenId: Value(abrechnung)));
+      });
+
+  /// Löscht die Kostenarten [ids], deren Abrechnung es nicht gibt. Liefert ihre
+  /// Zahl.
+  Future<int> positionenLoeschen(Iterable<int> ids) => (_db.delete(_db.nebenkostenpositionen)
+        ..where((p) => p.id.isIn(ids) & _ohneAbrechnung(p)))
+      .go();
+
+  /// Dieselbe Bedingung wie in der Prüfung: Ohne Verweis gehört eine Kostenart
+  /// zur ersten Abrechnung, und die gibt es auch ohne eigene Zeile.
+  Expression<bool> _ohneAbrechnung($NebenkostenpositionenTable p) {
+    final e = _db.nebenkosteneckdaten;
+    return p.eckdatenId.isNotNull() &
+        p.eckdatenId.equals(ersteAbrechnung).not() &
+        p.eckdatenId.isNotInQuery(_db.selectOnly(e)..addColumns([e.id]));
+  }
+
+  /// steuernummerDoppelt: gibt den Abrechnungen [ids] eigene Nummern und ihre
+  /// Belege mit. Liefert die Zahl der geänderten Abrechnungen; 0, wenn sie sich
+  /// inzwischen unterscheiden oder nicht eindeutig trennen lassen.
+  ///
+  /// Die festgehaltene Abrechnung behält Nummer und Belege, sonst die zuerst
+  /// angelegte. „Festgehalten“ bleibt überall, wie es ist: Bekäme eine andere
+  /// die Belege dazu, zählten sie neben ihren eigenen Beträgen.
+  Future<int> steuernummernTrennen(Iterable<int> ids) => _db.transaction(() async {
+        final gemeint = ids.toSet();
+        final alle = await _abrechnungen();
+        final nummern = {
+          for (final a in alle)
+            if (gemeint.contains(a.id)) a.nummer,
+        };
+        if (nummern.length != 1) return 0;
+        final nummer = nummern.single;
+        final gruppe = [
+          for (final a in alle)
+            if (a.nummer == nummer) a,
+        ];
+        if (gruppe.length < 2 || !_dieselben(gruppe.map((a) => a.id), gemeint)) return 0;
+
+        final festgehaltene = gruppe.where((a) => a.festgehalten).toList();
+        var zuordnung = const <int, int>{};
+        if (festgehaltene.length > 1) {
+          final nachZeitraum = belegeNachZeitraum(festgehaltene, [
+            for (final b in await belegeDerAbrechnung(_db, nummer))
+              (id: b.id, nummer: nummer, von: b.zeitraumVon, bis: b.zeitraumBis),
+          ]);
+          if (nachZeitraum == null) return 0;
+          zuordnung = nachZeitraum;
+        }
+        final behaelt = (festgehaltene.isEmpty ? gruppe : festgehaltene).first.id;
+        for (final a in gruppe) {
+          if (a.id == behaelt) continue;
+          final neu = await naechsteAbrechnungsnummer(_db);
+          await (_db.update(_db.nebenkosteneckdaten)..where((e) => e.id.equals(a.id)))
+              .write(NebenkosteneckdatenCompanion(abrechnungNr: Value(neu)));
+          final eigene = [
+            for (final MapEntry(key: beleg, value: abrechnung) in zuordnung.entries)
+              if (abrechnung == a.id) beleg,
+          ];
+          if (eigene.isEmpty) continue;
+          await (_db.update(_db.steuerbelege)..where((b) => b.id.isIn(eigene)))
+              .write(SteuerbelegeCompanion(nebenkostenNr: Value(neu)));
+        }
+        return gruppe.length - 1;
+      });
+
+  // ---- Berichtigungen ----
+
+  static bool _dieselben(Iterable<int> x, Iterable<int> y) {
+    final a = x.toSet(), b = y.toSet();
+    return a.length == b.length && a.containsAll(b);
+  }
+
+  Future<List<({int id, int? berichtigtId})>> _verweise() async => [
+        for (final a in await _abrechnungen()) (id: a.id, berichtigtId: a.berichtigt),
+      ];
+
+  /// berichtigungUngueltig: entfernt den Verweis der Abrechnung [id], wenn er
+  /// ins Leere oder auf sie selbst zeigt. Liefert 1 oder 0.
+  Future<int> berichtigungLoesen(int id) => _db.transaction(() {
+        final e = _db.nebenkosteneckdaten;
+        final vorhanden = _db.selectOnly(e)..addColumns([e.id]);
+        return (_db.update(e)
+              ..where((a) =>
+                  a.id.equals(id) &
+                  (a.berichtigtId.equals(id) | a.berichtigtId.isNotInQuery(vorhanden))))
+            .write(const NebenkosteneckdatenCompanion(berichtigtId: Value(null)));
+      });
+
+  /// berichtigungUngueltig: Von den Abrechnungen [ids], die alle dieselbe
+  /// berichtigen, zählt danach nur [gilt]; die übrigen stehen in einer Kette
+  /// davor. Liefert die Zahl der geänderten Abrechnungen; 0, wenn [ids] nicht
+  /// mehr genau die zählenden sind.
+  Future<int> geltendeBerichtigungFestlegen(Iterable<int> ids, {required int gilt}) =>
+      _db.transaction(() async {
+        final alle = await _verweise();
+        if (!ids.contains(gilt) ||
+            !mehrfachBerichtigte(alle).values.any((zaehlende) => _dieselben(zaehlende, ids))) {
+          return 0;
+        }
+        final neu = neueBerichtigungskette(alle, gilt: gilt);
+        final danach = zaehlendeAbrechnungen([
+          for (final a in alle) (id: a.id, berichtigtId: neu[a.id] ?? a.berichtigtId),
+        ]);
+        // Geschrieben wird nur, was wirklich allein die gewählte zählen lässt.
+        if (!_dieselben(ids.where(danach.contains), [gilt])) return 0;
+        for (final MapEntry(key: id, value: berichtigt) in neu.entries) {
+          await (_db.update(_db.nebenkosteneckdaten)..where((e) => e.id.equals(id)))
+              .write(NebenkosteneckdatenCompanion(berichtigtId: Value(berichtigt)));
+        }
+        return neu.length;
+      });
+
+  /// berichtigungUngueltig: Im Kreis der Abrechnungen [ids] ist danach
+  /// [urspruenglich] die ursprüngliche und berichtigt keine mehr. Liefert 1,
+  /// oder 0, wenn es den Kreis so nicht mehr gibt.
+  Future<int> urspruenglicheFestlegen(Iterable<int> ids, {required int urspruenglich}) =>
+      _db.transaction(() async {
+        final ringe = berichtigungsringe(await _verweise());
+        if (!ids.contains(urspruenglich) || !ringe.any((ring) => _dieselben(ring, ids))) {
+          return 0;
+        }
+        return (_db.update(_db.nebenkosteneckdaten)..where((e) => e.id.equals(urspruenglich)))
+            .write(const NebenkosteneckdatenCompanion(berichtigtId: Value(null)));
+      });
 }

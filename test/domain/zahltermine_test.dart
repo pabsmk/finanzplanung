@@ -37,8 +37,10 @@ Zahlungsposten glied(
   double betrag = 100,
   DateTime? beginn,
   DateTime? ende,
+  int? posten,
 }) =>
     (
+      posten: posten,
       bezeichnung: bezeichnung,
       intervall: intervall,
       zahlungenProJahr: zahlungenProJahr,
@@ -311,6 +313,19 @@ void main() {
       expect(postenZahltermine([glied('Urlaub')], stichtag: stichtag), isEmpty);
     });
 
+    test('ohne Beginn auch dann keiner, wenn sich zwei gleichnamige am selben Tag ändern', () {
+      final posten = [
+        for (final nummer in [1, 2]) ...[
+          glied('Urlaub', ende: tag(2027, 6, 30), posten: nummer),
+          glied('Urlaub', betrag: 120, beginn: tag(2027, 7, 1), posten: nummer),
+        ],
+      ];
+      // Der Tag der Änderung ist kein Beginn, ab dem ein Rhythmus liefe.
+      for (final am in [tag(2027, 2, 10), tag(2027, 7, 1), tag(2028, 1, 3)]) {
+        expect(postenZahltermine(posten, stichtag: am), isEmpty, reason: '$am');
+      }
+    });
+
     test('mit Betrag 0 kein Termin', () {
       final posten = [glied('Ruhender Beitrag', betrag: 0, beginn: tag(2025, 1, 1))];
       expect(postenZahltermine(posten, stichtag: stichtag), isEmpty);
@@ -430,7 +445,13 @@ void main() {
   });
 
   group('Zahltage einer Kette in einem Zeitraum', () {
-    Zahlungsposten quartal(String name, {double betrag = 300, DateTime? beginn, DateTime? ende}) =>
+    Zahlungsposten quartal(
+      String name, {
+      double betrag = 300,
+      DateTime? beginn,
+      DateTime? ende,
+      int? posten,
+    }) =>
         glied(
           name,
           intervall: 'vierteljährlich',
@@ -438,6 +459,7 @@ void main() {
           betrag: betrag,
           beginn: beginn,
           ende: ende,
+          posten: posten,
         );
 
     /// Die Tage der einzigen Kette.
@@ -561,6 +583,34 @@ void main() {
       }
     });
 
+    test('mit ihren Nummern bilden dieselben zwei Ausgaben je eine Kette im alten Rhythmus', () {
+      final posten = [
+        for (final nummer in [1, 2]) ...[
+          quartal('Finanzamt',
+              beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30), posten: nummer),
+          quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1), posten: nummer),
+        ],
+      ];
+      final ketten = zahltageJeKette(posten, von: tag(2027, 1, 1), bis: tag(2027, 12, 31));
+      expect([for (final k in ketten) k.glieder], [
+        [0, 1],
+        [2, 3],
+      ]);
+      for (final (i, erstes) in [0, 2].indexed) {
+        expect(ketten[i].tage, [
+          (glied: erstes, datum: tag(2027, 2, 15)),
+          (glied: erstes, datum: tag(2027, 5, 15)),
+          (glied: erstes + 1, datum: tag(2027, 8, 15)),
+          (glied: erstes + 1, datum: tag(2027, 11, 15)),
+        ]);
+      }
+      // Am Tag der Änderung ist nichts fällig, erst am 15.08.
+      expect(postenZahltermine(posten, stichtag: tag(2027, 7, 1)), [
+        (glied: 1, datum: tag(2027, 8, 15)),
+        (glied: 3, datum: tag(2027, 8, 15)),
+      ]);
+    });
+
     test('an 400 Stichtagen ist der erste Tag jeder Kette der einzelne Zahltermin', () {
       final listen = [
         [quartal('Finanzamt', beginn: tag(2026, 8, 31))],
@@ -578,6 +628,13 @@ void main() {
           quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1)),
           quartal('Finanzamt', beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30)),
           quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1)),
+        ],
+        [
+          for (final nummer in [1, 2]) ...[
+            quartal('Finanzamt',
+                beginn: tag(2027, 2, 15), ende: tag(2027, 6, 30), posten: nummer),
+            quartal('Finanzamt', betrag: 350, beginn: tag(2027, 7, 1), posten: nummer),
+          ],
         ],
       ];
       for (final (nr, posten) in listen.indexed) {
